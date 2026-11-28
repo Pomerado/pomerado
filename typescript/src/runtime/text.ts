@@ -66,13 +66,14 @@ export const unitAmount = (text: unknown): string | undefined => {
 
 /**
  * The one option among `labels`, such as an item's sizes, variants or packs, that the caller's
- * `value` names. A label equal to the value, both read by `foldChoiceText`, wins, even when longer
- * labels hold it, and next one equal to it once units are written one way. Otherwise each number,
- * with its sign, point or slash, binds to the unit word right after it, else right before it: a
- * unit as `unitAmount` reads it, or a pack (pk, and the N of pack of N). A label matches when it
- * has each of the value's numbers with the same unit, each number the value gives with no unit
- * exactly once, and each of the value's other words. One match is `matched`, with its label;
- * several are `ambiguous`, with them as `candidates`, and none is `missing`, with every label.
+ * `value` names. A label equal to the value, both read by `foldChoiceText` with an inch mark kept
+ * apart from a foot mark, wins, even when longer labels hold it, and next one equal to it once
+ * units are written one way. Otherwise each number, with its sign, point or slash, binds to the
+ * unit word right after it, else right before it: a unit as `unitAmount` reads it, or a pack (pk,
+ * and the N of pack of N). A label matches when it has each of the value's numbers with the same
+ * unit, each number the value gives with no unit exactly once, and each of the value's other
+ * words. One match is `matched`, with its label; several are `ambiguous`, with them as
+ * `candidates`, and none is `missing`, with every label.
  */
 export const matchOption = (
   value: string,
@@ -82,17 +83,15 @@ export const matchOption = (
   | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] } => {
   const unit = (word = "") => (/^(?:pack|pk)s?$/u.test(word) ? "pk" : unitAmount(`1 ${word}`)?.slice(2));
   const isNumber = (token: string) => /^[-+]?\.?\p{N}/u.test(token);
+  // An inch mark folds to one foot mark, so it reads as a double quote first.
+  const fold = (text: string) => foldChoiceText(text.replace(/″|′′|''|’’/gu, '"'));
   const read = (text: string) => {
-    // An inch mark folds to two foot marks, so it reads as a double quote first, and "pack of 2"
-    // reads as "2 pk", so the 2 binds to the pack and not to a number before it.
-    const folded = foldChoiceText(text.replace(/″|′′|''/gu, '"')).replace(
-      /\b(?:pack|pk)s? of (\p{N}+(?:[.,]\p{N}+)*)/gu,
-      "$1 pk",
-    );
+    // "pack of 2" reads as "2 pk", so the 2 binds to the pack and not to a number before it.
+    const folded = fold(text)
+      .replace(/\b(?:pack|pk)s? of (\p{N}+(?:[.,]\p{N}+)*)/gu, "$1 pk")
+      .replace(/(?<!\p{L})fl(?:uid)? (?:oz|ounces?)(?!\p{L})/gu, "fl oz");
     const tokens =
-      folded.match(
-        /(?:(?<![\p{L}\p{N}])[-+]?\.?)?\p{N}+(?:[.,/]\p{N}+)*|(?<!\p{L})fl(?:uid)? (?:oz|ounces?)(?!\p{L})|\p{L}+|(?<=\p{N})["'”’″′]/gu,
-      ) ?? [];
+      folded.match(/(?:(?<![\p{L}\p{N}])[-+]?\.?)?\p{N}+(?:[.,/⁄]\p{N}+)*|fl oz|\p{L}+|(?<=\p{N})["'”’″′]/gu) ?? [];
     const bound = new Set<number>();
     const amounts: string[] = [];
     const bare: string[] = [];
@@ -116,7 +115,7 @@ export const matchOption = (
       : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
   const wanted = read(value);
   const options = labels.map(read);
-  const same = labels.filter((label) => foldChoiceText(label) === foldChoiceText(value));
+  const same = labels.filter((label) => fold(label) === fold(value));
   if (same.length > 0 || wanted.tokens.length === 0) return result(same);
   const alike = options.filter((option) => option.keys.join(" ") === wanted.keys.join(" "));
   if (alike.length > 0) return result(alike.map((option) => option.text));
