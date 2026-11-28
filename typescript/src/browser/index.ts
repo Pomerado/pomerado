@@ -79,7 +79,7 @@ export { visibleTextCode } from "./visible-text.js";
 export { pageDataCode } from "./page-data.js";
 export { selectJson } from "../runtime/select-json.js";
 export type { JsonPath, JsonSelection, SelectJsonOptions } from "../runtime/select-json.js";
-export { normalizeText, rankByWords, readBackMatches, sameText, spellingsOf, unitAmount } from "../runtime/text.js";
+export { matchOption, normalizeText, rankByWords, readBackMatches, sameText, spellingsOf, unitAmount } from "../runtime/text.js";
 export { readPrice } from "../runtime/price.js";
 export type { PriceRead } from "../runtime/price.js";
 export { saveAndReadBack } from "../runtime/save-read-back.js";

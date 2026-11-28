@@ -1754,7 +1754,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value to options the tool reads itself, not through a picker, with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`. When the value is not among",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -1922,7 +1922,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["2871cf0d2194b4e8ccb9e92490f05d7d5c86b304f06593328112fa2382bfa54c", "core"],
+    ["e4780fcb377fd9498a994dba6884ca99d8158652ff18d5bd14e53b9c2a60eb86", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["b6d2a62f4750e91a9a2f2e70a0e6c9d9f30a29fa974ac37de55dfddfda9667ed", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],

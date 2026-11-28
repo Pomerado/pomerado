@@ -65,6 +65,63 @@ export const unitAmount = (text: unknown): string | undefined => {
 };
 
 /**
+ * The one option among `labels`, such as an item's sizes, variants or packs, that the caller's
+ * `value` names. A label equal to the value, both read by `foldChoiceText`, wins, even when longer
+ * labels hold it, and next one equal to it once units are written one way. Otherwise each number
+ * binds to the unit word right after it, else right before it, a unit as `unitAmount` reads it or
+ * pack (pk, pack of), and a label matches when it has each of the value's numbers with the same
+ * unit, each number the value gives with no unit exactly once, and each of the value's other
+ * words. One match is `matched`, with its label; several are `ambiguous`, with them as
+ * `candidates`, and none is `missing`, with every label.
+ */
+export const matchOption = (
+  value: string,
+  labels: readonly string[],
+):
+  | { readonly status: "matched"; readonly label: string }
+  | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] } => {
+  const unit = (word = "") => (/^(?:pack|pk)s?$/u.test(word) ? "pk" : unitAmount(`1 ${word}`)?.slice(2));
+  const isNumber = (token: string) => /^\p{N}/u.test(token);
+  const read = (text: string) => {
+    const folded = foldChoiceText(text).replace(/\b(pack|pk)s? of\b/gu, "$1");
+    const tokens = folded.match(/\p{N}+(?:[.,]\p{N}+)*|\p{L}+|(?<=\p{N})["'”’″′]/gu) ?? [];
+    const bound = new Set<number>();
+    const amounts: string[] = [];
+    const bare: string[] = [];
+    for (const [index, token] of tokens.entries()) {
+      if (!isNumber(token)) continue;
+      const at = [index + 1, index - 1].find((next) => !bound.has(next) && unit(tokens[next]) !== undefined);
+      if (at === undefined) {
+        bare.push(token);
+        continue;
+      }
+      bound.add(at);
+      amounts.push(`${token} ${unit(tokens[at])}`);
+    }
+    const keys = tokens.map((token) => unit(token) ?? token);
+    const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
+    return { text, tokens, keys, amounts, bare, words };
+  };
+  const result = (found: readonly string[]) =>
+    found.length === 1 && found[0] !== undefined
+      ? ({ status: "matched", label: found[0] } as const)
+      : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
+  const wanted = read(value);
+  const options = labels.map(read);
+  const same = labels.filter((label) => foldChoiceText(label) === foldChoiceText(value));
+  if (same.length > 0 || wanted.tokens.length === 0) return result(same);
+  const alike = options.filter((option) => option.keys.join(" ") === wanted.keys.join(" "));
+  if (alike.length > 0) return result(alike.map((option) => option.text));
+  const matches = options.filter(
+    (option) =>
+      wanted.amounts.every((amount) => option.amounts.includes(amount)) &&
+      wanted.bare.every((number) => option.tokens.filter((token) => token === number).length === 1) &&
+      wanted.words.every((word) => option.keys.includes(word)),
+  );
+  return result(matches.map((option) => option.text));
+};
+
+/**
  * Whether `shown`, text read from the page, names what `wanted` names, as a person reads them.
  * Case, accents on Latin, Greek and Cyrillic letters, spacing and apostrophes are ignored, and so
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
