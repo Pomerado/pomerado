@@ -190,6 +190,7 @@ export const trackedWrites = (writes: readonly WriteOutcome[]) =>
     executionId: write.executionId,
     purpose: write.purpose,
     ...(write.entrypoint === undefined ? {} : { entrypoint: write.entrypoint }),
+    ...(write.example === undefined ? {} : { example: write.example }),
     outcome: assessment?.outcome ?? ("unassessed" as const),
   }));
 

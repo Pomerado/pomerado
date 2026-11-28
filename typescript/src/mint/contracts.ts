@@ -716,7 +716,10 @@ export const MintRequest = Schema.Struct({
    * More example inputs the caller sent beside `businessInput`, in the caller's order. A read's
    * example runs `businessInput` first; these are the caller's own values for its live tests and,
    * once the tool refused `businessInput` with `InvalidInput`, for an example in its place. A
-   * write runs only `businessInput`. Absent when the caller sent one example.
+   * write runs `businessInput` first. On a host that claims them (`otherExamples`), a later act
+   * step may run each of these once, in its own write session, naming it in `example`. Each is a
+   * real write on the site, and a paying one stops at its confirm, as `businessInput` does.
+   * Absent when the caller sent one example.
    */
   otherExampleInputs: Schema.optional(Schema.Array(Schema.Unknown).pipe(Schema.maxItems(9))),
   observations: Schema.Unknown,
@@ -1076,6 +1079,13 @@ export const ExecutionRequest = Schema.Struct({
    * repeat it unchanged, or omit it where the host keeps the session's input and runs it on them.
    */
   exampleInput: Schema.optional(Schema.String),
+  /** Which of the request's `otherExampleInputs` a write's act step runs, 1 for the first. */
+  example: Schema.optional(
+    Schema.Number.pipe(Schema.int(), Schema.between(1, 9)).annotations({
+      description:
+        "Only on a write's act step, when the request lists otherExampleInputs: which of them the step runs, 1 for the first, as the caller sent it. Omit it to run the caller's input, which runs first. Each example runs in a write session of its own, once, and the next one opens only after the session before it confirmed its write or ended with nothing possibly sent. Each is a real write on the site, and a paying one stops at its confirm.",
+    }),
+  ),
   /**
    * On a write build's first `act` step: the build's whole write path (`WritePath`). On a later
    * `act` step: a revision of it, which keeps every mark the session already entered.
@@ -2433,6 +2443,11 @@ export interface MintHarnessSnapshot {
   readonly exampleId?: string;
   readonly exampleClaimed: boolean;
   readonly writeSession: "none" | "open" | "closed";
+  /**
+   * Each example that opened a write session once one named in `example` did, in order, 0 for the
+   * caller's own input; the last runs now. Absent while only the caller's own input ran.
+   */
+  readonly examplesRun?: readonly number[];
   readonly unavailableOutputRefusals: number;
   readonly terminal?: Pick<
     MintOutcome,
@@ -2687,6 +2702,7 @@ export const MintHarnessSnapshot: Schema.Schema<MintHarnessSnapshot> = Schema.St
   exampleId: Schema.optionalWith(Schema.String, { exact: true }),
   exampleClaimed: Schema.Boolean,
   writeSession: Schema.Literal("none", "open", "closed"),
+  examplesRun: Schema.optionalWith(Schema.Array(Schema.NonNegativeInt), { exact: true }),
   unavailableOutputRefusals: Schema.NonNegativeInt,
   terminal: Schema.optionalWith(HarnessTerminal, { exact: true }),
   noResponse: Schema.optionalWith(Schema.Struct({ possibleCommit: Schema.Boolean }), {
@@ -3465,6 +3481,17 @@ export interface MintDependencies {
    * claim.
    */
   readonly claimExample: Effect.Effect<void, MintFailure>;
+  /**
+   * A host that runs a write's other example inputs: `claim` persists the claim of the example an
+   * act step names in `example` before its session's first dispatch, as `claimExample` does for
+   * the caller's own input, and refuses a second claim of one example. `settled` says whether the
+   * current write session confirmed its write or has nothing possibly sent, which another
+   * example's session needs. Absent, act steps take no `example`, as before.
+   */
+  readonly otherExamples?: {
+    readonly claim: (example: number) => Effect.Effect<void, MintFailure>;
+    readonly settled: Effect.Effect<boolean>;
+  };
   readonly authorizeResidual: Effect.Effect<void, MintFailure>;
   /** Review current source and validate/screen public definition before atomic registry publication. */
   readonly publish: (
@@ -3506,6 +3533,7 @@ export interface MintDependencies {
    * would refuse, a session that starts closed on an earlier attempt's claim included, and before
    * the repeat check, the host's preflight and review, any of which may still refuse the step, so a
    * host that allows a bounded number counts the steps its session recorded, not its answers.
+   * Each example a write runs (`example`) has a session of its own.
    * Absent, or false, a closed session runs no act step, as before.
    */
   readonly closedSessionAct?: (request: ExecutionRequest) => boolean;

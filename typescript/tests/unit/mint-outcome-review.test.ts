@@ -1354,6 +1354,84 @@ it("refuses a repeat of a write whose result a takeover recovered", async () => 
   ]);
 });
 
+// Fails when a takeover that recovers a step on one of the caller's other example inputs forgets
+// that example's session: the restored minter's next step on the caller's own input then runs while
+// that example's write is uncertain.
+it("holds the caller's input after a takeover recovers another example's uncertain write", async () => {
+  const store = recoveryStore();
+  let dispatched = 0;
+  const minterModel = scriptedMinter((index) =>
+    index === 0
+      ? minter("execute", step("src/open.ts"), "own")
+      : index === 1
+        ? minter("execute", { ...step("src/book.ts"), example: 1 }, "first")
+        : index === 2
+          ? minter("execute", step("src/commit.ts"), "again")
+          : respond(message("Stopped.")),
+  );
+  const otherExamples = { claim: () => Effect.void, settled: Effect.succeed(true) };
+  const request = { effect: "write" as const, otherExampleInputs: [{ party: 4 }] };
+  const stopped = new AbortController();
+  const first = await fixture(
+    () => respond(message("Unused.")),
+    {
+      model: recoverableMinter(minterModel.provider, store),
+      // The caller's own session sends nothing; example 1's booking goes out, and the worker is
+      // lost before its result is checkpointed.
+      reviewAndExecute: allowedStep((entrypoint) =>
+        Effect.suspend(() => {
+          dispatched++;
+          return entrypoint === "src/open.ts"
+            ? Effect.succeed({
+                executionId: "open_1",
+                status: "completed" as const,
+                effect: "not_sent" as const,
+                observations: "Opened the form",
+              })
+            : Effect.never;
+        }),
+      ),
+      agentRecovery: store.agentRecovery,
+      otherExamples,
+    },
+    request,
+  );
+  const lost = first.run(stopped.signal).catch(() => undefined);
+  await expect.poll(() => dispatched).toBe(2);
+
+  const checkpoint = store.checkpoints.at(-1);
+  if (checkpoint === undefined) throw new Error("No checkpoint");
+  const second = await fixture(
+    () => respond(message("Unused.")),
+    {
+      model: recoverableMinter(minterModel.provider, store, checkpoint.agent),
+      reviewAndExecute: allowedStep(() =>
+        Effect.sync(() => {
+          dispatched++;
+          return bookingEvidence;
+        }),
+      ),
+      agentRecovery: {
+        ...store.agentRecovery,
+        initial: checkpoint,
+        // The host's journal holds the booking's result, not yet confirmed.
+        recoverTool: () =>
+          Effect.succeed({ execution: { purpose: "act", evidence: bookingEvidence } }),
+      },
+      otherExamples,
+    },
+    request,
+  );
+  await second.run();
+  stopped.abort();
+  await lost;
+
+  expect(dispatched).toBe(2);
+  expect(toolOutput(minterModel.requests.at(-1) as ModelRequest, "again")).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 // Fails when only the reviewer's own best-effort save tracks a write: that save failed, so after a
 // takeover the write is untracked and its repeat runs.
 it("tracks a write across a takeover when the reviewer's save failed", async () => {

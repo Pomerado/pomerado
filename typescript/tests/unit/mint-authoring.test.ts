@@ -1933,7 +1933,7 @@ it("renders the pinned standalone authoring", async () => {
     ["7eea06b60d85c0758c18f3d9c223c7f40efc8631e9e6f20ead55e3c87a592759", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["13cbc5f1af5db6b9082e34a40229d4a4bfc939334729b7b7cc40f5bbadf8fa7f", "publication"],
-    ["b5fbd782ccbf45fb01711b65c3dd040cff6f043756ef2a24421a30a0b64b7157", "workspace/AGENTS.md"],
+    ["d7746b91e8c7f0887a4b02a9757ec027b830220958164b4f7bbdd289fcb76efc", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
 });
@@ -2054,7 +2054,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
     ["452841961fcb05ae5e899948d2acd8ce3befd5f3b00d2a4ef53aa1ffd4841792", "search"],
-    ["90e4b400574c79117b05ac29cea08c7a1ecf0c24f4b926263fed52559a238ea3", "workspace/AGENTS.md"],
+    ["5bbf9050671ca40a3a6616b49ba274d25b83c0d3be865cacba39e6ab793aaab6", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),

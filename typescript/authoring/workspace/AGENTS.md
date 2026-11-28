@@ -603,7 +603,11 @@ part of the read.
 
 The request's `otherExampleInputs`, when present, are more inputs the caller gave as examples
 after `businessInput`, in their order. A read's example runs `businessInput` first, and its live
-tests keep a case on each of the others (testing skill). A write runs only `businessInput`.
+tests keep a case on each of the others (testing skill). A write runs `businessInput` first.
+Where the host runs the others, run each once in a write session of its own, on act steps that
+name it in `example` (1 for the first): the next opens only after the one before it confirmed its
+write or ended with nothing possibly sent. Each is a real write on the site, and a paying one
+stops at its confirm.
 
 A read's example record from the caller that the site can't serve, such as a link that moved or
 lost its ID, a record the site says it doesn't have, or a value it refuses, doesn't block the
