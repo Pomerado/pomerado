@@ -109,7 +109,7 @@ skill, output fields), so a line's quantity, new or above one, doesn't read as a
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
-commit and returns them with the confirmation.
+commit.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the
