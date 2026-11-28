@@ -4625,7 +4625,7 @@ it("refuses to read a no to a proposed narrowing as owner_declined or owner_ende
   );
   const outcome = await f.run();
   expect(asked).toEqual([{ questions: [{ id: "cut", type: "confirm", prompt }] }]);
-  expect(JSON.stringify(f.requests[2]?.input)).toContain("owner_kept_going");
-  expect(JSON.stringify(f.requests[3]?.input)).toContain("owner_kept_going");
+  expect(JSON.stringify(f.requests[2]?.input.at(-1))).toContain("owner_kept_going");
+  expect(JSON.stringify(f.requests[3]?.input.at(-1))).toContain("owner_kept_going");
   expect(outcome).not.toHaveProperty("blocked");
 });
