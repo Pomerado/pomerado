@@ -196,7 +196,7 @@ const ClosedCode = Schema.String.pipe(
   Schema.maxLength(64),
 );
 /** A commit mark's name, as a script's `enteringCommit` takes it and its contract declares it. */
-export const CommitMarkName = Schema.String.pipe(
+const CommitMarkName = Schema.String.pipe(
   Schema.maxLength(commitMarkMaxLength),
   Schema.pattern(commitMarkPattern),
 );

@@ -47,7 +47,6 @@ import {
   BlockedReport,
   BuildBlocked,
   CaptureRequest,
-  CommitMarkName,
   defaultLiveTestCaseMs,
   ExecutionRefusal,
   ExecutionRequest,
@@ -2564,17 +2563,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // In a repair that runs no outcome review, nothing lets go a commit step the host held
           // an act step at: a host check's refusal for the rest of the attempt, which a
           // host_refused report stands on and the blocked explanation's review reads.
-          const mark = evidence.heldCommit;
+          const hold = { source: "commit_hold" as const, mark: evidence.heldCommit };
           if (
-            mark !== undefined &&
+            Schema.is(HostRefusalSource)(hold) &&
             request.mode === "maintenance" &&
             dependencies.outcomeReview === undefined
           ) {
-            refuseByHost({ source: "commit_hold", mark });
+            refuseByHost(hold);
             yield* recordHostRefusal(
               "execute",
               "commit_hold",
-              `The host held commit step \`${mark}\` for the rest of this attempt: an earlier act step entered it and may have sent it, and a repair runs no outcome review.`,
+              `The host held commit step \`${hold.mark}\` for the rest of this attempt: an earlier act step entered it and may have sent it, and a repair runs no outcome review.`,
             );
           }
           const handedBack = evidence.noResponse !== undefined && handsBackNoAnswer();
@@ -4362,16 +4361,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             ),
             Effect.tapError((error) => (reviewDecided(error) ? reviewCompleted : Effect.void)),
             Effect.map((evidence) => {
-              // The script question's correction and a held commit step are for this result only,
-              // never the ledger.
+              // The script question's correction is for this result only, never the ledger, and a
+              // held commit step only for its host refusal, never the executions record.
               const receipt = {
                 ...safeExecutionEvidence(evidence),
                 ...(evidence.scriptQuestion === undefined
                   ? {}
                   : { scriptQuestion: evidence.scriptQuestion }),
-                ...(Schema.is(CommitMarkName)(evidence.heldCommit)
-                  ? { heldCommit: evidence.heldCommit }
-                  : {}),
+                ...(evidence.heldCommit === undefined ? {} : { heldCommit: evidence.heldCommit }),
               };
               // Only this harness's preflight can authorize correcting request mechanics.
               delete receipt.preflight;
@@ -6899,9 +6896,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               if (evidence.status === "unsupported")
                 yield* recordHostRefusal("execute", evidence.status, evidence.observations);
               // A live step that ran the workspace's source passed the host's source rules over all
-              // of it, so an earlier refusal by one was fixed: the file rule checks every such
-              // step, the card rule all but an explore step. A card fill runs no source.
-              else if (submitted.target === "liveBrowser" && submitted.purpose !== "card_fill")
+              // of it, so an earlier refusal by one was fixed, though the card rule may skip an
+              // explore step. A card fill and a sign-in step run no source.
+              else if (
+                submitted.target === "liveBrowser" &&
+                submitted.purpose !== "card_fill" &&
+                submitted.signInStep === undefined
+              )
                 dropHostRefusals(
                   (refusal) =>
                     refusal.source === "source_rule" &&
