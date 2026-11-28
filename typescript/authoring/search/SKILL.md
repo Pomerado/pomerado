@@ -83,9 +83,9 @@ input, a ZIP or postal code or a store as the site takes them, even when the req
 neither: it tailors the answer. Apply it, read it back and always return it, as `applied_store`
 or `applied_zip`, the site's default included when the caller gave none, as the core skill's
 input schema says ("Inputs that tailor the answer"). When the caller gives a location but no
-store, use what the site would show for that location, such as the nearest store, rather than
-what the site guessed from the browser's own location, and return what was applied. Look up
-a value the caller names as the core skill's input schema says.
+store, refuse with `InvalidInput` and `available` listing the stores the site offers for that
+location (caller-input skill), rather than picking one. Look up a value the caller names as the
+core skill's input schema says.
 
 ## Results
 
