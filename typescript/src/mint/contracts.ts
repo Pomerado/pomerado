@@ -195,6 +195,11 @@ const ClosedCode = Schema.String.pipe(
   Schema.pattern(/^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)*|[A-Z][A-Za-z0-9]*)$/u),
   Schema.maxLength(64),
 );
+/** A commit mark's name, as a script's `enteringCommit` takes it and its contract declares it. */
+export const CommitMarkName = Schema.String.pipe(
+  Schema.maxLength(commitMarkMaxLength),
+  Schema.pattern(commitMarkPattern),
+);
 /**
  * The host check that refused a step the build needs, which a `host_refused` ending stands on, by
  * closed codes alone, never page text:
@@ -210,7 +215,9 @@ const ClosedCode = Schema.String.pipe(
  *   source broke a host source rule core states, with the rule: a placed or downloaded file's
  *   bytes stay with the host (`file_readback`), or a typed card does (`card_readback`);
  * - `preflight`: the host's preflight refused an execution before it ran and marked the refusal
- *   `hostRefusal`, as one no change to the request gets past.
+ *   `hostRefusal`, as one no change to the request gets past;
+ * - `commit_hold`: in a repair that runs no outcome review, the host held an act step at a commit
+ *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark.
  */
 export const HostRefusalSource = Schema.Union(
   Schema.Struct({
@@ -247,6 +254,7 @@ export const HostRefusalSource = Schema.Union(
     rule: Schema.Literal("file_readback", "card_readback"),
   }),
   Schema.Struct({ source: Schema.Literal("preflight") }),
+  Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
 );
 export type HostRefusalSource = typeof HostRefusalSource.Type;
 
@@ -981,11 +989,6 @@ export const CardFillStep = cardFillFields(
 );
 export type CardFillStep = typeof CardFillStep.Type;
 
-/** A commit mark's name, as a script's `enteringCommit` takes it and its contract declares it. */
-const CommitMarkName = Schema.String.pipe(
-  Schema.maxLength(commitMarkMaxLength),
-  Schema.pattern(commitMarkPattern),
-);
 /** The most steps a write path names. */
 export const writePathStepLimit = 32;
 /**
@@ -1356,6 +1359,13 @@ export interface ExecutionEvidence {
    * settles without one. Optional, so a host that never sets it keeps today's answers.
    */
   readonly fileCap?: DownloadCap;
+  /**
+   * Trusted host marker on a failed act step: the commit step the host refused it entering
+   * (`CommitAlreadySent`), since an earlier act step entered it and may have sent it. In a repair
+   * that runs no outcome review nothing lets it go, so a `host_refused` report stands on it.
+   * Optional, so a host that never sets it keeps today's answers.
+   */
+  readonly heldCommit?: string;
   readonly resultRef?: string;
   /** Private output is screened before returning to the agent. */
   readonly observations: unknown;
@@ -2855,7 +2865,8 @@ export interface DecisionLedger {
    * `request_input`'s login), a failure of the host's own dependency and a failure before
    * dispatch (`dispatch: not_sent`, such as a sandbox that did not start), each with the finite
    * fields the minter read as the reason, and a signed-in check the host answered with
-   * `signedIn: false`, with its `failed` code and next step. `report_blocked` names a blocked
+   * `signedIn: false`, with its `failed` code and next step, and a repair's commit step the host
+   * held for the rest of the attempt (`commit_hold`). `report_blocked` names a blocked
    * report the host refused, such as `host_not_refused`, with the reported reason, `mint_update` a
    * task update the host held for a confirmation or refused, and `request_browser_recovery` a new
    * browser the host could not give (`unavailable`, with its reason) or lost part way (`lost`). A
