@@ -4600,3 +4600,29 @@ it("refuses to read a no to ending the build as owner_declined, and ends with Gu
   expect(outcome).not.toHaveProperty("blocked");
   expect(outcome).toMatchObject({ build: "incomplete", publicationDenial: { reason: "evidence" } });
 });
+
+// A no to a proposal to do less than the request asks keeps the request as asked, never a declined
+// step, and the owner reads a plain confirm.
+it("refuses to read a no to a proposed narrowing as owner_declined", async () => {
+  const asked: unknown[] = [];
+  const prompt = "Leave out the notes column?";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "cut", type: "confirm", prompt, narrowsRequest: true }],
+        }),
+        call("report_blocked", { reason: "owner_declined", explanation: "The owner said no." }),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: (request) => {
+        asked.push(request);
+        return Effect.succeed({ cut: { type: "confirm" as const, value: { confirmed: false } } });
+      },
+    },
+  );
+  const outcome = await f.run();
+  expect(asked).toEqual([{ questions: [{ id: "cut", type: "confirm", prompt }] }]);
+  expect(JSON.stringify(f.requests[2]?.input)).toContain("owner_kept_going");
+  expect(outcome).not.toHaveProperty("blocked");
+});

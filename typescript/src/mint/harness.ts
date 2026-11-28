@@ -388,11 +388,21 @@ const confirmsReviewMarks = (request: typeof AgentRequest.Type) =>
       ? [{ questionId: question.id, reviewId: question.confirmsReview }]
       : [],
   );
-/** The ids of the agent's confirm questions that ask whether to end the build (`endsBuild`). */
-const endsBuildIds = (request: typeof AgentRequest.Type): ReadonlySet<string> =>
-  new Set(
-    request.questions.flatMap((question) =>
-      question.type === "confirm" && question.endsBuild === true ? [question.id] : [],
+type ConfirmMark = "endsBuild" | "narrowsRequest";
+/**
+ * The agent's confirm questions that ask whether to end the build (`endsBuild`), or that propose
+ * doing less than the request asks (`narrowsRequest`), by id.
+ */
+const confirmMarks = (request: typeof AgentRequest.Type): ReadonlyMap<string, ConfirmMark> =>
+  new Map(
+    request.questions.flatMap((question): [string, ConfirmMark][] =>
+      question.type !== "confirm"
+        ? []
+        : question.endsBuild === true
+          ? [[question.id, "endsBuild"]]
+          : question.narrowsRequest === true
+            ? [[question.id, "narrowsRequest"]]
+            : [],
     ),
   );
 const decodeAgentRequestJson = Schema.decodeUnknownEither(Schema.parseJson(AgentRequest));
@@ -1434,12 +1444,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let ownerAnsweredLast = false;
       /**
-       * The ids of answered questions that asked whether to end the build (`endsBuild`), and whether
-       * the owner's latest answers said no to each such question there, which means keep going. A
-       * takeover reads answers from before it as plain confirms; a question the build resumes on
-       * keeps its mark.
+       * The marks of answered questions that asked whether to end the build (`endsBuild`) or
+       * proposed doing less than the request asks (`narrowsRequest`), by id, and whether the
+       * owner's latest answers said no to each question there that asked whether to end the build,
+       * which means keep going. A takeover reads answers from before it as plain confirms; a
+       * question the build resumes on keeps its mark.
        */
-      const endsBuildQuestions = new Set<string>();
+      const markedQuestions = new Map<string, ConfirmMark>();
       let ownerKeptGoing = false;
       // A write build's one live session: its first act step takes the example claim and the
       // step that records the site's confirmation closes it. A takeover restores this session;
@@ -2280,7 +2291,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const keepAnswers = (
         submitted: AgentInputRequest,
         answers: ValidAnswers,
-        endsBuild: ReadonlySet<string>,
+        marks: ReadonlyMap<string, ConfirmMark>,
       ) =>
         Effect.forEach(submitted.questions, (question) =>
           answersForReview({ questions: [question] }, answers, (text) =>
@@ -2291,8 +2302,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 if (entry === undefined) return;
                 answeredQuestions.delete(question.id);
                 answeredQuestions.set(question.id, entry);
-                if (endsBuild.has(question.id)) endsBuildQuestions.add(question.id);
-                else endsBuildQuestions.delete(question.id);
+                const mark = marks.get(question.id);
+                if (mark === undefined) markedQuestions.delete(question.id);
+                else markedQuestions.set(question.id, mark);
                 ownerAnsweredLast = true;
               }),
             ),
@@ -2305,14 +2317,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const inputResult = (
         submitted: AgentInputRequest,
         answers: ValidAnswers,
-        endsBuild: ReadonlySet<string>,
+        marks: ReadonlyMap<string, ConfirmMark>,
         reported = false,
       ) =>
         Effect.gen(function* () {
           const askAgain = yield* recordInputAnswer(submitted, answers);
-          yield* keepAnswers(submitted, answers, endsBuild);
+          yield* keepAnswers(submitted, answers, marks);
           const stopAnswers = submitted.questions.flatMap((question) =>
-            endsBuild.has(question.id) ? [answers[question.id]] : [],
+            marks.get(question.id) === "endsBuild" ? [answers[question.id]] : [],
           );
           ownerKeptGoing =
             stopAnswers.length > 0 &&
@@ -4555,20 +4567,21 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // never ends as the owner's choice.
         // A no to a question that asked whether to end the build means keep going, never
         // `owner_declined`; while Guardian's denial of the last publication stands, a policy report
-        // on it is refused, so the minter's stop ends with that denial.
-        const declined = (ending: boolean) =>
+        // on it is refused, so the minter's stop ends with that denial. A no to a proposal to do
+        // less than the request asks keeps the request as asked, never `owner_declined` either.
+        const declined = (mark: ConfirmMark | undefined) =>
           [...answeredQuestions].some(
             ([id, { answer }]) =>
-              endsBuildQuestions.has(id) === ending &&
+              markedQuestions.get(id) === mark &&
               typeof answer === "object" &&
               "confirmed" in answer &&
               !answer.confirmed,
           );
         const ownerRefused =
           loginDeclined !== undefined ||
-          declined(false) ||
+          declined(undefined) ||
           executions.some((entry) => entry.ownerDeclined !== undefined);
-        const stopDeclined = declined(true);
+        const stopDeclined = declined("endsBuild");
         const keptGoing = (ending: "owner_declined" | "owner_ended") =>
           refused(
             "owner_kept_going",
@@ -4596,6 +4609,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
           return keptGoing(reason);
+        if (reason === "owner_declined" && !ownerRefused && declined("narrowsRequest"))
+          return refused(
+            "owner_kept_going",
+            "The owner's no answered a proposal to do less than the request asks, which keeps the request as asked, so it is not owner_declined and the build has not ended. Prefer building it as asked, or asking the owner what to do.",
+          );
         if (reason === "owner_declined" && !ownerRefused)
           return refused(
             "owner_not_declined",
@@ -7855,7 +7873,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               const decoded = yield* decode(AgentRequest, input, "request_input");
               // The marks stay the host's own: the caller reads a plain confirm, and Guardian is
               // told which held step a confirm question asks about.
-              const endsBuild = endsBuildIds(decoded);
+              const marks = confirmMarks(decoded);
               const confirms = confirmsReviewMarks(decoded);
               const unheld = confirms.filter(
                 ({ reviewId }) =>
@@ -7903,7 +7921,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...unmarked,
                   questions: decoded.questions.map((question) => {
                     if (question.type !== "confirm") return question;
-                    const { endsBuild: _mark, confirmsReview: _confirms, ...asked } = question;
+                    const {
+                      endsBuild: _ends,
+                      narrowsRequest: _narrows,
+                      confirmsReview: _confirms,
+                      ...asked
+                    } = question;
                     return asked;
                   }),
                 },
@@ -8082,7 +8105,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               }
               for (const { questionId, reviewId } of confirms) confirmAsks.set(questionId, reviewId);
               askingId = requestId;
-              askingEndsBuild = endsBuild.size > 0;
+              askingEndsBuild = [...marks.values()].includes("endsBuild");
               askingConsent = asksConsent(decoded) || !reviewedNoConsent;
               askingRecommended = recommendedAnswers(decoded);
               handedBackQuestion = undefined;
@@ -8090,7 +8113,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 requestId,
                 ...(reviewId === undefined ? {} : { reviewId }),
               });
-              return yield* inputResult(submitted, answers, endsBuild);
+              return yield* inputResult(submitted, answers, marks);
             }).pipe(
               Effect.catchIf(
                 (error) => error.noResponse !== undefined,
@@ -9233,7 +9256,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                               const result = yield* inputResult(
                                 asked,
                                 answers,
-                                started._tag === "Right" ? endsBuildIds(started.right) : new Set(),
+                                started._tag === "Right" ? confirmMarks(started.right) : new Map(),
                                 call.name === "report_blocked",
                               );
                               return { result: recoveredTool.result ?? result };
