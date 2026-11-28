@@ -167,9 +167,9 @@ During the session:
   `InvalidInput` or a declared refusal after only such steps, the caller's no included, ends with
   nothing applied. On the caller's no to the tool's own confirm, return a declared refusal
   where one completes the run (below).
-- When one of those checks rules the task out, such as a total over the caller's limit, an
-  item out of stock, a variant the page does not offer or no control for the action at all, the
-  script refuses before the mark
+- When one of those checks rules the task out, such as a total over the caller's limit, a
+  variant the page does not offer or no control for the action at all, the script refuses
+  before the mark
   with `InvalidInput` (the caller-input skill, "Throw the error that matches what happened"),
   or returns a refusal its output schema declares before its first mark (below). Never return
   a refusal in an output shape the schema does not declare. Apart from such a declared
@@ -334,10 +334,12 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   offers as `available` when it lists them.
 - When the site says no to a valid request, such as sold out, no availability, not
   eligible, not offered for these facts or not served in this area, that no is the task's
-  answer. Prefer returning it as a refusal the output schema declares (below), with a
-  `reason` code of the tool's own, listed in the tool's description, `site_message`, the
-  site's own words exactly as the page shows them, and any alternatives the site offers,
-  exactly as shown. Return it only from what the site shows in this run, never from a rule
+  answer. Return it as a refusal the output schema declares (below), with a `reason` code of
+  the tool's own, listed in the tool's description, a message of one plain sentence saying
+  nothing changed, `site_message`, the site's own words exactly as the page shows them, and any
+  alternatives the site offers, exactly as shown, never as an `InvalidInput` that blames the
+  caller's input or as a thrown failure. When the site leaves the caller a real choice instead,
+  ask (caller-input skill). Return it only from what the site shows in this run, never from a rule
   copied into the tool's own checks, and never from a challenge, block, access-denied,
   error or maintenance page, which is a failure (`OperationFailure`). After a commit mark,
   return it only where the declared-refusal rule below says one returned there completes
@@ -828,7 +830,7 @@ See `references/write-session.ts` for two steps and the composed script, and
 
 Perform the authorized task once through live `act` steps, preserving the shared effect journal and caller choices. Wait for actual confirmation, from the commit request's response or the page, and read back committed state only when neither confirms it. Declare `verified`, `unverifiable`, and their confirmation behavior accurately using the existing SDK; a missing result alone never proves the write absent.
 
-Keep steps small and read the actual state after each submission. A button named Continue, Next or Save may save a draft, persist that page, or finish the task immediately; its label does not establish that another review or final submit follows. Place a commit mark only on the step that sends the change to the site, such as a submit, save or confirm control, or a control whose handler sends the caller's change to the site. Opening a form and typing into its fields change only the page's own state, so leave them unmarked unless the site's requests show they save the caller's change, such as an autosave; a lookup, suggestion, validation or analytics request saves nothing. A click that only opens a checkout or review page is no commit unless that click can itself complete the purchase. Mark every such step, including autosaves, saved form steps and payment submissions whose next screen is unknown: call `enteringCommit("place-order")` right before the execute call that can send the change and declare the names in order as `write.commits`. Use the same marked helper in the session and the composed script. Finish every check that can refuse, such as a price limit, availability or the items, address and payment, before the mark of the commit it guards, and refuse there with `InvalidInput`; the marked call only re-reads what a change would make wrong, clicks once and confirms. If a call returns an unexpected page or fails while waiting for an assumed review, read back before another submission: the task may already be complete.
+Keep steps small and read the actual state after each submission. A button named Continue, Next or Save may save a draft, persist that page, or finish the task immediately; its label does not establish that another review or final submit follows. Place a commit mark only on the step that sends the change to the site, such as a submit, save or confirm control, or a control whose handler sends the caller's change to the site. Opening a form and typing into its fields change only the page's own state, so leave them unmarked unless the site's requests show they save the caller's change, such as an autosave; a lookup, suggestion, validation or analytics request saves nothing. A click that only opens a checkout or review page is no commit unless that click can itself complete the purchase. Mark every such step, including autosaves, saved form steps and payment submissions whose next screen is unknown: call `enteringCommit("place-order")` right before the execute call that can send the change and declare the names in order as `write.commits`. Use the same marked helper in the session and the composed script. Finish every check that can refuse, such as a price limit, availability or the items, address and payment, before the mark of the commit it guards, and refuse there; the marked call only re-reads what a change would make wrong, clicks once and confirms. If a call returns an unexpected page or fails while waiting for an assumed review, read back before another submission: the task may already be complete.
 
 Compose `src/tool.mjs` from the original reviewed steps and confirming observation. Design no tests for it beyond an offline check of its read-back and comparison over what the session read, and never run the composed write live again. Call `finish_build` with its confirming `executionId`, declared entrypoint and honest coverage. It returns integration files/schemas. When a write's outcome remains uncertain, report that uncertainty and preserve the no-replay rule.
 
