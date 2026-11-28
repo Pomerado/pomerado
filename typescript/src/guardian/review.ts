@@ -521,6 +521,8 @@ export interface PendingExecution {
         | "caller_example"
         | "agent_chosen_batch"
         | "recent_inputs_batch";
+      /** With caller_example: which of the request's other example inputs it runs, 1 for the first. */
+      readonly example?: number;
       /**
        * An intent_derived act step's input keys whose values are the caller's own, as its current
        * input has them. Absent when none is.
@@ -618,6 +620,8 @@ export interface PendingExecution {
       readonly executionId: string;
       readonly purpose: string;
       readonly entrypoint?: string;
+      /** The request's other example input it ran (`example`); absent for the caller's own. */
+      readonly example?: number;
       readonly outcome: "done" | "not_done" | "unknown" | "unassessed";
       /**
        * The commit marks the write's step sent (entered `sent` or `confirmed`), empty when it

@@ -27,6 +27,7 @@ import {
   diagnosticStorageFailure,
 } from "../models/model-diagnostic-failure.js";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   Cause,
   Clock,
@@ -833,6 +834,13 @@ const submittedEntrypoint = (args: string): string | undefined => {
   return typeof entrypoint === "string" ? entrypoint : undefined;
 };
 
+/** The other example input a recovered act step's arguments name (`example`), else 0. */
+const submittedExample = (args: string): number => {
+  const parsed = decodeJsonObject(args);
+  const example = parsed._tag === "Left" ? undefined : parsed.right["example"];
+  return typeof example === "number" ? example : 0;
+};
+
 const withHostNotices = (
   actions: MintActions,
   drain: (() => readonly object[] | undefined) | undefined,
@@ -1464,6 +1472,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       // the caller's own input; the last runs now. Empty while only the caller's own input ran.
       const examplesRun: number[] = [...(recovered?.examplesRun ?? [])];
       const currentExample = () => examplesRun.at(-1) ?? 0;
+      /** An act step on `example` opened its write session; the caller's own input ran first. */
+      const openSession = (example: number) => {
+        if (example !== currentExample())
+          examplesRun.push(...(examplesRun.length === 0 ? [0] : []), example);
+        writeSession = "open";
+      };
       const availabilityMetadata = () => {
         const executionAvailability = dependencies.executionAvailability?.();
         return executionAvailability === undefined ? {} : { executionAvailability };
@@ -2636,6 +2650,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         evidence: ExecutionEvidence,
         purpose: ExecutionRequest["purpose"] | "command",
         entrypoint: string | undefined,
+        example: number,
       ) =>
         Effect.gen(function* () {
           if (
@@ -2643,7 +2658,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             evidence.preflight !== "rejected_before_claim"
           ) {
             exampleClaimed = true;
-            if (purpose === "act" && writeSession === "none") writeSession = "open";
+            if (purpose === "act" && (writeSession === "none" || example !== currentExample()))
+              openSession(example);
           }
           // A write that ran before a takeover, which the restored reviewer does not yet track.
           // The recovered call's arguments name its entrypoint, so its repeat is refused too.
@@ -2659,7 +2675,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 entrypoint,
                 evidence.status,
                 evidence,
-                currentExample(),
+                example,
               ),
             );
           return yield* executionResult(evidence, purpose);
@@ -4307,19 +4323,35 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const others = request.otherExampleInputs?.length ?? 0;
           if (named !== undefined && dependencies.otherExamples === undefined)
             return "This host runs a write on the caller's own input only: omit example. Nothing was executed.";
-          if (named !== undefined && (submitted.purpose !== "act" || buildEffect !== "write"))
+          if (
+            named !== undefined &&
+            (submitted.purpose !== "act" || buildEffect !== "write" || request.effect !== "write")
+          )
             return "example is only for a write's act step. Nothing was executed.";
           if (named !== undefined && submitted.exampleInput !== undefined)
             return "Pass example or exampleInput, not both. Nothing was executed.";
           if (named !== undefined && named > others)
             return `example ${named} names none of the request's ${others} other example inputs. Nothing was executed.`;
+          if (named !== undefined && writeSession === "none")
+            return "A write runs the caller's own input first: run its write session before another example. Nothing was executed.";
           if (!opensExample(submitted)) return undefined;
           const step = named ?? 0;
+          const input = (example: number) =>
+            example === 0 ? request.businessInput : request.otherExampleInputs?.[example - 1];
           if (examplesRun.includes(step))
             return `${step === 0 ? "The caller's own input" : `Example ${step}`} already ran its write session, which never runs again. Nothing was executed.`;
+          // The same input again would send the same write again.
+          if ([0, ...examplesRun].some((ran) => isDeepStrictEqual(input(ran), input(step))))
+            return `Example ${step} is the same input as one that already ran, so it never runs. Nothing was executed.`;
+          // The harness's own record too: a write of the current example that may have reached the
+          // site holds the next one until the session confirmed its write.
+          const uncertain =
+            writeSession !== "closed" &&
+            reviewer
+              .tracked()
+              .some((write) => (write.example ?? 0) === currentExample() && write.effect !== "not_sent");
           const settled =
-            (writeSession === "none" && !exampleClaimed) ||
-            (yield* dependencies.otherExamples?.settled ?? Effect.succeed(false));
+            !uncertain && (yield* dependencies.otherExamples?.settled ?? Effect.succeed(false));
           return settled
             ? undefined
             : "The current write session may have sent a write it has not confirmed, so no other example runs until it is confirmed by its confirmation or a read-back. Nothing was executed.";
@@ -4399,12 +4431,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       Effect.tap(() =>
                         Effect.sync(() => {
                           exampleClaimed = true;
-                          if (opensExample(submitted)) {
-                            if (examplesRun.length === 0 && writeSession !== "none")
-                              examplesRun.push(0);
-                            examplesRun.push(submitted.example ?? 0);
-                          }
-                          if (submitted.purpose === "act") writeSession = "open";
+                          if (submitted.purpose === "act") openSession(submitted.example ?? 0);
                         }),
                       ),
                       Effect.zipRight(onDispatch(allowed)),
@@ -6767,8 +6794,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 return yield* new MintFailure({ code: "AlreadyExecuted" });
               if (
                 submitted.purpose === "act" &&
-                !opensExample(submitted) &&
                 ((writeSession === "closed" &&
+                  !opensExample(submitted) &&
                   dependencies.closedSessionAct?.(submitted) !== true) ||
                   (writeSession === "none" && exampleClaimed))
               )
@@ -9382,6 +9409,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                               execution.evidence,
                               execution.purpose,
                               submittedEntrypoint(call.arguments),
+                              submittedExample(call.arguments),
                             );
                             return { result: recoveredTool.result ?? result };
                           }),

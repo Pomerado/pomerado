@@ -1083,7 +1083,7 @@ export const ExecutionRequest = Schema.Struct({
   example: Schema.optional(
     Schema.Number.pipe(Schema.int(), Schema.between(1, 9)).annotations({
       description:
-        "Only on a write's act step, when the request lists otherExampleInputs: which of them the step runs, 1 for the first, as the caller sent it. Omit it to run the caller's input. Each example runs in a write session of its own, once, and the next one opens only after the session before it confirmed its write or ended with nothing possibly sent. Each is a real write on the site, and a paying one stops at its confirm.",
+        "Only on a write's act step, when the request lists otherExampleInputs: which of them the step runs, 1 for the first, as the caller sent it. Omit it to run the caller's input, which runs first. Each example runs in a write session of its own, once, and the next one opens only after the session before it confirmed its write or ended with nothing possibly sent. Each is a real write on the site, and a paying one stops at its confirm.",
     }),
   ),
   /**
@@ -3533,6 +3533,7 @@ export interface MintDependencies {
    * would refuse, a session that starts closed on an earlier attempt's claim included, and before
    * the repeat check, the host's preflight and review, any of which may still refuse the step, so a
    * host that allows a bounded number counts the steps its session recorded, not its answers.
+   * Each example a write runs (`example`) has a session of its own.
    * Absent, or false, a closed session runs no act step, as before.
    */
   readonly closedSessionAct?: (request: ExecutionRequest) => boolean;
