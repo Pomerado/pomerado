@@ -98,15 +98,15 @@ separately are both applied as given, even when they're far apart.
      won't apply, or a location it says it does not serve, on a read: not an error (core skill,
      the input schema, "Inputs that tailor the answer").
    - An option the page lists but greys out, such as a booked date or a sold-out size: not an
-     error on a read, `InvalidInput` with `available` on a write (core skill, "Configure, then
+     error on a read, the site's no to a valid request on a write (core skill, "Configure, then
      read"); a write follows the site's preselected substitute only when the caller's own task
      asks for whatever the site ends up with (writes skill).
    - A read whose site says no to the whole request, such as a product it no longer sells,
      prefers returning that no as a declared refusal with `site_message` over throwing (writes
      skill).
-   - A write that declines the task because the caller's own limit or the page's state rules it
-     out, such as a total over the caller's price limit or a product number whose page names
-     another item than the caller's: `InvalidInput`, thrown before the mark of the commit it
+   - A write that declines the task because the caller's own limit or value rules it out, such
+     as a total over the caller's price limit or a product number whose page names another item
+     than the caller's: `InvalidInput`, thrown before the mark of the commit it
      guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason
      as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available`
      where the page lists choices, and give in the message the values the caller needs, such as
@@ -121,8 +121,8 @@ separately are both applied as given, even when they're far apart.
      differs from the caller's value: prefer `InvalidInput`, with `field` that input and
      `available` that record as the input takes it, over `InputNotApplied`, which is for a valid
      value the page didn't apply. Don't return that record's data as the caller's answer.
-   - When the site itself says no to a valid request, such as an item out of stock or a variant
-     it does not offer, prefer the writes skill's refusal quoting the site.
+   - When the site itself says no to a valid request, such as an item out of stock, return the
+     writes skill's refusal quoting the site.
    - A write whose steps may have changed the site and then failed or could not confirm the
      change: let it end as a possible change, which is never retried. Never throw
      `InvalidInput` or `InputNotApplied` to make it look untouched (writes skill).
@@ -259,9 +259,10 @@ already asked for, or to solve a CAPTCHA.
      address.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
-   reads. Values are unique within a question. Offer only options the page will accept:
-   skip taken seats, disabled slots and sold-out items. The value never leaves the run;
-   the caller sees only the label. Mark an option that stops the write with
+   reads. Values are unique within a question. Take each option from the items the page
+   lists for that choice, never from other text on the page. Offer only options the page
+   will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
+   the run; the caller sees only the label. Mark an option that stops the write with
    `declines: true`. Picking it is the caller's no, as a confirm's no is.
 3. Mark an option taken from the caller's own account (a saved traveler, address, card
    or account) with `accountSpecific: true`, a `label` that reads in full as the site

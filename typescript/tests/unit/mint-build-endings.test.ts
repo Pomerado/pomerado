@@ -1,4 +1,5 @@
 import {
+  fixtureAllow,
   makeMintContinuationFixture,
   makeMintHarnessFixture,
   portableJobSession,
@@ -10,7 +11,11 @@ import { Deferred, Effect, Fiber, Schema } from "effect";
 import { afterEach, expect, it } from "vitest";
 import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
-import { MintFailure, MintHarnessSnapshot } from "../../src/mint/contracts.js";
+import {
+  type ExecutionEvidence,
+  MintFailure,
+  MintHarnessSnapshot,
+} from "../../src/mint/contracts.js";
 import { fileHandleRefusal } from "../../src/mint/file-handles.js";
 import { fileReadbackRefusal } from "../../src/mint/file-readback.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
@@ -1021,6 +1026,91 @@ it.each([
     });
   },
 );
+
+// A write repair runs no outcome review. Its probe the file rule refused was fixed and ran, and
+// later the host held its send step, which an earlier act step entered, for the rest of the
+// attempt. The host_refused report stood on the fixed probe's refusal alone, and the review of its
+// explanation read a ledger without the hold. The report now stands on the hold, which the ledger
+// lists beside the probe's refusal.
+it("ends a repair as host_refused on a held commit step, not on a fixed probe's refusal", async () => {
+  const explanation = "The host held the send step, which an earlier step may already have sent.";
+  const step = (purpose: string, entrypoint: string) => ({
+    ...pureExample,
+    purpose,
+    target: "liveBrowser",
+    entrypoint,
+  });
+  const fixed: ExecutionEvidence = {
+    executionId: "execution_fixed",
+    status: "completed",
+    effect: "verified",
+    resultRef: "protected_result",
+    observations: { value: "public" },
+  };
+  const upload: ExecutionEvidence = {
+    executionId: "execution_upload",
+    status: "failed",
+    effect: "possible",
+    observations: { message: "The upload did not finish." },
+  };
+  const send: ExecutionEvidence = {
+    executionId: "execution_send",
+    status: "failed",
+    effect: "not_sent",
+    observations: { code: "CommitAlreadySent", message: "send" },
+    heldCommit: "send",
+  };
+  const ledgers: unknown[] = [];
+  let executions = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", step("explore", "explore/lookup.mjs"), "probe"),
+        call("execute", step("explore", "explore/lookup.mjs"), "fixed"),
+        call("execute", step("act", "src/upload.ts"), "upload"),
+        call("execute", step("act", "src/send.ts"), "send"),
+        call("report_blocked", { reason: "host_refused", explanation }, "report"),
+      ][index] ?? prose("Stopping."),
+    {
+      reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+        executions++ === 0
+          ? Effect.succeed({
+              executionId: "execution_probe",
+              status: "unsupported" as const,
+              effect: "not_sent" as const,
+              observations: fileReadbackRefusal(
+                new Map([["explore/lookup.mjs", "const body = request.postData();"]]),
+                liveStep,
+                true,
+              ),
+            })
+          : beforeDispatch(fixtureAllow(submitted.purpose)).pipe(
+              Effect.as(executions === 2 ? fixed : executions === 3 ? upload : send),
+            ),
+      reviewQuestion: (_candidate, context) =>
+        Effect.sync(() => {
+          ledgers.push(context?.decisionLedger?.hostRefusals);
+          return { outcome: "allow_business" as const, rationale: "The host recorded the hold." };
+        }),
+    },
+    { mode: "maintenance", effect: "write", observations: { failure: "The send did not finish." } },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "host_refused", explanation },
+    stopReason: "host_refused",
+  });
+  expect(blockedRecord(outcome)).toMatchObject({
+    hostRefusals: [{ source: "commit_hold", mark: "send" }],
+  });
+  expect(ledgers).toEqual([
+    [
+      expect.objectContaining({ tool: "execute", code: "unsupported" }),
+      expect.objectContaining({ tool: "execute", code: "commit_hold" }),
+    ],
+  ]);
+});
 
 // A challenge or bot check on the site that the host recorded and could not get past leaves the
 // build no step it can run there, and the minter's host_refused report was refused while it tried
@@ -4599,4 +4689,33 @@ it("refuses to read a no to ending the build as owner_declined, and ends with Gu
   expect(JSON.stringify(f.requests[4]?.input)).toContain("the build ends with Guardian's decision");
   expect(outcome).not.toHaveProperty("blocked");
   expect(outcome).toMatchObject({ build: "incomplete", publicationDenial: { reason: "evidence" } });
+});
+
+// A no to a proposal to do less than the request asks keeps the request as asked, never a declined
+// step nor the owner's choice to end the build, and the owner reads a plain confirm.
+it("refuses to read a no to a proposed narrowing as owner_declined or owner_ended", async () => {
+  const asked: unknown[] = [];
+  const prompt = "Leave out the notes column?";
+  const explanation = "The owner said no.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "cut", type: "confirm", prompt, narrowsRequest: true }],
+        }),
+        call("report_blocked", { reason: "owner_declined", explanation }, "declined"),
+        call("report_blocked", { reason: "owner_ended", explanation }, "ended"),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: (request) => {
+        asked.push(request);
+        return Effect.succeed({ cut: { type: "confirm" as const, value: { confirmed: false } } });
+      },
+    },
+  );
+  const outcome = await f.run();
+  expect(asked).toEqual([{ questions: [{ id: "cut", type: "confirm", prompt }] }]);
+  expect(JSON.stringify(f.requests[2]?.input.at(-1))).toContain("owner_kept_going");
+  expect(JSON.stringify(f.requests[3]?.input.at(-1))).toContain("owner_kept_going");
+  expect(outcome).not.toHaveProperty("blocked");
 });

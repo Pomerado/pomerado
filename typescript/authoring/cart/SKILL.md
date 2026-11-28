@@ -109,7 +109,7 @@ skill, output fields), so a line's quantity, new or above one, doesn't read as a
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
-commit and returns them with the confirmation.
+commit.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the
@@ -121,7 +121,8 @@ In a tool that places the order, when the page shows no cart control and no empt
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
 the requested items, each at its requested options and quantity; when it holds anything else,
-throw `OperationFailure` before the order's commit mark.
+return the writes skill's refusal for a site's no, naming the site's state, before the order's
+commit mark.
 
 ## Several carts on one account
 
@@ -185,11 +186,11 @@ and handle its pop-up as conditional (the forms skill), since it shows only to s
 ## Minimums and refusals
 
 When the site refuses the order as asked, such as an order under its minimum or an empty cart
-at checkout, the tool throws `new errors.InvalidInput(message, { field })` with the site's
-reason, `field` the input the caller would change, before its commit mark whenever the page shows
-the limit first. When the tool refuses for missing required choices rather than asking for
-them (the core skill, "Configure, then read"), prefer naming in the message each group that is
-short, with the picks it has and the picks it needs, over passing on the site's generic words.
+at checkout, the tool returns the writes skill's refusal for a site's no, with the site's reason,
+before its commit mark whenever the page shows the limit first. When the tool refuses for missing
+required choices rather than asking for them (the core skill, "Configure, then read"), prefer
+naming in the message each group that is short, with the picks it has and the picks it needs,
+over passing on the site's generic words.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A checkout that takes a limit of the caller's, such as
@@ -219,8 +220,7 @@ the buy's commit mark, and name in the confirm the order the item joins. When th
 inputs cover that change, as its quantity does for a line already in the cart (Quantity, above),
 continue, bringing a line whose quantity control shows in place of its add control to the earlier
 quantity plus the input, or to the input, with that control under the add's commit mark; otherwise
-refuse with `InvalidInput` naming the site's state before the commit mark, as the caller-input
-skill says for a page's state that rules the task out.
+return the writes skill's refusal for a site's no, naming the site's state, before the commit mark.
 
 Where the build runs test cases (testing skill), prefer including an item already in the cart,
 an item the site shows as unavailable, an item shown at a discounted price and an item the
