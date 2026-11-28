@@ -725,7 +725,10 @@ that depends on them:
    first. Read each group's required number of picks as the page states it, and confirm the page
    shows every required group complete before adding; when one isn't, ask for the missing picks as
    a declared question with the group's live options, naming each short group with the picks it has
-   and the picks it needs. When the value is not among the options the page lists at all, throw
+   and the picks it needs. Match the value to options the tool reads itself, not through a picker,
+   with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches
+   are the caller's choice, asked or refused with them as `available`. When the value is not
+   among the options the page lists at all, throw
    `new errors.InvalidInput(message, { field, available })` before any commit mark, with
    `field` the input's name and `available` every option the page currently offers as
    selectable, exactly as shown. Leave disabled, sold-out and other unselectable options out of
