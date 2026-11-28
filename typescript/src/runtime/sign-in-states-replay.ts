@@ -30,7 +30,6 @@ import {
   readsOn,
   sameBoxes,
   sameFingerprint,
-  sameMessage,
   type SignedInEntry,
   type SignInStates,
   type SignInStatesChoices,
@@ -253,6 +252,14 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
    */
   refused: { readonly state: string; readonly refusal: AutofillRefusal } | undefined;
   /**
+   * Why each known state was not the page in this wait, by its key, as a code: its controls'
+   * refusal (`shownOn`), or why one that presses only was not told by its control (`byControl`),
+   * from the last match that looked for states by their control too (`matchState`) and any after
+   * it; and how many reads of the page came back empty while the replay waited for one.
+   */
+  readonly checks: Map<string, string>;
+  unread: number;
+  /**
    * In place (`inPlace`), the markers the page showed before the replay acted, which tell nothing
    * of a step-up's own sign-in (`markersNow`).
    */
@@ -376,7 +383,7 @@ const shownOn = <E extends YieldableError, V extends string, L extends AutofillL
     const refused = yield* admitScreen(run.as, run.replay, state.step, inspection.page, inspection);
     if (refused !== undefined) run.admission = refused;
     return refused ?? inspection;
-  });
+  }).pipe(Effect.tap((shown) => Effect.sync(() => typeof shown === "string" && run.checks.set(state.key, shown))));
 
 /** The states whose code is typed by place (`byPlace`). */
 const placed = new WeakSet<StateEntry>();
@@ -1018,13 +1025,14 @@ const hashless = (url: string) => URL.parse(url)?.hash === "";
 
 /**
  * Where no known state has the page's whole look, the known state a page with no box is by the
- * control it presses, as one page shows other labels in another browser or place, while nothing
- * this sign-in typed may have reached the site: a state that presses only (`pressesOnly`), with
- * the page's top origin and main message, at its recorded page (`at`) as the last marker check
+ * control it presses, as one page shows other labels or another main message in another browser
+ * or place, while nothing this sign-in typed may have reached the site: a state that presses only
+ * (`pressesOnly`), with the page's top origin, at its recorded page (`at`) as the last marker check
  * read the address (`page`), neither address with a hash, and, on the page of the state just acted
  * in, one that state led to; never the state just acted in nor one acted in that came back
  * (`returnedTo`), nor at the start one a first state that types nothing leads to on its page
- * (`firstChoice`). They are taken in the order this login takes
+ * (`firstChoice`). Why each other state that presses only was not taken is noted (`checks`). They
+ * are taken in the order this login takes
  * states of one look (`ranked`), so a route that holds one there besides the state last acted in
  * takes only its own: the first whose control shows, one match on its recorded origin, on a page
  * at its recorded page whose live
@@ -1052,22 +1060,27 @@ const byControl = <E extends YieldableError, V extends string, L extends Autofil
     const stayed = after !== undefined && at(page, after.step);
     // Each state here counts for the login's own route, one that came back too, as `ranked` reads
     // it, which leaves out the state last acted in as it does for a look.
-    const here = (state: StateEntry) =>
-      state.fingerprint.top === fingerprint.top &&
-      sameMessage(state.fingerprint, fingerprint) &&
-      pressesOnly(run, state) &&
-      hashless(URL.parse(state.step.page, page)?.href ?? "") &&
-      at(page, state.step) &&
-      (!stayed || next.has(state.key));
+    const offPlace = (state: StateEntry) =>
+      !hashless(URL.parse(state.step.page, page)?.href ?? "") || !at(page, state.step)
+        ? "address"
+        : stayed && !next.has(state.key)
+          ? "not_next"
+          : undefined;
+    const pressable = (state: StateEntry) => state.fingerprint.top === fingerprint.top && pressesOnly(run, state);
+    const here = (state: StateEntry) => pressable(state) && offPlace(state) === undefined;
     const pressing: StateEntry[] = [];
-    for (const state of run.input.library.states)
-      if (
-        state !== skip &&
-        here(state) &&
-        firstChoice(run, state, after, waited) === undefined &&
-        !(yield* returnedTo(run, state))
-      )
-        pressing.push(state);
+    for (const state of run.input.library.states) {
+      if (state === skip || !pressable(state)) continue;
+      const check =
+        offPlace(state) ??
+        (firstChoice(run, state, after, waited) !== undefined
+          ? "held_back"
+          : (yield* returnedTo(run, state))
+            ? "returned"
+            : undefined);
+      if (check === undefined) pressing.push(state);
+      else run.checks.set(state.key, check);
+    }
     for (const state of ranked(run, pressing, here, next)) {
       const inspection = yield* shownOn(run, state, resolved(run, state.step));
       // The live address as the inspection read it, whose hash a host's marker check may leave out.
@@ -1396,6 +1409,8 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
   Effect.gen(function* () {
     const { states } = run.input.library;
     run.admission = undefined;
+    // Kept from the last pass that looked for states by their control too (`byControl`).
+    if (loose) run.checks.clear();
     const next = nextKeys(run, after);
     const learned = learnedNext(run, after);
     const codeSent = sent && showsCode(fingerprint);
@@ -2019,8 +2034,11 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
     let lateChecked = false;
     // A value-free check's login entry, while it may end as one that can't tell (`entryCantTell`).
     const entry: { at: OffScreens | undefined } = { at: undefined };
+    run.unread = 0;
+    run.checks.clear();
     for (;;) {
       const read = yield* run.input.observe;
+      if (read === undefined) run.unread += 1;
       const at = yield* now;
       // Once anything may have gone out, on a page that shows a password or code box the marker
       // signs in only where no known state shows, nor until the step wait one not acted in yet with
@@ -3444,6 +3462,8 @@ export const replaySignInStates = <
       hinted: false,
       admission: undefined,
       refused: undefined,
+      checks: new Map(),
+      unread: 0,
       shownBefore: new Set(),
     };
     if (input.inPlace === true) yield* noteShownBefore(run);
@@ -3460,6 +3480,15 @@ export const replaySignInStates = <
         : yield* walk(run, typeof from === "object" ? from : here);
     }).pipe(Effect.ensuring(Effect.sync(() => removeFailureListener?.())));
     if ("reason" in ended && ended.reason === "not_found") yield* notFound(run);
+    // Why no known state on the page's top origin was the page, with codes and counts alone.
+    if ("reason" in ended && (ended.reason === "not_found" || ended.reason === "unknown_state"))
+      yield* input.emit({
+        stage: "states_unmatched",
+        unread: run.unread,
+        checks: library.states
+          .filter((state) => state.fingerprint.top === run.seen?.top)
+          .map((state) => ({ state: state.key, check: run.checks.get(state.key) ?? "look" })),
+      });
     // As the recipe replay's last check: a password box that shows again is the site's answer.
     const password = run.replay.progress.ran.findLast((step) => step.fields.some((field) => field.slot === "password"));
     if (
