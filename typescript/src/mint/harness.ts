@@ -1460,6 +1460,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       // an unrelated attempt with an existing claim keeps it closed.
       let writeSession: "none" | "open" | "closed" =
         recovered?.writeSession ?? (exampleClaimed ? "closed" : "none");
+      // Each example that opened a write session once an act step named one in `example`, 0 for
+      // the caller's own input; the last runs now. Empty while only the caller's own input ran.
+      const examplesRun: number[] = [...(recovered?.examplesRun ?? [])];
+      const currentExample = () => examplesRun.at(-1) ?? 0;
       const availabilityMetadata = () => {
         const executionAvailability = dependencies.executionAvailability?.();
         return executionAvailability === undefined ? {} : { executionAvailability };
@@ -2655,6 +2659,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 entrypoint,
                 evidence.status,
                 evidence,
+                currentExample(),
               ),
             );
           return yield* executionResult(evidence, purpose);
@@ -4235,6 +4240,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         entrypoint: string | undefined,
         status: WriteExecutionStatus,
         evidence: ExecutionEvidence,
+        example: number,
       ) =>
         Effect.gen(function* () {
           const sourceDigest = entrypoint === undefined ? undefined : yield* stepDigest(entrypoint);
@@ -4244,6 +4250,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             purpose,
             ...(entrypoint === undefined ? {} : { entrypoint }),
             ...(sourceDigest === undefined ? {} : { sourceDigest }),
+            ...(example === 0 ? {} : { example }),
             status,
             effect: evidence.effect,
             ...(evidence.confirmation === undefined ? {} : { confirmation: evidence.confirmation }),
@@ -4277,6 +4284,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 submitted.entrypoint,
                 status,
                 evidence,
+                submitted.example ?? 0,
               ),
             );
           if (submitted.target === "liveBrowser")
@@ -4286,6 +4294,35 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(action === undefined ? {} : { action }),
               status,
             });
+        });
+      /**
+       * Why a step can't run the example it names, if it can't: `example` names one of the
+       * request's other example inputs, on a write's act step, where the host claims them. Each
+       * example's session opens once, and only after the session before it settled: confirmed its
+       * write or has nothing possibly sent, so a write left uncertain holds every later example.
+       */
+      const exampleRefusal = (submitted: ExecutionRequest) =>
+        Effect.gen(function* () {
+          const named = submitted.example;
+          const others = request.otherExampleInputs?.length ?? 0;
+          if (named !== undefined && dependencies.otherExamples === undefined)
+            return "This host runs a write on the caller's own input only: omit example. Nothing was executed.";
+          if (named !== undefined && (submitted.purpose !== "act" || buildEffect !== "write"))
+            return "example is only for a write's act step. Nothing was executed.";
+          if (named !== undefined && submitted.exampleInput !== undefined)
+            return "Pass example or exampleInput, not both. Nothing was executed.";
+          if (named !== undefined && named > others)
+            return `example ${named} names none of the request's ${others} other example inputs. Nothing was executed.`;
+          if (!opensExample(submitted)) return undefined;
+          const step = named ?? 0;
+          if (examplesRun.includes(step))
+            return `${step === 0 ? "The caller's own input" : `Example ${step}`} already ran its write session, which never runs again. Nothing was executed.`;
+          const settled =
+            (writeSession === "none" && !exampleClaimed) ||
+            (yield* dependencies.otherExamples?.settled ?? Effect.succeed(false));
+          return settled
+            ? undefined
+            : "The current write session may have sent a write it has not confirmed, so no other example runs until it is confirmed by its confirmation or a read-back. Nothing was executed.";
         });
       /**
        * Why a step is refused as a repeat of a write: it runs an earlier write's entrypoint, or
@@ -4304,10 +4341,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const sent = reviewer.tracked().filter((write) => write.effect !== "not_sent");
           if (sent.length === 0) return undefined;
           const digest = yield* stepDigest(submitted.entrypoint);
+          // Another example's write is its own, never this step's repeat.
           const earlier = sent.filter(
             (write) =>
-              write.entrypoint === submitted.entrypoint ||
-              (digest !== undefined && write.sourceDigest === digest),
+              (write.example ?? 0) === (submitted.example ?? 0) &&
+              (write.entrypoint === submitted.entrypoint ||
+                (digest !== undefined && write.sourceDigest === digest)),
           );
           if (earlier.length === 0) return undefined;
           const repeats = earlier.map((write) => write.executionId);
@@ -4339,6 +4378,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             newFile
           );
         });
+      /** Whether an act step runs another example than the session's, which opens its session. */
+      const opensExample = (submitted: ExecutionRequest) =>
+        submitted.purpose === "act" && (submitted.example ?? 0) !== currentExample();
       const reviewedExecution: typeof dependencies.reviewAndExecute = (
         submitted,
         onDispatch = () => Effect.void,
@@ -4347,13 +4389,21 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           .reviewAndExecute(
             submitted,
             submitted.purpose === "example" ||
-              (submitted.purpose === "act" && writeSession === "none")
+              (submitted.purpose === "act" && (writeSession === "none" || opensExample(submitted)))
               ? (allowed) =>
                   Effect.uninterruptible(
-                    dependencies.claimExample.pipe(
+                    (submitted.example !== undefined && dependencies.otherExamples !== undefined
+                      ? dependencies.otherExamples.claim(submitted.example)
+                      : dependencies.claimExample
+                    ).pipe(
                       Effect.tap(() =>
                         Effect.sync(() => {
                           exampleClaimed = true;
+                          if (opensExample(submitted)) {
+                            if (examplesRun.length === 0 && writeSession !== "none")
+                              examplesRun.push(0);
+                            examplesRun.push(submitted.example ?? 0);
+                          }
                           if (submitted.purpose === "act") writeSession = "open";
                         }),
                       ),
@@ -6717,12 +6767,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 return yield* new MintFailure({ code: "AlreadyExecuted" });
               if (
                 submitted.purpose === "act" &&
+                !opensExample(submitted) &&
                 ((writeSession === "closed" &&
                   dependencies.closedSessionAct?.(submitted) !== true) ||
                   (writeSession === "none" && exampleClaimed))
               )
                 return yield* new MintFailure({ code: "AlreadyExecuted" });
-              const repeated = yield* repeatedWriteRefusal(submitted);
+              const repeated =
+                (yield* exampleRefusal(submitted)) ?? (yield* repeatedWriteRefusal(submitted));
               const preflighted =
                 repeated === undefined
                   ? yield* dependencies
@@ -9209,7 +9261,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A build whose effect changes leaves the earlier effect's example claim behind.
         ...((task.effect === "write") !== (buildEffect === "write")
           ? { exampleClaimed: false, writeSession: "none" as const }
-          : { exampleClaimed, writeSession }),
+          : {
+              exampleClaimed,
+              writeSession,
+              ...(examplesRun.length === 0 ? {} : { examplesRun: [...examplesRun] }),
+            }),
         unavailableOutputRefusals,
         ...(terminal === undefined ? {} : { terminal }),
         ...(noResponse === undefined ? {} : { noResponse }),

@@ -6607,6 +6607,85 @@ it("runs an act step a host lets a closed write session take", async () => {
   expect(asked).toEqual(["src/other.ts", execution.entrypoint]);
 });
 
+// A write that names one of the caller's other example inputs (`example`) runs it in a write
+// session of its own, which opens once, and only after the session before it settled cleanly. Fails
+// while a write runs only the caller's own input.
+describe("a write's other example inputs", () => {
+  const act = { ...execution, purpose: "act", target: "liveBrowser" };
+  const others = { ...request, effect: "write", otherExampleInputs: [{}, {}, {}] };
+  const examples = (settled: boolean, evidence: (step: number) => ExecutionEvidence) => {
+    const claims: number[] = [];
+    let steps = 0;
+    return {
+      claims,
+      steps: () => steps,
+      dependencies: {
+        otherExamples: {
+          claim: (example: number) => Effect.sync(() => void claims.push(example)),
+          settled: Effect.sync(() => settled),
+        },
+        reviewAndExecute: () => Effect.sync(() => evidence(++steps)),
+        publish: () => Effect.succeed({ publicationRef: "published", diagnostics: [] }),
+      } satisfies Partial<MintDependencies>,
+    };
+  };
+  /** The step's refusal, with what nothing was executed for. */
+  const refused = (response: string, reason: RegExp) =>
+    expect(JSON.parse(response)).toMatchObject({
+      status: "unsupported",
+      observations: expect.stringMatching(reason) as unknown,
+    });
+
+  it("runs no example again, and no other one, after a session that may have sent", async () => {
+    const host = examples(false, () => ({
+      executionId: "act_1",
+      status: "failed",
+      effect: "possible",
+      observations: "The page stopped answering",
+    }));
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...act, example: 1 });
+          refused(yield* turn.actions.execute({ ...act, example: 1 }), /repeats a write/u);
+          refused(yield* turn.actions.execute({ ...act, example: 2 }), /has not confirmed/u);
+          const reportBlocked = turn.actions.reportBlocked;
+          if (reportBlocked === undefined) throw new Error("Missing report_blocked");
+          yield* reportBlocked({ reason: "host_unavailable", explanation: "The site stopped." });
+        }),
+      host.dependencies,
+    );
+    await f.run(others);
+    expect(host.steps()).toBe(1);
+    expect(host.claims).toEqual([1]);
+  });
+
+  it("opens each example's session once, after the one before it confirmed", async () => {
+    const host = examples(true, (step) => ({
+      executionId: `act_${step}`,
+      status: "completed",
+      effect: "verified",
+      confirmation: "message",
+      resultRef: `result_${step}`,
+      observations: "Added",
+    }));
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...act, example: 1 });
+          yield* turn.actions.execute({ ...act, example: 2 });
+          yield* turn.actions.execute({ ...act, example: 3 });
+          refused(yield* turn.actions.execute({ ...act, example: 2 }), /never runs again/u);
+          yield* turn.actions.finish({ ...publication, executionId: "act_3" });
+        }),
+      host.dependencies,
+    );
+    expect(await f.run(others)).toMatchObject({ build: "published" });
+    expect(host.steps()).toBe(3);
+    expect(host.claims).toEqual([1, 2, 3]);
+  });
+});
+
 // The fallback is for a read-back that cannot run, such as once the execution host is lost. It
 // fails when the withheld step does not keep the attempt open for publication.
 it("publishes a withheld write confirmation through the fallback after the execution host is lost", async () => {

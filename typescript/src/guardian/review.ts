@@ -506,7 +506,8 @@ export interface PendingExecution {
        * states added (`callerKeys`). substitute: a read's example that runs another record of the
        * same kind, which the agent found on the site or an answer gave, in place of the caller's
        * own input, after the host recorded the tool refusing that input with InvalidInput or
-       * returning no results on it (`callerExampleEmpty`).
+       * returning no results on it (`callerExampleEmpty`). caller_example: a write's act step
+       * that runs one of the request's other example inputs, as the caller sent it (`example`).
        * agent_chosen_batch: a batch of a read's live tests on inputs the minting agent chose, whose
        * submitted input lists each case's input under `cases`. recent_inputs_batch: such a batch on
        * inputs this tool's recent runs in the caller's own account sent, which a host runs again
@@ -517,6 +518,7 @@ export interface PendingExecution {
         | "agent_chosen"
         | "intent_derived"
         | "substitute"
+        | "caller_example"
         | "agent_chosen_batch"
         | "recent_inputs_batch";
       /**
