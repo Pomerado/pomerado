@@ -6897,11 +6897,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 yield* recordHostRefusal("execute", evidence.status, evidence.observations);
               // A live step that ran the workspace's source passed the host's source rules over all
               // of it, so an earlier refusal by one was fixed, though the card rule may skip an
-              // explore step. A card fill and a sign-in step run no source.
+              // explore step. A card fill and a sign-in run no source the rules check.
               else if (
                 submitted.target === "liveBrowser" &&
                 submitted.purpose !== "card_fill" &&
-                submitted.signInStep === undefined
+                submitted.purpose !== "authenticate"
               )
                 dropHostRefusals(
                   (refusal) =>
