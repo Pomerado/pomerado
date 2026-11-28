@@ -282,7 +282,8 @@ const stepAt = (path: string, fields: AutofillRecipeStep["fields"], submit?: str
   ({ page: `${origin}${path}`, fields, ...(submit === undefined ? {} : { submit }), ...more }) as AutofillRecipeStep;
 
 const replay = (
-  site: ReturnType<typeof scriptedSite>,
+  // A host's read of the page may come back empty, as a scan that failed.
+  site: Omit<ReturnType<typeof scriptedSite>, "observe"> & { readonly observe: Effect.Effect<ObservedState | undefined> },
   library: SignInStates,
   options: {
     readonly username?: string;
@@ -808,11 +809,39 @@ it("presses once more a state told by its control when the page kept its look", 
   expect(site.clicks).toEqual(["#log-in", "#log-in", "#continue", "#go"]);
 });
 
-it("never takes a page with no box at another address for a state, though its control shows", async () => {
+it("never takes a page with no box at another address for a state, though its control shows, and says why no state was the page", async () => {
   const elsewhere = { ...storefront, path: "/deals", labels: ["~ in", "~ ~", "~ up", "~"] };
-  const site = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
-  expect(await replay(site, viaStorefront)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
-  expect(site.clicks).toEqual([]);
+  const [opener, ...rest] = viaStorefront.states.map((state) => state.key);
+  // Reads of the page that come back empty, as a scan that failed: the first two, or every one
+  // once the page held still long enough to be looked for by its control, until the step wait.
+  let started = 0;
+  for (const [stepWaitMs, empty] of [
+    [300, (count: number) => count <= 2],
+    [2_500, (_count: number) => Date.now() - started > 2_000],
+  ] as const) {
+    const site = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+    let reads = 0;
+    const observe = Effect.map(site.observe, (read) => (empty(++reads) ? undefined : read));
+    const events: Readonly<Record<string, unknown>>[] = [];
+    started = Date.now();
+    expect(await replay({ ...site, observe }, viaStorefront, { events, stepWaitMs })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+    expect(site.clicks).toEqual([]);
+    const unmatched = events.find((event) => event["stage"] === "states_unmatched");
+    expect(unmatched).toEqual({
+      stage: "states_unmatched",
+      unread: expect.any(Number),
+      checks: [{ state: opener, check: "address" }, ...rest.map((state) => ({ state, check: "look" }))],
+    });
+    expect(unmatched?.["unread"]).toBeGreaterThan(0);
+  }
+  // A page with a state's look whose control is gone.
+  const gone = libraryOf([{ fingerprint: arrival(elsewhere), step: stepAt("/deals", [], "#gone") }, typedEmail, typedPassword]);
+  const looked: Readonly<Record<string, unknown>>[] = [];
+  const there = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+  expect(await replay(there, gone, { events: looked })).toMatchObject({ reason: "not_found" });
+  expect(looked).toContainEqual(
+    expect.objectContaining({ stage: "states_unmatched", unread: 0, checks: expect.arrayContaining([{ state: gone.states[0]?.key, check: "not_found" }]) }),
+  );
 });
 
 it("still needs the whole look of a state with boxes, though the control it presses shows", async () => {
@@ -945,7 +974,7 @@ it("never takes by its control, on the page of a state just pressed, a state tha
   expect(site.clicks).toEqual(["#log-in", "#sign-in", "#continue", "#go"]);
 });
 
-it("never takes a state by its control where the page's main message differs or an address has a hash", async () => {
+it("never takes a state by its control where an address has a hash, but does whatever the page's main message", async () => {
   const step: Screen = { path: "/app", boxes: [], buttons: ["button.go"], texts: ["one more step"], labels: ["~"] };
   const plain = libraryOf([{ fingerprint: arrival(step), step: stepAt("/app", [], "button.go") }, typedPassword]);
   // A hash route's state: the control's inspection reads the origin and path alone, so it can't
@@ -956,7 +985,6 @@ it("never takes a state by its control where the page's main message differs or 
   ]);
   const relabeled = { ...step, labels: ["~ ~"] };
   for (const [library, start] of [
-    [plain, { ...relabeled, texts: ["send a new link"] }],
     [plain, { ...relabeled, path: "/app#/reset" }],
     [routed, { ...relabeled, path: "/app#/reset" }],
     [routed, { ...relabeled, path: "/app#/stay" }],
@@ -991,12 +1019,12 @@ it("never takes a state by its control where the page's main message differs or 
   };
   expect(await replay({ ...unread, hooks: blind }, plain)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
   expect(unread.clicks).toEqual([]);
-  // The same page with one label otherwise is still that state.
-  const site = scriptedSite({ start: relabeled, password: passwordScreen }, (_at, clicked) =>
-    clicked === "button.go" ? "password" : "home",
-  );
-  expect(await replay(site, plain)).toMatchObject({ outcome: "signed_in" });
-  expect(site.clicks).toEqual(["button.go", "#go"]);
+  // The same page with one label otherwise, or another main message too, is still that state.
+  for (const start of [relabeled, { ...relabeled, texts: ["sign in"] }]) {
+    const site = scriptedSite({ start, password: passwordScreen }, (_at, clicked) => (clicked === "button.go" ? "password" : "home"));
+    expect(await replay(site, plain)).toMatchObject({ outcome: "signed_in" });
+    expect(site.clicks).toEqual(["button.go", "#go"]);
+  }
 });
 
 it("takes by its control a reworded page read as a dialog over the page, as the page read before was", async () => {
