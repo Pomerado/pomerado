@@ -2049,14 +2049,17 @@ export interface BuildAssumption {
 /**
  * A confirm question as the minting agent proposes it. `endsBuild` marks one that asks whether to
  * end the build: its yes is the owner's choice to end it (`owner_ended`), and its no means keep
- * going, never a declined step (`owner_declined`). `confirmsReview` marks one that asks the owner
- * to confirm the step an execution review refused for want of that confirmation, by that review's
- * `reviewId`: the review of the question is told, and the owner's yes then authorizes exactly that
- * step. The host keeps both marks to itself, so the request the caller reads is a plain confirm.
+ * going, never a declined step (`owner_declined`). `narrowsRequest` marks one that proposes doing
+ * less than the request asks: its no keeps the request as asked, never a declined step.
+ * `confirmsReview` marks one that asks the owner to confirm the step an execution review refused
+ * for want of that confirmation, by that review's `reviewId`: the review of the question is told,
+ * and the owner's yes then authorizes exactly that step. The host keeps these marks to itself, so
+ * the request the caller reads is a plain confirm.
  */
 export const ProposedConfirmQuestion = Schema.Struct({
   ...ConfirmQuestion.fields,
   endsBuild: Schema.optional(Schema.Boolean),
+  narrowsRequest: Schema.optional(Schema.Boolean),
   confirmsReview: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),
 });
 
