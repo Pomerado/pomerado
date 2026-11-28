@@ -335,10 +335,10 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
 - When the site says no to a valid request, such as sold out, no availability, not
   eligible, not offered for these facts or not served in this area, that no is the task's
   answer. Return it as a refusal the output schema declares (below), with a `reason` code of
-  the tool's own, listed in the tool's description, a message of one plain sentence saying
+  the tool's own, listed in the tool's description, a `message` of one plain sentence saying
   nothing changed, `site_message`, the site's own words exactly as the page shows them, and any
-  alternatives the site offers, exactly as shown, never as an `InvalidInput` that blames the
-  caller's input or as a thrown failure. When the site leaves the caller a real choice instead,
+  alternatives the site offers, exactly as shown, and before a commit mark never as an
+  `InvalidInput` that blames the caller's input or as a thrown failure. When the site leaves the caller a real choice instead,
   ask (caller-input skill). Return it only from what the site shows in this run, never from a rule
   copied into the tool's own checks, and never from a challenge, block, access-denied,
   error or maintenance page, which is a failure (`OperationFailure`). After a commit mark,

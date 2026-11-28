@@ -121,7 +121,8 @@ In a tool that places the order, when the page shows no cart control and no empt
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
 the requested items, each at its requested options and quantity; when it holds anything else,
-throw `OperationFailure` before the order's commit mark.
+return the writes skill's refusal for a site's no, naming the site's state, before the order's
+commit mark.
 
 ## Several carts on one account
 

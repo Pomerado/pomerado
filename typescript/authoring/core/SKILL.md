@@ -738,8 +738,8 @@ that depends on them:
      date, a sold-out size or a full time slot: a read returns it as data, the requested value
      with `available: false`, the page's own reason when it shows one, and the alternatives the
      page offers beside it, such as the in-stock sizes, the open times or the valid stays, and
-     the run succeeds. A write throws `InvalidInput` with `field` and `available`, the
-     selectable options. Neither picks another value for the caller; a write follows the site's
+     the run succeeds. A write treats it as the site's no to a valid request (writes skill), with
+     the selectable options as its alternatives. Neither picks another value for the caller; a write follows the site's
      preselected substitute only when the caller's own task asks for whatever the site ends up
      with (writes skill).
    - For an input whose options depend on another, such as a check-out after a check-in or a
@@ -988,8 +988,8 @@ started. Without an `action`, a list beside a loader that never leaves costs abo
 no-progress window. A request already in flight when a wait starts is not seen: on a page still
 loading its list, name its loading sign as `loading`. Read results;
 return an empty list for a listing's empty state;
-throw `InvalidInput` with `field` and the site's own words for a refusal; handle a greyed-out
-choice the input asked for as "Configure, then read" says; ask the caller about a pick-one list
+throw `InvalidInput` with `field` and the site's own words for a refusal of the caller's value;
+handle a greyed-out choice the input asked for as "Configure, then read" says; ask the caller about a pick-one list
 (.agents/caller-input/SKILL.md). It throws an
 `Error` named `OutcomeWaitFailure` whose message says what each outcome matched, which progress
 signs it saw and when progress stopped: `outcome_ambiguous` when the winning locator matches more

@@ -1606,7 +1606,7 @@ it("has a write put a step back only on the site's own refusal or an unchanged r
 it("has a write follow the site's substitute only when the caller's task asks for what it ends up with", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
-  // The refusal rule stays as it was, and the exception comes right after it.
+  // The refusal rule, which leaves a site's no to the rule below, and the exception right after it.
   expect(writes).toContain(
     "- When one of those checks rules the task out, such as a total over the caller's limit, a variant the page does not offer or no control for the action at all, the script refuses before the mark with `InvalidInput` (the caller-input skill, \"Throw the error that matches what happened\"), or returns a refusal its output schema declares before its first mark (below).",
   );
@@ -1631,7 +1631,7 @@ it("has every unoffered-value rule name the task-asked substitute exception", as
     `Never pick a near match, the page's default or the first option; the same proper noun in another usual form is not a near match (input schema above). ${instead} A broader choice that covers the value`,
   );
   expect(text("core")).toContain(
-    `A write throws \`InvalidInput\` with \`field\` and \`available\`, the selectable options. Neither picks another value for the caller; ${only} - For an input whose options depend on another`,
+    `A write treats it as the site's no to a valid request (writes skill), with the selectable options as its alternatives. Neither picks another value for the caller; ${only} - For an input whose options depend on another`,
   );
   expect(text("caller-input")).toContain(
     `Don't add your own constraints between inputs, filter them, or swap in a value the caller didn't give; ${only} For example,`,
@@ -1643,14 +1643,14 @@ it("has every unoffered-value rule name the task-asked substitute exception", as
     `it follows .agents/core/SKILL.md ("Configure, then read"), which never substitutes another value; ${only} Asking the owner`,
   );
   expect(text("caller-input")).toContain(
-    `- An option the page lists but greys out, such as a booked date or a sold-out size: not an error on a read, \`InvalidInput\` with \`available\` on a write (core skill, "Configure, then read"); ${only} - A read whose site says no`,
+    `- An option the page lists but greys out, such as a booked date or a sold-out size: not an error on a read, the site's no to a valid request on a write (core skill, "Configure, then read"); ${only} - A read whose site says no`,
   );
 });
 
 /*
  * The site's own no to a valid request, such as sold out or not offered for these facts, is the
- * task's answer, not a broken tool and not the caller's input error. A tool prefers returning it
- * as a refusal its output schema declares, quoting the site's words in `site_message`, from what
+ * task's answer, not a broken tool and not the caller's input error. A tool returns it as a
+ * refusal its output schema declares, with one plain sentence saying nothing changed, quoting the site's words in `site_message`, from what
  * the site shows in that run only. A field error on the caller's value stays the caller's input
  * error, and a challenge, block or error page stays a failure. After a commit mark the tool
  * returns the refusal only where the declared-refusal rule says it completes the run there, which
@@ -1660,7 +1660,7 @@ it("has a tool return the site's no to a valid request as a declared refusal quo
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("writes")).toContain(
-    "when it lists them. - When the site says no to a valid request, such as sold out, no availability, not eligible, not offered for these facts or not served in this area, that no is the task's answer. Return it as a refusal the output schema declares (below), with a `reason` code of the tool's own, listed in the tool's description, a message of one plain sentence saying nothing changed, `site_message`, the site's own words exactly as the page shows them, and any alternatives the site offers, exactly as shown, never as an `InvalidInput` that blames the caller's input or as a thrown failure. When the site leaves the caller a real choice instead, ask (caller-input skill). Return it only from what the site shows in this run, never from a rule copied into the tool's own checks, and never from a challenge, block, access-denied, error or maintenance page, which is a failure (`OperationFailure`). After a commit mark, return it only where the declared-refusal rule below says one returned there completes the run; otherwise prefer throwing `InvalidInput` with the site's words. - When the site swaps the request for something the caller didn't ask for, such as another product, a later date or a higher amount, stop before the step that would confirm it and return the refusal as above, with the site's words and its offer, unless the caller's own task asks for whatever the site ends up with. - Report a confirm popup",
+    "when it lists them. - When the site says no to a valid request, such as sold out, no availability, not eligible, not offered for these facts or not served in this area, that no is the task's answer. Return it as a refusal the output schema declares (below), with a `reason` code of the tool's own, listed in the tool's description, a `message` of one plain sentence saying nothing changed, `site_message`, the site's own words exactly as the page shows them, and any alternatives the site offers, exactly as shown, and before a commit mark never as an `InvalidInput` that blames the caller's input or as a thrown failure. When the site leaves the caller a real choice instead, ask (caller-input skill). Return it only from what the site shows in this run, never from a rule copied into the tool's own checks, and never from a challenge, block, access-denied, error or maintenance page, which is a failure (`OperationFailure`). After a commit mark, return it only where the declared-refusal rule below says one returned there completes the run; otherwise prefer throwing `InvalidInput` with the site's words. - When the site swaps the request for something the caller didn't ask for, such as another product, a later date or a higher amount, stop before the step that would confirm it and return the refusal as above, with the site's words and its offer, unless the caller's own task asks for whatever the site ends up with. - Report a confirm popup",
   );
   expect(text("writes")).not.toContain("naming the field the site refused");
   // The standalone rule completes no refusal returned after a mark outside write.settings.
@@ -1668,13 +1668,13 @@ it("has a tool return the site's no to a valid request as a declared refusal quo
     "A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change.",
   );
   expect(text("caller-input")).toContain(
-    "- A write that declines the task because the caller's own limit or the page's state rules it out, such as a total over the caller's price limit or a product number whose page names another item than the caller's: `InvalidInput`, thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available` where the page lists choices,",
+    "- A write that declines the task because the caller's own limit or value rules it out, such as a total over the caller's price limit or a product number whose page names another item than the caller's: `InvalidInput`, thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available` where the page lists choices,",
   );
   expect(text("caller-input")).toContain(
     "A write returns a refusal as its output only when its output schema declares that refusal, and only where the writes skill says one completes the run, such as before its first mark: any other output a write returns without `verified()` reports a possible change.",
   );
   expect(text("caller-input")).toContain(
-    "- When the site itself says no to a valid request, such as an item out of stock or a variant it does not offer, prefer the writes skill's refusal quoting the site. - A write whose steps",
+    "- When the site itself says no to a valid request, such as an item out of stock, return the writes skill's refusal quoting the site. - A write whose steps",
   );
   expect(text("caller-input")).toContain(
     "(writes skill). - A read whose site says no to the whole request, such as a product it no longer sells, prefers returning that no as a declared refusal with `site_message` over throwing (writes skill). - A write that declines",
@@ -1923,15 +1923,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["669bb1586484d80f5241a87a73295e5bb5875e2cbdece4c75983f4d1d37a5204", "core"],
+    ["90ed3d9789e762e7f4d953c9e81cffce39d9c16cb6fcec59b998b3ce9f79e6ba", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["b6d2a62f4750e91a9a2f2e70a0e6c9d9f30a29fa974ac37de55dfddfda9667ed", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["0f251efb221023af2b8aaf29a4d7187fde004ac15727298b30af3eda91856719", "writes"],
-    ["4fac5422cbf6324e2b4c6c4d8a4eb94f715ed81649859b748beebae689a48c22", "cart"],
-    ["48dfa209c64afdf347fe045bc04c932d32b6c18277af1850aedc9b8706b335f4", "caller-input"],
+    ["8812c2a935f9eb0b79ec1488f2b019f417e7fc3f44643564f474d25427f4f1d5", "writes"],
+    ["50a5463c7c935291fe5ef785972e09a32cd30f121cc4d8cdbdbb2405e1d43279", "cart"],
+    ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["13cbc5f1af5db6b9082e34a40229d4a4bfc939334729b7b7cc40f5bbadf8fa7f", "publication"],
     ["6f9cf55ddcd940b69cd8362821fbe95868bdc306751ad553d9b26805167e2699", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
