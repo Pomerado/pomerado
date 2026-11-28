@@ -206,7 +206,11 @@ attribute.
     the step again to ask again.
     For a phone box that keeps only the local number and has no country picker, or a picker that
     already shows the number's country as the screen loads, prefer adding `format: "national"` to
-    that field: the host then types the number without its calling code.
+    that field: the host then types the number without its calling code. When the screen has a
+    country picker and you can't tell whether it shows the number's country, prefer sending the
+    step without `format` first: the host types the whole number and, if the picker changes it,
+    stops before submitting and names its calling code, so you can set the picker and send the step
+    again.
   - `slot: "password"` for the password.
   - `slot: "code"` for a one-time or authenticator code. A saved authenticator seed answers it;
     otherwise the host asks the caller for the code. Never ask for a code yourself. A code split
