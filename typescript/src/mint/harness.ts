@@ -743,8 +743,9 @@ const restoredHostRefusals = (kept: unknown) => {
  * so the report keeps its reason: a sign-in screen the host refused at its destination check,
  * which a later password or code screen that passes clears; a sign-in step the host refused with
  * no login sent since (`beforeSignIn` false); a task update the host refused; and a step whose
- * source a host source rule refused, or that the host's preflight refused and marked
- * `hostRefusal`, which no sign-in causes or clears. A publication or live tests refused while the
+ * source a host source rule refused, that the host's preflight refused and marked `hostRefusal`,
+ * or that the host held at a commit step an earlier step entered, which no sign-in causes or
+ * clears. A publication or live tests refused while the
  * sign-in never confirmed may be its consequence, such as a recipe nothing verified, as may a
  * refused refill or a sign-in code the host refused to ask for, and a refusal an older checkpoint
  * kept without its source is unknown: none of them keeps the reason. Nor does a challenge the host recorded
@@ -756,6 +757,7 @@ const hostRefusalApartFromSignIn = (refusal: HostRefusalBasis, beforeSignIn: boo
   refusal.source === "file_cap" ||
   refusal.source === "source_rule" ||
   refusal.source === "preflight" ||
+  refusal.source === "commit_hold" ||
   (refusal.source === "sign_in_step" && !beforeSignIn);
 /**
  * Whether a failed sign-in left the site signed out, as its own result tells the agent: the site
@@ -1763,7 +1765,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * A host check refused a step the build needs in this attempt: a publication its checks
        * refused, a sign-in the host refused, a task update the host refused, a step a host source
-       * rule refused before it ran, a step its preflight refused and marked `hostRefusal`, or a
+       * rule refused before it ran, until a later live step passes it, a step its preflight
+       * refused and marked `hostRefusal`, a repair's act step held at a commit step, or a
        * download over its file caps, until a later example or act step settles without one. A
        * `host_refused` block stands on it. A later finish_build that gets past the host's checks
        * to Guardian's review clears it, setting `hostRefusalPassed`.
@@ -1793,12 +1796,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         ];
       };
       /**
-       * Drops the standing download cap refusals, once a later example or act step settled
-       * without one. A refusal of any other source stands, and with none left no host refusal
-       * stands.
+       * Drops the standing refusals `drops` picks: download cap refusals once a later example or
+       * act step settled without one, and source rule refusals once a later live step the rule
+       * checks ran. Any other stands, the ledger keeps them all, and with none left no host
+       * refusal stands.
        */
-      const dropFileCapRefusals = () => {
-        const kept = standingHostRefusals.filter(({ refusal }) => refusal?.source !== "file_cap");
+      const dropHostRefusals = (drops: (refusal: HostRefusalSource) => boolean) => {
+        const kept = standingHostRefusals.filter(
+          ({ refusal }) => refusal === undefined || !drops(refusal),
+        );
         if (kept.length === standingHostRefusals.length) return;
         standingHostRefusals = kept;
         if (kept.length === 0) hostRefused = false;
@@ -2569,11 +2575,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             (purpose === "example" || purpose === "act") &&
             (evidence.status === "completed" || evidence.status === "failed")
           )
-            dropFileCapRefusals();
+            dropHostRefusals(({ source }) => source === "file_cap");
           // A step a host source rule refused before it ran, such as one that reads a file's
           // bytes back, is a host check's refusal: a host_refused report stands on it.
           const sourceRule = hostSourceRule(evidence);
           if (sourceRule !== undefined) refuseByHost({ source: "source_rule", rule: sourceRule });
+          // In a repair that runs no outcome review, nothing lets go a commit step the host held
+          // an act step at: a host check's refusal for the rest of the attempt, which a
+          // host_refused report stands on and the blocked explanation's review reads.
+          const hold = { source: "commit_hold" as const, mark: evidence.heldCommit };
+          if (
+            Schema.is(HostRefusalSource)(hold) &&
+            request.mode === "maintenance" &&
+            dependencies.outcomeReview === undefined
+          ) {
+            refuseByHost(hold);
+            yield* recordHostRefusal(
+              "execute",
+              "commit_hold",
+              `The host held commit step \`${hold.mark}\` for the rest of this attempt: an earlier act step entered it and may have sent it, and a repair runs no outcome review.`,
+            );
+          }
           const handedBack = evidence.noResponse !== undefined && handsBackNoAnswer();
           if (handedBack) yield* questionHandedBack();
           const receipt = yield* visible(evidence, purpose, handedBack);
@@ -4359,12 +4381,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             ),
             Effect.tapError((error) => (reviewDecided(error) ? reviewCompleted : Effect.void)),
             Effect.map((evidence) => {
-              // The script question's correction is for this result only, never the ledger.
+              // The script question's correction is for this result only, never the ledger, and a
+              // held commit step only for its host refusal, never the executions record.
               const receipt = {
                 ...safeExecutionEvidence(evidence),
                 ...(evidence.scriptQuestion === undefined
                   ? {}
                   : { scriptQuestion: evidence.scriptQuestion }),
+                ...(evidence.heldCommit === undefined ? {} : { heldCommit: evidence.heldCommit }),
               };
               // Only this harness's preflight can authorize correcting request mechanics.
               delete receipt.preflight;
@@ -6900,6 +6924,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               yield* observeExecution(submitted, evidence, allowed, evidence.status);
               if (evidence.status === "unsupported")
                 yield* recordHostRefusal("execute", evidence.status, evidence.observations);
+              // A live step that ran the workspace's source passed the host's source rules over all
+              // of it, so an earlier refusal by one was fixed, though the card rule may skip an
+              // explore step. A card fill and a sign-in run no source the rules check.
+              else if (
+                submitted.target === "liveBrowser" &&
+                submitted.purpose !== "card_fill" &&
+                submitted.purpose !== "authenticate"
+              )
+                dropHostRefusals(
+                  (refusal) =>
+                    refusal.source === "source_rule" &&
+                    (refusal.rule === "file_readback" || submitted.purpose !== "explore"),
+                );
               // The host's own signed-in check it did not take comes back as the step's result.
               const signedInRefused =
                 submitted.signInStep !== undefined && "signedIn" in submitted.signInStep
