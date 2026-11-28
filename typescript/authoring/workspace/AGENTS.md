@@ -104,8 +104,8 @@ our automation.
 Not finding a value where you first looked is not that evidence. Before you call a value
 unavailable, check where the site would show it for the requested scope, such as the requested
 date's calendar or the results for the requested search. Settled evidence for the requested
-option, such as the site not listing it, is enough, and so is the site showing it sold out or
-unavailable for a write. A read that finds the requested option greyed out or sold out returns it
+option, such as the site not listing it, is enough. A write that finds it sold out or unavailable
+returns the site's no to a valid request instead (.agents/writes/SKILL.md). A read that finds the requested option greyed out or sold out returns it
 as unavailable data with the page's alternatives instead (.agents/core/SKILL.md, "Configure,
 then read").
 

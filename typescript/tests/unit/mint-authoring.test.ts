@@ -866,7 +866,7 @@ it("has the minter read back a write, accept recent-search saves and look before
     "Telemetry, analytics and bot-sensor POSTs are normal and need no change. So is an anonymous recent-search, prefill or search-state save the site fires when you submit a search.",
   );
   expect(guide.instructions.replace(/\s+/g, " ")).toContain(
-    "Do not infer invalid input from a timeout, missing observation, lost authentication, or failure of our automation. Not finding a value where you first looked is not that evidence. Before you call a value unavailable, check where the site would show it for the requested scope, such as the requested date's calendar or the results for the requested search. Settled evidence for the requested option, such as the site not listing it, is enough, and so is the site showing it sold out or unavailable for a write. A read that finds the requested option greyed out or sold out returns it as unavailable data with the page's alternatives instead",
+    "Do not infer invalid input from a timeout, missing observation, lost authentication, or failure of our automation. Not finding a value where you first looked is not that evidence. Before you call a value unavailable, check where the site would show it for the requested scope, such as the requested date's calendar or the results for the requested search. Settled evidence for the requested option, such as the site not listing it, is enough. A write that finds it sold out or unavailable returns the site's no to a valid request instead (.agents/writes/SKILL.md). A read that finds the requested option greyed out or sold out returns it as unavailable data with the page's alternatives instead",
   );
 });
 
@@ -1933,7 +1933,7 @@ it("renders the pinned standalone authoring", async () => {
     ["50a5463c7c935291fe5ef785972e09a32cd30f121cc4d8cdbdbb2405e1d43279", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["13cbc5f1af5db6b9082e34a40229d4a4bfc939334729b7b7cc40f5bbadf8fa7f", "publication"],
-    ["6f9cf55ddcd940b69cd8362821fbe95868bdc306751ad553d9b26805167e2699", "workspace/AGENTS.md"],
+    ["b5fbd782ccbf45fb01711b65c3dd040cff6f043756ef2a24421a30a0b64b7157", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
 });
@@ -2054,7 +2054,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
     ["452841961fcb05ae5e899948d2acd8ce3befd5f3b00d2a4ef53aa1ffd4841792", "search"],
-    ["ede1d3986f3538e7b5b6db351be474021fa11d614afe3a78ebfb31f32623f66e", "workspace/AGENTS.md"],
+    ["90e4b400574c79117b05ac29cea08c7a1ecf0c24f4b926263fed52559a238ea3", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),
