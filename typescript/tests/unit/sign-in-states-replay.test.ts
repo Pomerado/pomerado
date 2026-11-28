@@ -811,21 +811,29 @@ it("presses once more a state told by its control when the page kept its look", 
 
 it("never takes a page with no box at another address for a state, though its control shows, and says why no state was the page", async () => {
   const elsewhere = { ...storefront, path: "/deals", labels: ["~ in", "~ ~", "~ up", "~"] };
-  const site = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
-  // Every third read of the page comes back empty, as a scan that failed.
-  let reads = 0;
-  const observe = Effect.map(site.observe, (read) => (++reads % 3 === 0 ? undefined : read));
-  const events: Readonly<Record<string, unknown>>[] = [];
-  expect(await replay({ ...site, observe }, viaStorefront, { events })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
-  expect(site.clicks).toEqual([]);
   const [opener, ...rest] = viaStorefront.states.map((state) => state.key);
-  const unmatched = events.find((event) => event["stage"] === "states_unmatched");
-  expect(unmatched).toEqual({
-    stage: "states_unmatched",
-    unread: expect.any(Number),
-    checks: [{ state: opener, check: "address" }, ...rest.map((state) => ({ state, check: "look" }))],
-  });
-  expect(unmatched?.["unread"]).toBeGreaterThan(0);
+  // Reads of the page that come back empty, as a scan that failed: the first two, or every one
+  // once the page held still long enough to be looked for by its control, until the step wait.
+  let started = 0;
+  for (const [stepWaitMs, empty] of [
+    [300, (count: number) => count <= 2],
+    [2_500, (_count: number) => Date.now() - started > 2_000],
+  ] as const) {
+    const site = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+    let reads = 0;
+    const observe = Effect.map(site.observe, (read) => (empty(++reads) ? undefined : read));
+    const events: Readonly<Record<string, unknown>>[] = [];
+    started = Date.now();
+    expect(await replay({ ...site, observe }, viaStorefront, { events, stepWaitMs })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+    expect(site.clicks).toEqual([]);
+    const unmatched = events.find((event) => event["stage"] === "states_unmatched");
+    expect(unmatched).toEqual({
+      stage: "states_unmatched",
+      unread: expect.any(Number),
+      checks: [{ state: opener, check: "address" }, ...rest.map((state) => ({ state, check: "look" }))],
+    });
+    expect(unmatched?.["unread"]).toBeGreaterThan(0);
+  }
   // A page with a state's look whose control is gone.
   const gone = libraryOf([{ fingerprint: arrival(elsewhere), step: stepAt("/deals", [], "#gone") }, typedEmail, typedPassword]);
   const looked: Readonly<Record<string, unknown>>[] = [];

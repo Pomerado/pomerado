@@ -252,9 +252,10 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
    */
   refused: { readonly state: string; readonly refusal: AutofillRefusal } | undefined;
   /**
-   * Why each known state was not the page at the last match (`matchState`), by its key, as a code:
-   * its controls' refusal (`shownOn`), or why one that presses only was not told by its control
-   * (`byControl`); and how many reads of the page came back empty while the replay waited for one.
+   * Why each known state was not the page in this wait, by its key, as a code: its controls'
+   * refusal (`shownOn`), or why one that presses only was not told by its control (`byControl`),
+   * from the last match that looked for states by their control too (`matchState`) and any after
+   * it; and how many reads of the page came back empty while the replay waited for one.
    */
   readonly checks: Map<string, string>;
   unread: number;
@@ -1408,7 +1409,8 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
   Effect.gen(function* () {
     const { states } = run.input.library;
     run.admission = undefined;
-    run.checks.clear();
+    // Kept from the last pass that looked for states by their control too (`byControl`).
+    if (loose) run.checks.clear();
     const next = nextKeys(run, after);
     const learned = learnedNext(run, after);
     const codeSent = sent && showsCode(fingerprint);
@@ -2033,6 +2035,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
     // A value-free check's login entry, while it may end as one that can't tell (`entryCantTell`).
     const entry: { at: OffScreens | undefined } = { at: undefined };
     run.unread = 0;
+    run.checks.clear();
     for (;;) {
       const read = yield* run.input.observe;
       if (read === undefined) run.unread += 1;
