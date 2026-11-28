@@ -1445,13 +1445,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let ownerAnsweredLast = false;
       /**
        * The marks of answered questions that asked whether to end the build (`endsBuild`) or
-       * proposed doing less than the request asks (`narrowsRequest`), by id, and whether the
-       * owner's latest answers said no to each question there that asked whether to end the build,
-       * which means keep going. A takeover reads answers from before it as plain confirms; a
-       * question the build resumes on keeps its mark.
+       * proposed doing less than the request asks (`narrowsRequest`), by id, and the mark of the
+       * owner's latest answers when they said no to each question there that asked whether to end
+       * the build, or, with none there, to each proposal to do less, which means keep going. A
+       * takeover reads answers from before it as plain confirms; a question the build resumes on
+       * keeps its mark.
        */
       const markedQuestions = new Map<string, ConfirmMark>();
-      let ownerKeptGoing = false;
+      let ownerKeptGoing: ConfirmMark | undefined;
       // A write build's one live session: its first act step takes the example claim and the
       // step that records the site's confirmation closes it. A takeover restores this session;
       // an unrelated attempt with an existing claim keeps it closed.
@@ -2323,12 +2324,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         Effect.gen(function* () {
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
-          const stopAnswers = submitted.questions.flatMap((question) =>
-            marks.get(question.id) === "endsBuild" ? [answers[question.id]] : [],
-          );
-          ownerKeptGoing =
-            stopAnswers.length > 0 &&
-            stopAnswers.every((answer) => answer?.type === "confirm" && !answer.value.confirmed);
+          const markedAnswers = (mark: ConfirmMark) =>
+            submitted.questions.flatMap((question) =>
+              marks.get(question.id) === mark ? [answers[question.id]] : [],
+            );
+          const allNo = (said: ReturnType<typeof markedAnswers>) =>
+            said.length > 0 &&
+            said.every((answer) => answer?.type === "confirm" && !answer.value.confirmed);
+          const stopAnswers = markedAnswers("endsBuild");
+          ownerKeptGoing = allNo(stopAnswers)
+            ? "endsBuild"
+            : stopAnswers.length === 0 && allNo(markedAnswers("narrowsRequest"))
+              ? "narrowsRequest"
+              : undefined;
           const visibleAnswers = yield* answersForModel(answers);
           acceptedAnswers.push({
             questions: submitted.questions.map((question) => question.prompt),
@@ -4568,7 +4576,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A no to a question that asked whether to end the build means keep going, never
         // `owner_declined`; while Guardian's denial of the last publication stands, a policy report
         // on it is refused, so the minter's stop ends with that denial. A no to a proposal to do
-        // less than the request asks keeps the request as asked, never `owner_declined` either.
+        // less than the request asks keeps the request as asked, never `owner_declined` either, nor
+        // `owner_ended` when it is the owner's latest answer.
         const declined = (mark: ConfirmMark | undefined) =>
           [...answeredQuestions].some(
             ([id, { answer }]) =>
@@ -4582,10 +4591,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           declined(undefined) ||
           executions.some((entry) => entry.ownerDeclined !== undefined);
         const stopDeclined = declined("endsBuild");
-        const keptGoing = (ending: "owner_declined" | "owner_ended") =>
+        const keptGoing = (
+          ending: "owner_declined" | "owner_ended",
+          mark: ConfirmMark = "endsBuild",
+        ) =>
           refused(
             "owner_kept_going",
-            `The owner's no answered whether to end the build, which means keep going, so it is not ${ending} and the build has not ended.${publicationDenial === undefined ? "" : " If Guardian's latest decision asks for evidence nobody can supply, stop: the build ends with Guardian's decision."}`,
+            mark === "narrowsRequest"
+              ? `The owner's no answered a proposal to do less than the request asks, which keeps the request as asked, so it is not ${ending} and the build has not ended. Prefer building it as asked, asking the owner what to do, or reporting site_lacks_capability when the site can't do it as asked.`
+              : `The owner's no answered whether to end the build, which means keep going, so it is not ${ending} and the build has not ended.${publicationDenial === undefined ? "" : " If Guardian's latest decision asks for evidence nobody can supply, stop: the build ends with Guardian's decision."}`,
           );
         const unanswered = noAnswerHandBacks > 0;
         const refillRefused = dependencies.signInRefillRefused?.() === true;
@@ -4610,10 +4624,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
           return keptGoing(reason);
         if (reason === "owner_declined" && !ownerRefused && declined("narrowsRequest"))
-          return refused(
-            "owner_kept_going",
-            "The owner's no answered a proposal to do less than the request asks, which keeps the request as asked, so it is not owner_declined and the build has not ended. Prefer building it as asked, or asking the owner what to do.",
-          );
+          return keptGoing(reason, "narrowsRequest");
         if (reason === "owner_declined" && !ownerRefused)
           return refused(
             "owner_not_declined",
@@ -4624,8 +4635,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "no_question_unanswered",
             "No question went unanswered in this build, so the build has not ended. Use question_unanswered only after a question you asked came back as no answer and the build cannot go on without it.",
           );
-        if (reason === "owner_ended" && ownerAnsweredLast && ownerKeptGoing)
-          return keptGoing(reason);
+        if (reason === "owner_ended" && ownerAnsweredLast && ownerKeptGoing !== undefined)
+          return keptGoing(reason, ownerKeptGoing);
         if (reason === "owner_ended" && !ownerAnsweredLast)
           return refused(
             "owner_not_ended",
