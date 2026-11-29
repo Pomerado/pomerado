@@ -670,7 +670,7 @@ describe("advisory checks of the declared schemas", () => {
     const output = contractJsonSchema(
       Schema.Struct({
         searched: Schema.Struct({
-          cabin: Schema.NonEmptyTrimmedString,
+          cabin: Schema.optional(Schema.NonEmptyTrimmedString),
           departDate: Schema.NonEmptyTrimmedString,
           origin: Schema.Trimmed.pipe(Schema.pattern(/\S/u)),
           passengers: Schema.optional(Schema.Number),
@@ -683,11 +683,12 @@ describe("advisory checks of the declared schemas", () => {
       }),
     );
     expect(schemaChecks(input, output).sort()).toEqual([
-      "results[].departDate looser_than_input",
+      "results[].departDate optional_where_input_required",
       "searched.cabin looser_than_input",
+      "searched.cabin optional_where_input_required",
       "searched.departDate looser_than_input",
       "searched.origin looser_than_input",
-      "searched.passengers looser_than_input",
+      "searched.passengers optional_where_input_required",
       "searched.seat looser_than_input",
     ]);
   });
