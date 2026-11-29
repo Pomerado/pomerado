@@ -246,12 +246,12 @@ exception: it is optional unless the task can't run without it (below).
   stops on page state the caller did not ask for and its action does not depend on, and reads it
   as it is and reports it; its action depends on whether the site refuses it and, for a purchase,
   on what it buys and how many, each paid option, the price or total against a limit the caller
-  set, the address, the payment and the final confirm. Compare a value with the caller's input
-  only where the page shows it in full; a summary that shows only part of it is unknown, not a
-  mismatch. A repair's first move on a check that stopped a run where the task went right is to
-  loosen it, or remove it when it guards neither the caller's request nor the tool's own change,
-  not to add another; a check on what a write's action depends on stays, and the repair fixes how
-  it reads the page.
+  set, the address, the payment and the final confirm with the items and total it showed. Compare
+  a value with the caller's input only where the page shows it in full; a summary that shows only
+  part of it is unknown, not a mismatch. A repair's first move on a check that stopped a run where
+  the task went right is to loosen it, or remove it when it guards neither the caller's request nor
+  the tool's own change, not to add another; a check on what a write's action depends on stays,
+  and the repair fixes how it reads and matches the page.
 - Read results for every option the schema lists. When an option leads to a page with a
   different structure (other fields or sections), handle that layout too, and on a read signed
   out run it live as a test case (testing skill); an option that only reorders or filters the
