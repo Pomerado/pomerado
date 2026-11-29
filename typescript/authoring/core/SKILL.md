@@ -339,9 +339,10 @@ exception: it is optional unless the task can't run without it (below).
   uses, with the host's place matcher, `matchAddressRows(address, [shown])` from
   `pomerado/runtime`, over comparing their text: the usual forms of an address, such as Street and
   St., a state's name and its code, or a ZIP with or without its four more digits, match the same
-  place. It matches only when it returns `picked: true` with an empty `unit`, or with a
-  `unit` the site's own unit field shows, compared with `sameText`; any other answer is a different
-  address. Compare an address the site rewrote as it was typed with
+  place. It matches only when it returns `picked: true` with an empty `unit`, or with a `unit` the
+  page shows, in the site's own unit field by `sameText` or written short in the shown address by
+  `sameText(shown, address, { rewrite: true })`; any other answer is a different address. Compare
+  an address the site rewrote as it was typed with
   `sameText(shown, typed, { rewrite: true })` as the writes skill says, never with normalization
   of your own. When a hosted
   build's workspace guide names its own address helper, use that one instead of these.

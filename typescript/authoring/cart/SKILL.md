@@ -145,9 +145,9 @@ When the site sets the delivery address on the account or the session rather tha
 checkout, read the address the cart will use first. When it already matches the input, as
 `matchAddressRows` decides (the core skill), change nothing and ask nothing. Setting it changes
 the account or session, so choosing it is a step with its own commit mark, and saving an
-address-book entry is another, separate one (the writes skill). Set it only when it differs, after every check that can refuse, such as
-finding the item and its options and that it can be ordered now, so a refusal leaves the account
-as it was. When the store, stock or whether the item can be ordered follow the address, read them
+address-book entry is another, separate one (the writes skill). Set it only when it differs,
+after every check that can refuse, such as finding the item and its options and that it can be
+ordered now, so a refusal leaves the account as it was. When the store, stock or whether the item can be ordered follow the address, read them
 for the input's address without saving it where the site allows, such as through an address
 preview or a store page that takes the address in its link, and refuse before the marked step.
 Otherwise set the address with the site's control that picks one for this order, then check, and
