@@ -152,13 +152,18 @@ export const matchOption = (
   );
   const holds = (part: { readonly key: string; readonly unit: string | undefined }, key: string) =>
     part.key === key && (!sized || dimension(part));
-  // A size's numbers, those not a count, in any order.
+  // A size's numbers, those not a count, in any order, and how many of them an x joins.
   const sizes = (read: (typeof options)[number]) =>
     read.parts
       .filter((part) => dimension(part))
       .map((part) => part.key)
       .sort()
       .join(" ");
+  const joined = (read: (typeof options)[number]) =>
+    read.parts.filter(
+      (part, index) =>
+        isNumber(part.key) && [read.parts[index - 1], read.parts[index + 1]].some((near) => near?.key === "x"),
+    ).length;
   // The one unit the labels write for a number wherever they hold it, if it is always the same.
   const unitOf = (key: string) => {
     const given = new Set(
@@ -185,7 +190,7 @@ export const matchOption = (
       wanted.stated.every(
         (amount) => count(option.stated, amount) > 0 && count(option.carried, amount) >= count(wanted.stated, amount),
       ) &&
-      ((sized && sizes(option) === sizes(wanted)) ||
+      ((sized && sizes(option) === sizes(wanted) && joined(wanted) <= joined(option)) ||
         wanted.bare.every(
           (number) => count(option.tokens, number) === 1 && (!sized || count(wanted.bare, number) === 1),
         )) &&
