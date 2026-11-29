@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["c7b6ac02a1e238b0eedc4b085d9275bfeb3f33255a3fad2647da1db70cecdf08", "core"],
+    ["023ecfee0f620dfadd4b345815464b25d1d47eeef3e53a814c94e8d2465e1ec1", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["6f7485f4b28bd7ee12651d93dfb0012d221169dc3df0b96e948d2238d8260f71", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],

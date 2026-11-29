@@ -334,16 +334,16 @@ exception: it is optional unless the task can't run without it (below).
   helper, not in the tool. A site that takes the address as typed, such as a search or form that
   goes on with the caller's text without a pick from its list, needs no match: type the caller's
   text and read back what the site kept. Prefer matching the caller's whole address, unit
-  included, against an address the page shows, read where the page shows it whole, such as one
-  read back before and after a commit as the writes skill asks or one the account or cart already
-  uses, with the host's place matcher, `matchAddressRows(address, [shown])` from
-  `pomerado/runtime`, together with `sameText(shown, address, { rewrite: true })` and
-  `sameText(address, shown, { rewrite: true })`, over a text compare of your own: the usual forms
-  of an address, such as Street and St. or a state's name and its code, match the same place. It
-  matches only when the matcher returns `picked: true` and both `sameText` checks hold; any other
-  answer is a different address. Compare an address the site rewrote as it was typed with
-  `sameText(shown, typed, { rewrite: true })` as the writes skill says, never with normalization
-  of your own. When a hosted
+  included, or the site's version of it that the writes skill takes, against an address the page
+  shows, read where the page shows it whole, such as one read back before and after a commit as
+  the writes skill asks or one the account or cart already uses, with the host's place matcher,
+  `matchAddressRows(address, [shown])` from `pomerado/runtime`, and `sameText`, over a text compare
+  of your own: the usual forms of an address, such as Street and St. or a state's name and its
+  code, match the same place. It matches only when the matcher returns `picked: true` and
+  `sameText(shown, address)` or `sameText(address, shown)` holds, or both hold with
+  `{ rewrite: true }`; any other answer is a different address. Compare an address the site
+  rewrote as it was typed with `sameText(shown, typed, { rewrite: true })` as the writes skill
+  says, never with normalization of your own. When a hosted
   build's workspace guide names its own address helper, use that one instead of these.
 - Match the caller's proper nouns, such as places, venues and company names, with a fuzzy
   match that accepts the usual forms of the same name, such as a name with or without its
