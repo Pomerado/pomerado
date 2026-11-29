@@ -2110,6 +2110,46 @@ it("returns a secret answer to the model as the host's handle and refuses anythi
   expect(JSON.stringify(refused)).not.toContain("otp-canary-5521");
 });
 
+it("returns a file answer to the model as its handle with only its name, type and size, on a host that takes files", async () => {
+  const fileQuestion = {
+    questions: [{ id: "form", type: "file" as const, prompt: "The last page needs a signed form. Attach it." }],
+  };
+  const file = { handle: "{{file.f1}}", name: "form.pdf", media_type: "application/pdf", size: 2048 };
+  const handled = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        const result: unknown = JSON.parse(yield* turn.actions.requestInput(fileQuestion));
+        expect(result).toMatchObject({ status: "answered", answers: { form: file } });
+        expect(JSON.stringify(result)).not.toContain("upload-ref-1");
+      }),
+    {
+      askInput: () => Effect.succeed({ form: { type: "file" as const, value: "{{file.f1}}" } }),
+      answeredFile: (handle) => (handle === file.handle ? file : undefined),
+    },
+  );
+  expect((await handled.run()).build).toBe("incomplete");
+  // A host that takes no file answers refuses the question before anyone is asked.
+  let asked = 0;
+  const refused = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        expect(JSON.parse(yield* turn.actions.requestInput(fileQuestion))).toMatchObject({
+          status: "question_refused",
+          reason: "file_question_unavailable",
+        });
+      }),
+    {
+      askInput: () =>
+        Effect.sync(() => {
+          asked++;
+          return { form: { type: "file" as const, value: "upload-ref-1" } };
+        }),
+    },
+  );
+  await refused.run();
+  expect(asked).toBe(0);
+});
+
 it("ends once question review stays unavailable past its budget, without creating a request", async () => {
   let asked = 0;
   const time = steppedClock();

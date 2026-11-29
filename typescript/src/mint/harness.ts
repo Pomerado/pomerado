@@ -454,21 +454,34 @@ const readOrWritePick = (submitted: AgentInputRequest, answers: ValidAnswers) =>
 /**
  * An answer as the model receives it: the value alone, keyed by question id. A `secret` answer is
  * the host's handle; anything else in its place could be the secret itself, so nothing is returned.
+ * A `file` answer is the host's handle too, shown with its name, media type and size
+ * (`answeredFile`); one the host can't describe fails the attempt the same way.
  */
-const answersForModel = (answers: ValidAnswers) =>
-  Object.values(answers).some((answer) => answer.type === "secret" && !isSecretHandle(answer.value))
-    ? Effect.fail(
-        new MintFailure({
-          code: "Unavailable",
-          failureDetail: failureDetail("mint_host_dependency_failed", {
-            operation: "askInput",
-            context: { check: "secret_answer_without_handle" },
-          }),
+const answersForModel = (
+  answers: ValidAnswers,
+  answeredFile: ((handle: string) => object | undefined) | undefined,
+) => {
+  const unhandled = (check: string) =>
+    Effect.fail(
+      new MintFailure({
+        code: "Unavailable",
+        failureDetail: failureDetail("mint_host_dependency_failed", {
+          operation: "askInput",
+          context: { check },
         }),
-      )
-    : Effect.succeed(
-        Object.fromEntries(Object.entries(answers).map(([id, answer]) => [id, answer.value])),
-      );
+      }),
+    );
+  if (
+    Object.values(answers).some((answer) => answer.type === "secret" && !isSecretHandle(answer.value))
+  )
+    return unhandled("secret_answer_without_handle");
+  const shown = Object.entries(answers).map(
+    ([id, answer]) => [id, answer.type === "file" ? answeredFile?.(answer.value) : answer.value] as const,
+  );
+  return shown.some(([, value]) => value === undefined)
+    ? unhandled("file_answer_without_handle")
+    : Effect.succeed(Object.fromEntries(shown));
+};
 /**
  * What an execution whose runner left no readable result means for the agent: an execution-host
  * fault. It says nothing about the website, the browser or its egress, so it is no reason to
@@ -2346,6 +2359,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         reported = false,
       ) =>
         Effect.gen(function* () {
+          const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
           const markedAnswers = (mark: ConfirmMark) =>
@@ -2361,7 +2375,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             : stopAnswers.length === 0 && allNo(markedAnswers("narrowsRequest"))
               ? "narrowsRequest"
               : undefined;
-          const visibleAnswers = yield* answersForModel(answers);
           acceptedAnswers.push({
             questions: submitted.questions.map((question) => question.prompt),
             answers: visibleAnswers,
@@ -2378,6 +2391,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const card = secretIds.some(cardQuestion);
           // A card answer never goes into source, so the source handle rule is only for the rest.
           const handles = secretIds.some((id) => !cardQuestion(id));
+          const file = Object.values(answers).some((answer) => answer.type === "file");
           const withdrawn = reported
             ? "The caller answered the question you reported unanswered, so the build has not ended. "
             : "";
@@ -2390,7 +2404,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           return JSON.stringify({
             status: "answered",
             answers: visibleAnswers,
-            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}`,
+            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
           });
         });
       /**
@@ -8079,6 +8093,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   reason: refusal.reason,
                   userInputRequired: false,
                   instruction: refusal.instruction,
+                });
+              if (
+                dependencies.answeredFile === undefined &&
+                submitted.questions.some((question) => question.type === "file")
+              )
+                return JSON.stringify({
+                  status: "question_refused",
+                  reason: "file_question_unavailable",
+                  userInputRequired: false,
+                  instruction:
+                    "This host takes no file answers, so nothing was asked. When the task needs the file, end with report_blocked, naming the file the owner should attach when they build again.",
                 });
               if (!dependencies.askInput)
                 return yield* new MintFailure({
