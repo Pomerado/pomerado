@@ -205,13 +205,13 @@ the confirm, rather than failing. Check the caller's limit against the amount th
 after credits, as the page shows it, before the purchase click. When the checkout shows each
 item's price but no final total before it, the limit is a best-effort cap: check it against an
 estimate, the sum of each item's price times its quantity, plus 12% of that sum or the tax the page
-shows for the purchase when more, plus every other charge the page shows for it, or any total the
-page shows for it when more, and refuse for the limit only when the estimate is over it. The
-confirm's `order` then gives the estimate as its `total` and its tax as `tax`. Say plainly in the
-confirm, and in a refusal or output that reports the estimate, that it is an estimate, and name in
-the confirm what the page says isn't included yet. When the caller set a limit and the page shows
-neither a final total nor each item's price, refuse with `InvalidInput`, `field` the limit, before
-the purchase click.
+shows for the purchase when more, plus every other charge the page shows for it, and never less
+than any total the page shows for it. Refuse for the limit only when the estimate is over it. The
+confirm's `order` then gives the estimate as its `total` and the tax in it as `tax`. Say plainly in
+the confirm, and in a refusal or output that reports the estimate, that it is an estimate, and name
+in the confirm what the page says isn't included yet. When the caller set a limit and the checkout
+shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit,
+before the purchase click.
 Never add items, raise a quantity or change the
 delivery method to meet a limit. While building, ask the
 caller to revise or stop, as `AGENTS.md` says. When they stop, or their answer cannot be met
