@@ -39,3 +39,11 @@ it("reads two-word units, inch marks, signs, fractions and pack of N, and lists 
     candidates: ["6 ft (2-Pack)", "6 ft (5-Pack)"],
   });
 });
+
+it("reads a size's bare numbers in the one unit the labels give them, and a unit written once for each number", () => {
+  const labels = ['3"x3"', '3"x3" (Pack of 2)'];
+  for (const value of ["3x3", "3 x 3", "3x3 in", '3"x3"', "3 in x 3 in"]) {
+    expect(matchOption(value, labels)).toEqual({ status: "matched", label: '3"x3"' });
+  }
+  expect(matchOption("3x3", ['3"x3"', "3'x3'"])).toEqual({ status: "ambiguous", candidates: ['3"x3"', "3'x3'"] });
+});
