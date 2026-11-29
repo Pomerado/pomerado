@@ -139,7 +139,7 @@ interface Explained {
  * for Apt 5 B, 5-B or "5, B", since PlaceMatch reads such a letter as no part of the unit.
  */
 const joinUnitLetter = (text: string) =>
-  text.replace(/((?:#|(?<![\p{L}\p{N}])(?:apt|apartment|unit|ste|suite|rm|room|fl|floor|bldg|building|lot|spc|space|flat)\.?)\s*\p{N}+)\s*[-,]?\s*([a-z])(?=\s*(?:,|$))/giu, "$1$2");
+  text.replace(/((?:#|(?<![\p{L}\p{N}])(?:apt|apartment|unit|ste|suite|room|floor|bldg|building|lot|spc|space|flat)\.?)\s*\p{N}+)\s*[-,]?\s*([a-z])(?=\s*(?:,|$))/giu, "$1$2");
 
 /** `addressRequest` for the caller's address, its unit read with a unit's lone letter joined on. */
 const requestOf = (address: string) => ({ ...addressRequest(address, foldChoiceText), unit: addressRequest(joinUnitLetter(address), foldChoiceText).unit });

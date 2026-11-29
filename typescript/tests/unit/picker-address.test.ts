@@ -619,10 +619,11 @@ describe("matchAddressRows", () => {
     for (const other of ["Apt 5B", "Apt 5 B", "Apt 5-B", "Apt 5, B"].map((unit) => `100 Example St, ${unit}, Sampleton, CA 94000`))
       for (const [address, shown] of [[zip, other], [other, zip]] as const)
         expect(await matchAddressRows(address, [shown], { country: "US" }), `${address} | ${shown}`).toMatchObject({ picked: false });
-    // A town opening with a letter, or a direction after a grid number, is no unit's letter.
+    // A town opening with a letter, or a direction after a grid or road number, is no unit's letter.
     for (const [address, unit] of [["100 Example St Apt 5, E Sampleton, CA 94000", "Apt 5"], ["100 Example St, Apt 5, B, E Sampleton, CA 94000", "Apt 5B"]] as const)
       expect(await matchAddressRows(address, ["100 Example St, E Sampleton, CA 94000"], { country: "US" })).toMatchObject({ picked: true, unit });
-    expect(await matchAddressRows("1234 E 500 S, Sampleton, UT 84000", ["1234 East 500 South, Sampleton, UT 84000"], { country: "US" })).toMatchObject({ picked: true });
+    for (const [address, shown] of [["1234 E 500 S, Sampleton, UT 84000", "1234 East 500 South, Sampleton, UT 84000"], ["1000 RM 620 N, Sampleton, TX 78000", "1000 RM 620 North, Sampleton, TX 78000"]] as const)
+      expect(await matchAddressRows(address, [shown], { country: "US" }), address).toMatchObject({ picked: true });
   });
 
   test("never takes or lists a site's control or an empty row, and asks about a list with a row too long to compare", async () => {
