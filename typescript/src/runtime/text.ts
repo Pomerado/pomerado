@@ -69,16 +69,19 @@ export const unitAmount = (text: unknown): string | undefined => {
  * `value` names. A label equal to the value, both read by `foldChoiceText` with an inch mark kept
  * apart from a foot mark, wins, even when longer labels hold it. Otherwise each number, with its
  * sign, point or slash, binds to the unit word right after it, else right before it: a unit as
- * `unitAmount` reads it, or a pack (pk, and the N of pack of N). A length written once, after its
- * number, for numbers an x joins, as in 3x3 in or 3 in x 3, is each one's unit. A value with an x
- * between two numbers, neither a count (pk, ct or pc), is a size, whose numbers a label never holds
- * as a count. Next wins a label equal to the value once units are written one way, where a number
- * the value gives with no unit takes the one unit the labels give that number wherever they hold
- * it, if it is always the same. So 3x3 names 3"x3" over 3"x3" (Pack of 3), but not over 3'x3'.
- * Otherwise a label matches when it has each of the value's numbers with a unit, with that unit as
- * the label writes it, at least as often as the value gives it; each number the value gives with no
- * unit, at least as often in a size and exactly once otherwise; and each of the value's other
- * words. One match is `matched`, with its label; several are `ambiguous`, with them as
+ * `unitAmount` reads it, or a pack (pk, and the N of pack of N). A value with an x between two
+ * numbers, neither a count (pk, ct or pc), is a size, whose numbers a label never holds as a count.
+ * Next wins a label equal to the value once units are written one way, where a number the value
+ * gives with no unit takes the one unit the labels write for that number wherever they hold it, if
+ * it is always the same. So 3x3 names 3"x3" over 3"x3" (Pack of 3), but not over 3'x3'. Otherwise
+ * a label matches when it has each of the value's other words; writes each of the value's amounts,
+ * a number with its unit, and holds it at least as often as the value gives it; and either has each
+ * number the value gives with no unit exactly once, where a size gives each such number once, or,
+ * for a size, holds exactly the value's numbers, counts left out, in any order. A length
+ * written once, after its number, for numbers an x joins, as in 3x3 in or 3 in x 3, is carried to
+ * each of them, in the value and in each label, but only to rule labels out: a label must hold each
+ * amount the value then reads at least as often, and a carried unit never narrows several matches
+ * down to one. One match is `matched`, with its label; several are `ambiguous`, with them as
  * `candidates`, and none is `missing`, with every label.
  */
 export const matchOption = (
@@ -113,23 +116,24 @@ export const matchOption = (
     // Each number with its unit, if any, and whether that unit follows it, and each other word, in order.
     const parts = keys.flatMap((key, index) => {
       const at = units.get(index);
-      return bound.has(index) ? [] : [{ key, unit: at === undefined ? undefined : keys[at], after: at !== index - 1 }];
+      const own = at === undefined ? undefined : keys[at];
+      return bound.has(index) ? [] : [{ key, unit: own, carried: own, after: at !== index - 1 }];
     });
-    const written = () => parts.flatMap((part) => (part.unit === undefined ? [] : [`${part.key} ${part.unit}`]));
-    const stated = written();
-    // A length written once after numbers an x joins, as in 3x3 in, is each one's unit.
+    // A length written once after numbers an x joins, as in 3x3 in, is carried to each of them.
     for (const step of [-2, 2]) {
       const order = [...parts.entries()];
       for (const [index, part] of step < 0 ? order : order.reverse()) {
         const across = parts[index + step];
-        const joined = parts[index + step / 2]?.key === "x" && across?.after === true && length.test(across.unit ?? "");
-        if (part.unit === undefined && isNumber(part.key) && joined) part.unit = across.unit;
+        const joined =
+          parts[index + step / 2]?.key === "x" && across?.after === true && length.test(across.carried ?? "");
+        if (part.carried === undefined && isNumber(part.key) && joined) part.carried = across.carried;
       }
     }
-    const amounts = written();
+    const amounts = (field: "unit" | "carried") =>
+      parts.flatMap((part) => (part[field] === undefined ? [] : [`${part.key} ${part[field]}`]));
     const bare = parts.flatMap((part) => (part.unit === undefined && isNumber(part.key) ? [part.key] : []));
     const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
-    return { text, tokens, keys, parts, stated, amounts, bare, words };
+    return { text, tokens, keys, parts, stated: amounts("unit"), carried: amounts("carried"), bare, words };
   };
   const result = (found: readonly string[]) =>
     found.length === 1 && found[0] !== undefined
@@ -148,15 +152,27 @@ export const matchOption = (
   );
   const holds = (part: { readonly key: string; readonly unit: string | undefined }, key: string) =>
     part.key === key && (!sized || dimension(part));
-  // The one unit the labels give a number wherever they hold it, if it is always the same.
+  // A size's numbers, those not a count, in any order.
+  const sizes = (read: (typeof options)[number]) =>
+    read.parts
+      .filter((part) => dimension(part))
+      .map((part) => part.key)
+      .sort()
+      .join(" ");
+  // The one unit the labels write for a number wherever they hold it, if it is always the same.
   const unitOf = (key: string) => {
     const given = new Set(
       options.flatMap((option) => option.parts.filter((part) => holds(part, key))).map((part) => part.unit),
     );
     return given.size === 1 ? [...given][0] : undefined;
   };
+  // A unit carried to the value only rules labels out: a label must hold each amount the value then
+  // reads at least as often, with its own units carried too.
+  const fits = (option: (typeof options)[number]) =>
+    wanted.carried.every((amount) => count(option.carried, amount) >= count(wanted.carried, amount));
   const alike = options.filter(
     (option) =>
+      fits(option) &&
       option.parts.length === wanted.parts.length &&
       wanted.parts.every(
         (part, index) =>
@@ -166,15 +182,18 @@ export const matchOption = (
   if (alike.length > 0) return result(alike.map((option) => option.text));
   const matches = options.filter(
     (option) =>
-      wanted.amounts.every((amount) => count(option.stated, amount) >= count(wanted.amounts, amount)) &&
-      wanted.bare.every((number) =>
-        sized
-          ? option.parts.filter((part) => holds(part, number)).length >= count(wanted.bare, number)
-          : count(option.tokens, number) === 1,
+      wanted.stated.every(
+        (amount) => count(option.stated, amount) > 0 && count(option.carried, amount) >= count(wanted.stated, amount),
       ) &&
+      ((sized && sizes(option) === sizes(wanted)) ||
+        wanted.bare.every(
+          (number) => count(option.tokens, number) === 1 && (!sized || count(wanted.bare, number) === 1),
+        )) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
-  return result(matches.map((option) => option.text));
+  // A carried unit never narrows several matches down to one.
+  const kept = matches.filter(fits);
+  return result((kept.length === 1 && matches.length > 1 ? matches : kept).map((option) => option.text));
 };
 
 /**
