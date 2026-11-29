@@ -1312,7 +1312,7 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a check that can stop a run whose page shows the task went right, one that stops for anything other than a problem the page shows while guarding what neither the caller asked for nor the tool itself changes, or a write's check that stops on page state its action does not depend on, which never includes what a purchase buys and how many, the price or total against the caller's limit, the address, the payment or the final confirm.",
+      "So is a check that can stop a run whose page shows the task went right, one that stops for anything other than a problem the page shows while guarding what neither the caller asked for nor the tool itself changes, or a write's check that stops on page state the caller did not ask for and its action does not depend on, which never includes whether the site refuses it, what a purchase buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment or the final confirm. A fix to a check on those keeps the check and reads the page right.",
     );
   });
 
