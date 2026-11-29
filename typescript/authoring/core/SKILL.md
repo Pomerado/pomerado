@@ -352,7 +352,11 @@ exception: it is optional unless the task can't run without it (below).
   When more than one option matches equally, a read may take the first in the site's order and
   return the one it used, as the site labels it; a write asks the caller to choose among them
   with a declared choice question, or refuses with `InvalidInput`, `field` that input and
-  `available` listing each match, each selecting exactly one, before any commit mark. An
+  `available` listing each match, each selecting exactly one, before any commit mark, when they
+  differ in product, size or record. Prefer resolving matches that differ in none of those from
+  context: the group the request still needs filled, else the listing with no extra price, else
+  the first. Return the one used, as the site labels it, and ask before taking one that costs
+  more than another. An
   address, pickup or drop-off value is the exception: only the address helpers choose it (above).
 - In a product or catalog search, a result whose name has every word of the caller's value
   among words the value lacks is a looser match, which a read picks and a write asks about, as
@@ -733,7 +737,8 @@ that depends on them:
    a declared question with the group's live options, naming each short group with the picks it has
    and the picks it needs. Match the value to options the tool reads itself, not through a picker,
    with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches
-   are the caller's choice, asked or refused with them as `available`. When the value is not
+   that differ in product, size or record are the caller's choice, asked or refused with them as
+   `available`; resolve others from context (input schema above). When the value is not
    among the options the page lists at all, throw
    `new errors.InvalidInput(message, { field, available })` before any commit mark, with
    `field` the input's name and `available` every option the page currently offers as
@@ -1071,8 +1076,9 @@ match. Scope a role locator to its evidenced container and to visible elements,
 for example `nav.getByRole("link", { name: /log in/i }).filter({ visible: true })`,
 then check that exactly one element matches; `waitForOutcome` checks it for the outcome it
 returns unless its visible matches all read the same text, or all came after a commit's click while no other outcome shows. Links that open the same other page count as one match, as `waitForReady` does: act on the first visible one. When several candidates remain, inspect them and choose by evidence such as
-section, accessible name and destination before clicking or waiting. When the page repeats a control, scope the
-read and the click to the container of the requested item or offer. A readiness wait targets one specific
+section, accessible name and destination before clicking or waiting. When the page shows equivalent controls or
+the same item more than once, prefer scoping the read and the click to the container of the requested item or
+offer, else the first visible one, over failing because more than one matched. A readiness wait targets one specific
 evidenced element or page state.
 
 Never search the open web, such as Google, to find the page a task needs. Make its URL an

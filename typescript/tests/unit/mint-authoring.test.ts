@@ -223,7 +223,7 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   ["core", "- The code works for every value the schema accepts."],
   [
     "core",
-    "- Match the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name, such as a name with or without its accents (Abaca for Abacá), or a city alone or with its state and country after a comma. Never require an exact match. A name with words added or dropped is a looser match, which a read picks and a write asks about, as above. `sameText` from `pomerado/runtime` matches a name that differs only in case, accents, spacing, apostrophes, periods, commas or hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with the choice, but not for choosing from a list, where a short label can match a longer name it isn't, such as UK for Ukraine. When more than one option matches equally, a read may take the first in the site's order and return the one it used, as the site labels it; a write asks the caller to choose among them with a declared choice question, or refuses with `InvalidInput`, `field` that input and `available` listing each match, each selecting exactly one, before any commit mark. An address, pickup or drop-off value is the exception: only the address helpers choose it (above).",
+    "- Match the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name, such as a name with or without its accents (Abaca for Abacá), or a city alone or with its state and country after a comma. Never require an exact match. A name with words added or dropped is a looser match, which a read picks and a write asks about, as above. `sameText` from `pomerado/runtime` matches a name that differs only in case, accents, spacing, apostrophes, periods, commas or hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with the choice, but not for choosing from a list, where a short label can match a longer name it isn't, such as UK for Ukraine. When more than one option matches equally, a read may take the first in the site's order and return the one it used, as the site labels it; a write asks the caller to choose among them with a declared choice question, or refuses with `InvalidInput`, `field` that input and `available` listing each match, each selecting exactly one, before any commit mark, when they differ in product, size or record. Prefer resolving matches that differ in none of those from context: the group the request still needs filled, else the listing with no extra price, else the first. Return the one used, as the site labels it, and ask before taking one that costs more than another. An address, pickup or drop-off value is the exception: only the address helpers choose it (above).",
   ],
   // A value the caller names goes through the site's own search, not only a menu the page shows.
   [
@@ -1743,7 +1743,7 @@ it("has a read return what it could read over failing for one record or part", a
 it("has a tool scope a control the page repeats to the requested item's container", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
-    "When the page repeats a control, scope the read and the click to the container of the requested item or offer.",
+    "When the page shows equivalent controls or the same item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible one, over failing because more than one matched.",
   );
 });
 
@@ -1756,7 +1756,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value to options the tool reads itself, not through a picker, with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`. When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value to options the tool reads itself, not through a picker, with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches that differ in product, size or record are the caller's choice, asked or refused with them as `available`; resolve others from context (input schema above). When the value is not among",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["055faf83cebbf8b9c3a9e7c4b5dd1864bab18fc342a71f8b0b0071f15755562f", "core"],
+    ["2cb6465fd93124423a9409683e10609930730022e575ef61a73abd05375784d2", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["6f7485f4b28bd7ee12651d93dfb0012d221169dc3df0b96e948d2238d8260f71", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
