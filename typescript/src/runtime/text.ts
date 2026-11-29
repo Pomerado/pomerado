@@ -73,16 +73,17 @@ export const unitAmount = (text: unknown): string | undefined => {
  * numbers, neither a count (pk, ct or pc), is a size, whose numbers a label never holds as a count.
  * Next wins a label equal to the value once units are written one way, where a number the value
  * gives with no unit takes the one unit the labels write for that number wherever they hold it, if
- * it is always the same. So 3x3 names 3"x3" over 3"x3" (Pack of 3), but not over 3'x3'. Otherwise
- * a label matches when it has each of the value's other words; writes each of the value's amounts,
- * a number with its unit, and holds it at least as often as the value gives it; and either has each
- * number the value gives with no unit exactly once, where a size gives each such number once, or,
- * for a size, holds exactly the value's numbers, counts left out, in any order, and joins at least
- * as many of them with an x as the value does. A length written once, after its number, for
- * numbers an x joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in
- * each label, but only to rule labels out: a label must hold each amount the value then reads at
- * least as often, and a carried unit never narrows several matches down to one. One match is
- * `matched`, with its label; several are `ambiguous`, with them as `candidates`, and none is
+ * it is always the same, and also a unit they carry to it, below, when the value carries none. So
+ * 3x3 names 3"x3" over 3"x3" (Pack of 3), and 3x3 in over 3x3 in (Pack of 3), but not 3'x3'.
+ * Otherwise a label matches when it has each of the value's other words; writes each of the value's
+ * amounts, a number with its unit, and holds it at least as often as the value gives it; and either
+ * has each number the value gives with no unit exactly once, where a size gives each such number
+ * once, or, for a size, holds exactly the value's numbers, counts left out, in any order, and joins
+ * at least as many of them with an x as the value does. A length written once, after its number,
+ * for numbers an x joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in
+ * each label, but otherwise only to rule labels out: a label must hold each amount the value then
+ * reads at least as often, and a carried unit never narrows several matches down to one. One match
+ * is `matched`, with its label; several are `ambiguous`, with them as `candidates`, and none is
  * `missing`, with every label.
  */
 export const matchOption = (
@@ -166,9 +167,9 @@ export const matchOption = (
         isNumber(part.key) && [read.parts[index - 1], read.parts[index + 1]].some((near) => near?.key === "x"),
     ).length;
   // The one unit the labels write for a number wherever they hold it, if it is always the same.
-  const unitOf = (key: string) => {
+  const unitOf = (key: string, field: "unit" | "carried") => {
     const given = new Set(
-      options.flatMap((option) => option.parts.filter((part) => holds(part, key))).map((part) => part.unit),
+      options.flatMap((option) => option.parts.filter((part) => holds(part, key))).map((part) => part[field]),
     );
     return given.size === 1 ? [...given][0] : undefined;
   };
@@ -182,7 +183,10 @@ export const matchOption = (
       option.parts.length === wanted.parts.length &&
       wanted.parts.every(
         (part, index) =>
-          option.parts[index]?.key === part.key && option.parts[index]?.unit === (part.unit ?? unitOf(part.key)),
+          option.parts[index]?.key === part.key &&
+          (part.carried === undefined
+            ? [option.parts[index]?.unit, option.parts[index]?.carried].includes(unitOf(part.key, "carried"))
+            : option.parts[index]?.unit === (part.unit ?? unitOf(part.key, "unit"))),
       ),
   );
   if (alike.length > 0) return result(alike.map((option) => option.text));
