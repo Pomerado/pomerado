@@ -99,11 +99,14 @@ assume the cart starts empty, except as the last paragraph of this section says.
 confirm from the cart itself that the line reached
 the expected quantity (the earlier quantity plus the input, or the input), then call
 `verified()`, compare every other line with the before read and return the lines as read.
-Prefer needing only each line's identity, chosen options and quantity in that read, with every
-other value optional, so a price the page doesn't show clearly can't fail the read before
-`verified()` (writes skill, "Check the read-back"). Prefer comparing each requested option with
-the line's options and the options nested under them. When comparing lines
-before and after, such as to list other lines that changed, prefer comparing
+Prefer needing identity, chosen options and quantity only for the lines the run changes or
+buys, with every other value optional, so a price the page doesn't show clearly can't fail the
+read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page
+shows them, a line with no quantity control or price included, rather than as an error. Prefer
+comparing each requested option with the line's options and the options nested under them. When
+comparing two reads of the lines, such as to list other lines that changed, compare a line's
+values only where both reads could read them, so a value either couldn't read isn't a change, and
+prefer comparing
 `unit_price_minor` with `unit_price_minor` and `line_total_minor` with `line_total_minor` (core
 skill, output fields), so a line's quantity, new or above one, doesn't read as a price change.
 After the tool's final commit, a line that changed to another quantity than expected, such as
