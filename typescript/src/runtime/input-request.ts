@@ -1,4 +1,5 @@
 import { Data, Either, Schema, type Effect } from "effect";
+import { FileInput } from "./files.js";
 
 /**
  * One way for a running mint, maintenance or run to ask its caller. A
@@ -295,6 +296,12 @@ export const BrowserHandoffQuestion = Schema.Struct({
   show_inputs: ShownInputs,
 });
 
+/**
+ * A file the person attaches, which only a build asks for, on a host that takes file answers. The
+ * answer is a reference the host resolves, such as an upload's id; the host keeps the bytes.
+ */
+export const FileQuestion = Schema.Struct({ ...base, type: Schema.Literal("file") });
+
 export const Question = Schema.Union(
   ChoiceQuestion,
   MultiChoiceQuestion,
@@ -303,6 +310,7 @@ export const Question = Schema.Union(
   SecretQuestion,
   CredentialQuestion,
   BrowserHandoffQuestion,
+  FileQuestion,
 );
 export type Question = typeof Question.Type;
 
@@ -592,7 +600,8 @@ export type ValidAnswer =
   | { readonly type: "confirm"; readonly value: typeof ConfirmAnswer.Type }
   | { readonly type: "secret"; readonly value: string }
   | { readonly type: "credential"; readonly value: CredentialAnswer }
-  | { readonly type: "browser_handoff"; readonly value: BrowserHandoffAnswer };
+  | { readonly type: "browser_handoff"; readonly value: BrowserHandoffAnswer }
+  | { readonly type: "file"; readonly value: string };
 export type ValidAnswers = Readonly<Record<string, ValidAnswer>>;
 
 export class InvalidAnswer extends Data.TaggedError("InvalidAnswer")<{
@@ -732,6 +741,11 @@ const validateOne = (
       const decoded = decodeAs(BrowserHandoffAnswer, value);
       if (Either.isLeft(decoded)) return invalid("malformed");
       return Either.right({ type: "browser_handoff", value: decoded.right });
+    }
+    case "file": {
+      const decoded = decodeAs(FileInput, value);
+      if (Either.isLeft(decoded)) return invalid("malformed");
+      return Either.right({ type: "file", value: decoded.right });
     }
   }
 };

@@ -314,6 +314,8 @@ export const questionForReview = <E>(
           // Input names are the contract's identifiers, never caller text: nothing to screen.
           case "browser_handoff":
             return { ...base, show_inputs: question.show_inputs };
+          case "file":
+            return base;
         }
       }),
     );
@@ -414,8 +416,9 @@ export const answersForReview = <E>(
               : {};
         const other = "other" in beside ? beside.other : undefined;
         const note = "note" in beside ? beside.note : undefined;
+        // A file answer is the host's handle, never the caller's reference (`answeredFile`).
         const answer: AnsweredQuestion["answer"] | undefined =
-          given.type === "text"
+          given.type === "text" || given.type === "file"
             ? yield* screen(given.value)
             : given.type === "choice"
               ? yield* typeof given.value === "string"
