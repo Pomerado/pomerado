@@ -230,7 +230,8 @@ export const matchOption = (
  * (555) 123-4567; and one more group after a postal code of five digits or more that ends the
  * caller's value, so 46204 matches 46204-1234. Other punctuation is ignored. A dropped or changed
  * word or number fails, so 1420 Oak Road, Springfield never matches 1420 Oak Rd, Riverton, except
- * a country code the caller typed where the site shows none. An email, domain or file name, or a
+ * a country code the caller typed where the site shows none, and the four digits after a ZIP code
+ * of five that ends both values, so 46204-1234 matches 46204. An email, domain or file name, or a
  * `wanted` with no letter or digit, compares as it does without the option.
  *
  * With `{ ignoreClockTimes: true }`, each time of day written with a colon or with am or pm, such
@@ -362,6 +363,10 @@ export const sameText = (
       if (part.joined && last !== undefined) last.push(part);
       else items.push([part]);
     }
+    const tail = items[items.length - 1];
+    const end = site[site.length - 1];
+    if (tail?.length === 2 && /^\p{N}{5}$/u.test(tail[0]?.text ?? "") && /^\p{N}{4}$/u.test(tail[1]?.text ?? "") && end?.joined === false && end.text === tail[0]?.text)
+      tail.pop();
     // A country code: one to three digits after a plus sign, before the groups of a number.
     const country = (part: Part | undefined) =>
       part !== undefined && part.plus && !part.joined && /^\p{N}{1,3}$/u.test(part.text);
