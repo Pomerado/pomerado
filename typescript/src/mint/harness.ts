@@ -457,7 +457,8 @@ const readOrWritePick = (submitted: AgentInputRequest, answers: ValidAnswers) =>
  * the host's handle; anything else in its place could be the secret itself, so nothing is returned.
  * A `file` answer is the host's file handle too, shown as `answeredFile` describes it, with only its
  * handle, name, media type and size; a value that is no handle, or one the host describes as
- * another, could be the caller's reference, and fails the attempt the same way.
+ * another, could be the caller's reference, and fails the `request_input` call the same way,
+ * before anything of the answer is kept; the model may go on.
  */
 const answersForModel = (
   answers: ValidAnswers,
