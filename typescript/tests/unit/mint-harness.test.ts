@@ -2110,24 +2110,55 @@ it("returns a secret answer to the model as the host's handle and refuses anythi
   expect(JSON.stringify(refused)).not.toContain("otp-canary-5521");
 });
 
-it("returns a file answer to the model as its handle with only its name, type and size, on a host that takes files", async () => {
+it("returns a file answer to the model as its handle with only its name, type and size, and refuses anything else in its place", async () => {
   const fileQuestion = {
     questions: [{ id: "form", type: "file" as const, prompt: "The last page needs a signed form. Attach it." }],
   };
   const file = { handle: "{{file.f1}}", name: "form.pdf", media_type: "application/pdf", size: 2048 };
+  // A host's own record of the file holds more than the model may see, such as its reference.
+  const described = (handle: string) => ({ ...file, handle, reference: "upload-ref-1" });
+  let update: unknown;
   const handled = await fixture(
     (turn) =>
       Effect.gen(function* () {
         const result: unknown = JSON.parse(yield* turn.actions.requestInput(fileQuestion));
-        expect(result).toMatchObject({ status: "answered", answers: { form: file } });
-        expect(JSON.stringify(result)).not.toContain("upload-ref-1");
+        expect(result).toMatchObject({ status: "answered" });
+        expect(result).toHaveProperty("answers.form", file);
+        // The answered question confirms the input change that carries its handle.
+        update = JSON.parse(
+          yield* turn.actions.updateTask!({
+            summary: "Attach the signed form the last page needs.",
+            changes: [{ setting: "input", values: { form: "{{file.f1}}" } }],
+            confirmedBy: ["form"],
+            recommend: "update",
+          }),
+        );
       }),
     {
       askInput: () => Effect.succeed({ form: { type: "file" as const, value: "{{file.f1}}" } }),
-      answeredFile: (handle) => (handle === file.handle ? file : undefined),
+      answeredFile: described,
+      reviewTaskUpdate: () => Effect.succeed({ outcome: "allow" as const, rationale: "Confirmed." }),
+      applyTaskUpdate: () => Effect.succeed({ outcome: "applied" as const }),
     },
   );
   expect((await handled.run()).build).toBe("incomplete");
+  expect(update).not.toMatchObject({ status: "clarification_required" });
+  // A host that hands back the caller's reference breaks the contract, even one it can describe.
+  let failed: unknown;
+  const raw = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.either(turn.actions.requestInput(fileQuestion));
+        failed = result._tag === "Left" ? result.left : result.right;
+      }),
+    {
+      askInput: () => Effect.succeed({ form: { type: "file" as const, value: "upload-ref-1" } }),
+      answeredFile: described,
+    },
+  );
+  await raw.run();
+  expect(failed).toMatchObject({ _tag: "MintFailure", code: "Unavailable" });
+  expect(JSON.stringify(failed)).not.toContain("upload-ref-1");
   // A host that takes no file answers refuses the question before anyone is asked.
   let asked = 0;
   const refused = await fixture(
@@ -2142,7 +2173,7 @@ it("returns a file answer to the model as its handle with only its name, type an
       askInput: () =>
         Effect.sync(() => {
           asked++;
-          return { form: { type: "file" as const, value: "upload-ref-1" } };
+          return { form: { type: "file" as const, value: "{{file.f1}}" } };
         }),
     },
   );

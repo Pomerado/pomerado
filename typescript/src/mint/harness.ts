@@ -98,6 +98,7 @@ import { validateSignedInMarker } from "../destinations/signed-in-marker.js";
 import { isCardSlot } from "../destinations/payment-frames.js";
 import { finiteCaptureGap, finiteRunnerFailure } from "./runner-failure.js";
 import { isSecretHandle } from "./secret-handles.js";
+import { isFileHandle, MintFile } from "./file-handles.js";
 import { fileReadbackRule, isFileReadbackRefusal } from "./file-readback.js";
 import { cardReadbackRule, isCardReadbackRefusal } from "./card-readback.js";
 import { citesCallerRequest, citesConfirmedUpdate } from "./caller-citation.js";
@@ -454,13 +455,21 @@ const readOrWritePick = (submitted: AgentInputRequest, answers: ValidAnswers) =>
 /**
  * An answer as the model receives it: the value alone, keyed by question id. A `secret` answer is
  * the host's handle; anything else in its place could be the secret itself, so nothing is returned.
- * A `file` answer is the host's handle too, shown with its name, media type and size
- * (`answeredFile`); one the host can't describe fails the attempt the same way.
+ * A `file` answer is the host's file handle too, shown as `answeredFile` describes it, with only its
+ * handle, name, media type and size; a value that is no handle, or one the host describes as
+ * another, could be the caller's reference, and fails the attempt the same way.
  */
 const answersForModel = (
   answers: ValidAnswers,
-  answeredFile: ((handle: string) => object | undefined) | undefined,
+  answeredFile: ((handle: string) => unknown) | undefined,
 ) => {
+  const fileShown = (handle: string) => {
+    if (!isFileHandle(handle)) return undefined;
+    const described = Option.getOrUndefined(
+      Schema.decodeUnknownOption(MintFile)(answeredFile?.(handle)),
+    );
+    return described?.handle === handle ? described : undefined;
+  };
   const unhandled = (check: string) =>
     Effect.fail(
       new MintFailure({
@@ -476,7 +485,7 @@ const answersForModel = (
   )
     return unhandled("secret_answer_without_handle");
   const shown = Object.entries(answers).map(
-    ([id, answer]) => [id, answer.type === "file" ? answeredFile?.(answer.value) : answer.value] as const,
+    ([id, answer]) => [id, answer.type === "file" ? fileShown(answer.value) : answer.value] as const,
   );
   return shown.some(([, value]) => value === undefined)
     ? unhandled("file_answer_without_handle")
