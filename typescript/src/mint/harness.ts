@@ -356,12 +356,15 @@ const callerVisibleQuestion = (
  * Whether the agent's request asks the caller's consent to act on the site: unless the agent
  * marked it `asksConsent: false`, and always for a confirm or a secret question. Guardian's
  * question review names one rule for the whole request, which vouches for one question only, so a
- * request of several questions counts as asking it too.
+ * request of several questions counts as asking it too. `outputConfirm`: a read build's confirm
+ * Guardian allowed as an output change guards no save, so it asks none.
  */
-const asksConsent = (request: typeof AgentRequest.Type) =>
+const asksConsent = (request: typeof AgentRequest.Type, outputConfirm = false) =>
   request.asksConsent !== false ||
   request.questions.length > 1 ||
-  request.questions.some((question) => question.type === "confirm" || question.type === "secret");
+  request.questions.some(
+    (question) => (question.type === "confirm" && !outputConfirm) || question.type === "secret",
+  );
 /** The answers the agent recommends in its request, by question id. */
 const recommendedAnswers = (request: typeof AgentRequest.Type): Readonly<Record<string, unknown>> =>
   Object.fromEntries(
@@ -3118,7 +3121,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * whose host sets `handBackSignedInReadRepair`. A write repair whose host sets
        * `handBackWriteRepairQuestions` hands back, signed in or not, a question that asks no
        * consent (`asksConsent`); a script's question and a takeover's rejoined one count as asking
-       * it. Nor once the build handed back `noAnswerHandBackLimit` questions.
+       * it. A read build whose host sets `handBackSignedInReadBuildQuestions` hands back, signed
+       * in, one that asks no consent too. Nor once the build handed back `noAnswerHandBackLimit`
+       * questions.
        */
       const handsBackNoAnswer = (asksConsent = true) =>
         request.effect !== "ask" &&
@@ -3128,7 +3133,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           : !signedInOrHoldsLogin() ||
             (dependencies.handBackSignedInReadRepair === true &&
               request.mode === "maintenance" &&
-              buildEffect === "read")) &&
+              buildEffect === "read") ||
+            (dependencies.handBackSignedInReadBuildQuestions === true &&
+              request.mode === "mint" &&
+              buildEffect === "read" &&
+              !asksConsent)) &&
         noAnswerHandBacks < noAnswerHandBackLimit;
       /**
        * The minter's latest question handed back as no answer, while no other question was asked
@@ -8127,6 +8136,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               // Guardian's own reading of the question: one it allows only as deciding how the
               // tool works asks no consent, whatever the minter marked.
               let reviewedNoConsent = false;
+              let reviewedOutputChange = false;
               // One id from proposal on: its review, the request the caller sees and its end.
               const requestId = randomUUID();
               if (dependencies.capabilityQuestion === undefined) {
@@ -8149,6 +8159,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   review.outcome === "allow_business" &&
                   review.label !== undefined &&
                   noConsentQuestionLabels.includes(review.label);
+                reviewedOutputChange =
+                  review.outcome === "allow_business" && review.label === "changes_output";
                 // When the question came relative to the work before it, without reading the
                 // model's reasoning: how much ran first and whether sign-in was tried.
                 const priorPurposes = [...purposes.values()];
@@ -8274,7 +8286,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               for (const { questionId, reviewId } of confirms) confirmAsks.set(questionId, reviewId);
               askingId = requestId;
               askingEndsBuild = [...marks.values()].includes("endsBuild");
-              askingConsent = asksConsent(decoded) || !reviewedNoConsent;
+              askingConsent =
+                asksConsent(decoded, reviewedOutputChange && buildEffect === "read") ||
+                !reviewedNoConsent;
               askingRecommended = recommendedAnswers(decoded);
               handedBackQuestion = undefined;
               const answers = yield* dependencies.askInput(submitted, {

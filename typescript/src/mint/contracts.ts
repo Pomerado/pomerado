@@ -3056,6 +3056,15 @@ export interface MintDependencies {
    * stands. A core without it ignores it.
    */
   readonly handBackWriteRepairQuestions?: true;
+  /**
+   * A read build (`mode` `mint` with effect read) hands an unanswered request back to the minter
+   * as no answer even while it is signed in or holds a login, when the request asks no consent as
+   * `handBackWriteRepairQuestions` reads it, or is one confirm the minter marked
+   * `asksConsent: false` that Guardian's question review allowed as `changes_output`: a read build
+   * saves nothing, so such a confirm guards no save. Every other rule for an unanswered question
+   * stands. A core without it ignores it.
+   */
+  readonly handBackSignedInReadBuildQuestions?: true;
   /** See `MintTurn.autofillSignIn`. */
   readonly autofillSignIn?: true;
   /**
