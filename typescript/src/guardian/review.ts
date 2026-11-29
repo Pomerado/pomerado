@@ -561,6 +561,15 @@ export interface PendingExecution {
      */
     readonly signInCodes?: readonly string[];
     /**
+     * Host fact, question reviews only: `passkeysDeclined` when the host's browser declines every
+     * passkey, and `refusedSteps`, each sign-in step the host refused in this attempt, by its code,
+     * with the host's own reason. Absent from a host that does not record it.
+     */
+    readonly signInFacts?: {
+      readonly passkeysDeclined?: true;
+      readonly refusedSteps?: readonly { readonly code: string; readonly reason: string }[];
+    };
+    /**
      * A write build's recorded write path, screened: the one an act step declared or revised that
      * an execution review allowed, recorded once that step dispatched. Absent before the session's
      * first act step, and for a session a host started without one.
