@@ -74,7 +74,7 @@ export const unitAmount = (text: unknown): string | undefined => {
  * Next wins a label equal to the value once units are written one way, where a number the value
  * gives with no unit takes the one unit the labels write for that number wherever they hold it, if
  * it is always the same, and also a unit they carry to it, below, when the value carries none. So
- * 3x3 names 3"x3" over 3"x3" (Pack of 3), and 3x3 in over 3x3 in (Pack of 3), but not 3'x3'.
+ * 3x3 names 3"x3" over 3"x3" (Pack of 3), and 3x3 in over 3x3 in (Pack of 3), but not over 3'x3'.
  * Otherwise a label matches when it has each of the value's other words; writes each of the value's
  * amounts, a number with its unit, and holds it at least as often as the value gives it; and either
  * has each number the value gives with no unit exactly once, where a size gives each such number
@@ -185,7 +185,7 @@ export const matchOption = (
         (part, index) =>
           option.parts[index]?.key === part.key &&
           (part.carried === undefined
-            ? [option.parts[index]?.unit, option.parts[index]?.carried].includes(unitOf(part.key, "carried"))
+            ? option.parts[index]?.carried === unitOf(part.key, "carried")
             : option.parts[index]?.unit === (part.unit ?? unitOf(part.key, "unit"))),
       ),
   );
