@@ -77,12 +77,13 @@ export const unitAmount = (text: unknown): string | undefined => {
  * a label matches when it has each of the value's other words; writes each of the value's amounts,
  * a number with its unit, and holds it at least as often as the value gives it; and either has each
  * number the value gives with no unit exactly once, where a size gives each such number once, or,
- * for a size, holds exactly the value's numbers, counts left out, in any order. A length
- * written once, after its number, for numbers an x joins, as in 3x3 in or 3 in x 3, is carried to
- * each of them, in the value and in each label, but only to rule labels out: a label must hold each
- * amount the value then reads at least as often, and a carried unit never narrows several matches
- * down to one. One match is `matched`, with its label; several are `ambiguous`, with them as
- * `candidates`, and none is `missing`, with every label.
+ * for a size, holds exactly the value's numbers, counts left out, in any order, and joins at least
+ * as many of them with an x as the value does. A length written once, after its number, for
+ * numbers an x joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in
+ * each label, but only to rule labels out: a label must hold each amount the value then reads at
+ * least as often, and a carried unit never narrows several matches down to one. One match is
+ * `matched`, with its label; several are `ambiguous`, with them as `candidates`, and none is
+ * `missing`, with every label.
  */
 export const matchOption = (
   value: string,
