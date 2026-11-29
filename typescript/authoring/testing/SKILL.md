@@ -15,7 +15,8 @@ site account is a test account, prefers one no-match case in `test/cases.json` w
 item's id, key or URL: a made-up value in the site's own format that the site has no record of,
 expecting `invalid_input`, with `purpose` naming the capture of the site's not-found page. A host
 that runs it does so on the composed script with every commit mark settled, so it stops before
-any save; other hosts ignore it. A
+any save; other hosts ignore it. Where a build or repair adds test cases for a tool that takes a
+quantity, prefer one at quantity 2, finding the quantity control by its role and label. A
 read proves its operation with its example, run again after each fix as the core skill says, then tests what the example did not
 exercise with live cases, each designed to cover as much as it can. A read signed out runs a
 wide, varied first batch (below). A signed-in read runs at most four distinct inputs beyond its example

@@ -1881,7 +1881,7 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     "count every pick of a choice taken more than once toward them. Prefer reading choices that each carry a quantity control as their group's options, and setting each pick through that control. A pick can open groups nested under it, so prefer reading the dialog again after each pick.",
   );
   expect(text("cart")).toContain(
-    'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Prefer comparing each requested option with the line\'s options and the options nested under them.',
+    'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them; a line with no quantity control or price is reported, not an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
   );
   expect(text("caller-input")).toContain(
     "When those choices are ids, prefer giving each one's name in the message, plus whatever tells near-duplicates apart. In any list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart.",
@@ -1927,11 +1927,11 @@ it("renders the pinned standalone authoring", async () => {
     ["055faf83cebbf8b9c3a9e7c4b5dd1864bab18fc342a71f8b0b0071f15755562f", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["6f7485f4b28bd7ee12651d93dfb0012d221169dc3df0b96e948d2238d8260f71", "auth"],
-    ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
+    ["f73ae797a9afaa72831426357fb1f91755269d529fcdc0260a585452f243fd0d", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["12a50350f06cc5fbc75cf301ef8f07d448c7f2ef697f9280e0448d8ad077b131", "writes"],
-    ["242077fb03730e09dbeedc1533039e624586f8824891e5014732ecb7d598aad8", "cart"],
+    ["9ec1171a84ab6c7fe0e12b359ed6d4e6856fa3a7020e5cb13b14ad8f2eb22100", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["d7746b91e8c7f0887a4b02a9757ec027b830220958164b4f7bbdd289fcb76efc", "workspace/AGENTS.md"],
