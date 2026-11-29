@@ -142,9 +142,9 @@ changed, never its items, store name or totals.
 ## The delivery address
 
 When the site sets the delivery address on the account or the session rather than inside
-checkout, read the address the cart will use first. When it already matches the input, street
-and unit, compared with `readBackMatches` or `sameText` from `pomerado/runtime` (the core skill),
-change nothing and ask nothing. Setting it changes the account or session, so choosing
+checkout, read the address the cart will use first. When it already matches the input, matched
+with the core skill's place matcher and its unit compared with `sameText` from
+`pomerado/runtime`, change nothing and ask nothing. Setting it changes the account or session, so choosing
 it is a step with its own commit mark, and saving an address-book entry is another, separate one
 (the writes skill). Set it only when it differs, after every check that can refuse, such as
 finding the item and its options and that it can be ordered now, so a refusal leaves the account
@@ -252,8 +252,9 @@ be ordered now: return that as the item's refusal, naming that menu and its hour
 When the order must take one of a service's tiers of speed, class or service level, take the
 caller's choice from an optional input and keep it as given. A delivery speed left unset, or
 asked for as "standard", takes the free option the page offers that arrives soonest, for each
-shipment, in place of the tier the site presents as standard; with no free option, ask the caller
-which to use, showing each fee. For any other tier left unset, choose the tier the site presents
+shipment, in place of the tier the site presents as standard; with no free option, prefer asking
+the caller to choose among the offered options, each with its fee where the page shows it, and an
+option to stop that orders nothing, over refusing. For any other tier left unset, choose the tier the site presents
 as standard, not one sold as faster, larger or premium; when the site shows no standard tier, ask
 the caller which to use.
 

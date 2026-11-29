@@ -333,11 +333,14 @@ exception: it is optional unless the task can't run without it (below).
   helper's answer looks wrong for a site, refuse with its `available`; the fix belongs in the
   helper, not in the tool. A site that takes the address as typed, such as a search or form that
   goes on with the caller's text without a pick from its list, needs no match: type the caller's
-  text and read back what the site kept. Compare an address read back, there or before and after
-  a commit as the writes skill asks, with `readBackMatches(shown, wanted)` or `sameText` from
-  `pomerado/runtime` (Confirm, below), and an address the site rewrote as it was typed with
-  `sameText(shown, typed, { rewrite: true })` as the writes skill says, never with normalization
-  of your own. When a hosted
+  text and read back what the site kept. Prefer matching the caller's address against an address
+  the page shows, such as one read back there or before and after a commit as the writes skill
+  asks, or one the account or cart already uses, with the host's place matcher,
+  `matchAddressRows(address, [shown])` from `pomerado/runtime`, over comparing their text: the
+  usual forms of an address, such as Street and St., a state's name and its code, or a ZIP with or
+  without its four more digits, match the same place. Compare an address the site rewrote as it
+  was typed with `sameText(shown, typed, { rewrite: true })` as the writes skill says, never with
+  normalization of your own. When a hosted
   build's workspace guide names its own address helper, use that one instead of these.
 - Match the caller's proper nouns, such as places, venues and company names, with a fuzzy
   match that accepts the usual forms of the same name, such as a name with or without its
@@ -373,7 +376,9 @@ exception: it is optional unless the task can't run without it (below).
   as a new address or payee, matching the account's saved entries is fine.
 - On a write, every choice the session met is an input, costly choices included, and any
   other option, such as a seat, is an optional input, as the writes skill says ("Compose and
-  publish").
+  publish"). When a purchase offers no free delivery option and the input names none it offers,
+  prefer asking the caller to choose among the offered options, each with its fee where the page
+  shows it, and an option to stop that orders nothing, over refusing.
 - Never make an account-specific value (a passenger, loyalty number, saved card or
   address, account or member ID) an enum member, example or default in a public
   schema. Take it as a free-form input when the caller can name it, such as a loyalty
@@ -573,7 +578,10 @@ description says, except as below and for a write's record later cancelled, refu
   returning it.
 - The one exception is a record whose own page genuinely does not show the value, such as an
   item that is sold out and shows no amount, or a listing that shows no date yet. Then the value may be null only together with a
-  field that says why, such as its availability, and both descriptions say so.
+  field that says why, such as its availability, and both descriptions say so. In a new build,
+  when the request asks for a value a record's page doesn't show, prefer returning it this way,
+  as not shown and saying so, over refusing; a price limit's check and refusal, a shown total and
+  a purchase's confirm keep their rules.
 - Null never covers a needed value the page shows that the code failed to read: that throws
   `OperationFailure` naming it. Never turn a read of one that found nothing into null
   (`?.innerText ?? null`); a missing element is a failure, not an absence.
