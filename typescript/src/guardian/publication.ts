@@ -511,7 +511,8 @@ export const publicationWriteLaterStatePolicy =
  * instead of the site's own search, code that submits caller details in a step
  * the captures show creating an account or lasting record, in a read, source that requires a pop-up
  * shown only to some accounts or states, a write that does not reconcile the state it changes, a
- * write that throws for a value that differs after it called verified(),
+ * write that throws for a value that differs once its last commit step showed the written record,
+ * verified() or not,
  * source that branches on an instant check right after an action or navigation,
  * source that fails a record it opened from the site's results over a strict match of its visible
  * name, source that compares a site's date or time with today or the time in UTC rather than the
@@ -542,7 +543,7 @@ export const publicationOutputPolicy = [
   "Instant branch: source that branches on an instant check right after an action or navigation, before waiting for one of the states it expects.",
   "Fixed wait: source that pauses a fixed time instead of waiting for what the next step needs to draw or load, apart from a short pause between a polling loop's checks, or that gives such a wait a ceiling under 30 s.",
   "Unreconciled write, a confirmation finding instead: a write to existing state, such as a cart, that does not read it before and after the commit to check only the requested change happened.",
-  "Throw after verified, a confirmation finding instead: write source that throws for a value that differs, InputNotApplied included, after it called verified(), instead of reporting the difference in an output field its schema declares. Prefer moving the check before the commit mark, or reporting the difference.",
+  "Throw after a save, a confirmation finding instead: write source that throws for a value that differs, InputNotApplied included, once its last commit step's response or read-back showed the written record, whether or not it called verified(), instead of reporting the difference in an output field its schema declares. Prefer checking each requested value before that step's mark, then calling verified() and reporting any difference.",
   publicationCallerDecisionPolicy,
 ].join(" ");
 
