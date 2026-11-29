@@ -18,7 +18,10 @@ schema's: `limit` (1 to 50, default 20) and `cursor`; `next_cursor`, `next_curso
 `has_more`, `total_results`, `list_changed` and, when a list with more has no cursor,
 `next_cursor_unavailable`. Never rename them or write your own. Return rows
 in the site's order, each item once. A row's key is the item's own stable ID, such as a product
-number, SKU or listing ID, never its link text or position. When the site lists the same item
+number, SKU or listing ID, never its link text or position; where the site gives different items
+one ID (core skill, "Results, related records and groups"), the key is that ID with the path of
+the item's link, without its query, and its title where those match too, and the description says
+so. When the site lists the same item
 twice, such as a sponsored copy of an organic result, return the organic row at its organic
 position and drop the copy. A promoted row whose item the page lists only as promoted stays in
 place, counts toward `limit` and carries `sponsored: true`; drop it only when the request asks

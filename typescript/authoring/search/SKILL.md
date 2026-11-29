@@ -86,6 +86,18 @@ input schema says ("Inputs that tailor the answer"). When the tool takes a store
 gives a location but no store, refuse with `InvalidInput`, `field` the store input and
 `available` listing the stores the site offers for that location (caller-input skill), rather
 than picking one. Look up a value the caller names as the core skill's input schema says.
+Many stores keep a delivery location and a pickup store as separate settings: setting one never
+confirms the other, so set and read back each one the tool takes, return each applied value, and
+say in the description which of them the prices and availability are for.
+
+A location with no store near it, or outside the area the site delivers to or serves, is an
+answer, not a failure: return what the site shows for it, such as an empty store list or items
+with no pickup or delivery there, with the site's message in `<input>_note`, such as `zip_note`
+"No stores within 100 miles", beside the applied location: this is the core skill's fallback in
+"Inputs that tailor the answer". Never throw
+`InvalidInput` or `OperationFailure` for it, and never wait out a timeout for a store list the
+page will not show. A location the site says does not exist at all, such as a ZIP code it
+calls invalid, is the caller's mistake: `InvalidInput` quoting the site.
 
 ## Results
 
@@ -105,9 +117,8 @@ is nullable and null exactly on the cards that don't. A list of records whose fi
 user-defined, such as a CRM's or a table app's, follows the records skill for its output
 instead: a small default keyed by field name, with every other field through its inputs. Read
 the results once the rows you return
-have their key fields, filled in and holding still (`waitForRows`). When the site marks results
-as suggestions rather than matches, such as "no exact matches, showing similar items", return
-that. Keep the matches apart from related items, recommendations and sponsored carousels, and
+have their key fields, filled in and holding still (`waitForRows`). Say how well each result
+matches the query ("How well each result matches", below). Keep the matches apart from related items, recommendations and sponsored carousels, and
 mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
 skill's "Results, related records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
@@ -138,6 +149,38 @@ a tool that ranks the results ranks them against that query as well as the calle
 holds for the query an HTTP version's answer echoes. An echo that passes the `sameText` check
 above, with nothing on the page saying the site searched another query, is the caller's query,
 with `query_corrected` false.
+
+Different items the site gives one ID, such as bundles under one placeholder SKU, are not
+copies: the core skill's "Results, related records and groups" says how to return them.
+
+## How well each result matches
+
+Many sites answer a query nothing matches with other items and no label, so a caller can't tell
+the site's best guesses from what they asked for. A search that takes a free-text query returns,
+on each result, `match`, one of these, and its description says what each means:
+
+- `"site_suggested"`: the site labels the result, or the whole list, as something other than a
+  match, such as "No exact matches, showing similar items", "Did you mean" or a grid under its
+  no-results message. Return the site's words once, in a top-level `match_note`, null when the
+  site shows none.
+- `"exact"`: the site itself marks the result as a match for this query, such as with an
+  exact-match badge, or, when the site labels nothing, the result holds every identifying token of
+  the query (below).
+- `"unchecked"`: neither. The site ranked it, and nothing confirms it matches.
+
+The site's own label wins: a row under "No exact matches" is `site_suggested` even when it holds
+the query's words. When the site gives no signal, check each row against the query's identifying
+tokens: each code in it, a word that mixes letters and digits or holds four or more digits, such
+as a model, part or SKU number or an ISBN, and each quoted phrase; for a query with neither, each
+of its words, short numbers included, other than words like "the", "for" or "with" in the query's
+language. Compare whole tokens, never parts of a word: a plain word matches a whole word of the
+row's title, ignoring case, accents and a plural ending, so "pan" is not in "Japan"; a code
+matches a run of the row's title words or its own code fields, such as a model or SKU, joined
+without the spaces, hyphens or dots between them, so "AB 1234-X" holds `AB1234X`, while "AB1234XL"
+does not. A query of `cordless drill AB1234X` makes a row `exact` only when it holds `AB1234X`, and
+a made-up query such as `qzvx lamp` leaves every row `unchecked`. Check against the query the site
+searched when it corrected the caller's (above). Mark rows, never drop or reorder them: every row
+the site listed stays, in its order.
 
 ## Answer quickly
 
@@ -185,5 +228,5 @@ skill says, most of them together in one combined case, and also runs the path w
 optional input unset, which its example often already is; a signed-in one runs that combined case
 and at most one more. A search signed out's cases also include one query the site answers with a
 fallback or "no exact matches" view, whose expectation you write only after seeing what the site
-shows for it. Give each input an
+shows for it; none of its rows reads `match` `"exact"`. Give each input an
 `examples` value the site offers for a typical query.

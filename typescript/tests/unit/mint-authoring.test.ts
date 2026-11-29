@@ -1813,7 +1813,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
     "(`case_variant`). Return a site label the tool doesn't recognise as the site shows it, not under a catch-all value.",
   );
   expect(text("core")).toContain(
-    '- A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero: prefer returning it marked as a minimum.',
+    '`"from"` for a starting amount, "from $X" or "$X+", which is that minimum, not zero;',
   );
 });
 
@@ -1924,16 +1924,16 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["023ecfee0f620dfadd4b345815464b25d1d47eeef3e53a814c94e8d2465e1ec1", "core"],
-    ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
+    ["0a24b78bb5531bf6022827e6c6bf25510a24232f118904968fe74adfd81981ce", "core"],
+    ["c494c6108a5e73f66de63873554a3defddd587a04284b6476475866259e2e9ed", "search"],
     ["6f7485f4b28bd7ee12651d93dfb0012d221169dc3df0b96e948d2238d8260f71", "auth"],
-    ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
-    ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
+    ["c5bbf3f8d75bb93f5c705a98ecaa9782b972a7b21ed53de11dcdb5114125082c", "testing"],
+    ["09211fe26d272c414068d0be75f01cba2c1f89f28fd3affe7478446748a5883f", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["27902432498d594e249b547397f8f02c41076bca9f6c9db427c8f47dea93c908", "writes"],
     ["646dce32cefe3eecabe57673d0eebf90e746c867a62c7cb1bd962f95b3e0db5d", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
-    ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
+    ["697b246c085a56c5964bff2cffcee9a1e4464dab25c548a21212de6bc18bd6aa", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
@@ -2054,7 +2054,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["452841961fcb05ae5e899948d2acd8ce3befd5f3b00d2a4ef53aa1ffd4841792", "search"],
+    ["97d280ceb8e724bcd23565e297fb4fd04bda619b3431a22ac6b10ae9e291aee5", "search"],
     ["814ae519c3ef257f5780376c98f048bedcb9f20746cb95d465f88785d8eeb440", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(

@@ -480,6 +480,21 @@ exception: it is optional unless the task can't run without it (below).
   over-long value is refused before the site is touched; a date, time or code keeps its
   `pattern`; a fixed set is a `Literal` enum. Make an input
   optional only when the site accepts the field blank and the tool works without it.
+- An input that takes a URL of the site holds a `pattern` that accepts only the site's own hosts,
+  so a link to another site is refused before any run: anchored at the start, `http` or `https`,
+  any subdomain of the site's registrable domain, and each other domain the site's own links use
+  for the same records, such as a country domain or a short-link host:
+  `Schema.pattern(/^https?:\/\/(?:[A-Za-z0-9-]+\.)*example\.com(?:[/?#]|$)/u)`. That pattern is
+  the one place the site's registrable domain is written out (the rule against its hostname as a
+  literal, below, allows it), since a schema can't read `siteDomain`. A site that puts an
+  account on a host outside its registrable domain, such as a customer's own domain, gets no host
+  in the pattern, only
+  `^https?:\/\/[^/@]+(?:[/?#]|$)`, and the code checks the page is on the site as it does for any
+  page. An input that takes the site's own identifier, such as a product, listing or item number,
+  holds the site's ID format as a `pattern`, read from several real IDs across the site's listings
+  rather than the example's alone, and only as tight as they agree: `^[0-9]+$` when they are all
+  digits, with no length bound unless every ID you saw has the same length. A pattern that refuses
+  a URL or ID the site serves is a bug in the tool, so when unsure, keep it looser.
 - Start each field's description with how many values it takes and what each one is, such as "One city name" or "A list of airport codes", so the input's cardinality is clear. A description that starts "By design:" keeps that marker first and puts the number of values after it, such as "By design: one postal code, …", never before it.
 - When a field takes one value and a caller might send several, say "one per call" and prefer a
   `pattern` that refuses a list, such as several codes separated by commas, while still accepting
@@ -613,8 +628,44 @@ the request names. Leave out what is unrelated to the tool's purpose or of no us
   never computed, and its description says when it is null.
 - A total's label can change with the item count, so read each amount from its own element, found
   by its role, not from its label's exact text or the whole row's text.
-- A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero:
-  prefer returning it marked as a minimum.
+- Return a value as precisely as the site gives it, on the page or in its data, never more. A
+  date the site gives with no time stays a date (`CalendarDate`, below), such as a sale that "ends
+  Nov 30" as `ends_on` `"2026-11-30"`: never add a time such as 23:59:59 or midnight to fit a
+  timestamp field; give the field a date type instead. Beside each price a read returns, return
+  how exact it is, as `<price>_exactness`, such as `price_exactness` beside `price_minor`, the `_minor` suffix dropped:
+  `"exact"` when the site gives the amount as charged, the default; `"rounded"` only when the site
+  shows it shortened and what the tool reads holds no fuller amount, such as "$1.2K", or a whole
+  amount on a card whose item page shows cents; `"from"` for a starting amount, "from $X" or "$X+", which is that
+  minimum, not zero; and `"approximate"` for an estimate, such as "about $40" or "est. $40". A
+  range the page shows returns both of its ends.
+- A fact the page lists several values for, such as coupon or promo codes, conditions, sizes or
+  sellers, is a list holding each one in the page's order, never only the first.
+- Keep the site's own distinctions. Give each value the site tells apart its own enum value, such
+  as `new`, `open_box`, `refurbished` and `used` on a store that lists all four, and never fold
+  one into a nearby one: open-box is not used. Keep the site's words in `*_label`. When the
+  site's own category or label disagrees with other data on the page, such as catalog metadata,
+  return the one the page shows a person and the other in its own field.
+- A value the site keeps from this visitor is neither a value the record lacks nor a failure.
+  Tell these apart by what the page shows, and claim only what it shows:
+  - A value the site shows only to signed-in visitors, on every record, such as review scores
+    that need a site account, is not part of a tool that runs signed out: leave it out of the
+    schema and say in the description that it needs sign-in. Returning it takes a separate
+    signed-in tool, not a field that is null on every run; when the request needs it, settle
+    that with the owner (below, "Find contract gaps").
+  - A value some records show and others withhold with the site's own words, such as "See price
+    in cart", "Sign in for member price" or a lock over it: return it null on those records with
+    `<field>_access` `"sign_in_required"` or `"withheld"` (`"shown"` where it shows), and the
+    site's words in `<field>_note`. Declare `<field>_access` only on a field the site withholds
+    on some records.
+  - A record that shows no such value and says nothing about it, while its other fields loaded:
+    null, with `<field>_access` `"not_shown"` where the field has one.
+  - A block, a challenge, the site's rate limit, an error page or a page that never finished
+    loading is never a field's state: it ends the call ("Partial results", below), so the caller
+    sees a failed run, not a value the site keeps back. So is a prompt to sign in, or a lock,
+    where the site showed that same value to a signed-out visitor before, such as on this
+    record's card a moment earlier or on the same record in another run: some sites' bot
+    protection walls a session that way part way through. Call a value gated only when the site
+    withholds it from every fresh signed-out visit you made.
 - Expand collapsed text (a "more", "show all" or similar control) before reading it, and read it
   back: a value that ends in an ellipsis or holds the control's own label was read collapsed or
   cut short.
@@ -689,6 +740,14 @@ stands for a group, such as one product in several flavours or sizes, a hotel wi
 types or a building with several units for rent, is one result marked as a group (for example
 `kind: "group"`), with the options or count the card shows and a note that its link opens one
 member, never presented as one of its members.
+An ID field holds the site's own ID for that record, as the site shows it. When the site gives
+different records the same ID, such as one placeholder SKU like `000000` on several bundles, or
+one listing number on items that differ, keep every record and the site's ID on each, and mark
+it with `<id>_unique` `false`, such as `sku_unique`, `true` on the others. Never invent, compose or
+hash an ID in its place. Tell a shared ID from a copy by the record: a different title, price or
+variant is a different record, while a sponsored copy shows the same item, often under a tracking
+link. A bundle or kit lists its parts, each with its name, ID and role where the page or its data
+shows them.
 
 Then, for every field:
 - Prefer parsing what the page shows into typed fields over returning a result row, card or
@@ -827,7 +886,8 @@ Take the site origin from the context's `siteOrigin`. If it is undefined, fail b
 live navigation; offline fixtures intentionally have no live origin. Build URLs with
 `new URL("/", siteOrigin).href` or a fixed path the site links to (`AGENTS.md` says when a
 caller's value may go in a URL), and write them into the code. Never embed the site's hostname
-or account-specific origin as a literal in authored source, schema examples, or logs, and never replace it with `page.url()`
+or account-specific origin as a literal in authored source, schema examples, or logs, apart from the
+site's registrable domain in a URL input's `pattern` (the input schema, above), and never replace it with `page.url()`
 after a redirect. The host supplies the primary origin even when the model cannot see
 it. This value does not authorize other destinations or credential submission.
 For a tool whose sign-in moves each account to its own workspace host, `siteOrigin` is that

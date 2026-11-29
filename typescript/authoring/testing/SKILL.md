@@ -167,6 +167,21 @@ little time. Root some cases in the inputs and some in your own code, as below. 
   prefer an input the site matches nothing for, and name in its `purpose` the capture where the
   site applied that input and showed zero. Without a no-results answer, move on: it needs no
   `notTested` entry and no question.
+- one made-up value for each input that takes an identifier, a URL, a category or a location and
+  that the case above did not already make up, each in its own case with every other input
+  valid, since the first refused value ends the run:
+  - an identifier: one in the site's own format that names nothing, such as a real one with its
+    digits changed, expecting `invalid_input` from the site's not-found page;
+  - a URL: one on the site's own host whose path the site does not have, such as a real
+    listing's URL with its last part changed, expecting `invalid_input` quoting the site's
+    not-found page; a URL on another host needs no case when the input's `pattern` names the site's hosts, since it refuses that URL
+    (core skill, the input schema);
+  - a free-text category: one the site does not list, expecting `invalid_input` with the site's
+    categories in `available`, or `empty` when the site answers it with its no-results message; a
+    category input that is an enum needs no case, since its schema refuses the rest;
+  - a location: when the site has stores or a service area, a real one it has no store near or
+    does not serve, such as a ZIP code far from any of its stores, expecting `result` with the
+    site's message (search skill, "Location").
 
 Then cover each item below, in its own case or merged into one above where they fit together, or
 say under `notTested` why it does not apply to this tool:
@@ -270,9 +285,25 @@ passes, before the whole batch again. A pop-up
 or banner that shows only on some visits is closed whenever it shows, never waited for (forms
 skill). You get every result: its status, what it returned, and a failure's
 error with the source line that threw. Name cases in action `plan` to read their outputs (a large one comes
-as a digest naming the file that holds it), and check what they mean, not just pass or fail: every item matches the filters, the order follows
-the sort, the applied location is the one asked for or labeled as another, page 2 differs from
-page 1. A failing case is a bug in the tool: fix the code at that line. Never drop the input,
+as a digest naming the file that holds it), and check what they mean, not just pass or fail.
+Read each output as the caller who sent that input would, and ask whether it answers that input
+on its face:
+- every row matches the filters, and the query or a `match` that says it may not (search skill);
+- the order follows the sort the input names, apart from sponsored rows the site puts in line;
+- a count or total agrees with the rows: `total_results` 0 beside results is a misread, unless
+  the site's own count says nothing matched and the rows are marked as its suggestions;
+- no row is a placeholder, such as one whose key fields are empty or hold loading or skeleton
+  text, and no ID that several different items share goes unmarked (core skill, "Results,
+  related records and groups");
+- no value is more precise than the site gives it, on the page or in its data, and no fact the page lists several values for
+  comes back as one (core skill, output fields);
+- the applied location is the one asked for or labeled as another, and page 2 differs from
+  page 1.
+
+A passing case whose output a caller would see is wrong this way is a bug like a failing one: fix
+the read or mark what the page leaves open, never add a check that fails a run over how a value
+looks. A
+failing case is a bug in the tool: fix the code at that line. Never drop the input,
 narrow the schema except where the site itself bounds the value, or change a case's expectation
 to match what it returned to make it pass; fix the code. The one exception is a case that
 expected an answer the site itself does not give for that input. Confirm the site's own answer in

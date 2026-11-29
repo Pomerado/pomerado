@@ -54,7 +54,8 @@ pomerado:section publication.metadata-readers:end -->:
 - **Description.** 1–3 sentences for an agent deciding whether to call this tool: what it does,
   what it returns, and when to use it instead of a similar tool. Briefly state the design
   decisions, limits and interpretations a caller needs to read the result right (results per
-  page, date range, the site's default location, what it doesn't cover) and, for a write,
+  page, date range, the site's default location, what it doesn't cover, such as values the site
+  shows only to signed-in visitors, or a summary where the site has fuller data) and, for a write,
   exactly what changes on the site and whether it can be undone. Don't repeat the inputs; their field descriptions cover them.<!-- pomerado:section publication.site-naming -->
 
 ## What publication refuses
