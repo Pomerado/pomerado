@@ -265,7 +265,8 @@ export type HostRefusalSource = typeof HostRefusalSource.Type;
  * (`sign_in_destination`), a `signedIn` on a page showing the signed-in marker that the host
  * would not verify because the sign-in, after sending a screen, submitted no identifier with a
  * password or code (`sign_in_check`), a one-time code the site asked for that the host refused to
- * ask anyone for (`sign_in_code`), live tests the host refuses with no batch left
+ * ask anyone for (`sign_in_code`), a card fill the host refused because a purchase may already
+ * have charged (`card_refill`), live tests the host refuses with no batch left
  * (`live_tests_spent`), a
  * challenge on the site the host recorded and could not get past (`challenge`), and a refusal an
  * older worker's checkpoint kept without its source (`unrecorded`).
@@ -278,6 +279,7 @@ export type HostRefusalBasis =
         | "sign_in_destination"
         | "sign_in_check"
         | "sign_in_code"
+        | "card_refill"
         | "live_tests_spent"
         | "challenge"
         | "unrecorded";
@@ -3380,6 +3382,13 @@ export interface MintDependencies {
    * failures.
    */
   readonly signInCodeRefused?: () => boolean;
+  /**
+   * Whether the host refused the attempt's latest card fill because a purchase of the job may
+   * already have charged, so no step left in the attempt can pay. A `host_refused` block stands on
+   * it, named as the source `card_refill`. The harness reads it when the minter reports
+   * `host_refused`. Absent, the harness knows only the refusals it was handed as failures.
+   */
+  readonly cardRefillRefused?: () => boolean;
   /**
    * Whether the host refused a sign-in screen at its destination check, typing nothing because a
    * field, its form or its submit would send the login somewhere credentials may not go (an

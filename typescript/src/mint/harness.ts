@@ -4713,13 +4713,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // And its refusal to ask anyone for a sign-in code the site asked for.
         const signInCodeRefused =
           reason === "host_refused" && dependencies.signInCodeRefused?.() === true;
+        // And its refusal to fill a card again once a purchase may already have charged.
+        const cardRefillRefused =
+          reason === "host_refused" && dependencies.cardRefillRefused?.() === true;
         const hostCheckRefusing =
           hostRefused ||
           refillRefused ||
           signInDestinationRefused ||
           challengeRefused ||
           signInCheckRefused ||
-          signInCodeRefused;
+          signInCodeRefused ||
+          cardRefillRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
@@ -4854,7 +4858,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !signInDestinationRefused &&
           !challengeRefused &&
           !signInCheckRefused &&
-          !signInCodeRefused
+          !signInCodeRefused &&
+          !cardRefillRefused
         ) {
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
@@ -4898,6 +4903,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ...(signInDestinationRefused ? [{ source: "sign_in_destination" as const }] : []),
           ...(signInCheckRefused ? [{ source: "sign_in_check" as const }] : []),
           ...(signInCodeRefused ? [{ source: "sign_in_code" as const }] : []),
+          ...(cardRefillRefused ? [{ source: "card_refill" as const }] : []),
           ...(liveTestsSpent ? [{ source: "live_tests_spent" as const }] : []),
           ...(challengeRefused ? [{ source: "challenge" as const }] : []),
         ];

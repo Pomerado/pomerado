@@ -1196,6 +1196,23 @@ it("ends as host_refused on a sign-in code the host refused to ask for", async (
   expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "sign_in_code" }] });
 });
 
+// A paying host refuses to fill a card again once a purchase of the job may already have charged.
+// With no other refusal standing, the minter's host_refused report was refused as host_not_refused,
+// so the build could not end. The report now stands on the host's record of it.
+it("ends as host_refused on a card refill the host refused", async () => {
+  const explanation = "A payment may already have gone through, so the card can't be filled again.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("report_blocked", { reason: "host_refused", explanation }, "report")][index] ??
+      prose("Stopping."),
+    { cardRefillRefused: () => true },
+  );
+  const outcome = await f.run();
+  expect(f.requests).toHaveLength(1);
+  expect(outcome).toMatchObject({ blocked: { reason: "host_refused", explanation } });
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "card_refill" }] });
+});
+
 // A download over the host's own file caps is the host's limit, which no change to the source gets
 // past. A repair's host_refused report was refused as host_not_refused, so its minter could stop
 // only by asking the owner to narrow the request. The failed example now names the cap, and the
