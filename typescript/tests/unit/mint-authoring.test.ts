@@ -1144,7 +1144,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     "When the site has other cart tools (the core skill, `reference/site-tools.json`), prefer carrying over their handling of the page states this tool shares with them.",
     "Run each refusal of the caller's own input as soon as the page shows what it needs, before any check of the page's state that fails the run.",
     "Check only the options the tool sets or the caller asked for; read any other preselected option, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in the confirm, rather than failing.",
-    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows no final total before it, the limit is a best-effort cap: check it against an estimate, the sum of each item's price times its quantity, plus 12% of that sum for tax, plus every other charge the page shows, and refuse for the limit only when the estimate is over it. Say plainly in the confirm, and in the output when it reports that estimate, that the total is an estimate. When the caller set a limit and the page shows no price at all, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
+    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the checkout shows each item's price but no final total before it, the limit is a best-effort cap: check it against an estimate, the sum of each item's price times its quantity, plus 12% of that sum or the tax the page shows for the purchase when more, plus every other charge the page shows for it, or any total the page shows for it when more, and refuse for the limit only when the estimate is over it. The confirm's `order` then gives the estimate as its `total` and its tax as `tax`. Say plainly in the confirm, and in a refusal or output that reports the estimate, that it is an estimate, and name in the confirm what the page says isn't included yet. When the caller set a limit and the page shows neither a final total nor each item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
     "Where the build runs test cases (testing skill), prefer including an item already in the cart, an item the site shows as unavailable, an item shown at a discounted price and an item the site's search shows twice, and, for a checkout, a cart under the store's minimum and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on without it.",
     "and return the state the site shows, in its own words, as the refusal for the item,",
     'A delivery speed left unset, or asked for as "standard", takes the free option the page offers that arrives soonest, for each shipment, in place of the tier the site presents as standard; with no free option, ask the caller which to use, showing each fee.',
@@ -1804,7 +1804,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
     "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins. When the tool's",
   );
   expect(text("cart")).toContain(
-    "that the total is an estimate. When the caller set a limit and the page shows no price at all, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
+    "isn't included yet. When the caller set a limit and the page shows neither a final total nor each item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
   );
   expect(text("writes")).toContain(
     "`total` is what the commit will charge the caller, and the lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
@@ -1931,7 +1931,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["12a50350f06cc5fbc75cf301ef8f07d448c7f2ef697f9280e0448d8ad077b131", "writes"],
-    ["a5980cb05ee88372f842e55a7b220a6b8806b883f6bd11a2e11a147b7913ddc8", "cart"],
+    ["5489f584cbd768449ea3927372edbf56cdbcf1a0cd4d4f1092ef7f859a27293c", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["d7746b91e8c7f0887a4b02a9757ec027b830220958164b4f7bbdd289fcb76efc", "workspace/AGENTS.md"],
