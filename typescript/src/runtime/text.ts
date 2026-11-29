@@ -76,13 +76,14 @@ export const unitAmount = (text: unknown): string | undefined => {
  * (Pack of 2), and 3x3 in over 3x3 in (Pack of 2). Otherwise a label matches when it has each of
  * the value's other words; writes each of the value's amounts, a number with its unit, and holds it
  * at least as often as the value gives it; and has each number the value gives with no unit exactly
- * once, where the value gives it once. With none, labels equal to the value but for the units of
- * the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are ambiguous when there are two or
- * more. A length written once, after its number, for numbers an x joins, as in 3x3 in or 3 in x 3,
- * is carried to each of them, in the value and in each label, but otherwise only to rule labels
- * out: a label must hold each amount the value then reads at least as often, and a carried unit
- * never narrows several matches down to one. One match is `matched`, with its label; several are
- * `ambiguous`, with them as `candidates`, and none is `missing`, with every label.
+ * once, where the value holds it only once, with or without a unit. With none, labels equal to the
+ * value but for the units of the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are
+ * ambiguous when there are two or more. A length written once, after its number, for numbers an x
+ * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
+ * otherwise only to rule labels out: a label must hold each amount the value then reads at least as
+ * often, and a carried unit never narrows several matches down to one. One match is `matched`, with
+ * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
+ * label.
  */
 export const matchOption = (
   value: string,
@@ -174,7 +175,7 @@ export const matchOption = (
       wanted.stated.every(
         (amount) => count(option.stated, amount) > 0 && count(option.carried, amount) >= count(wanted.stated, amount),
       ) &&
-      wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.bare, number) === 1) &&
+      wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.keys, number) === 1) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
   // With none, labels equal to the value but for the units of the numbers it gives none fit equally,
