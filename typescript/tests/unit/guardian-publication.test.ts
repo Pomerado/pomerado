@@ -1303,7 +1303,8 @@ describe("the publication policy", () => {
 
   // A check that needs the page to show something a correct run may not show, or that stops on
   // what neither the caller asked for nor the tool changes for anything but a problem the page
-  // shows, stops correct runs in every kind of tool. The rule sits in the output rules, which every
+  // shows, stops correct runs in every kind of tool; so does a write's check on page state its
+  // action does not depend on. The rule sits in the output rules, which every
   // host's review and the minter both read.
   it("finds a check that can stop a run where the task went right", () => {
     const wrongFailure = publicationOutputPolicy.slice(
@@ -1311,7 +1312,7 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a check that can stop a run whose page shows the task went right, or one that stops for anything other than a problem the page shows while guarding what neither the caller asked for nor the tool itself changes.",
+      "So is a check that can stop a run whose page shows the task went right, one that stops for anything other than a problem the page shows while guarding what neither the caller asked for nor the tool itself changes, or a write's check that stops on page state the caller did not ask for and its action does not depend on, which never includes whether the site refuses it, what a purchase buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment or the final confirm with the items and total it showed. A fix to a check on those keeps the check and reads and matches the page right.",
     );
   });
 

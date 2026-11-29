@@ -229,7 +229,8 @@ pomerado:section publication.saved-files:end -->.
      never required;
    - a tool's checks reject no run whose page shows the task went right, and one guarding what
      neither the caller asked for nor the tool itself changes stops only for a problem the page
-     shows;
+     shows; a write never stops on page state the caller did not ask for and its action does not
+     depend on;
    - declared questions ask only what the page or the caller uniquely knows, never a login;
    <!-- pomerado:section publication.declared-refusal:start
 - a write runs every check that can refuse, such as a limit on its total, before the mark of
