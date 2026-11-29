@@ -525,6 +525,10 @@ again before you go on. The host signs in on the same browser while your script 
 makes during that time, even from a timer or a promise it never awaited, is held until the host is
 done, then sent in order.
 
+When a signed-in start lands on a site error or access-denied page that moves on by itself, prefer
+waiting for the page's own move to its next address, not a fixed delay, before asking the host to
+sign in again: a sign-in screen that isn't showing yet can't be filled.
+
 A code screen a later step shows is a second sign-in (above): once `signedIn` confirmed it,
 `ensureSignedIn()` fills it in runs: call it right after the step that reaches that screen.
 
