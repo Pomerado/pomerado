@@ -4175,6 +4175,10 @@ it("still refuses a press in a fuller state when a box typed before it and not s
   expect(events).toContainEqual(expect.objectContaining({ reason: "fuller_state" }));
   expect(site.fills).toEqual(["email"]);
   expect(site.clicks).toEqual([]);
+  // The replay's end names the rule that refused the press and where it sends by kind, no value.
+  const refusal = events.find((event) => event["stage"] === "step" && event["outcome"] === "refused");
+  expect(refusal).toMatchObject({ check: "submits_changed", part: "form_method", destinationKind: "same_site" });
+  expect(JSON.stringify(refusal)).not.toMatch(/example\.test|owner@/u);
 });
 
 it("reads again at a fuller state's press only the boxes typed before it that its own step holds", async () => {

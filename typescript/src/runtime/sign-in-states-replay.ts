@@ -2,7 +2,7 @@ import { Clock, Duration, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import { type AutofillRecipeStep, handsOffSignIn, type RejectedMarker } from "../destinations/autofill-recipe.js";
 import { handOffPrompt, type SignInMethodChoice } from "../destinations/autofill-contracts.js";
-import { urlOrigin } from "../destinations/autofill-refusal.js";
+import { urlOrigin, withCheck } from "../destinations/autofill-refusal.js";
 import { resolvedPage } from "../destinations/sign-in-recipe.js";
 import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
 import {
@@ -66,6 +66,7 @@ import { admitScreen, noteExactSent } from "./autofill-replay-workspace.js";
 import { codeRowFields, isCodeRowByPlace } from "./autofill-unrecorded-code.js";
 import { isExtraSecret, isIdentifier, provesLogin, screenSubmit, submittedLoginProof } from "./autofill-state.js";
 import { type AutofillLogin, guessRefused } from "./autofill-values.js";
+import { sameSite } from "./same-site.js";
 import { workspaceHost } from "./workspace-origin.js";
 
 // A sign-in replayed from a library of states, never from a recipe: the page is looked at again
@@ -245,10 +246,10 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
    */
   admission: string | undefined;
   /**
-   * The host's refusal of the controls `shownOn` looked for last, with their state's key, for the
-   * step event of a replay that ends with its reason (`refusedState`); none once they showed. Where
-   * several states of one look were refused for the same reason, it is the last one looked for,
-   * where `matchState` ends with the first one's reason.
+   * The host's refusal of the controls `shownOn` looked for last, or of a press (`submitsChanged`),
+   * with their state's key, for the step event of a replay that ends with its reason
+   * (`refusedState`); none once they showed. Where several states of one look were refused for the
+   * same reason, it is the last one looked for, where `matchState` ends with the first one's reason.
    */
   refused: { readonly state: string; readonly refusal: AutofillRefusal } | undefined;
   /**
@@ -2736,32 +2737,67 @@ const noteSubmits = (readBefore: ReadBefore, step: AutofillStep, inspection: Aut
  * GET or elsewhere. A box `step` types for the first time is the host's own to judge in
  * `inspection`. A box the page no longer shows, or no longer lets be typed, has no reading again,
  * and one its reading again refuses as sitting or sending off the site counts as changed. A change
- * of where on the same origins a form posts sends nothing anywhere new, and goes on.
+ * of where on the same origins a form posts sends nothing anywhere new, and goes on. A press so
+ * refused is kept, in `state`, for the step event of the replay's end (`refusedState`): a reading
+ * again's own refusal as it is, else the check `submits_changed` with the part that turned
+ * (`submit_method`, `form_method` or `form_action`) and the kind of where it now sends
+ * (`destinationKind`), value-free.
  */
 const submitsChanged = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
+  state: StateEntry,
   readBefore: ReadBefore,
   step: AutofillStep,
   inspection: AutofillInspection,
 ) =>
   Effect.gen(function* () {
+    const refuse = (refusal: AutofillRefusal) => {
+      run.refused = { state: state.key, refusal };
+      return true;
+    };
+    const turnedTo = (part: string, siteOrigin: string, actions: readonly string[] = []) =>
+      refuse(
+        withCheck({ outcome: "refused", reason: "credential_target_refused" }, "submits_changed", {
+          part,
+          destinationKind: destinationKind(siteOrigin, actions),
+        }),
+      );
     const [first] = readBefore.boxes.values();
     const before = readBefore.submit ?? first?.submits;
     if (before === undefined) return false;
-    if (inspection.targets.submit?.submitMethod === "get" && !before.get) return true;
+    const { submit } = inspection.targets;
+    if (submit?.submitMethod === "get" && !before.get)
+      return turnedTo("submit_method", inspection.siteOrigin, submit.actions);
     const turned = (before: Submits, now: Submits) =>
-      (now.get && !before.get) || (now.namesGet && !before.namesGet) || now.origins !== before.origins;
+      (now.get && !before.get) || (now.namesGet && !before.namesGet)
+        ? "form_method"
+        : now.origins !== before.origins
+          ? "form_action"
+          : undefined;
     for (const [selector, typed] of readBefore.boxes) {
       const at = step.fields.findIndex((field) => field.selector === selector);
       const read = at === -1 ? yield* run.input.hooks.inspect(typed.step) : inspection;
       if ("outcome" in read) {
-        if (read.reason === "credential_target_refused") return true;
+        if (read.reason === "credential_target_refused") return refuse(read);
         continue;
       }
-      if (turned(typed.submits, submitsBy(read.targets.fields[at === -1 ? 0 : at]))) return true;
+      const target = read.targets.fields[at === -1 ? 0 : at];
+      const part = turned(typed.submits, submitsBy(target));
+      if (part !== undefined) return turnedTo(part, read.siteOrigin, target?.actions);
     }
     return false;
   });
+
+/**
+ * Where a press would send what was typed, by kind alone, for a log: another site than the one
+ * the reading judged against (`other_site`), else nowhere a web origin names, such as a script or
+ * no destination at all (`unverified`), else that site (`same_site`).
+ */
+const destinationKind = (siteOrigin: string, urls: readonly string[]) => {
+  const parsed = urls.map((url) => (urlOrigin(url).includes("//") ? URL.parse(url) : null));
+  if (parsed.some((url) => url !== null && !sameSite(siteOrigin, url))) return "other_site";
+  return parsed.length === 0 || parsed.includes(null) ? "unverified" : "same_site";
+};
 
 /** Whether the page no longer shows a control of `step`, as the host's inspection finds it. */
 const goneFrom = <E extends YieldableError, V extends string, L extends AutofillLogin>(
@@ -2910,7 +2946,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         if (typeof here === "string") return stopped(run, here);
         if ("ended" in here) return here;
         // A fill that presses after boxes typed before it, on a reading taken since.
-        if ((asked !== typing || keyed) && (yield* submitsChanged(run, readBefore, asked, here)))
+        if ((asked !== typing || keyed) && (yield* submitsChanged(run, state, readBefore, asked, here)))
           return stopped(run, "credential_target_refused");
         // How the state's submit's submission goes before its first box is typed, where this
         // fill's reading doesn't read it.
@@ -3022,7 +3058,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         ? yield* shownOn(run, state, press)
         : yield* shownWithin(run, state, press, until);
       if (typeof here === "object" && "ended" in here) return here;
-      if (typeof here === "object" && (yield* submitsChanged(run, readBefore, press, here)))
+      if (typeof here === "object" && (yield* submitsChanged(run, state, readBefore, press, here)))
         return stopped(run, "credential_target_refused");
       // A press without the code's boxes, as a fuller state's after a box of its own, still goes
       // once the page sent the code.
@@ -3050,7 +3086,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         const keyed: AutofillStep = { ...rest, submitKey: "Enter" };
         const shown = yield* shownOn(run, state, keyed);
         if (typeof shown === "string") return stopped(run, shown);
-        if (yield* submitsChanged(run, readBefore, keyed, shown)) return stopped(run, "credential_target_refused");
+        if (yield* submitsChanged(run, state, readBefore, keyed, shown)) return stopped(run, "credential_target_refused");
         const enter = yield* replay.runStep(keyed, shown);
         if (enter !== undefined) return stopped(run, enter);
         replay.progress.anythingSent = true;
@@ -3218,7 +3254,7 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
     const checked = input.hooks.checksCodeSent === true;
     if (!checked && (own || (codeOnly && (here.targets.submit?.submitMethod ?? null) === null)))
       return yield* skipped(own ? "submit" : "Enter", "no_code_sent_check");
-    if (yield* submitsChanged(run, readBefore, keyed, here)) return "credential_target_refused" as const;
+    if (yield* submitsChanged(run, state, readBefore, keyed, here)) return "credential_target_refused" as const;
     if (yield* pageSentCode(run, readBefore.since, replay.state.filled.get("code"))) return yield* skipped(own ? "submit" : "Enter", "page_sent");
     const pressed = yield* resubmit({ step: keyed, inspection: here });
     const sent = maySend(pressed);
@@ -3237,7 +3273,7 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
     const tabbed: AutofillStep = { ...keyed, codeKey: "Tab" };
     const shown = yield* shownOn(run, state, tabbed);
     if (typeof shown === "string") return yield* skipped("Tab", shown);
-    if (yield* submitsChanged(run, readBefore, tabbed, shown)) return "credential_target_refused" as const;
+    if (yield* submitsChanged(run, state, readBefore, tabbed, shown)) return "credential_target_refused" as const;
     const nudged = yield* resubmit({ step: tabbed, inspection: shown });
     if (maySend(nudged)) yield* input.emit({ stage: "retried", reason: "tab_after_enter" });
     yield* input.emit(stepDiagnostic(tabbed, nudged));
