@@ -194,17 +194,19 @@ over passing on the site's generic words.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A checkout that takes a limit of the caller's, such as
-a maximum total, reads the final total and compares it before the order's commit mark, and
-refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
+a maximum total, reads the final total, or the estimate below when the page shows none, and
+compares it before the order's commit mark, and refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
 and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
 page shows what it needs, before any check of the page's state that fails the run. Check only the
 options the tool sets or the caller asked for; read any other preselected option, except a
 membership, subscription, trial or safety default the tool turns off, as page state and name it in
 the confirm, rather than failing. Check the caller's limit against the amount the order charges
-after credits, as the page shows it, before the purchase click. When tax, fees or shipping aren't
-shown until after it, check the limit against what is shown, name in the confirm what isn't
-included yet, and don't refuse for it. When the caller set a limit and the page shows no price at
-all, refuse with `InvalidInput`, `field` the limit, before the purchase click.
+after credits, as the page shows it, before the purchase click. When the page shows no final total
+before it, the limit is a best-effort cap: check it against an estimate, the sum of each item's
+price times its quantity, plus 12% of that sum for tax, plus every other charge the page shows, and
+refuse for the limit only when the estimate is over it. Say plainly in the confirm, and in the
+output when it reports that estimate, that the total is an estimate. When the caller set a limit
+and the page shows no price at all, refuse with `InvalidInput`, `field` the limit, before the purchase click.
 Never add items, raise a quantity or change the
 delivery method to meet a limit. While building, ask the
 caller to revise or stop, as `AGENTS.md` says. When they stop, or their answer cannot be met
