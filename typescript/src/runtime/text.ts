@@ -67,13 +67,16 @@ export const unitAmount = (text: unknown): string | undefined => {
 /**
  * The one option among `labels`, such as an item's sizes, variants or packs, that the caller's
  * `value` names. A label equal to the value, both read by `foldChoiceText` with an inch mark kept
- * apart from a foot mark, wins, even when longer labels hold it, and next one equal to it once
- * units are written one way. Otherwise each number, with its sign, point or slash, binds to the
- * unit word right after it, else right before it: a unit as `unitAmount` reads it, or a pack (pk,
- * and the N of pack of N). A label matches when it has each of the value's numbers with the same
- * unit, each number the value gives with no unit exactly once, and each of the value's other
- * words. One match is `matched`, with its label; several are `ambiguous`, with them as
- * `candidates`, and none is `missing`, with every label.
+ * apart from a foot mark, wins, even when longer labels hold it. Otherwise each number, with its
+ * sign, point or slash, binds to the unit word right after it, else right before it: a unit as
+ * `unitAmount` reads it, or a pack (pk, and the N of pack of N). A unit written once for numbers an
+ * x joins, as in 3x3 in or 3 in x 3, is each one's unit. Next wins a label equal to the value once
+ * units are written one way, where a number the value gives with no unit takes the one unit every
+ * label gives that number, if they all give it the same, so 3x3 names 3"x3" over 3"x3" (Pack of 2)
+ * but not over 3'x3'. Otherwise a label matches when it has each of the value's numbers with the
+ * same unit, at least as often as the value gives it, each number the value gives with no unit as
+ * often as the value does, and each of the value's other words. One match is `matched`, with its
+ * label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every label.
  */
 export const matchOption = (
   value: string,
@@ -83,6 +86,7 @@ export const matchOption = (
   | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] } => {
   const unit = (word = "") => (/^(?:pack|pk)s?$/u.test(word) ? "pk" : unitAmount(`1 ${word}`)?.slice(2));
   const isNumber = (token: string) => /^[-+]?\.?\p{N}/u.test(token);
+  const count = (list: readonly string[], item: string) => list.filter((entry) => entry === item).length;
   // An inch mark folds to one foot mark, so it reads as a double quote first.
   const fold = (text: string) => foldChoiceText(text.replace(/″|′′|''|’’/gu, '"'));
   const read = (text: string) => {
@@ -93,21 +97,30 @@ export const matchOption = (
     const tokens =
       folded.match(/(?:(?<![\p{L}\p{N}])[-+]?\.?)?\p{N}+(?:[.,/⁄]\p{N}+)*|fl oz|\p{L}+|(?<=\p{N})["'”’″′]/gu) ?? [];
     const bound = new Set<number>();
-    const amounts: string[] = [];
-    const bare: string[] = [];
+    const units = new Map<number, string | undefined>();
     for (const [index, token] of tokens.entries()) {
       if (!isNumber(token)) continue;
       const at = [index + 1, index - 1].find((next) => !bound.has(next) && unit(tokens[next]) !== undefined);
-      if (at === undefined) {
-        bare.push(token);
-        continue;
-      }
+      if (at === undefined) continue;
       bound.add(at);
-      amounts.push(`${token} ${unit(tokens[at])}`);
+      units.set(index, unit(tokens[at]));
     }
     const keys = tokens.map((token) => unit(token) ?? token);
+    // Each number with its unit, if it has one, and each other word, in order.
+    const parts = keys.flatMap((key, index) => (bound.has(index) ? [] : [{ key, unit: units.get(index) }]));
+    // A unit written once for numbers an x joins, as in 3x3 in, is each one's unit.
+    for (const step of [-2, 2]) {
+      const order = [...parts.entries()];
+      for (const [index, part] of step < 0 ? order : order.reverse()) {
+        if (part.unit === undefined && isNumber(part.key) && parts[index + step / 2]?.key === "x") {
+          part.unit = parts[index + step]?.unit;
+        }
+      }
+    }
+    const amounts = parts.flatMap((part) => (part.unit === undefined ? [] : [`${part.key} ${part.unit}`]));
+    const bare = parts.flatMap((part) => (part.unit === undefined && isNumber(part.key) ? [part.key] : []));
     const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
-    return { text, tokens, keys, amounts, bare, words };
+    return { text, tokens, keys, parts, amounts, bare, words };
   };
   const result = (found: readonly string[]) =>
     found.length === 1 && found[0] !== undefined
@@ -117,12 +130,26 @@ export const matchOption = (
   const options = labels.map(read);
   const same = labels.filter((label) => fold(label) === fold(value));
   if (same.length > 0 || wanted.tokens.length === 0) return result(same);
-  const alike = options.filter((option) => option.keys.join(" ") === wanted.keys.join(" "));
+  // The one unit every label gives a number, if they all give it the same.
+  const unitOf = (key: string) => {
+    const given = new Set(
+      options.flatMap((option) => option.parts.filter((part) => part.key === key)).map((part) => part.unit),
+    );
+    return given.size === 1 ? [...given][0] : undefined;
+  };
+  const alike = options.filter(
+    (option) =>
+      option.parts.length === wanted.parts.length &&
+      wanted.parts.every(
+        (part, index) =>
+          option.parts[index]?.key === part.key && option.parts[index]?.unit === (part.unit ?? unitOf(part.key)),
+      ),
+  );
   if (alike.length > 0) return result(alike.map((option) => option.text));
   const matches = options.filter(
     (option) =>
-      wanted.amounts.every((amount) => option.amounts.includes(amount)) &&
-      wanted.bare.every((number) => option.tokens.filter((token) => token === number).length === 1) &&
+      wanted.amounts.every((amount) => count(option.amounts, amount) >= count(wanted.amounts, amount)) &&
+      wanted.bare.every((number) => count(option.tokens, number) === count(wanted.bare, number)) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
   return result(matches.map((option) => option.text));
