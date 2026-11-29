@@ -32,11 +32,13 @@ export const liveTestsEvidencePath = "publication/tests.json";
 export const maximumBatchCases = 50;
 /**
  * The most distinct inputs a signed-in read runs live tests on in one build or repair, beyond its
- * example, chosen as the testing skill says: its combined case first, then the cases that cover the
- * most, such as one made-up key for an input that takes a record's own key. Running a counted input
- * again, after a fix or on the HTTP version, is free. A read signed out has no such limit.
+ * example, chosen as the testing skill says: its combined case first, then one no-match case, such
+ * as a made-up key for an input that takes a record's own key. Each runs on the caller's own
+ * signed-in account, where even a read can trip the site's security checks, so the bound stays
+ * small. Running a counted input again, after a fix or on the HTTP version, is free. A read signed
+ * out has no such limit.
  */
-export const signedInTestInputLimit = 4;
+export const signedInTestInputLimit = 2;
 
 /**
  * A test input's identity for the signed-in limit: its JSON with object keys sorted, so the same

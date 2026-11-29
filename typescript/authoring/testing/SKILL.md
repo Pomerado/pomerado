@@ -1,6 +1,6 @@
 ---
 name: testing
-description: Design and run combined live test cases for a read. A read signed out runs a wide, varied first batch of about 10 to 20; a signed-in read runs four inputs at most. A write skips this skill and proves its tool with one run.
+description: Design and run combined live test cases for a read. A read signed out runs a wide, varied first batch of about 10 to 20; a signed-in read runs two inputs at most. A write skips this skill and proves its tool with one run.
 ---
 
 # Test a read with combined live cases
@@ -18,7 +18,7 @@ that runs it does so on the composed script with every commit mark settled, so i
 any save; other hosts ignore it. A
 read proves its operation with its example, run again after each fix as the core skill says, then tests what the example did not
 exercise with live cases, each designed to cover as much as it can. A read signed out runs a
-wide, varied first batch (below). A signed-in read runs at most four distinct inputs beyond its example
+wide, varied first batch (below). A signed-in read runs at most two distinct inputs beyond its example
 (Signed-in reads, below). Report what
 no run exercised as untested in `coverage`. The scope follows what the tool is now: a read that
 becomes a write mid-build, a repair included, stops testing from then on; a read that signs in
@@ -68,12 +68,14 @@ Design it as soon as you know the page and its inputs, and run it once the examp
 ## Signed-in reads
 
 Where the host runs no signed-in live tests, `live_tests` answers `unavailable` and the example
-alone proves a signed-in read's tool. Otherwise a signed-in read runs at most four distinct
-inputs in a build or repair, beyond its example, each chosen for high value and broad coverage:
-its combined case first, the second case above where it needs one, and one no-match case,
-preferably a made-up key for an input that takes a record's own id, key or URL, else a query or
-filter the site has no results for, as a read signed out runs it (below). The host enforces
-it: a batch or `testInput` that would add a fifth input is refused as `limit` and runs nothing.
+alone proves a signed-in read's tool. Otherwise a signed-in read runs at most two distinct
+inputs in a build or repair, beyond its example, since each runs on the caller's own account,
+where even a read can trip the site's security checks: its combined case first, then one
+no-match case, preferably a made-up key for an input that takes a record's own id, key or URL,
+else a query or filter the site has no results for, as a read signed out runs it (below). Fold
+what the second case above would cover into the combined case where you can, and list the rest
+under `notTested`. The host enforces it: a batch or `testInput` that would add a third input is
+refused as `limit` and runs nothing.
 Running an input that already ran again, after a fix or on `src/tool-http.mjs`, is free, so
 merge inputs into those cases rather than adding a case, and run every case you ran on
 `src/tool.mjs` on `src/tool-http.mjs` too. The host runs them on the build's

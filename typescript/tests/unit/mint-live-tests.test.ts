@@ -2310,8 +2310,9 @@ const signingIn: MintDependencies["reviewAndExecute"] = (input, beforeDispatch) 
     : completedExample(input, beforeDispatch);
 
 // A signed-in read sets every optional input its example left unset in one combined case, and may
-// run up to four distinct inputs in all. Running an input again, after a fix or on the HTTP
-// version, is free; a batch that would add a fifth input is refused and runs nothing.
+// run up to two distinct inputs in all, on the caller's own account. Running an input again, after
+// a fix or on the HTTP version, is free; a batch that would add a third input is refused and runs
+// nothing.
 const combined = {
   cases: [
     {
@@ -2331,7 +2332,7 @@ const combined = {
   notTested: [{ what: "A query with no results", reason: "A signed-in read runs its combined case only." }],
 };
 const thirdCase = { id: "third", purpose: "Another query.", input: { query: "desk" }, expect: "result" };
-/** Three more inputs, one past what a signed-in read that ran two may still run. */
+/** Three more inputs, past what a signed-in read that ran two may still run. */
 const overLimitCases = [
   thirdCase,
   { id: "fourth", purpose: "Another query.", input: { query: "chair" }, expect: "result" },
@@ -2344,7 +2345,7 @@ const filterIgnored = {
   frame: "src/tool.ts:4",
 };
 
-it("runs a signed-in read's combined filter case on its signed-in browser and refuses a fifth input", async () => {
+it("runs a signed-in read's combined filter case on its signed-in browser and refuses a third input", async () => {
   const { host, batches } = liveTestHost((batch) =>
     batch === 0 ? { "every-filter": filterIgnored } : {},
   );
@@ -2394,7 +2395,7 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
     "every-filter": "fail",
     "other-sort": "pass",
   });
-  // A batch that would add a fifth input runs nothing.
+  // A batch that would add a third input runs nothing.
   expect(resultOf(f.requests[4], "third")).toMatchObject({ status: "limit" });
   // The same input again after the fix, and on the HTTP version, runs.
   expect(statuses(resultOf(f.requests[5], "rerun"))).toEqual({ "every-filter": "pass" });
@@ -2474,17 +2475,17 @@ it("counts a signed-in read's test inputs across live_tests and execute", async 
   });
   await f.run();
   expect(batches).toHaveLength(1);
+  // The batch's input and the second one fill the two; a third runs nothing.
+  expect(resultOf(f.requests[5], "third")).toMatchObject({ status: "unsupported" });
   expect(resultOf(f.requests[7], "fifth")).toMatchObject({ status: "unsupported" });
   expect(ran.map((input) => JSON.parse(input ?? "null") as unknown)).toEqual([
     { query: "lamp", sort: "price_high" },
-    { query: "desk" },
-    { query: "chair" },
     { sort: "price_high", query: "lamp" },
   ]);
 });
 
 // A takeover keeps a signed-in read's count: an input that ran before it runs again for free, and a
-// batch that would take it past four distinct inputs stays refused.
+// batch that would take it past two distinct inputs stays refused.
 it("keeps a signed-in read's counted inputs across a takeover", async () => {
   const { host, batches } = liveTestHost({});
   const checkpoints: { agent: MintAgentSnapshot; harness: MintHarnessSnapshot }[] = [];

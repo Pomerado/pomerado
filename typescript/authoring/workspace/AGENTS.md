@@ -76,7 +76,7 @@ the source files, never captures.
   design in `test/cases.json` from what you saw on the site, and every result, run in batches on
   reset pages, on `src/tool.mjs` and on `src/tool-http.mjs`, each version keeping its own
   results. A read signed out's run in parallel, at least one case cold where the host has
-  several browsers; a signed-in read's run on its own signed-in browser, on four distinct inputs
+  several browsers; a signed-in read's run on its own signed-in browser, on two distinct inputs
   at most. Design them as soon as you know the page and its inputs, and read
   .agents/testing/SKILL.md first. A write runs no live tests.
 - `retain_capture`, `finish_build` and `request_input` are described below and in their
@@ -627,7 +627,7 @@ on. When the owner asks you to undo a change you made, do it.
 Testing a read signed out is your job, never the caller's (.agents/testing/SKILL.md). It designs
 a wide, varied first batch of about 10 to 20 cases from what it saw on the site and its own code, and
 runs them in parallel batches<!-- pomerado:section agents.http-cases -->. Finish in this order: your last edit, every case again on each version you ship, then
-the example last, before `finish_build`. A signed-in read tests four distinct inputs at most. A
+the example last, before `finish_build`. A signed-in read tests two distinct inputs at most. A
 write's act session is the one run that proves the tool: it designs no tests and runs no live
 tests or offline test suites
 beyond it<!-- pomerado:section agents.write-http-check -->. It still checks its composed
