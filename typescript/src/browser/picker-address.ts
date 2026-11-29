@@ -135,12 +135,14 @@ interface Explained {
 }
 
 /**
- * A text with a lone letter after a unit's number joined to it, as Apt 5B for Apt 5 B, 5-B or
- * "5, B", since PlaceMatch reads such a letter as no part of the unit. A number that opens the text
- * or a part, as a house number before a street named by a letter, keeps its letter apart.
+ * A text with a lone letter that ends a part right after a unit's number joined to it, as Apt 5B
+ * for Apt 5 B, 5-B or "5, B", since PlaceMatch reads such a letter as no part of the unit.
  */
 const joinUnitLetter = (text: string) =>
-  text.replace(/(?<!(?:^|,)\s*)(?<![\p{L}\p{N}])(\p{N}+)\s*[-,]?\s*([a-z])(?![\p{L}\p{N}])/giu, "$1$2");
+  text.replace(/((?:#|(?<![\p{L}\p{N}])(?:apt|apartment|unit|ste|suite|rm|room|fl|floor|bldg|building|lot|spc|space|flat)\.?)\s*\p{N}+)\s*[-,]?\s*([a-z])(?=\s*(?:,|$))/giu, "$1$2");
+
+/** `addressRequest` for the caller's address, its unit read with a unit's lone letter joined on. */
+const requestOf = (address: string) => ({ ...addressRequest(address, foldChoiceText), unit: addressRequest(joinUnitLetter(address), foldChoiceText).unit });
 
 /**
  * PlaceMatch's answer about the rows one text brought, or `undefined` when it can't compare them all
@@ -281,9 +283,9 @@ const crowded = (available: readonly string[], request: ReturnType<typeof addres
  * caller's place, the row PlaceMatch takes among such rows, the site's first that keeps the most of
  * the address. A unit the caller gave that the row leaves out is a match, and the caller's unit,
  * split off the address or read by PlaceMatch on the street's own line, is returned as `unit` for
- * the site's own unit field unless the row shows it word for word. A lone letter after a unit's
- * number, as in Apt 5 B, 5-B or "5, B", is part of the unit, so Apt 5 never matches Apt 5 B, either
- * way round. Pass `country` when the tool knows the address's country: PlaceMatch reads an address by
+ * the site's own unit field unless the row shows it word for word. A lone letter that ends a part
+ * right after a unit's number, as in Apt 5 B, 5-B or "5, B", is part of the unit, so Apt 5 never
+ * matches Apt 5 B, either way round. Pass `country` when the tool knows the address's country: PlaceMatch reads an address by
  * its country's conventions, and asks more often without one. A site's control that lists more results for
  * the typed text is never a row. In a read, with no row that is the place, it takes the row
  * PlaceMatch says a read may take, such as a categorized venue beside a map pin of the same name
@@ -304,7 +306,7 @@ export const matchAddressRows = async (
   const given = "rows" in listed ? listed.rows : listed;
   const rows = given.map((row) => (typeof row === "string" ? { text: row } : row));
   const read = options.read ?? ("rows" in listed && listed.read === true);
-  const request = addressRequest(String(address ?? ""), foldChoiceText);
+  const request = requestOf(String(address ?? ""));
   const labels = rows.map((row) => String(row.text ?? "").replace(/\s+/gu, " ").trim()).filter((label) => label !== "");
   if (tooLong(request)) return refusal(undefined, labels, request, read);
   const matcher = await placeMatch();
@@ -342,7 +344,7 @@ export const resolveAddress = async <T = string>(
   options: AddressRowsMatchOptions & { readonly categorized?: (item: T) => boolean } = {},
 ): Promise<AddressOutcome<T>> => {
   const read = options.read === true;
-  const request = addressRequest(String(address ?? ""), foldChoiceText);
+  const request = requestOf(String(address ?? ""));
   const texts = [request.query, request.retry].filter((text) => text !== "");
   const seen: string[] = [];
   let first: { readonly found: Explained; readonly items: readonly T[] } | undefined;

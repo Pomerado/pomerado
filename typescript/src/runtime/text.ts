@@ -230,8 +230,8 @@ export const matchOption = (
  * (555) 123-4567; and one more group after a postal code of five digits or more that ends the
  * caller's value, so 46204 matches 46204-1234. Other punctuation is ignored. A dropped or changed
  * word or number fails, so 1420 Oak Road, Springfield never matches 1420 Oak Rd, Riverton, except
- * a country code the caller typed where the site shows none, and that one more group after a
- * postal code that ends both values, so 46204-1234 matches 46204. An email, domain or file name, or a
+ * a country code the caller typed where the site shows none, and the four digits after a ZIP code
+ * of five that ends both values, so 46204-1234 matches 46204. An email, domain or file name, or a
  * `wanted` with no letter or digit, compares as it does without the option.
  *
  * With `{ ignoreClockTimes: true }`, each time of day written with a colon or with am or pm, such
@@ -355,8 +355,7 @@ export const sameText = (
   // digits or more, a phone or account number, may also be the site's whole number, grouped, as
   // 5551234567 is (555) 123-4567. What the site adds is a change, except a word of one or two
   // Latin letters between two of the caller's, a country code before a number, and one more
-  // group after a postal code of five digits or more that ends the caller's value. The site may
-  // also leave that group out of the caller's postal code when the code alone ends its value.
+  // group after a postal code of five digits or more that ends the caller's value.
   const kept = (site: readonly Part[], given: readonly Part[]) => {
     const items: Part[][] = [];
     for (const part of given) {
@@ -366,7 +365,7 @@ export const sameText = (
     }
     const tail = items[items.length - 1];
     const end = site[site.length - 1];
-    if (tail?.length === 2 && /^\p{N}{5,}$/u.test(tail[0]?.text ?? "") && end?.joined === false && end.text === tail[0]?.text)
+    if (tail?.length === 2 && /^\p{N}{5}$/u.test(tail[0]?.text ?? "") && /^\p{N}{4}$/u.test(tail[1]?.text ?? "") && end?.joined === false && end.text === tail[0]?.text)
       tail.pop();
     // A country code: one to three digits after a plus sign, before the groups of a number.
     const country = (part: Part | undefined) =>

@@ -617,9 +617,12 @@ describe("matchAddressRows", () => {
     expect(await matchAddressRows(zip, [`${zip}-1234`], { country: "US" })).toMatchObject({ picked: true, unit: "" });
     expect([sameText(`${zip}-1234`, zip, { rewrite: true }), sameText(zip, `${zip}-1234`, { rewrite: true })]).toEqual([true, true]);
     for (const other of ["Apt 5B", "Apt 5 B", "Apt 5-B", "Apt 5, B"].map((unit) => `100 Example St, ${unit}, Sampleton, CA 94000`))
-      for (const [address, shown] of [[zip, other], [other, zip]])
-        expect(await matchAddressRows(address ?? "", [shown ?? ""], { country: "US" }), `${address} | ${shown}`).toMatchObject({ picked: false });
-    expect(await matchAddressRows(zip, ["100 Example St, Sampleton, CA 94000"], { country: "US" })).toMatchObject({ picked: true, unit: "Apt 5" });
+      for (const [address, shown] of [[zip, other], [other, zip]] as const)
+        expect(await matchAddressRows(address, [shown], { country: "US" }), `${address} | ${shown}`).toMatchObject({ picked: false });
+    // A town opening with a letter, or a direction after a grid number, is no unit's letter.
+    for (const [address, unit] of [["100 Example St Apt 5, E Sampleton, CA 94000", "Apt 5"], ["100 Example St, Apt 5, B, E Sampleton, CA 94000", "Apt 5B"]] as const)
+      expect(await matchAddressRows(address, ["100 Example St, E Sampleton, CA 94000"], { country: "US" })).toMatchObject({ picked: true, unit });
+    expect(await matchAddressRows("1234 E 500 S, Sampleton, UT 84000", ["1234 East 500 South, Sampleton, UT 84000"], { country: "US" })).toMatchObject({ picked: true });
   });
 
   test("never takes or lists a site's control or an empty row, and asks about a list with a row too long to compare", async () => {
