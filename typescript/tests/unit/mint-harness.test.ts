@@ -5632,7 +5632,7 @@ const fieldQuestion = (asksConsent?: boolean) => ({
 // no answer when its host allows it, signed in too, with the answer the minter recommended. A
 // question that asks consent, or carries no mark, still ends the repair: no answer is never consent.
 /** Guardian's question review with the rule it names. */
-const reviewedAs = (label: "ambiguous_request" | "owner_confirmation") => () =>
+const reviewedAs = (label: "ambiguous_request" | "changes_output" | "owner_confirmation") => () =>
   Effect.succeed({
     outcome: "allow_business" as const,
     rationale: "Synthetic question review.",
@@ -5708,6 +5708,47 @@ it("hands a write repair's unanswered question that asks no consent back with it
     );
     expect(await ended.run(writeRepair)).toMatchObject({ build: "incomplete", noResponse: {} });
   }
+});
+
+// A read build saves nothing, so a host may let it hear no answer while signed in to a question
+// that asks no consent, a confirm Guardian allowed as an output change too. A write build still
+// ends on it.
+it("hands a signed-in read build's unanswered output confirm back when its host allows it", async () => {
+  const host = {
+    websiteCredentialsAvailable: true,
+    handBackSignedInReadBuildQuestions: true,
+    reviewQuestion: reviewedAs("changes_output"),
+  } as const;
+  const confirm = {
+    asksConsent: false,
+    questions: [
+      { id: "empty_text", type: "confirm" as const, prompt: "May a result without text be empty?" },
+    ],
+  };
+  const read = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        expect(JSON.parse(yield* turn.actions.requestInput(confirm))).toMatchObject({
+          status: "no_answer",
+        });
+        expect(turn.isComplete()).toBe(false);
+      }),
+    host,
+  );
+  expect(await read.run()).not.toHaveProperty("noResponse");
+  const write = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        expect(JSON.parse(yield* turn.actions.requestInput(confirm))).toMatchObject({
+          status: "no_response",
+        });
+      }),
+    host,
+  );
+  expect(await write.run({ ...request, effect: "write" })).toMatchObject({
+    build: "incomplete",
+    noResponse: {},
+  });
 });
 
 it("refuses a recommended answer its question does not offer, and asks nobody", async () => {
