@@ -39,7 +39,7 @@ separately are both applied as given, even when they're far apart.
    - at least one of a set the tool needs one of, such as a record's number or its name.
 
    When the refusal is obvious, start the message with "Caller input error:" so the caller gets
-   it at once. It is obvious when the input alone breaks a rule of the task, as above, checked
+   it. It is obvious when the input alone breaks a rule of the task, as above, checked
    before any site action. It is also obvious when the page itself refuses the value in its own
    words, which the message quotes, or when the site's own lookup of a record's own key, such as
    an order, ticket or item number, or the site's own link to that record, shows the site's

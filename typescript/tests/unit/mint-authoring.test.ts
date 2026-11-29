@@ -419,11 +419,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // A preselected option that only shares the caller's data, tracks or signs up for marketing is
   // turned off on every run, with no input and no question.
   ["core", "- Turn safety defaults off."],
-  // An obvious refusal settles the caller's run at once; one from the tool's own empty read never
-  // claims to be obvious.
+  // An obvious refusal is labeled for the caller; one from the tool's own empty read never claims to
+  // be obvious.
   [
     "caller-input",
-    'When the refusal is obvious, start the message with "Caller input error:" so the caller gets it at once.',
+    'When the refusal is obvious, start the message with "Caller input error:" so the caller gets it.',
   ],
   // A record whose name differs from the caller's only in case or in a usual form of the same name
   // is still that record, so a picker's "Add new" row never creates a near-duplicate of it.
@@ -1926,13 +1926,13 @@ it("renders the pinned standalone authoring", async () => {
   ]).toStrictEqual([
     ["023ecfee0f620dfadd4b345815464b25d1d47eeef3e53a814c94e8d2465e1ec1", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
-    ["6f7485f4b28bd7ee12651d93dfb0012d221169dc3df0b96e948d2238d8260f71", "auth"],
+    ["f1700c6862be000b632dc84e4ccc4a62cc812c8b1cdf4e2c70c7e94527a9340f", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["27902432498d594e249b547397f8f02c41076bca9f6c9db427c8f47dea93c908", "writes"],
     ["646dce32cefe3eecabe57673d0eebf90e746c867a62c7cb1bd962f95b3e0db5d", "cart"],
-    ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
+    ["aa686e54ca9c4430ed4ef92163d0254449d31e8a5695f6e52b98fa8e2aec9251", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["d7746b91e8c7f0887a4b02a9757ec027b830220958164b4f7bbdd289fcb76efc", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
