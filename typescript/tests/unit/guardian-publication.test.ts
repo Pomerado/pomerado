@@ -1053,11 +1053,12 @@ describe("the publication policy", () => {
     );
   });
 
-  // A write that throws for a value that differs once its last commit step saved fails a run whose
-  // write landed, verified() or not: the caller gets an error in place of the output.
-  it("finds a write that throws for a value that differs after its last commit mark", () => {
+  // A write that throws for a value that differs once its last commit step showed the written
+  // record fails a run whose write landed, verified() or not: the caller gets an error in place of
+  // the output.
+  it("finds a write that throws for a value that differs once its last commit step landed", () => {
     const rule =
-      "Throw after a save, a confirmation finding instead: write source that throws for a value that differs, InputNotApplied included, after it entered the mark of its last commit step, whether or not it called verified(), instead of reporting the difference in an output field its schema declares. Prefer checking each requested value before that mark, or calling verified() and reporting the difference.";
+      "Throw after a save, a confirmation finding instead: write source that throws for a value that differs, InputNotApplied included, once its last commit step's response or read-back showed the written record, whether or not it called verified(), instead of reporting the difference in an output field its schema declares. Prefer checking each requested value before that step's mark, then calling verified() and reporting any difference.";
     expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
   });
 
