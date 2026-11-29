@@ -167,6 +167,17 @@ site's own navigation. Keep a list's scope, such as a year or tab, in the
 segment's `scope` as the site's own value. Never recreate a hold, draft, upload, payment token or
 write in order to page.
 
+## A list inside one record, and large outputs
+
+A details read, which returns one record, still pages a list that record holds when the list can
+run past 20 items, such as an article's picks or a thread's replies: return that list as a
+top-level field beside the cursor, paged with `limit` and `cursor` like any list, with the
+record's own fields beside it on every page, and name it as `resultsList` in `test/cases.json`. A
+short list a record always shows whole, such as its images or a product's sizes, stays a value.
+A tool whose default output, without `include` sections, can pass about 48 KB of JSON pages its
+largest list, or moves that bulk into an optional `include` section (core skill), since many
+callers can't read a larger answer at once.
+
 ## A list that fits on one page
 
 Every list tool takes the contract. When the site shows the whole list at once, use `offset`:
