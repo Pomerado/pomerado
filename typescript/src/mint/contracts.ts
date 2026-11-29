@@ -90,6 +90,7 @@ import {
 } from "../guardian/task-update.js";
 import {
   ConfirmQuestion,
+  FileQuestion,
   LoginDecline,
   ProposedChoiceQuestion,
   ProposedMultiChoiceQuestion,
@@ -2099,6 +2100,7 @@ export const AgentRequest = Schema.Struct({
       TextQuestion,
       ProposedConfirmQuestion,
       SecretQuestion,
+      FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
   notice: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(16_384))),
@@ -3110,7 +3112,8 @@ export interface MintDependencies {
   /**
    * Asks the caller in place (source `agent`) while the attempt keeps its browser and lease.
    * A `secret` answer's value is the host's handle (`{{secret.sN}}`), never the secret: the host
-   * fills it into a live execution's source after review. An unanswered request fails with
+   * fills it into a live execution's source after review. A `file` answer's value is the host's
+   * file handle (`{{file.fN}}`), never the caller's reference (`answeredFile`). An unanswered request fails with
    * `noResponse`. `reviewId` names the Guardian review that allowed it and `requestId` the id it
    * was reviewed under (a fresh one when absent), for its lifecycle events.
    */
@@ -3118,6 +3121,13 @@ export interface MintDependencies {
     request: AgentInputRequest,
     ids?: { readonly reviewId?: string; readonly requestId?: string },
   ) => Effect.Effect<ValidAnswers, MintFailure>;
+  /**
+   * The file a `file` answer's handle names, as the minting model sees it: its handle, name, media
+   * type and size, never its bytes or the caller's reference; undefined for a handle it never
+   * issued. A live step resolves the handle as it resolves one from the build's input. Absent, the
+   * host takes no file answers, and the harness refuses a file question before review.
+   */
+  readonly answeredFile?: (handle: string) => MintFile | undefined;
   /**
    * Lets the host suspend the build, to resume it later, where an unanswered question would
    * otherwise end it as `no_response`. The harness calls it only there: never for a question it

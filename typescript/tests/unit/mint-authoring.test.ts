@@ -431,11 +431,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
     "forms",
     'Prefer matching an existing record by a fuzzy match on its name (core skill), and prefer never picking an "Add new" row when an existing record matches.',
   ],
-  // A build has no question that takes a file, so a task that needs one the request doesn't carry
-  // ends with a report that names the file for the next build.
+  // A build asks its owner for a file the request doesn't carry, and ends with a report that names
+  // the file for the next build when the host refuses the question or no file comes.
   [
     "workspace/AGENTS.md",
-    "A build can't ask for a file. When the task needs one the request doesn't carry, say so in report_blocked, naming the file the owner should attach when they build again.",
+    "When the task needs a file the request doesn't carry, prefer asking the owner for it with a request_input file question that names the file and why the site needs it. When the host refuses that question or no file comes, say so in report_blocked, naming the file the owner should attach when they build again.",
   ],
   // The host takes `owner_declined` only after a confirm answered no, and a confirm asked after
   // the owner picked a stop option repeats their answer, so a plain go-on-or-stop decision is
@@ -1934,7 +1934,7 @@ it("renders the pinned standalone authoring", async () => {
     ["646dce32cefe3eecabe57673d0eebf90e746c867a62c7cb1bd962f95b3e0db5d", "cart"],
     ["20a2919a0feb23b48e24b61808e2078046886e7b7cd7f0b5a0065f89acf29fba", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
-    ["d7746b91e8c7f0887a4b02a9757ec027b830220958164b4f7bbdd289fcb76efc", "workspace/AGENTS.md"],
+    ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
 });
@@ -2055,7 +2055,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
     ["452841961fcb05ae5e899948d2acd8ce3befd5f3b00d2a4ef53aa1ffd4841792", "search"],
-    ["5bbf9050671ca40a3a6616b49ba274d25b83c0d3be865cacba39e6ab793aaab6", "workspace/AGENTS.md"],
+    ["814ae519c3ef257f5780376c98f048bedcb9f20746cb95d465f88785d8eeb440", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),
