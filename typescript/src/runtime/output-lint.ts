@@ -15,8 +15,8 @@
  * the reason as an override, and the reviewer sees both.
  *
  * `lintSchemas` adds advisory checks of the declared schemas rather than the values
- * (`loose_text`, `looser_than_input`, `unheld_format`). `lintOutput` never reports them, so a
- * run's checks and telemetry stay as they were.
+ * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`).
+ * `lintOutput` never reports them, so a run's checks and telemetry stay as they were.
  */
 
 export const outputChecks = [
@@ -38,6 +38,7 @@ export const outputChecks = [
   "case_variant",
   "loose_text",
   "looser_than_input",
+  "optional_where_input_required",
   "unheld_format",
 ] as const;
 export type OutputCheck = (typeof outputChecks)[number];
@@ -1236,7 +1237,6 @@ const unheldFormat = (field: DeclaredField) =>
 
 /** How `output` is looser than `input`, the input field of the same name. */
 const looserThan = (output: DeclaredField, input: DeclaredField) => {
-  if (input.required && !input.nullable && (!output.required || output.nullable)) return true;
   if (!textField(input) || !textField(output)) return false;
   // An enum is held when the output's values are all the input's; a format's pattern when the
   // output repeats it or takes an enum instead. A pattern written another way is a lead to check.
@@ -1273,11 +1273,12 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
  * pattern. `looser_than_input`: an output field looser than the input field of the same name,
  * found by property name at any depth when only one input field has it: an enum dropped or
  * widened, a format's pattern (one that refuses plain words) neither repeated nor replaced by an
- * enum, a smaller minLength, or optional
- * or nullable where the input is required. `unheld_format`: a text field whose description names
- * a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a currency's, that no format,
- * enum or pattern refusing plain words holds, so a value in another notation still decodes. None
- * blocks: whether a field holds a needed value is the publication review's judgment.
+ * enum, or a smaller minLength. `optional_where_input_required`: an output field, found the same
+ * way, optional or nullable where the input is required. `unheld_format`: a text field whose
+ * description names a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a
+ * currency's, that no format, enum or pattern refusing plain words holds, so a value in another
+ * notation still decodes. None blocks: whether a field holds a needed value is the publication
+ * review's judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
   const inputs = new Map<string, DeclaredField | undefined>();
@@ -1296,6 +1297,8 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
     )
       flag(field.path, "loose_text");
     const input = field.key === undefined ? undefined : inputs.get(field.key);
+    if (input?.required && !input.nullable && (!field.required || field.nullable))
+      flag(field.path, "optional_where_input_required");
     if (input !== undefined && looserThan(field, input)) flag(field.path, "looser_than_input");
     if (unheldFormat(field)) flag(field.path, "unheld_format");
   }
@@ -1353,7 +1356,9 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
   looser_than_input:
-    "is declared looser than the input field of the same name: its enum or format pattern dropped, a smaller minLength, or optional or nullable where the input is required",
+    "is declared looser than the input field of the same name: its enum or format pattern dropped, or a smaller minLength",
+  optional_where_input_required:
+    "is optional or nullable where the input field of the same name is required",
   unheld_format:
     "promises a notation, in its description (YYYY-MM-DD, ISO 8601 or ISO 4217) or as a currency field, that its declared schema does not hold with a pattern, format or enum, so a value in another notation still passes",
 };
@@ -1371,5 +1376,5 @@ export const outputChecksNotice = (findings: readonly OutputFinding[]) =>
           meaning: outputCheckMeaning[finding.check],
         })),
         instruction:
-          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
+          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
       };
