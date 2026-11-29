@@ -142,15 +142,14 @@ changed, never its items, store name or totals.
 ## The delivery address
 
 When the site sets the delivery address on the account or the session rather than inside
-checkout, read the address the cart will use first. When it already matches the input, street
-and unit, compared with `readBackMatches` or `sameText` from `pomerado/runtime` (the core skill),
-change nothing and ask nothing. Setting it changes the account or session, so choosing
-it is a step with its own commit mark, and saving an address-book entry is another, separate one
-(the writes skill). Set it only when it differs, after every check that can refuse, such as
-finding the item and its options and that it can be ordered now, so a refusal leaves the account
-as it was. When the store, stock or whether the item can be ordered follow the address, read them
-for the input's address without saving it where the site allows, such as through an address
-preview or a store page that takes the address in its link, and refuse before the marked step.
+checkout, read the address the cart will use first. When it already matches the input, matched as
+the core skill says, change nothing and ask nothing. Setting it changes the account or session,
+so choosing it is a step with its own commit mark, and saving an address-book entry is another,
+separate one (the writes skill). Set it only when it differs, after every check that can refuse,
+such as finding the item and its options and that it can be ordered now, so a refusal leaves the
+account as it was. When the store, stock or whether the item can be ordered follow the address,
+read them for the input's address without saving it where the site allows, such as through an
+address preview or a store page that takes the address in its link, and refuse before the marked step.
 Otherwise set the address with the site's control that picks one for this order, then check, and
 when one refuses, say in the refusal that the account's address changed. Prefer that control
 over editing a saved address. When saving the address-book entry is the only way to apply a
@@ -253,9 +252,10 @@ When the order must take one of a service's tiers of speed, class or service lev
 caller's choice from an optional input and keep it as given. A delivery speed left unset, or
 asked for as "standard", takes the free option the page offers that arrives soonest, for each
 shipment, in place of the tier the site presents as standard; with no free option, ask the caller
-which to use, showing each fee. For any other tier left unset, choose the tier the site presents
-as standard, not one sold as faster, larger or premium; when the site shows no standard tier, ask
-the caller which to use.
+to choose among the offered options, each with its fee where the page shows it, and an option to
+stop that orders nothing, rather than refusing. For any other tier left unset, choose the tier the
+site presents as standard, not one sold as faster, larger or premium; when the site shows no
+standard tier, ask the caller which to use.
 
 An "earliest" pickup or delivery time moves with the clock: pick it in the step that places the
 order, or right before the card fill when the host fills the card or picking it reloads the
