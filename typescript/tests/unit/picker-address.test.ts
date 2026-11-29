@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { matchAddressRows, resolveAddress as resolve } from "../../src/browser/picker-address.js";
+import { sameText } from "../../src/runtime/text.js";
 
 // The cases are US addresses, and a tool that knows an address's country passes it, as these do.
 const resolveAddress = <T,>(
@@ -607,6 +608,18 @@ describe("matchAddressRows", () => {
       unit: "Suite 5",
       wanted: "1 Example Building, Suite 5, Example City, CA 94000",
     });
+  });
+
+  // The core skill matches an address the page shows when the matcher picks it and sameText holds
+  // either way round, or both ways with rewrite.
+  test("takes an address with its ZIP+4 for its ZIP, never with a unit that has a letter more or less, and returns a unit it leaves out", async () => {
+    const zip = "100 Example St, Apt 5, Sampleton, CA 94000";
+    expect(await matchAddressRows(zip, [`${zip}-1234`], { country: "US" })).toMatchObject({ picked: true, unit: "" });
+    expect([sameText(`${zip}-1234`, zip, { rewrite: true }), sameText(zip, `${zip}-1234`, { rewrite: true })]).toEqual([true, true]);
+    for (const other of ["Apt 5B", "Apt 5 B", "Apt 5-B", "Apt 5, B"].map((unit) => `100 Example St, ${unit}, Sampleton, CA 94000`))
+      for (const [address, shown] of [[zip, other], [other, zip]])
+        expect(await matchAddressRows(address ?? "", [shown ?? ""], { country: "US" }), `${address} | ${shown}`).toMatchObject({ picked: false });
+    expect(await matchAddressRows(zip, ["100 Example St, Sampleton, CA 94000"], { country: "US" })).toMatchObject({ picked: true, unit: "Apt 5" });
   });
 
   test("never takes or lists a site's control or an empty row, and asks about a list with a row too long to compare", async () => {
