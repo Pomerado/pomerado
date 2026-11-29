@@ -1037,7 +1037,7 @@ describe("the publication policy", () => {
   // address. The shared helpers compare it, for a saved address too.
   it("finds an address read back through a comparison of the tool's own", () => {
     const rule =
-      "Own address read-back: source that fails a run because an address the site shows after the tool set it fails the tool's own comparison with the address it applied or the caller gave. Such a comparison normalizes the address its own way, tests exact equality, or runs over a whole element or field that holds more than the address. This holds for a saved address too. Prefer checking the site's own record id where it gives one. Otherwise, prefer reading the element or field that holds the address alone and comparing it with readBackMatches(shown, wanted), or with sameText(shown, typed, { rewrite: true }) for a value the site rewrote as typed.";
+      "Own address read-back: source that fails a run because an address the site shows after the tool set it fails the tool's own comparison with the address it applied or the caller gave. Such a comparison normalizes the address its own way, tests exact equality, or runs over a whole element or field that holds more than the address. This holds for a saved address too. Prefer checking the site's own record id where it gives one. Otherwise, prefer reading the element or field that holds the address alone and matching it with matchAddressRows(wanted, [shown]) as the core skill says, or comparing it with sameText(shown, typed, { rewrite: true }) for a value the site rewrote as typed.";
     expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
   });
 
