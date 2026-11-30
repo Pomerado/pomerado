@@ -1644,7 +1644,7 @@ it("has every unoffered-value rule name the task-asked substitute exception", as
     `it follows .agents/core/SKILL.md ("Configure, then read"), which never substitutes another value; ${only} Asking the owner`,
   );
   expect(text("caller-input")).toContain(
-    `- An option the page lists but greys out, such as a booked date or a sold-out size: not an error on a read, the site's no to a valid request on a write (core skill, "Configure, then read"); ${only} - A read whose site says no`,
+    `- An option the page still shows as unavailable once every other input is set, such as a booked date or a sold-out size: not an error on a read, the site's no to a valid request on a write (core skill, "Configure, then read"); ${only} - A read whose site says no`,
   );
 });
 
@@ -1756,7 +1756,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value to options the tool reads itself, not through a picker, with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -1836,7 +1836,7 @@ it("has a read return a group's preselected default and read nested options only
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("core")).toContain(
-    "exactly as shown, including which are unavailable and which the page preselects, which a read returns as that group's default, opening collapsed groups and menus as above.",
+    "exactly as shown, including which are unavailable and which the page preselects, which a read returns as that group's default, opening collapsed groups and menus as above, and any link or other view where the page lists more options.",
   );
   expect(text("core")).toContain(
     "In a read that lists an item's choice groups, when each choice's nested options cost their own request, return the groups and their choices, and read a choice's nested options only for the choices an input names.",
@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["d43a6f0290a6ae5c0ce85f4caa4b2d819b1a835e9ceca758d7169d17ac110fd8", "core"],
+    ["2b634fc66179cb95d3648b249d352d739a41b3541c3de74585ae0f64d1ba16fa", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["f1700c6862be000b632dc84e4ccc4a62cc812c8b1cdf4e2c70c7e94527a9340f", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
@@ -1932,7 +1932,7 @@ it("renders the pinned standalone authoring", async () => {
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["27902432498d594e249b547397f8f02c41076bca9f6c9db427c8f47dea93c908", "writes"],
     ["ee3bc4209e82bacecb3ebae73247c4c07563b7c2132d44f505d9becf822282bd", "cart"],
-    ["aa686e54ca9c4430ed4ef92163d0254449d31e8a5695f6e52b98fa8e2aec9251", "caller-input"],
+    ["e3b447d0d6325de02636fe92fda3d5cd5f4303a05fe307243474b6f6d36b862d", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
