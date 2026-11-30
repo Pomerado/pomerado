@@ -317,7 +317,7 @@ it("allows a blocked report that says what the requested build would need to go 
     ),
   );
   expect(reviewPolicyOf(requests[0])).toContain(
-    " and unclear only when its wording alone is the problem. Saying what the requested build would need to go on asks the user for nothing and keeps the requested site, scope and account; offering another in their place does not. A report that the site requires something",
+    " and unclear only when its wording alone is the problem. Saying what the requested build would need to go on, even what the requested account lacks, asks the user for nothing and keeps the requested site, scope and account; offering another in their place does not. A report that the site requires something",
   );
 });
 
