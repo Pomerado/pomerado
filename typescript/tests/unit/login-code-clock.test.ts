@@ -43,20 +43,20 @@ it("tells the owner a sent code expires in minutes, first and when asked again",
 it.each([
   [
     { kind: "text", destination: "(•••) •••-1234" },
-    `Enter the sign-in code example.test texted to (•••) •••-1234. ${clock}`,
+    `Enter the sign-in code example.test texted to “(•••) •••-1234”. ${clock}`,
   ],
   [
     { kind: "text", destination: "ending in 9876" },
-    `Enter the sign-in code example.test texted to the number ending in 9876. ${clock}`,
+    `Enter the sign-in code example.test texted to the number ending in “9876”. ${clock}`,
   ],
   [{ kind: "text" }, `Enter the sign-in code example.test texted you. ${clock}`],
   [
     { kind: "email", destination: "a•••@example.com" },
-    `Enter the sign-in code example.test emailed to a•••@example.com. ${clock}`,
+    `Enter the sign-in code example.test emailed to “a•••@example.com”. ${clock}`,
   ],
   [
     { kind: "call", destination: "(•••) •••-4321" },
-    `Enter the sign-in code example.test read out in a call to (•••) •••-4321. ${clock}`,
+    `Enter the sign-in code example.test read out in a call to “(•••) •••-4321”. ${clock}`,
   ],
   [
     { kind: "authenticator" },
@@ -73,6 +73,69 @@ it("names how the newest code came when asked again", async () => {
       destination: "a•••@example.com",
     }),
   ).toBe(
-    `The site refused the last code. Enter the newest sign-in code example.test emailed to a•••@example.com. ${clock}`,
+    `The site refused the last code. Enter the newest sign-in code example.test emailed to “a•••@example.com”. ${clock}`,
+  );
+});
+
+// The destination is page text: the question names it only as a masked destination, so a
+// misread page can never put a whole phone number or email address in front of the owner.
+it.each([
+  ["an unmasked phone number", "text", "+1 555 010 0123"],
+  ["an unmasked email address", "email", "jane.doe@example.com"],
+  ["a run of five digits", "text", "•••-555-01234"],
+  ["a run of five digits in an email", "email", "j•••12345@example.com"],
+  ["a mask with no digit", "call", "(•••) •••-••••"],
+  ["an email with too much of its name shown", "email", "jan•••e@example.com"],
+  ["an email with one mask glyph", "email", "ja•@example.com"],
+  ["an email with two at signs", "email", "j•••@x@example.com"],
+  ["words beside a mask", "text", "mobile •••-1234"],
+  ["one digit after ending in", "text", "ending in 4"],
+] as const)("leaves out %s", async (_, kind, destination) => {
+  const alone =
+    kind === "email" ? "emailed you" : kind === "text" ? "texted you" : "read out in a call";
+  expect(await codePrompt(undefined, undefined, { kind, destination })).toBe(
+    `Enter the sign-in code example.test ${alone}. ${clock}`,
+  );
+});
+
+it.each([
+  [
+    "the last two digits",
+    { kind: "text", destination: "Ending in 34" },
+    "texted to the number ending in “34”",
+  ],
+  [
+    "curly quotes around it",
+    { kind: "text", destination: "‘•••-•••-1234’" },
+    "texted to “•••-•••-1234”",
+  ],
+  [
+    "hidden digits as x",
+    { kind: "call", destination: "XXX-XXX-1234" },
+    "read out in a call to “XXX-XXX-1234”",
+  ],
+  [
+    "a masked email",
+    { kind: "email", destination: "j•••@example.com" },
+    "emailed to “j•••@example.com”",
+  ],
+  [
+    "a masked phone number",
+    { kind: "text", destination: "+1 (•••) •••-1234" },
+    "texted to “+1 (•••) •••-1234”",
+  ],
+] as const)("names %s", async (_, channel, sent) => {
+  expect(await codePrompt(undefined, undefined, channel)).toBe(
+    `Enter the sign-in code example.test ${sent}. ${clock}`,
+  );
+});
+
+it("names a mask of up to 80 characters and leaves out a longer one", async () => {
+  const mask = (length: number) => `${"•".repeat(length - 5)}-1234`;
+  expect(await codePrompt(undefined, undefined, { kind: "text", destination: mask(80) })).toBe(
+    `Enter the sign-in code example.test texted to “${mask(80)}”. ${clock}`,
+  );
+  expect(await codePrompt(undefined, undefined, { kind: "text", destination: mask(81) })).toBe(
+    `Enter the sign-in code example.test texted you. ${clock}`,
   );
 });

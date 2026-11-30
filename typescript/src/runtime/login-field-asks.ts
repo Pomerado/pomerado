@@ -46,7 +46,8 @@ const cutTo = (text: string, room: number) =>
 /**
  * How the site sent a code, as its code screen showed it: a text or a call to a phone, an email,
  * or an authenticator app, with the destination only as the site masked it, such as
- * `(•••) •••-1234` or `a•••@example.com`. The host reads it; the shared code only words it.
+ * `(•••) •••-1234` or `a•••@example.com`. The host reads it; the shared code only words it, and
+ * leaves out a destination that is not masked (`maskedDestination`).
  */
 export interface CodeChannel {
   readonly kind: "text" | "email" | "call" | "authenticator";
@@ -56,21 +57,58 @@ export interface CodeChannel {
 /** The longest masked destination a code question names; a longer one is left out. */
 const destinationLimit = 80;
 
-/** How the code came, as the end of "Enter the sign-in code …", with the site's masked destination. */
+/** Whether `text` shows five digits in a row, more than any masked destination does. */
+const unmaskedDigits = (text: string) => /\p{Nd}{5}/u.test(text);
+
+/** A glyph a site hides a character of a destination behind. */
+const maskGlyph = /[•●*…]/gu;
+
+/**
+ * The site's destination for a code only when it is masked, as the question may name it, or
+ * undefined. Curly quotes are dropped, and five digits in a row, more than 80 characters, or any
+ * other shape leaves it out. A phone's is digits, mask glyphs (`•`, `●`, `*`, `…`, or `x` for a
+ * hidden digit) and the spaces, parentheses, plus signs, hyphens and dots between them, with a
+ * mask glyph and a digit or `xx`; or "ending in" its last 2 to 4 digits. An email's has one `@`,
+ * at least 2 mask glyphs and at most 3 other characters before it, and a domain after it.
+ */
+const maskedDestination = (kind: "text" | "email" | "call", text: string) => {
+  const shown = text.replaceAll(/[“”‘’]/gu, "").replaceAll(/\s+/gu, " ").trim();
+  if (shown === "" || shown.length > destinationLimit || unmaskedDigits(shown)) return undefined;
+  if (kind === "email") {
+    const [name, domain, ...more] = shown.split("@");
+    if (name === undefined || domain === undefined || more.length > 0) return undefined;
+    const masks = name.match(maskGlyph)?.length ?? 0;
+    const visible = Array.from(name.replaceAll(maskGlyph, "")).length;
+    const masked = /^[^\s@]+$/u.test(name) && masks >= 2 && visible <= 3;
+    return masked && /^[\p{L}\p{Nd}.\-•●*…]+$/u.test(domain) ? shown : undefined;
+  }
+  const ending = /^ending in (\p{Nd}{2,4})$/iu.exec(shown)?.[1];
+  if (ending !== undefined) return { ending };
+  const phone =
+    /^[\p{Nd}•●*…xX\s()+\-.]+$/u.test(shown) &&
+    /[•●*…xX]/u.test(shown) &&
+    /\p{Nd}|xx/iu.test(shown);
+  return phone ? shown : undefined;
+};
+
+/**
+ * How the code came, as the end of "Enter the sign-in code …", with the site's destination only
+ * when it is masked (`maskedDestination`), in quotes.
+ */
 const sentBy = (site: string, channel: CodeChannel | undefined) => {
-  const destination =
-    channel?.destination !== undefined && channel.destination.length <= destinationLimit
-      ? channel.destination
-      : undefined;
-  const to = (verb: string, alone: string) =>
-    destination === undefined
-      ? `${site} ${alone}`
-      : destination.startsWith("ending in")
-        ? `${site} ${verb} to the number ${destination}`
-        : `${site} ${verb} to ${destination}`;
-  if (channel?.kind === "text") return to("texted", "texted you");
-  if (channel?.kind === "email") return to("emailed", "emailed you");
-  if (channel?.kind === "call") return to("read out in a call", "read out in a call");
+  const to = (kind: "text" | "email" | "call", verb: string, alone: string) => {
+    const destination =
+      channel?.destination === undefined
+        ? undefined
+        : maskedDestination(kind, channel.destination);
+    if (destination === undefined) return `${site} ${alone}`;
+    return typeof destination === "string"
+      ? `${site} ${verb} to “${destination}”`
+      : `${site} ${verb} to the number ending in “${destination.ending}”`;
+  };
+  if (channel?.kind === "text") return to("text", "texted", "texted you");
+  if (channel?.kind === "email") return to("email", "emailed", "emailed you");
+  if (channel?.kind === "call") return to("call", "read out in a call", "read out in a call");
   return `${site} sent you`;
 };
 
