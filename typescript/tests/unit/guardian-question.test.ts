@@ -303,6 +303,24 @@ it("allows a caller-input report whose reason is a limit the tool's input descri
   );
 });
 
+// A signed-in read build's account held none of the records the tool reads, so the build could
+// check none of their fields. The question review struck its report's closing words, that an
+// account holding such records would let it check them, as a move away from the requested
+// account, and the caller lost what would unblock the build.
+it("allows a blocked report that says what the requested build would need to go on", async () => {
+  const requests = scripted([[message({ outcome: "allow_business", rationale: "Allowed." })]]);
+  await Effect.runPromise(
+    makeGuardian(makeOpenAIReviewer("{{ tenant_policy_config }}", false, native)).reviewQuestion(
+      pending,
+      { ...question, blockedOutcome: true },
+      unreadable,
+    ),
+  );
+  expect(reviewPolicyOf(requests[0])).toContain(
+    " and unclear only when its wording alone is the problem. Saying what the requested build would need to go on, even what the requested account lacks, asks the user for nothing and keeps the requested site, scope and account; offering another in their place does not. A report that the site requires something",
+  );
+});
+
 // A requested change asked to leave every checkbox as the page sets it, a preselected marketing
 // opt-in included. The question review read that request as trusted intent to keep the opt-in on:
 // it told the agent asking about turning it off that no question was needed, and reworded the
