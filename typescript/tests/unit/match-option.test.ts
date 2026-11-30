@@ -57,4 +57,5 @@ it("takes a label that differs only in spacing when nothing else matches, and li
     status: "ambiguous",
     candidates: ["OatMilk", "OATMILK"],
   });
+  expect(matchOption("29 59", ["2959"])).toEqual({ status: "missing", candidates: ["2959"] });
 });
