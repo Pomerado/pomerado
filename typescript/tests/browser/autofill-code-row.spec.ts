@@ -103,7 +103,8 @@ const serve = async (page: Page, screen: string) => {
  * Fills the step with `values` by keyboard, as the local host signs in. The host's own reading of
  * whether the page sent the code (`codeSent`) watches the page's requests, as a host's request
  * log does, reads them when it is called and keeps what it was asked. `hook: "none"` passes no
- * reading, as an older host does, and `"throws"` one that throws.
+ * reading, as an older host does, and `"throws"` one that throws. `codeLookMs` asks for a shorter
+ * look before the first click, and `settleMs` sets the step's send window.
  */
 const fill = async (
   page: Page,
@@ -111,6 +112,7 @@ const fill = async (
   values: readonly string[],
   hook: "reads" | "none" | "throws" = "reads",
   codeLookMs?: number,
+  settleMs = 2_000,
 ) => {
   const requests: { readonly at: number; readonly body: string }[] = [];
   page.on("request", (request) => requests.push({ at: Date.now(), body: request.postData() ?? "" }));
@@ -137,7 +139,7 @@ const fill = async (
       page: host,
       keyboard: (await hostKeyboard(page)).keyboard,
       typing: "keyboard",
-      settleMs: 2_000,
+      settleMs,
       ...(hook === "none" ? {} : { codeSent }),
       ...(codeLookMs === undefined ? {} : { codeLookMs }),
     }),
@@ -294,5 +296,19 @@ test("with a shorter code look, a split code whose page sends it itself on the l
   const { report } = await fill(page, rowStep, [...code], "reads", 300);
   expect(report).toMatchObject({ outcome: "filled", submit: "page" });
   expect(felt.filter((event) => event.type === "click" && event.field === "verify")).toEqual([]);
+  expect(sent).toEqual([code]);
+});
+
+// Without its reading, the host can't ask before a click whether the page sent the code, so it
+// looks for the step's whole send window, however short a look the host asked for.
+test("without the host's reading, a shorter code look still looks the whole send window before it clicks Verify", async ({
+  page,
+}) => {
+  const { felt, sent } = await serve(page, fieldScreen);
+  const { report } = await fill(page, fieldStep, [code], "none", 0, 1_000);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  const lastKey = felt.filter((event) => event.type === "keyup").at(-1)?.at ?? Number.NaN;
+  const click = felt.find((event) => event.type === "click" && event.field === "verify")?.at;
+  expect((click ?? Number.NaN) - lastKey).toBeGreaterThanOrEqual(1_000);
   expect(sent).toEqual([code]);
 });

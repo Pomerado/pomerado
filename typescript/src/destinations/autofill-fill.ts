@@ -429,7 +429,8 @@ interface CallInput {
    * at most, which is the default. A host that reads its own requests for the code going out
    * (`codeSent`) may shorten it, since each click first asks that, so a page that sends the code
    * on its last digit never gets it twice; a page that waits longer than this before it sends
-   * may. A code goes stale in minutes, so the sooner it reaches the site the better.
+   * may. Without that reading the look stays the whole window. A code goes stale in minutes, so
+   * the sooner it reaches the site the better.
    */
   readonly codeLookMs?: number;
   /**
@@ -810,12 +811,14 @@ const submitWhenEnabled = (
   progress: FillProgress,
   call: AutofillFillCall,
   lookFirst: boolean,
-  sent: Effect.Effect<boolean>,
+  sent: Effect.Effect<boolean> | undefined,
 ) =>
   Effect.gen(function* () {
     const started = Date.now();
     const sendMs = sendWindow(input);
-    const lookMs = Math.min(sendMs, input.codeLookMs ?? sendMs);
+    // Only a host that can tell whether the page sent the code may shorten the look (`codeLookMs`).
+    const lookMs = sent !== undefined ? Math.min(sendMs, input.codeLookMs ?? sendMs) : sendMs;
+    const pageSentIt = sent ?? Effect.succeed(false);
     const readsOnly = !hostSubmits(input.step) && sendMs > 0;
     const look =
       lookFirst && call.kind === "submit" && codeOnly(input.step) && sendMs > 0
@@ -829,19 +832,19 @@ const submitWhenEnabled = (
     for (;;) {
       const looking = look !== undefined && Date.now() - started < lookMs;
       // The page may have sent the code itself while its screen stays as typed (`codeSent`).
-      if (look !== undefined && !looking && (yield* sent))
+      if (look !== undefined && !looking && (yield* pageSentIt))
         return Either.right<CallAnswer>({ pageSent: true, url });
       const answered = yield* fillCall(input, progress, changes)(looking ? look : call);
       // A code step with no submit: its page may have sent the code while the boxes stay as typed.
       if (readsOnly && Either.isRight(answered) && "submit" in answered.right) {
         url = answered.right.url;
-        if (answered.right.submit === "none" && (yield* sent))
+        if (answered.right.submit === "none" && (yield* pageSentIt))
           return Either.right<CallAnswer>({ pageSent: true, url });
       }
       if (looking && (Either.isLeft(answered) || unclicked(answered, "none"))) {
         if (Either.isRight(answered) && "submit" in answered.right) {
           url = answered.right.url;
-          if (yield* sent) return Either.right<CallAnswer>({ pageSent: true, url });
+          if (yield* pageSentIt) return Either.right<CallAnswer>({ pageSent: true, url });
         }
         yield* Effect.sleep(submitPollMs);
         continue;
@@ -1138,10 +1141,10 @@ const fillRow = (
 
 /**
  * The host's own answer whether the page already sent the step's code (`codeSent`), typed from
- * `since`, asked afresh each time it runs: no without the hook, or a code field the host submits
- * or a step whose every field takes a code, or when the answer fails or the hook throws.
+ * `since`, asked afresh each time it runs: none without the hook, a code, or a code field the host
+ * submits or a step whose every field takes a code; no when the answer fails or the hook throws.
  */
-const sentByPage = (input: FillInput, since: number): Effect.Effect<boolean> => {
+const sentByPage = (input: FillInput, since: number): Effect.Effect<boolean> | undefined => {
   const code = input.step.fields
     .flatMap((field, index) => (field.slot === "code" ? [input.values[index] ?? ""] : []))
     .join("");
@@ -1149,7 +1152,7 @@ const sentByPage = (input: FillInput, since: number): Effect.Effect<boolean> => 
   const asked =
     codeSentBySite(input.step) || input.step.fields.every((field) => field.slot === "code");
   return hook === undefined || code === "" || !asked
-    ? Effect.succeed(false)
+    ? undefined
     : Effect.flatten(Effect.try(() => hook({ since, code }))).pipe(
         // error-reporting-allow: typed-recovery a host that can't tell whether the page sent the code leaves the click to the looks before it, as without the hook
         Effect.orElseSucceed(() => false),
@@ -1401,7 +1404,7 @@ const fillScreen = (input: FillInput, progress: FillProgress): Effect.Effect<Aut
           const ended = yield* fillField(fill, progress, index, boxes);
           if (ended !== undefined) return ended;
         }
-        return yield* submitStep(fill, progress, boxes, typed);
+        return yield* submitStep(fill, progress, boxes, typed, false, sent);
       });
     const report = yield* submitStep(input, progress, boxes, typed, false, sent);
     // The page may enable its submit only on key presses: the host types every field again by keys.
@@ -1421,7 +1424,7 @@ const fillScreen = (input: FillInput, progress: FillProgress): Effect.Effect<Aut
     if (again.emptied) return yield* typeAgain(input);
     if (!again.dismissed) return report;
     progress.check = typedFields(input, progress);
-    return yield* submitStep(input, progress, boxes, typed);
+    return yield* submitStep(input, progress, boxes, typed, false, sent);
   });
 
 /**
@@ -1685,7 +1688,7 @@ const submitStep = (
   boxes: readonly number[],
   typed: readonly string[] | undefined,
   clickAgain = false,
-  sent: Effect.Effect<boolean> = Effect.succeed(false),
+  sent?: Effect.Effect<boolean>,
 ) =>
   Effect.gen(function* () {
     const { step } = input;
@@ -1700,7 +1703,7 @@ const submitStep = (
       return failedCall(progress, clicked.left, { mayMutate: hostSubmits(step) });
     const answer = clicked.right;
     if ("pageSent" in answer) return filledReport(step, progress, "page", answer.url);
-    if ("checked" in answer && (yield* sent))
+    if ("checked" in answer && sent !== undefined && (yield* sent))
       return filledReport(step, progress, "page", answer.url);
     if ("refusal" in answer || "checked" in answer)
       return stopped(step, progress, answer, "submit");
