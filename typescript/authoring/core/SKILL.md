@@ -749,8 +749,8 @@ that depends on them:
    shows every required group complete before adding; when one isn't, ask for the missing picks as
    a declared question with the group's live options, naming each short group with the picks it has
    and the picks it needs. Match the value against every option the group lists, including ones
-   shown as unavailable, reading them yourself, not through a picker,
-   with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches
+   shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them
+   itself, not through a picker, never with matching of your own; several matches
    are the caller's choice, asked or refused with them as `available`, but the same option listed
    more than once is one match (input schema above). When the value is not
    among the options the page lists at all, throw
