@@ -47,3 +47,14 @@ it("reads a size's bare numbers in the one unit the labels give them, and a unit
   }
   expect(matchOption("3x3", ['3"x3"', "3'x3'"])).toEqual({ status: "ambiguous", candidates: ['3"x3"', "3'x3'"] });
 });
+
+it("takes a label that differs only in spacing when nothing else matches, and lists several", () => {
+  expect(matchOption("16 oz cold brew", ["16oz COLDBREW", "24oz COLDBREW"])).toEqual({
+    status: "matched",
+    label: "16oz COLDBREW",
+  });
+  expect(matchOption("Oat Milk", ["OatMilk", "OATMILK", "Whole Milk"])).toEqual({
+    status: "ambiguous",
+    candidates: ["OatMilk", "OATMILK"],
+  });
+});
