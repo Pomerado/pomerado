@@ -1110,7 +1110,9 @@ link for the schema-validated caller identifier, or through a stable identifier 
 itself uses when that is clearly better (AGENTS.md, "Work through the page's own controls").
 A successful response or plausible content is insufficient: the final page's
 site (any https host on the site's registrable domain), final path and stable page
-identity must all agree with the requested identifier. A path agrees when it carries the
+identity must all agree with the requested identifier, or with a variant's own identifier when
+choosing its option moved the page there; the tool then treats that variant as the requested
+record and reports the identifier it acted on. A path agrees when it carries the
 identifier; a site can serve one record under several of its own routes. Explicitly classify
 a detail page, loading state, known interstitial and unsupported or mismatched page. Continue through an interstitial only when its
 own stable identity matches the request and one unique continuation control belongs
