@@ -86,6 +86,8 @@ trailing slash.
 
 ## Quantity
 
+Quantity is an optional input that defaults to 1, declared with `defaultedInput`, and is never
+listed as required. A quantity of 1 needs no quantity control on the page.
 The request decides whether quantity adds that many to the cart or sets the line to that
 number; ask when it does not settle which. Build only that one, and state it in the tool's
 description and the quantity field's description, such as "Units to add; an existing line grows
