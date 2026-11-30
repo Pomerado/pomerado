@@ -273,8 +273,9 @@ already asked for, or to solve a CAPTCHA.
    placeholder for an address with no label name. A host that masks shows the masked
    label with its own notice; other hosts show the full label. A masked label
    that still shows five or more digits or an email address is replaced by the label's
-   last four digits or a numbered placeholder. Prefer a prompt that doesn't say labels
-   are masked or point the caller to a protected page: a host that masks says so itself.
+   last four digits or a numbered placeholder. A question names the entry or value it asks
+   the caller to choose or confirm, and never says it hides or masks anything or points the
+   caller to a protected page: a host that masks says so itself.
    Prefer taking the saved entry the caller
    can name as an optional input, matching each entry whose full label contains it as
    whole words or whose masked label it is, and ask only when the input is empty or

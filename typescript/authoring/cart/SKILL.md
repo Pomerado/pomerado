@@ -87,7 +87,9 @@ trailing slash.
 ## Quantity
 
 Quantity is an optional input that defaults to 1, declared with `defaultedInput`, and is never
-listed as required. A quantity of 1 needs no quantity control on the page.
+listed as required. A quantity of 1 needs no quantity control on the page. When the view the item
+is added from has no quantity control, bring its cart line to the expected quantity after adding
+it, or refuse a quantity above 1 before adding anything.
 The request decides whether quantity adds that many to the cart or sets the line to that
 number; ask when it does not settle which. Build only that one, and state it in the tool's
 description and the quantity field's description, such as "Units to add; an existing line grows

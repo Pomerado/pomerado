@@ -171,7 +171,9 @@ During the session:
   variant the page does not offer or no control for the action at all, the script refuses
   before the mark
   with `InvalidInput` (the caller-input skill, "Throw the error that matches what happened"),
-  or returns a refusal its output schema declares before its first mark (below). Never return
+  or returns a refusal its output schema declares before its first mark (below). Every input
+  the caller sets takes effect on the page, or the script refuses this way naming it, with the
+  choices the page offers, and never drops one the page has no place for and goes on. Never return
   a refusal in an output shape the schema does not declare. Apart from such a declared
   refusal, prefer throwing over returning when a write stops before its first commit mark.
   After a mark, when a step's result is unclear and commit steps remain, prefer reading the
