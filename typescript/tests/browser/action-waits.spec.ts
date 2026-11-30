@@ -1036,6 +1036,29 @@ test.describe("readiness before acting", () => {
     expect(answer).toMatchObject({ dismissed: 1 });
   });
 
+  test("a close control is never read while nothing covers the control, and closes a panel that does", async ({ page }) => {
+    await page.setContent(`
+      <button id="target" onclick="this.textContent = 'Saved'">Save</button>
+      <script>window.openPanel = () => document.body.insertAdjacentHTML("beforeend",
+        '<div style="position:fixed;inset:0;background:#fff"><button id="close" onclick="this.parentElement.remove()">Close</button></div>');</script>`);
+    const answer = await call(
+      page,
+      `const close = page.locator("#close");
+      let reads = 0;
+      const filter = close.filter.bind(close);
+      close.filter = (options) => { reads += 1; return filter(options); };
+      const target = page.locator("#target");
+      const options = { dismiss: close, watch: false, noProgressMs: 600, timeout: 4000, stableMs: 100 };
+      const clear = await waitForReady(target, options);
+      const readsWhileClear = reads;
+      await page.evaluate(() => window.openPanel());
+      const covered = await waitForReady(target, options);
+      await target.click({ timeout: 2000 });
+      return { clear: clear.dismissed, readsWhileClear, covered: covered.dismissed, label: await target.textContent() };`,
+    );
+    expect(answer.result).toEqual({ clear: 0, readsWhileClear: 0, covered: 1, label: "Saved" });
+  });
+
   test("a control inside a collapsed accordion section is expanded once, then ready", async ({ page }) => {
     await page.setContent(`
       <h3><button id="toggle" aria-expanded="false" aria-controls="billing">Billing</button></h3>

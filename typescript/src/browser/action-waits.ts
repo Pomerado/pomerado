@@ -614,7 +614,8 @@ const waitForReady = async (target, options = {}) => {
     });
   // A panel that opens on its own, such as a tour or a what's-new dialog, may open after the wait
   // returns: from then on Playwright closes it before each action on its own page, such as a
-  // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself.
+  // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself
+  // while the control is covered.
   const handlers = [];
   const watch = async () => {
     if (options.watch === false || typeof page.addLocatorHandler !== "function") return;
@@ -641,17 +642,19 @@ const waitForReady = async (target, options = {}) => {
       // all of them past it: a page held up by a pending navigation reads as absent until then.
       const left = () => Math.max(1, until + readyWaitLateMs - Date.now());
       const read = async () => {
-        // Close what opened on its own first: it may be what covers the control. After a click,
-        // the panel gets a moment to close before it is clicked again.
-        for (const close of dismiss) {
-          if (dismissed >= dismissLimit) break;
-          const shown = close.filter({ visible: true }).first();
-          if ((await close.filter({ visible: true }).count()) === 0) continue;
-          dismissed += 1;
-          await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
-          await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
-        }
         const state = await target.evaluateAll(readyWaitInPage, spec);
+        // Close what opened on its own only while something covers the control, so a page without
+        // one never reads for it. After a click, the panel gets a moment to close before it is
+        // clicked again.
+        if (state.blockers.includes("covered"))
+          for (const close of dismiss) {
+            if (dismissed >= dismissLimit) break;
+            const shown = close.filter({ visible: true }).first();
+            if ((await close.filter({ visible: true }).count()) === 0) continue;
+            dismissed += 1;
+            await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
+            await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
+          }
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
         if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&
