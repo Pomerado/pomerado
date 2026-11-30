@@ -86,8 +86,9 @@ query, fragment or path, since a host refuses such a link for a workspace site.
    submit, Next, Continue or send-code control during exploration: that is signing in, which only
    `authenticate` does (the one exception, after the host's own submit click failed, is below).
    Other controls on the page, such as a site search or a cookie banner, are not the sign-in.
-   Whenever a cookie or tracking consent banner shows on a sign-in screen, dismiss it as the core
-   skill says, and name the same control as that screen's `dismiss` in every `signInStep` for it: the
+   Whenever a cookie or tracking consent banner, or another pop-up over the sign-in's controls,
+   shows on a sign-in screen, dismiss it as the core skill says, and name the same control as that
+   screen's `dismiss` in every `signInStep` for it: the
    host clicks it before it types when it shows, and runs do the same on a fresh browser, where it
    shows again. Never name a submit or a field as `dismiss`, and prefer not to name a link to
    another page. The banner's own control counts even when it sits in the sign-in form or has no

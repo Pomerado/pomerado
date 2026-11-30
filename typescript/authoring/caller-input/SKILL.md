@@ -97,7 +97,8 @@ separately are both applied as given, even when they're far apart.
    - An input that tailors the answer, such as a location, store or vehicle, that the site still
      won't apply, or a location it says it does not serve, on a read: not an error (core skill,
      the input schema, "Inputs that tailor the answer").
-   - An option the page lists but greys out, such as a booked date or a sold-out size: not an
+   - An option the page still shows as unavailable once every other input is set, such as a
+     booked date or a sold-out size: not an
      error on a read, the site's no to a valid request on a write (core skill, "Configure, then
      read"); a write follows the site's preselected substitute only when the caller's own task
      asks for whatever the site ends up with (writes skill).
@@ -272,8 +273,9 @@ already asked for, or to solve a CAPTCHA.
    placeholder for an address with no label name. A host that masks shows the masked
    label with its own notice; other hosts show the full label. A masked label
    that still shows five or more digits or an email address is replaced by the label's
-   last four digits or a numbered placeholder. Prefer a prompt that doesn't say labels
-   are masked or point the caller to a protected page: a host that masks says so itself.
+   last four digits or a numbered placeholder. A question names the entry or value it asks
+   the caller to choose or confirm, and never says it hides or masks anything or points the
+   caller to a protected page: a host that masks says so itself.
    Prefer taking the saved entry the caller
    can name as an optional input, matching each entry whose full label contains it as
    whole words or whose masked label it is, and ask only when the input is empty or

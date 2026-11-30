@@ -86,6 +86,10 @@ trailing slash.
 
 ## Quantity
 
+Quantity is an optional input that defaults to 1, declared with `defaultedInput`, and is never
+listed as required. A quantity of 1 needs no quantity control on the page. When the view the item
+is added from has no quantity control, bring its cart line to the expected quantity after adding
+it, or refuse a quantity above 1 before adding anything.
 The request decides whether quantity adds that many to the cart or sets the line to that
 number; ask when it does not settle which. Build only that one, and state it in the tool's
 description and the quantity field's description, such as "Units to add; an existing line grows
@@ -99,6 +103,9 @@ assume the cart starts empty, except as the last paragraph of this section says.
 confirm from the cart itself that the line reached
 the expected quantity (the earlier quantity plus the input, or the input), then call
 `verified()`, compare every other line with the before read and return the lines as read.
+When the add's click or its wait fails or shows no outcome, a fresh load of the cart can still
+settle it the same way; when it shows the line as it was before, throw `OperationFailure` saying
+the cart shows it not added.
 Prefer needing identity, chosen options and quantity only for the lines the run changes or
 buys, with every other value optional, so a price the page doesn't show clearly can't fail the
 read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page
@@ -113,6 +120,9 @@ After the tool's final commit, a line that changed to another quantity than expe
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
 commit.
+When the purchase click or its wait fails or shows no outcome, the account's order list or
+receipt can still settle it: an order found there as new, by the writes skill's read-back rules,
+was placed, so call `verified()` and return its details.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the

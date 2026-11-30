@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import {
+  defaultedInput,
   defineOperation,
   formControlsCode,
   sameText,
@@ -21,9 +22,12 @@ import type { KernelOperationContext } from "../../src/browser/index.js";
 // input, never an enum member, example or default.
 export const OrderInput = Schema.Struct({
   item: Schema.NonEmptyString.pipe(Schema.pattern(/\S/u)).annotations({ description: "Item to order, as the site names it" }),
-  quantity: Schema.Int.pipe(Schema.between(1, 99)).annotations({
-    description: "How many to order, 1 to 99",
-  }),
+  quantity: defaultedInput(
+    Schema.Int.pipe(Schema.between(1, 99)).annotations({
+      description: "How many to order, 1 to 99",
+    }),
+    1,
+  ),
   gift_wrap: Schema.Boolean.annotations({ description: "Whether to add gift wrap" }),
   // Only when the request sets a limit; without one the tool places the order at any total.
   max_total_minor: Schema.optional(

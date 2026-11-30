@@ -7,7 +7,12 @@ import {
   type AutofillPopup,
   type DateOfBirthFormat,
 } from "./autofill-contracts.js";
-import { elementReadMs, locateCode, questionTextCode } from "./autofill-locate-code.js";
+import {
+  elementReadMs,
+  frameCrossing,
+  locateCode,
+  questionTextCode,
+} from "./autofill-locate-code.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
 import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
 import { hostOnSiteSource } from "../runtime/same-site.js";
@@ -1448,6 +1453,7 @@ export const autofillStepCode = (
     readonly submitVia?: string | undefined;
     readonly option?: string | undefined;
     readonly popup?: AutofillPopup | undefined;
+    readonly dismiss?: string | undefined;
   },
   observed: string,
   fill?: {
@@ -1488,11 +1494,17 @@ const submitSelector = ${JSON.stringify(step.submit ?? null)};
 const submitKey = ${JSON.stringify(step.codeKey ?? step.submitKey ?? null)};
 const submitVia = ${JSON.stringify(step.submitVia ?? null)};
 const submitOption = ${JSON.stringify(step.option ?? null)};
+const dismissSelector = ${JSON.stringify(step.dismiss === undefined || frameCrossing(step.dismiss) || (fill !== undefined && fill.call.kind !== "dismiss") ? null : step.dismiss)};
+// Whether the step's dismiss shows now, read once, only for a control not found (\`locate\`).
+// Only inspection and the dismiss call itself look under it: typing and the submit never do.
+let dismissShows;
+const covered =
+  dismissSelector === null ? undefined : async () => (dismissShows ??= !("error" in (await locate(dismissSelector))));
 // Every control is found first, then read in one pass (readControls). A control that is not found
 // ends the call at once, after the no-wait read of the ones found before it (checkReads).
 const foundFields = [];
 for (let index = 0; index < selectors.length; index++) {
-  const foundField = await locate(selectors[index], questionSelectors[index]);
+  const foundField = await locate(selectors[index], questionSelectors[index], undefined, covered);
   if ("error" in foundField) {
     await checkReads(foundFields);
     return { ...foundField, target: index, url: primary.url()${fill?.call.kind === "submit" ? ", document: await documentStart()" : ""} };
@@ -1502,7 +1514,7 @@ for (let index = 0; index < selectors.length; index++) {
 const foundSubmit =
   (submitKey !== null && foundFields.length > 0) || submitSelector === null
     ? null
-    : await locate(submitSelector, undefined, foundFields);
+    : await locate(submitSelector, undefined, foundFields, covered);
 if (foundSubmit !== null && "error" in foundSubmit) {
   await checkReads(foundFields);
   return { ...foundSubmit, target: "submit", url: primary.url()${fill?.call.kind === "submit" ? ", document: await documentStart()" : ""} };

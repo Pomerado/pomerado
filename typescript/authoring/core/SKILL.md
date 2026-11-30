@@ -173,7 +173,9 @@ pomerado:section core.execute-calls:end -->
   refusal is obvious (caller-input skill). When the value is not among choices the page lists, throw
   `new errors.InvalidInput(message, { field, available })` instead, as "Configure, then read"
   below says. Add `kind`, the reason as a stable lowercase token, when a caller needs to tell
-  refusals apart (caller-input skill). `errors` exists only in the script, never in a call's
+  refusals apart (caller-input skill). A refusal's message names the reason in plain words,
+  never a page label alone, and the refusal lists the choices the page offers where it offers
+  some. `errors` exists only in the script, never in a call's
   `code`, so when the page
   shows the refusal, return a marker such as `{ refused: "why", field, available }` from the
   call and throw once it returns. The run then fails as the caller's input; with `available`,
@@ -733,23 +735,27 @@ Then, for every field:
 
 **Configure, then read.** Many pages show values that depend on choices made on the page: a
 record's options or variants, a plan or tier, dates, a party size or quantity, units, a
-location or store. A search's filters and sort are such choices too. Before reading any value
+location or store, and a seller or offer where the page lists several. A search's filters and
+sort are such choices too. Before reading any value
 that depends on them:
 
 1. Discover. While building, read every choice group the page offers and each group's options
    exactly as shown, including which are unavailable and which the page preselects, which a read
-   returns as that group's default, opening collapsed groups and menus as above. On a run, open
+   returns as that group's default, opening collapsed groups and menus as above, and any link or
+   other view where the page lists more options. On a run, open
    and read only the groups the caller's inputs use. A group with one option, or a disabled
    control showing one value, is a fixed value: read it, never click it.
-2. Set. Apply each input's value through the page's own control, in the order the page
-   presents the groups, since one choice can change the options of the next. An input whose
+2. Set. Apply each input's value through the page's own control, in the order the page's
+   groups depend on each other, and read a later group's choices only after the groups before it
+   are set, since one choice can change the options of the next. An input whose
    options depend on another goes after it, such as times after their date, slots after the
    party size, models after the make or regions after the country, even when the page shows it
    first. Read each group's required number of picks as the page states it, and confirm the page
    shows every required group complete before adding; when one isn't, ask for the missing picks as
    a declared question with the group's live options, naming each short group with the picks it has
-   and the picks it needs. Match the value to options the tool reads itself, not through a picker,
-   with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches
+   and the picks it needs. Match the value against every option the group lists, including ones
+   shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them
+   itself, not through a picker, never with matching of your own; several matches
    are the caller's choice, asked or refused with them as `available`, but the same option listed
    more than once is one match (input schema above). When the value is not
    among the options the page lists at all, throw
@@ -761,7 +767,7 @@ that depends on them:
    match (input schema above). A write follows the site's preselected substitute instead when
    the caller's own task asks for whatever the site ends up with (writes skill). A broader
    choice that covers the value, such as "Show all", is allowed on a search (search skill).
-   - An option the page lists but greys out, disables or marks unavailable, such as a booked
+   - An option the page still shows as unavailable once every other input is set, such as a booked
      date, a sold-out size or a full time slot: a read returns it as data, the requested value
      with `available: false`, the page's own reason when it shows one, and the alternatives the
      page offers beside it, such as the in-stock sizes, the open times or the valid stays, and
@@ -1104,7 +1110,9 @@ link for the schema-validated caller identifier, or through a stable identifier 
 itself uses when that is clearly better (AGENTS.md, "Work through the page's own controls").
 A successful response or plausible content is insufficient: the final page's
 site (any https host on the site's registrable domain), final path and stable page
-identity must all agree with the requested identifier. A path agrees when it carries the
+identity must all agree with the requested identifier, or with a variant's own identifier when
+choosing its option moved the page there; the tool then treats that variant as the requested
+record and reports the identifier it acted on. A path agrees when it carries the
 identifier; a site can serve one record under several of its own routes. Explicitly classify
 a detail page, loading state, known interstitial and unsupported or mismatched page. Continue through an interstitial only when its
 own stable identity matches the request and one unique continuation control belongs
