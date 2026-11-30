@@ -131,7 +131,8 @@ export interface GuardianReviewOptions {
 /**
  * A publication decision with exactly one ruling for each answer the review carried, and none
  * without an answer: a ruling on an answer it did not carry is dropped, and an answer left
- * unruled, or ruled twice, fails to decode, so the review is told which answers need one.
+ * unruled, or ruled twice, fails to decode, so the review is told which answers have no ruling
+ * and which rulings name no answer.
  */
 const withRulings = (
   decision: GuardianDecision,
@@ -142,17 +143,25 @@ const withRulings = (
   const { responseRulings: _rulings, ...rest } = decision;
   const ruled = rulings.map((ruling) => ruling.finding);
   const unruled = [...ids].filter((id) => !ruled.includes(id));
-  if (unruled.length > 0 || new Set(ruled).size !== ruled.length)
+  if (unruled.length > 0 || new Set(ruled).size !== ruled.length) {
+    const stray = (decision.responseRulings ?? [])
+      .map((ruling) => ruling.finding)
+      .filter((id) => !ids.has(id));
     return Effect.fail(
       new ReviewFailure({
         code: "InvalidDecision",
         failureDetail: failureDetail("guardian_dependency_failed", {
           error: new Error(
-            `responseRulings must hold exactly one ruling for each answer in untrusted_finding_responses, by its finding id: ${[...ids].join(", ")}.`,
+            [
+              "responseRulings must hold exactly one ruling for each answer in untrusted_finding_responses, by its exact finding id.",
+              ...(unruled.length === 0 ? [] : [`Answers with no ruling: ${unruled.join(", ")}.`]),
+              ...(stray.length === 0 ? [] : [`Rulings that name no answer: ${stray.join(", ")}.`]),
+            ].join(" "),
           ),
         }),
       }),
     );
+  }
   return Effect.succeed(rulings.length === 0 ? rest : { ...rest, responseRulings: rulings });
 };
 
