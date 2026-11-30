@@ -216,6 +216,53 @@ test("a dismiss the page does not show is skipped, and the step fills and submit
   expect(received).toHaveLength(1);
 });
 
+// A site's announcement dialog that hides the page beneath it from assistive technology while it
+// shows, as modal libraries do with aria-hidden on the page's wrapper, so the role engine finds
+// nothing there until the dialog closes.
+const announcement = `<div id="page-wrapper" aria-hidden="true"><button id="log-in" type="button">Log in</button></div>
+<div id="announcement" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10">
+<p>New hours this week.</p><button type="button" aria-label="Close">x</button></div>`;
+const closesAnnouncement = `document.querySelector('[aria-label="Close"]').addEventListener("click", () => {
+  document.getElementById("announcement").remove();
+  document.getElementById("page-wrapper").removeAttribute("aria-hidden");
+  note("closed");
+});
+document.getElementById("log-in").addEventListener("click", () => note("log in"));`;
+
+test("a role submit a pop-up hides with aria-hidden is found while the step's dismiss shows, and the fill closes the pop-up first; with no dismiss it is not found", async ({
+  page,
+}) => {
+  await serve(page, announcement, closesAnnouncement);
+  const hosted = await host(page);
+  const logIn: AutofillStep = { fields: [], submit: 'role=button[name="Log in"]' };
+  expect(
+    await Effect.runPromise(
+      inspectAutofillStep({
+        step: logIn,
+        page: hosted.page,
+        siteOrigin: site,
+        authenticationOrigins: [],
+      }),
+    ),
+  ).toMatchObject({ outcome: "refused", reason: "not_found" });
+
+  const step: AutofillStep = { ...logIn, dismiss: 'role=button[name="Close"]' };
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values: [],
+      inspection: await inspect(hosted, step),
+      page: hosted.page,
+      keyboard: hosted.keyboard,
+      settleMs: 1_000,
+    }),
+  );
+  expect(report).toMatchObject({ outcome: "filled", fields: [], submit: "clicked" });
+  expect(await page.evaluate(() => sessionStorage.getItem("events"))).toBe(
+    JSON.stringify(["closed", "log in"]),
+  );
+});
+
 for (const [named, dismiss] of [
   ["the sign-in submit", "#sign-in"],
   ["a control of the sign-in form", "#forgot"],
