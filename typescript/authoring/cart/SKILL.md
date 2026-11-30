@@ -96,11 +96,12 @@ or its text; read it there, and change it with its own buttons.
 
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
-even when the add's click or its wait fails or shows no outcome, confirm from the cart itself
-that the line reached the expected quantity (the earlier quantity plus the input, or the input),
-then call `verified()`, compare every other line with the before read and return the lines as
-read; when that read shows the line as it was before, throw `OperationFailure` saying it was not
-added, and never say so without that read.
+confirm from the cart itself that the line reached
+the expected quantity (the earlier quantity plus the input, or the input), then call
+`verified()`, compare every other line with the before read and return the lines as read.
+In a tool that only adds, even when the add's click or its wait fails or shows no outcome, read
+the cart the same way, and when a fresh load of the cart shows the line as it was before, throw
+`OperationFailure` saying the cart shows it not added, and never say so without that read.
 Prefer needing identity, chosen options and quantity only for the lines the run changes or
 buys, with every other value optional, so a price the page doesn't show clearly can't fail the
 read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page
@@ -114,10 +115,11 @@ skill, output fields), so a line's quantity, new or above one, doesn't read as a
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
-commit, and again when one of its steps fails or shows no outcome, with the account's order list
-or receipt once the purchase click may have been sent: an order found there as new, by the
-writes skill's read-back rules, was placed, so call `verified()` and return its details;
-otherwise throw `OperationFailure` naming what those reads show.
+commit. A step before the purchase click that fails or shows no outcome follows the writes
+skill: read the cart, then finish the remaining steps. When the purchase click or its wait fails
+or shows no outcome, read the account's order list or receipt: an order found there as new, by
+the writes skill's read-back rules, was placed, so call `verified()` and return its details;
+otherwise throw `OperationFailure` naming what that read shows.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the
