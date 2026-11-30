@@ -214,11 +214,15 @@ export const listInputFields = {
 
 /** The list outputs every list tool returns; spread them into its output schema's fields. */
 export const listOutputFields = {
-  next_cursor: Schema.NullOr(Schema.String).annotations({
+  next_cursor: Schema.NullOr(
+    Schema.NonEmptyTrimmedString.pipe(Schema.maxLength(listCursorMaxLength)),
+  ).annotations({
     description:
       "Pass as cursor, with the same inputs, to get the results that follow. Null when no more can be fetched.",
   }),
-  next_cursor_expires_at: Schema.NullOr(Schema.String).annotations({
+  next_cursor_expires_at: Schema.NullOr(
+    Schema.String.pipe(Schema.pattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)),
+  ).annotations({
     description:
       "When next_cursor stops working, as an ISO 8601 UTC time; null when next_cursor is null.",
   }),

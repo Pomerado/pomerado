@@ -94,6 +94,14 @@ describe("a sealed cursor", () => {
     });
   });
 
+  it("is what the list output fields take, and an empty cursor or another time form is not", () => {
+    const isListOutput = Schema.is(Schema.Struct(listOutputFields));
+    const sealed = pageOne().output as object;
+    expect(isListOutput(sealed)).toBe(true);
+    expect(isListOutput({ ...sealed, next_cursor: "" })).toBe(false);
+    expect(isListOutput({ ...sealed, next_cursor_expires_at: "in 10 minutes" })).toBe(false);
+  });
+
   it("gives the next run the position, where limit may change", () => {
     const cursor = cursorOf(pageOne());
     const value = { ...input, limit: 3, cursor };
