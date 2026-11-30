@@ -1836,7 +1836,7 @@ it("has a read return a group's preselected default and read nested options only
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("core")).toContain(
-    "exactly as shown, including which are unavailable and which the page preselects, which a read returns as that group's default, opening collapsed groups and menus as above.",
+    "exactly as shown, including which are unavailable and which the page preselects, which a read returns as that group's default, opening collapsed groups and menus as above, and any link or other view where the page lists more options.",
   );
   expect(text("core")).toContain(
     "In a read that lists an item's choice groups, when each choice's nested options cost their own request, return the groups and their choices, and read a choice's nested options only for the choices an input names.",
@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["55bd734b352b70baa1b646484f5c2c7e3758674b5e089c11a53243cac943e4a4", "core"],
+    ["2b634fc66179cb95d3648b249d352d739a41b3541c3de74585ae0f64d1ba16fa", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["f1700c6862be000b632dc84e4ccc4a62cc812c8b1cdf4e2c70c7e94527a9340f", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],

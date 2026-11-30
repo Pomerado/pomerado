@@ -733,12 +733,14 @@ Then, for every field:
 
 **Configure, then read.** Many pages show values that depend on choices made on the page: a
 record's options or variants, a plan or tier, dates, a party size or quantity, units, a
-location or store. A search's filters and sort are such choices too. Before reading any value
+location or store, and a seller or offer where the page lists several. A search's filters and
+sort are such choices too. Before reading any value
 that depends on them:
 
 1. Discover. While building, read every choice group the page offers and each group's options
    exactly as shown, including which are unavailable and which the page preselects, which a read
-   returns as that group's default, opening collapsed groups and menus as above. On a run, open
+   returns as that group's default, opening collapsed groups and menus as above, and any link or
+   other view where the page lists more options. On a run, open
    and read only the groups the caller's inputs use. A group with one option, or a disabled
    control showing one value, is a fixed value: read it, never click it.
 2. Set. Apply each input's value through the page's own control, in the order the page
