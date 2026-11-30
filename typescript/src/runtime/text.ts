@@ -81,7 +81,10 @@ export const unitAmount = (text: unknown): string | undefined => {
  * ambiguous when there are two or more. A length written once, after its number, for numbers an x
  * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
  * otherwise only to rule labels out: a label must hold each amount the value then reads at least as
- * often, and a carried unit never narrows several matches down to one. One match is `matched`, with
+ * often, and a carried unit never narrows several matches down to one. When none of these match, a
+ * label equal to the value once every space not between two digits is removed matches, so 16 oz
+ * cold brew names 16oz ColdBrew but 29 59 never names 2959, and two or more such labels are
+ * ambiguous. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
  * label.
  */
@@ -136,10 +139,14 @@ export const matchOption = (
     const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
     return { text, tokens, keys, parts, stated: amounts("unit"), carried: amounts("carried"), bare, words };
   };
-  const result = (found: readonly string[]) =>
-    found.length === 1 && found[0] !== undefined
+  const unspaced = (text: string) => fold(text).replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
+  const result = (matched: readonly string[]) => {
+    // With none, the labels equal to the value once every space not between two digits is removed.
+    const found = matched.length > 0 ? matched : labels.filter((label) => unspaced(label) === unspaced(value));
+    return found.length === 1 && found[0] !== undefined
       ? ({ status: "matched", label: found[0] } as const)
       : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
+  };
   const wanted = read(value);
   const options = labels.map(read);
   const same = labels.filter((label) => fold(label) === fold(value));
