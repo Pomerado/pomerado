@@ -14,8 +14,13 @@ import {
 } from "../../src/runtime/list-cursor.js";
 import { ExecutionContext, makeEffectJournal } from "../../src/runtime/context.js";
 import { Deadline } from "../../src/runtime/deadline.js";
-import { defineOperation, executeOperation } from "../../src/runtime/operation.js";
+import {
+  contractJsonSchema,
+  defineOperation,
+  executeOperation,
+} from "../../src/runtime/operation.js";
 import { operationErrors } from "../../src/runtime/operation-failure.js";
+import { lintSchemas } from "../../src/runtime/output-lint.js";
 import {
   finishList,
   listCursorMaxLength,
@@ -94,12 +99,10 @@ describe("a sealed cursor", () => {
     });
   });
 
-  it("is what the list output fields take, and an empty cursor or another time form is not", () => {
-    const isListOutput = Schema.is(Schema.Struct(listOutputFields));
-    const sealed = pageOne().output as object;
-    expect(isListOutput(sealed)).toBe(true);
-    expect(isListOutput({ ...sealed, next_cursor: "" })).toBe(false);
-    expect(isListOutput({ ...sealed, next_cursor_expires_at: "in 10 minutes" })).toBe(false);
+  it("is declared as strictly as the list fields describe it, and a run's own cursor still decodes", () => {
+    const output = Schema.Struct(listOutputFields);
+    expect(lintSchemas(undefined, contractJsonSchema(output))).toEqual([]);
+    expect(Schema.is(output)({ ...(pageOne().output as object), next_cursor: "" })).toBe(true);
   });
 
   it("gives the next run the position, where limit may change", () => {
@@ -275,6 +278,9 @@ describe("a cursor the host did not sign", () => {
       });
     const none = { results: [], next_cursor: null, has_more: false };
     expect(sealListOutput(none, legacy, scope())).toEqual({ output: none });
+    expect(sealListOutput({ ...none, next_cursor_expires_at: "soon" }, legacy, scope())).toEqual({
+      output: { ...none, next_cursor_expires_at: null },
+    });
     const absent = { results: [] };
     expect(sealListOutput(absent, legacy, scope())).toEqual({ output: absent });
   });
