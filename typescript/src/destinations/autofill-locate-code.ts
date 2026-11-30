@@ -316,6 +316,12 @@ const ownFormCode = `(element) =>
  * same way (`opensCode`) as one, the first, and its `located` counts them (`sameDestinationMatches`),
  * as a page that shows its sign-in link twice needs. A field's or a notice's search passes no
  * `within`, so neither takes them.
+ *
+ * A step's field or submit search may pass `covered`, which says whether the step's `dismiss` shows
+ * now: a pop-up may hide the page beneath it from assistive technology with `aria-hidden`, which
+ * the role engine leaves out. A `role=` selector with no visible match is then looked for once
+ * more with those elements included (`include-hidden`), and its match must still show. Other
+ * engines never leave them out, and no search includes them while no dismiss shows.
  */
 const findCode = `${clipCode}
 // Questions are explicit observed locators, never inferred from names or routes.
@@ -364,7 +370,10 @@ const inFieldsForm = async (visible, within) => {
     return null;
   }
 };
-const locate = async (selector, questionSelector, within) => {
+// A role selector with aria-hidden elements included, else null.
+const withHidden = (selector) =>
+  /^\\s*role=/.test(selector) && !selector.includes("include-hidden") ? selector.trimEnd() + "[include-hidden]" : null;
+const locate = async (selector, questionSelector, within, covered) => {
   const visible = [];
   const frames = primary.frames();
   const matches = [];
@@ -401,8 +410,11 @@ const locate = async (selector, questionSelector, within) => {
       visible.splice(1);
     }
   }
-  if (visible.length !== 1)
+  if (visible.length !== 1) {
+    const hidden = visible.length === 0 && covered !== undefined ? withHidden(selector) : null;
+    if (hidden !== null && (await covered())) return locate(hidden, questionSelector, within);
     return { error: visible.length === 0 ? "not_found" : "ambiguous_match", searched: { frames: frames.length, matches } };
+  }
   const [{ frame, locator }] = visible;
   const read = { timeout: ${elementReadMs} };
   const handle = await locator.elementHandle(read);
