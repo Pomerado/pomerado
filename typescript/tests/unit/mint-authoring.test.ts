@@ -1756,7 +1756,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; a group or option name the caller gives that differs from a shown one only in letter case or spacing counts as that one when exactly one shown name matches that way; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["c3a4fdd66a89515ba41a2a6178a12d0ba1173dd4b7172e4b88a0be9e6c675e08", "core"],
+    ["83da7e8bc1377b3c9c8bdedf77b31c30d6d5ede9161318d84208f2297a212b58", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["0070fec999bbbabe28dfdf53d50de3fcb0cdd15456366e27e1e7653e5dcd08cc", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
