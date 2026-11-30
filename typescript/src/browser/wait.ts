@@ -1683,7 +1683,8 @@ const waitForChange = async (fields, options = {}) => {
  * section is collapsed (`aria-expanded` false, or the summary of a closed `details`), so it never
  * closes an open one. `dismiss`
  * names the close or skip controls of panels that open on their own, such as a tour, a what's-new
- * dialog or a cookie banner: it clicks one that shows, up to `dismissLimit` (5) times, and once
+ * dialog or a cookie banner: it clicks one that shows while the control is missing, hidden,
+ * ambiguous or covered, up to `dismissLimit` (5) times, and once
  * ready keeps a Playwright locator handler on each, so one that opens later is closed before the
  * next action, until `result.release()` or `dismissLimit` uses (`watch: false` skips it). It
  * returns `ReadyResult`, and fails as a `ReadyWaitFailure` with `blockers` and a message naming

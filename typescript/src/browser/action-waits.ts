@@ -614,7 +614,8 @@ const waitForReady = async (target, options = {}) => {
     });
   // A panel that opens on its own, such as a tour or a what's-new dialog, may open after the wait
   // returns: from then on Playwright closes it before each action on its own page, such as a
-  // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself.
+  // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself
+  // while the control is missing, hidden, ambiguous or covered.
   const handlers = [];
   const watch = async () => {
     if (options.watch === false || typeof page.addLocatorHandler !== "function") return;
@@ -641,17 +642,22 @@ const waitForReady = async (target, options = {}) => {
       // all of them past it: a page held up by a pending navigation reads as absent until then.
       const left = () => Math.max(1, until + readyWaitLateMs - Date.now());
       const read = async () => {
-        // Close what opened on its own first: it may be what covers the control. After a click,
-        // the panel gets a moment to close before it is clicked again.
-        for (const close of dismiss) {
-          if (dismissed >= dismissLimit) break;
-          const shown = close.filter({ visible: true }).first();
-          if ((await close.filter({ visible: true }).count()) === 0) continue;
-          dismissed += 1;
-          await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
-          await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
+        let state = await target.evaluateAll(readyWaitInPage, spec);
+        // Close what opened on its own only while the control is missing, hidden, ambiguous or
+        // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
+        // at once never reads for one. After a click, the panel gets a moment to close before it is
+        // clicked again. After the loop, whose reads may have waited, the control is read again.
+        if (dismiss.length > 0 && ["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker))) {
+          for (const close of dismiss) {
+            if (dismissed >= dismissLimit) break;
+            const shown = close.filter({ visible: true }).first();
+            if ((await close.filter({ visible: true }).count()) === 0) continue;
+            dismissed += 1;
+            await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
+            await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
+          }
+          state = await target.evaluateAll(readyWaitInPage, spec);
         }
-        const state = await target.evaluateAll(readyWaitInPage, spec);
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
         if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&
