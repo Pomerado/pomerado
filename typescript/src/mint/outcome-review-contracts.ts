@@ -77,6 +77,8 @@ export const OutcomeWrite = Schema.Struct({
    * paths, so a copy of the same step under another name is a repeat too.
    */
   sourceDigest: Schema.optionalWith(Schema.String, { exact: true }),
+  /** The request's other example input it ran (`example`); absent for the caller's own input. */
+  example: Schema.optionalWith(Schema.Int.pipe(Schema.between(1, 9)), { exact: true }),
   status: WriteExecutionStatus,
   effect: Schema.Literal("not_sent", "possible", "verified"),
   /** The confirmation the step's code recorded, as evidence; never the outcome by itself. */

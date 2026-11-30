@@ -68,7 +68,8 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
   /**
    * Clicks again the submit of the open sign-in's `blocked` screen, typing nothing, after its
    * `dismiss` when the step names one (`resubmitAutofillStep`). A host without it fills that
-   * screen again as any other.
+   * screen again as any other. A step with a submit key has that key, or its `codeKey`, pressed in
+   * its last field, as a replay does once after typing a state whose page was to send itself.
    */
   readonly resubmit?: (input: {
     readonly step: AutofillStep;
@@ -125,11 +126,19 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
    * identifiers the sign-in used, binding nothing. Absent, such a replay fails its sign-in check.
    */
   readonly confirmCantTell?: (identifiers: SentIdentifiers) => Effect.Effect<void, E>;
-  /** Hears each same-site load that failed, as it fails; returns the removal. */
+  /**
+   * Hears each same-site load that failed, as it fails; returns the removal. A host marks with
+   * `answersPress: true`, beside its `status` and `origin`, the site's error answer (400 or more)
+   * to the request a press itself made, such as the first POST of the page's own that started after
+   * the host's click for it. One after a press that has the site send a code tells a replay of
+   * screens the site couldn't send it (`code_not_sent`); a host that marks none keeps the replay
+   * asking for the code.
+   */
   readonly onLoadFailure?: (listener: (failure: unknown) => void) => () => void;
   /**
-   * A recorded screen that never showed: the host's look for a challenge on the page and its work
-   * on one it confirms there; undefined when none shows.
+   * A recorded screen that has not shown, once the page settled without it and at its wait's
+   * deadline: the host's look for a challenge on the page and its work on one it confirms there;
+   * undefined when none shows.
    */
   readonly challenge?: Effect.Effect<
     { readonly outcome: "cleared" | "failed"; readonly vendor: V } | undefined
@@ -139,6 +148,30 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
    * signed in: only then is a page it shows before any sign-in a signed-out page.
    */
   readonly startedEmpty?: boolean;
+  /**
+   * Whether this host already signed in on this browser, as a library scope's later run on the
+   * browser it reuses: a page off the screens before its password or code went in may then be its
+   * landing (`loginUnproved` holds none). A host that reads no page state keeps `startedEmpty` set
+   * on such a browser, so its entry page still never ends a check without values.
+   */
+  readonly signedInBefore?: boolean;
+  /**
+   * Whether this host's `fill` reads the tab's own requests for a code the page sent itself
+   * (`codeSent`). Only then does a replay press its code key in a code box in no form, and Tab
+   * after it (`AutofillStep.codeKey`).
+   */
+  readonly checksCodeSent?: boolean;
+  /**
+   * Whether the page itself sent `code` from `since` (epoch ms) on, up to now, as the host's own
+   * reading of the tab's requests tells, as its fill's `codeSent` does. A replay of states asks it
+   * right before each press after typing a code its fill did not see the page send, so a page that
+   * sends the code a few seconds after its last digit gets no second send. A host that has it keeps
+   * reading the tab's requests from a fill's start until that press. One that fails says no.
+   */
+  readonly codeSent?: (typed: {
+    readonly since: number;
+    readonly code: string;
+  }) => Effect.Effect<boolean, Error>;
   /**
    * The primary tab as it is, read without moving it: whether its document parsed, a shape of
    * its DOM and its navigation's HTTP status, for a check's settling.
@@ -204,6 +237,13 @@ interface AutofillRecordedStep {
   readonly submit?: string;
   /** The key the host pressed in the last field to submit its form, on a form with no submit. */
   readonly submitKey?: AutofillRecipeStep["submitKey"];
+  /**
+   * A code screen whose page sent the code itself and took its `submit` or `submitKey` away in
+   * place before the host pressed it (`closedInPlace`), on a sign-in that keeps that control
+   * (`recordsPageSends`): its screens press it only on a host that tells a code the page sent
+   * itself (`checksCodeSent`), and only when the page didn't send.
+   */
+  readonly pageSends?: true;
   readonly submittedBy?: "host" | "minter";
   /**
    * `keyboard` once the host pressed the screen's covered submit from the keyboard, `click_layer`
@@ -285,6 +325,14 @@ export interface AutofillSignInState<E = unknown, V extends string = string> {
    * screen's submit was clicked (`submitFilled`).
    */
   readonly securityAnswers?: SecurityAnswerFills;
+  /**
+   * Whether a code screen that sent itself and took its submit away in place keeps that submit or
+   * submit key, marked `pageSends`, rather than losing it (`recordStep`). A core before the one
+   * that reads `pageSends` leaves out a state that has it, so a host sets this once every core
+   * that replays the screens it records is this one or later, and only when its fill tells a code
+   * the page sent itself (`codeSent`, `checksCodeSent`), as the recipe keeps that submit too.
+   */
+  readonly recordsPageSends?: boolean;
 }
 
 export const isIdentifier = (slot: AutofillSlot): slot is IdentifierKind =>
@@ -370,8 +418,11 @@ export const isExtraSecret = (
  */
 export const submitFilled = (state: AutofillSignInState): readonly AutofillSlot[] => {
   const moved = [...state.filled.keys()];
+  // A username guessed into an email or phone field is none a host binds (`AutofillField.guessed`).
+  const guessed = state.steps.at(-1)?.fields.flatMap((field) => (field.guessed ? [field.slot] : []));
   for (const [slot, value] of state.filled) {
-    if (slot === "email" || slot === "phone") state.sentIdentifiers[slot] = value;
+    if ((slot === "email" || slot === "phone") && !guessed?.includes(slot))
+      state.sentIdentifiers[slot] = value;
     if (slot === "account_number") state.sentIdentifiers.accountNumber = value;
     state.submittedSlots.add(slot);
   }
@@ -383,13 +434,14 @@ export const submitFilled = (state: AutofillSignInState): readonly AutofillSlot[
 /**
  * The minter went on from a screen whose fill reached the page but no host click sent: it clicked
  * that screen's submit itself, which records the screen as submitted by the minter, or the screen
- * had none and sent itself, as a code box that submits on its last digit does, or its values went
- * with the next screen's submit. Either way they count as submitted once the minter goes on.
+ * had none and sent itself, as a code box that submits on its last digit does, or kept the submit
+ * the page took away as it sent itself (`pageSends`), or its values went with the next screen's
+ * submit. Either way they count as submitted once the minter goes on.
  */
 export const settleMinterSubmit = (state: AutofillSignInState): readonly AutofillSlot[] => {
   if (state.filled.size === 0) return [];
   const last = state.steps.at(-1);
-  if (last?.submit !== undefined && last.submittedBy === undefined)
+  if (last?.submit !== undefined && last.submittedBy === undefined && last.pageSends !== true)
     state.steps[state.steps.length - 1] = { ...last, submittedBy: "minter" };
   return submitFilled(state);
 };
@@ -648,9 +700,11 @@ export const noteRefill = (state: AutofillSignInState, slot: RefillSlot = "passw
  * Records what a fill did once it returns: a field it did not fill is not held as filled, nor a
  * saved security answer typed, a step that reached nothing leaves the recipe, a step the host
  * clicked records it, with `submitVia` when it pressed the submit from the keyboard or clicked
- * through the site's own control over it, and one whose
- * click another element caught is the open sign-in's `blocked` screen. Returns whether anything
- * reached the page.
+ * through the site's own control over it, a code screen that closed in place before the host
+ * clicked anything (`closedInPlace`) records no submit or submit key, as the page sends it, or, on
+ * a sign-in that keeps it (`recordsPageSends`), keeps it marked `pageSends`, and one whose click
+ * another element caught is the open sign-in's `blocked` screen. Returns whether anything reached
+ * the page.
  */
 export const recordStep = (
   state: AutofillSignInState,
@@ -679,6 +733,11 @@ export const recordStep = (
         ? { submitVia: stepReport.via }
         : {}),
     };
+  else if (stepReport.outcome === "filled" && stepReport.closedInPlace === true && last) {
+    const { submit: _gone, submitKey: _key, ...sentByPage } = last;
+    state.steps[state.steps.length - 1] =
+      state.recordsPageSends === true ? { ...last, pageSends: true } : sentByPage;
+  }
   return reached || submit === "clicked" || submit === "uncertain";
 };
 

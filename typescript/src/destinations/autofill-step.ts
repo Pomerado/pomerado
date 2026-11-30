@@ -97,6 +97,12 @@ export interface AutofillField<Slot extends FillSlot = AutofillSlot> {
   /** A `private_identifier` field's own label as the site shows it; never its value. */
   readonly label?: string | undefined;
   /**
+   * Set by the host on an email or phone field it typed the login's own username into, as a guess,
+   * the login holding neither: it is no email address or phone number of the login, so no host
+   * binds it as one, and a build never takes the field as the login's identifier.
+   */
+  readonly guessed?: true | undefined;
+  /**
    * How a `date_of_birth` field takes the date, or the one part of it a dropdown takes; or, on an
    * identifier field that accepts a phone, `national`: it takes the number without its calling
    * code (`PhoneFormat`), which the host types when it sends a phone there (`typedValues`).
@@ -161,6 +167,12 @@ export interface AutofillStep<Slot extends FillSlot = AutofillSlot> {
   readonly submit?: string | undefined;
   /** Enter, pressed in the last field to submit its form; never with `submit`. */
   readonly submitKey?: SubmitKey | undefined;
+  /**
+   * With `submitKey`, the key a replay presses in place of it in the last box of a code step its
+   * page was to send itself, even a box in no form, whose page's own script may listen for it:
+   * Enter, or Tab, which moves the focus out of the box. Never recorded.
+   */
+  readonly codeKey?: "Enter" | "Tab" | undefined;
   /**
    * A method choice: every two-factor method or way in offered, and `submit` the one picked. A
    * method chosen from a native select names that select and the value it lists for the method
@@ -242,8 +254,10 @@ const Target = Schema.Struct({
   scriptAction: Schema.optional(Schema.Boolean),
   /**
    * Its own link destination, one of `actions`, is a script that does nothing: following it sends
-   * nothing, and the page's own code does whatever the link does. A step call that finds it changed
-   * judges the controls again.
+   * nothing, and the page's own code does whatever the link does. For a link in a form, the ASP.NET
+   * Web Forms postback of a control counts too (`noOpScriptCode`): it only submits the page's form,
+   * whose own action is judged as before. A step call that finds it changed judges the controls
+   * again.
    */
   scriptHref: Schema.optional(Schema.Boolean),
   /**
@@ -262,6 +276,8 @@ const Target = Schema.Struct({
   editable: Schema.Boolean,
   control: Schema.Literal("date", "text", "select", "combobox", "other"),
   empty: Schema.optional(Schema.Boolean),
+  /** A code field that takes no typing and holds the named choices the code is picked from. */
+  choices: Schema.optional(Schema.Literal(true)),
 });
 type Target = typeof Target.Type;
 /** A step's controls as the host judges them: each field's target and its submit's. */
@@ -415,6 +431,12 @@ const Described = Schema.Struct({
    * a recipe value; see `codeBoxesRefusal`.
    */
   codeBox: Schema.optional(Schema.Struct({ box: Schema.Number, of: Schema.Number })),
+  /**
+   * A code field that is a set of named choices the code is picked from, such as checkboxes drawn
+   * as digits and pictures: each choice's name, in page order. Inspection-only, never a recipe
+   * value.
+   */
+  codeChoices: Schema.optional(Schema.Array(Schema.String)),
 });
 
 /** A control a step call could not find, or found moved to where the host refuses it. */
@@ -450,6 +472,10 @@ const Located = Schema.Union(
     popupTargetId: Schema.optional(Schema.String),
     /** The other boxes of the row the step's one code field begins (`codeBoxRow`). */
     codeBoxRow: Schema.optional(Schema.Array(Schema.String)),
+    /** The code field and its row's other boxes, as a library keeps them (`keptCodeBoxes`). */
+    keptCodeBoxes: Schema.optional(Schema.Array(Schema.String)),
+    /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
+    hostFillUnsupported: Schema.optional(Schema.Number),
     url: Schema.String,
     /** When the primary page's document began loading (`performance.timeOrigin`). */
     document: Schema.optional(Schema.Number),
@@ -538,6 +564,19 @@ export interface AutofillInspection {
    * Read at run time for a code screen the recipe never recorded, never a recipe value.
    */
   readonly codeBoxRow?: readonly string[] | undefined;
+  /**
+   * Host-only: when the step names one code field, a selector for a library to keep for that field
+   * and then, when it begins a row (`codeBoxRow`), for each other box of the row, in order, that
+   * matches it alone in its document or shadow root: its name, else its `aria-label`, else an id
+   * with no digit in it, as a page that makes up an id on each load gives it one; absent when a box
+   * has none. Read at run time, never a recipe value.
+   */
+  readonly keptCodeBoxes?: readonly string[] | undefined;
+  /**
+   * Host-only: on a step that types nothing, how many visible matches its submit had, all links
+   * that open the same other page the same way, of which the host takes the first.
+   */
+  readonly sameDestinationMatches?: number | undefined;
   readonly screen: {
     /**
      * The origin of the frame the host found the step's controls in, its submit's or, when it
@@ -556,11 +595,16 @@ export interface AutofillInspection {
      */
     readonly submit: typeof Described.Type | null;
     /**
-     * A step's submit key: the key, the field it is pressed in (the last), and how many visible
-     * submit controls that field's form has, which Guardian reads to judge the key as the submit.
+     * A step's submit key: the key, the replay's code key in its place (`codeKey`), the field it is
+     * pressed in (the last), and how many visible submit controls that field's form has, which
+     * Guardian reads to judge the key as the submit.
      */
     readonly submitKey?:
-      | { readonly key: SubmitKey; readonly field: number; readonly submitControls: number }
+      | {
+          readonly key: SubmitKey | "Tab";
+          readonly field: number;
+          readonly submitControls: number;
+        }
       | undefined;
     /** Visible native and ARIA actions, links included, for a step that names no submit. */
     readonly buttons: readonly string[];
@@ -617,7 +661,9 @@ export type AutofillStepReport =
        * `page`: on a step with no submit, once every field was typed, the page moved on before the
        * host clicked anything, as a code widget that sends itself on its last box does: the step's
        * fields went away or were all disabled, its popup closed, the page's address moved to
-       * another path, or a step of several fields came back with every field empty. What the step
+       * another path, or a step of several fields came back with every field empty. On a code
+       * step, a field the host typed found empty before any click is `page` too when the host's
+       * own reading finds the page's own request carried the code (`codeSent`). What the step
        * filled may have gone out (`maySend`); the sign-in's own check decides what it did.
        */
       readonly submit:
@@ -640,14 +686,21 @@ export type AutofillStepReport =
        */
       readonly via?: "keyboard" | "click_layer";
       /**
+       * Host-only, on a `clicked` submit key: a request other than a navigation, a fetch, an XHR or
+       * a POST, left the page from the press until the page settled, as a page's own script sends
+       * a code on a key. A replay presses no other key in its box after it.
+       */
+      readonly requestSent?: true;
+      /**
        * Host-only, on a `refused` submit of a step with a submit or a submit key whose every field
        * takes a code: once the host typed every field, and before it clicked anything, the step's
        * submit or a field went from the very document the host typed the last field in, and no
        * new document replaced it through the host's looks, as a code screen that sends itself on
        * its last digit and closes in place does. Every field is `filled`. The page may have sent
        * the code, which no new document proves, so only the sign-in's own check can tell: a run's
-       * replay counts the step as `page` once the recipe's marker shows, and keeps the refusal
-       * otherwise (`runReplayStep`).
+       * replay counts the step as `page` once the recipe's marker or its next recorded screen
+       * shows, and keeps the refusal otherwise (`runReplayStep`). A recording keeps the step with
+       * no submit or submit key, as the page sends it (`recordStep`).
        */
       readonly closedInPlace?: true;
       /** What caught a `blocked` click: tag, role and `controls`, whose names the host screens. */
@@ -767,6 +820,16 @@ export const notingHostTrust = (
 const isScriptAddress = (url: string) => URL.parse(url)?.protocol === "javascript:";
 
 /**
+ * Whether `step` is a sign-in step that types nothing, such as a sign-in provider chooser, on a
+ * browser the host has typed nothing into yet (`judgedBeforeTyping` unset): no script can send a
+ * typed value, and the next screen is inspected before anything is typed there.
+ */
+export const typesNothing = (
+  step: AutofillStep<FillSlot>,
+  trust: { readonly judgedBeforeTyping?: readonly string[] | undefined },
+) => step.fields.length === 0 && trust.judgedBeforeTyping === undefined;
+
+/**
  * The first control that sits or submits off the site and its configured sign-in origins, or a
  * field still to be typed (from index `from`) that takes no typing: where its own frame, document,
  * form actions and link destination are, naming only `named` origins once anything was typed. A
@@ -778,7 +841,8 @@ const isScriptAddress = (url: string) => URL.parse(url)?.protocol === "javascrip
  * destinations: navigating to such an action sends nothing, and the page's code, which can read the
  * field anyway, does the sending. A sign-in step's link whose own address is such a script
  * (`scriptHref`) is likewise judged by its frame, document and other destinations: following it
- * sends nothing. A sign-in step that types nothing, such as a sign-in provider chooser, on a
+ * sends nothing. So is one in a form whose address is a Web Forms postback: it submits the page's
+ * form, whose own action is judged as before. A sign-in step that types nothing, such as a sign-in provider chooser, on a
  * browser the host has typed nothing into yet (`judgedBeforeTyping` unset) judges its submit by its
  * frame, document and destinations other than scripts, whatever a script runs: no script can send
  * a typed value, and the next screen is inspected before anything is typed there.
@@ -805,9 +869,7 @@ export const untrustedTarget = (
   const predicate = signInUrlTrust(trust, step);
   const signIn = !step.fields.some((field) => isCardSlot(field.slot));
   const splitCode = step.fields.every((field) => field.slot === "code");
-  // Nothing typed on this browser yet either, so no script can carry a typed value anywhere.
-  const typesNothing =
-    signIn && step.fields.length === 0 && trust.judgedBeforeTyping === undefined;
+  const sendsNothing = typesNothing(step, trust);
   const trusted = (url: string, card: boolean) =>
     trustedUrl(trust.siteOrigin, trust.authenticationOrigins, url) ||
     (card && onPaymentFrameOrigin(url, trust.paymentFrameOrigins ?? [])) ||
@@ -818,7 +880,7 @@ export const untrustedTarget = (
     // A sign-in step that types nothing sends nothing of the login: any script address among its
     // control's destinations is the page's own code, not where a value goes, and the screen its
     // click leads to is judged again before anything is typed there.
-    if (typesNothing)
+    if (sendsNothing)
       return target.actions.every((url) => isScriptAddress(url) || trusted(url, card))
         ? undefined
         : action;
@@ -826,8 +888,9 @@ export const untrustedTarget = (
     // destinations still count.
     const script = signIn && target.scriptAction === true && target.actions[0] === "javascript:";
     const destinations = script ? target.actions.slice(1) : target.actions;
-    // So does a sign-in link's own address that is such a script. Every script address reads as
-    // `javascript:` here, so dropping one leaves exactly the others, and each of them still counts.
+    // So does a sign-in link's own address that is such a script, or in a form a postback, which
+    // submits that form. Every script address reads as `javascript:` here, so dropping one leaves
+    // exactly the others, and each of them still counts.
     const link = signIn && target.scriptHref === true ? destinations.indexOf("javascript:") : -1;
     const sent = link === -1 ? destinations : destinations.filter((_, index) => index !== link);
     return sent.every((url) => trusted(url, card)) ? undefined : action;
@@ -866,14 +929,15 @@ export const untrustedTarget = (
       const { part: cardCheck, ...evidence } = carded;
       return refusedAt(index, target, cardCheck, evidence);
     }
-    // A date also goes into an enabled select or dropdown, which takes a choice, not typing.
+    // A date also goes into an enabled select or dropdown, which takes a choice, not typing, and a
+    // code into the named choices it is picked from (`choices`).
     const choosable =
       step.fields[index]?.slot === "date_of_birth" &&
       (target.control === "select" || target.control === "combobox");
     const toType = splitCode ? index === from : index >= from;
     const later =
       trust.postalCodeAfterCard === true && step.fields[index]?.slot === "billing_postal_code";
-    if (toType && !target.editable && !choosable && !later)
+    if (toType && !target.editable && !choosable && !later && target.choices !== true)
       return withCheck(refused("not_editable", index), "not_editable", {
         control: target.control,
         ...targetEvidence(target, named),
@@ -960,12 +1024,13 @@ const carriedRedirect = (
  * such a script by where it sits and its other destinations. A sign-in step that types nothing,
  * before anything was typed on the browser, judges any script address of its submit that way,
  * whatever the script runs. A form that
- * submits by GET is allowed when it is clearly the login form, which Guardian judges; its values
- * land in a URL that stays byte-exact. Once the host typed into the page
+ * submits by GET is judged like any other; its values land in a URL that stays byte-exact. Once the
+ * host typed into the page
  * (`judgedBeforeTyping` given), a refusal names only the origins `namedAfterTyping` allows.
  * A step with a part of a payment card (a card-fill step) is refused unless the primary tab's top
  * document is on the site or exactly on one of `checkoutOrigins`, and its card fields may sit in a
- * frame on `paymentFrameOrigins`.
+ * frame on `paymentFrameOrigins`. With `hostCardFill`, each field the host's own card fill types
+ * must also be a CSS selector that fill can take (`selector_unsupported` otherwise).
  * `trustSignInUrl` lets a sign-in step's controls and popup also sit on an address the host's own
  * predicate trusts, asked only about one core's own floor allows; the inspection keeps it, so each
  * fill call judges again by the same rule, and names the origin of each address it trusted
@@ -991,6 +1056,14 @@ export const inspectAutofillStep = (input: {
    * again, without this, before it types there. Unset, every field must take typing.
    */
   readonly postalCodeAfterCard?: boolean | undefined;
+  /**
+   * For a card-fill step a host's own card fill types, from a payment method (`runCardFill`'s
+   * `fillVia`): once every field was found, each field that fill takes, every one but a billing
+   * postal code, which core types itself, must be a CSS selector that matches exactly one editable
+   * input or select across the tab's frames, itself or inside an element it matches, as that fill
+   * finds it. Any other is refused as `selector_unsupported`. Unset, any selector core finds.
+   */
+  readonly hostCardFill?: boolean | undefined;
   /**
    * The host's own trust of more sign-in addresses for a sign-in step, as when its user allowed the
    * sign-in to go wherever the site sends it: asked about each address of a control or popup off
@@ -1054,8 +1127,15 @@ export const inspectAutofillStep = (input: {
       return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
     // This call's code holds no value, so its failure keeps its full detail.
     const judgment = randomUUID();
+    // The fields a host's own card fill types: every card field but a billing postal code.
+    const hostFilled =
+      input.hostCardFill === true
+        ? step.fields.flatMap(({ slot }, index) =>
+            isCardSlot(slot) && slot !== "billing_postal_code" ? [index] : [],
+          )
+        : [];
     const inspected = yield* page
-      .execute(autofillStepCode(page.targetId, step, judgment), 15)
+      .execute(autofillStepCode(page.targetId, step, judgment, undefined, hostFilled), 15)
       .pipe(Effect.flatMap(Schema.decodeUnknown(Located)), Effect.either);
     if (inspected._tag === "Left")
       return {
@@ -1093,12 +1173,20 @@ export const inspectAutofillStep = (input: {
         foundEvidence(found.url, foundFor(found.located, untrusted.target), named),
       );
     if (carried !== undefined) authenticationOrigins = [...authenticationOrigins, carried];
-    // A submit key submits its last field's form, so a field in no form has nothing it submits.
-    if (step.submitKey !== undefined && (targets.submit?.submitMethod ?? null) === null)
+    // A submit key submits its last field's form, so a field in no form has nothing it submits,
+    // but for a replay's key in a code box, which only the page's own script may hear (`codeKey`).
+    if (step.submitKey !== undefined && step.codeKey === undefined && (targets.submit?.submitMethod ?? null) === null)
       return withCheck(refused("credential_target_refused", "submit"), "submit_key", {
         part: "no_form",
         ...foundEvidence(found.url, foundFor(found.located, "submit"), named),
       });
+    // Last, so a field another check refuses keeps that check's reason.
+    if (found.hostFillUnsupported !== undefined)
+      return withCheck(
+        refused("selector_unsupported", found.hostFillUnsupported),
+        "selector_unsupported",
+        foundEvidence(found.url, foundFor(found.located, found.hostFillUnsupported), named),
+      );
     const at = URL.parse(found.url);
     const frame = (found.submit ?? found.fields[0])?.target.ownerUrl;
     return {
@@ -1114,6 +1202,10 @@ export const inspectAutofillStep = (input: {
       ...(trustedByHost.size === 0 ? {} : { trustedSignInOrigins: [...trustedByHost].sort() }),
       ...(carried === undefined ? {} : { carriedSignInOrigin: carried }),
       ...(found.codeBoxRow === undefined ? {} : { codeBoxRow: found.codeBoxRow }),
+      ...(found.keptCodeBoxes === undefined ? {} : { keptCodeBoxes: found.keptCodeBoxes }),
+      ...(found.located?.submit?.sameDestinationMatches === undefined
+        ? {}
+        : { sameDestinationMatches: found.located.submit.sameDestinationMatches }),
       ...(input.paymentFrameOrigins === undefined
         ? {}
         : { paymentFrameOrigins: input.paymentFrameOrigins }),
@@ -1133,7 +1225,7 @@ export const inspectAutofillStep = (input: {
           ? {}
           : {
               submitKey: {
-                key: step.submitKey,
+                key: step.codeKey ?? step.submitKey,
                 field: step.fields.length - 1,
                 submitControls: found.keySubmit.submitControls,
               },
@@ -1231,7 +1323,10 @@ export type AutofillScreens = readonly {
  * selector matches in it. Screens with no field leave any visible password field failing it. A
  * sign-in pop-up the page opened that is still open fails it as `sign_in_popup_open` while it
  * shows one of its screens' fields, or any password field when they recorded none; otherwise the
- * indicator counts in its frames on the site too.
+ * indicator counts in its frames on the site too. Once the indicator shows on its path, a password
+ * field counts only in the page's own document and in the frame the indicator shows in: no other
+ * frame is read for one, so the check waits for no frame still loading, such as a bot check's or
+ * an ad's.
  */
 export const checkAutofillSignedIn = (input: {
   readonly indicator: AutofillSignedIn;
@@ -1277,6 +1372,7 @@ export const checkAutofillSignedIn = (input: {
           challengeFields,
           input.authenticationOrigins ?? [],
           fieldsOf(true),
+          indicator.urlPath,
         ),
         15,
       )

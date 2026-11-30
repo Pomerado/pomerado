@@ -42,7 +42,7 @@ The workspace root is `/workspace`. Paths below are relative to it.
   `failures/original/manifest.json` (`reference/maintenance.md`).
 
 Edit only `src/`, `explore/`, `test/`, `scratch/` and the two notes files, with the native
-`apply_patch` editor. Read files with `read_source`; an offline command sees only a copy of
+`apply_patch` editor or execute's `patch`. Read files with `read_source`; an offline command sees only a copy of
 the source files, never captures.
 
 ## Tools
@@ -83,16 +83,19 @@ the source files, never captures.
   tool descriptions.
 - `report_blocked` ends the build as blocked when its task is impossible as asked (below).
 - `request_browser_recovery` asks for a new browser when the browser, not your code, is at
-  fault; read .agents/browser-recovery/SKILL.md before using it.
+  fault; read .agents/browser-recovery/SKILL.md before using it. A site that challenges or refuses
+  the same browser again soon after a challenge was solved is scoring that browser, and solving
+  more checks does not restore it: ask at the second one rather than working one after another.
 
 ## Key rules
 
 **Identify the site and login prerequisites before dependent work.**
 
 Judge completion against the user's requested end state. An intermediate website state is
-neither proof of completion nor, by itself, a reason to abandon the task. Continue through the
-remaining authorized steps when their prerequisites are satisfied. Verify that the resulting
-state matches the request before reporting success.
+neither proof of completion nor, by itself, a reason to abandon the task. When the site answers
+with an in-between state, wait for its final answer; one still showing after that wait is
+pending, not completed. Continue through the remaining authorized steps when their prerequisites
+are satisfied. Verify that the resulting state matches the request before reporting success.
 
 Return `InvalidInput` when authoritative evidence establishes that the supplied request cannot
 be fulfilled as specified. Explain the conflicting input, unavailable option, or unmet constraint.
@@ -101,8 +104,8 @@ our automation.
 Not finding a value where you first looked is not that evidence. Before you call a value
 unavailable, check where the site would show it for the requested scope, such as the requested
 date's calendar or the results for the requested search. Settled evidence for the requested
-option, such as the site not listing it, is enough, and so is the site showing it sold out or
-unavailable for a write. A read that finds the requested option greyed out or sold out returns it
+option, such as the site not listing it, is enough. A write that finds it sold out or unavailable
+returns the site's no to a valid request instead (.agents/writes/SKILL.md). A read that finds the requested option greyed out or sold out returns it
 as unavailable data with the page's alternatives instead (.agents/core/SKILL.md, "Configure,
 then read").
 
@@ -169,8 +172,9 @@ other business effects still need their existing authority.
 
 **Work through the page's own controls.** In the Playwright version and your browser probes,
 type into the site's search boxes and forms, pick its suggestions and options, and click its
-links and buttons. URLs built from caller values are brittle for many kinds of input, so build
-the flow through the page's controls first. A URL the caller supplied, on the
+links and buttons. Prefer reaching each page this way over a URL the tool builds or guesses,
+which is brittle, unless the site's own controls or links were seen producing that URL and the
+tool reads the landing page's identity and inputs back, as below. A URL the caller supplied, on the
 tool's site, may be opened unchanged: the build's start page, or a URL input such as a product
 or listing page, which a details tool takes as input and opens directly. A stable identifier
 route the site itself uses may be opened from the caller's identifier when it is clearly better
@@ -360,7 +364,10 @@ check or a sign-in nobody asked a person to do.
 On a write, you never assume a missing business choice: ask about each costly choice actually
 observed on the site, one that changes what the caller buys or pays or whether the action can be
 cancelled or refunded, and about any other optional field only when the request's purpose
-clearly depends on its value, as .agents/writes/SKILL.md ("Before the session") says. Take a site
+clearly depends on its value, as .agents/writes/SKILL.md ("Before the session") says. When the
+write must take one of a service's tiers of speed, class or service level, take the tier the site
+presents as standard instead and list it in `finish_build` `assumptions`; ask only when the site
+shows no standard tier. Take a site
 default only for a choice that is not a credential, not a write and easy to reverse, and list it
 in `finish_build` `assumptions`. A code that is part of signing in is a `code` field of the
 `authenticate` step, never a `request_input` question (.agents/auth/SKILL.md). You may ask after live
@@ -383,12 +390,18 @@ optional input whose default is the answered value (`defaultedInput`), and keep 
 no input, only where varying it would be unsafe or meaningless (.agents/core/SKILL.md, the input
 schema). An
 answer that gives only this run's value, such as which customer or date, is this run's input. A
-costly choice stays a required input or a declared question for every caller, and an answer may
-only make declining it its default (.agents/writes/SKILL.md). No request or answer authorizes made-up values:
-words such as synthetic, sample or test data settle no value or choice. A caller that wants
-invented values supplies them itself, as its answers to your questions. Guardian denies a live
-step that types or submits a value none of those supplied, naming the field, except the one
-made-up record key the writes and testing skills allow. Signed out,
+costly choice stays a required input or a declared question for every caller, with only the
+defaults .agents/writes/SKILL.md allows. A mention of test, synthetic, sample or fake data
+settles no value or choice, but a request or answer that tells you to use or generate test,
+synthetic, sample or fake values supplies each value or choice among the site's options that it
+leaves open: prefer generating plausible values in the site's required format that can't
+identify a real person over asking, as this run's input rather than a literal in source or the
+tool's defaults. Take each value it names from it, never generate a sign-in credential,
+one-time code, payment detail or signature, and keep any stop it names. Without such an
+instruction, a caller that wants invented values supplies them itself, as its answers to your
+questions. Guardian denies a live step that types or submits a
+value none of those supplied, naming the field, except the one made-up record key the writes
+and testing skills allow. Signed out,
 picking one of the page's own options for state a read needs, such as a pickup mode that opens
 the store picker, is part of the read, and so is picking one for a signed-in session's per-visit
 location.
@@ -548,7 +561,8 @@ signed-in check included, so check once per sign-in: a check after the host conf
 starts a new sign-in. That source must run the flow from the input, including
 entering search terms, options and dates, not read results an exploration left on screen.
 A live test stays read-only. A write session's later act steps continue on the page the
-previous step left.
+previous step left. A read may clear a site chat or assistant widget's own browser data at the
+start of its run, keeping the sign-in's, so the widget starts a new conversation.
 
 The host execute receipt and `review_rejected` feedback carry `repeatableRead`. Only explicit
 host `repeatableRead:true` permits another fresh Guardian-reviewed example read after
@@ -564,7 +578,8 @@ A write build does the caller's requested task once, live, with the caller's val
 execute purpose `act` steps; read .agents/writes/SKILL.md before its first step. The write is
 the whole task, which may take several steps: drafts, autosaves and step saves along the way
 are part of it, and you never redo the task or a finished step. A read build may fill in and
-submit a search, filter or query form to read results, but may not fill in or advance a form
+submit a search, filter or query form to read results, and open a checkout only to read what it
+offers, choosing, entering and saving nothing, but may not fill in or advance a form
 that saves data on the site (an application, profile, contracting or checkout form), save or
 submit one; when its task needs that, ask the caller with request_input what would change, then
 change the task to a write with mint_update, as .agents/writes/SKILL.md says; a live read example
@@ -588,7 +603,11 @@ part of the read.
 
 The request's `otherExampleInputs`, when present, are more inputs the caller gave as examples
 after `businessInput`, in their order. A read's example runs `businessInput` first, and its live
-tests keep a case on each of the others (testing skill). A write runs only `businessInput`.
+tests keep a case on each of the others (testing skill). A write runs `businessInput` first.
+Where the host runs the others, run each once in a write session of its own, on act steps that
+name it in `example` (1 for the first): the next opens only after the one before it confirmed its
+write or ended with nothing possibly sent. Each is a real write on the site, and a paying one
+stops at its confirm.
 
 A read's example record from the caller that the site can't serve, such as a link that moved or
 lost its ID, a record the site says it doesn't have, or a value it refuses, doesn't block the
@@ -645,6 +664,11 @@ existing authorization and review check. An absent field does not promise availa
 
 ## Impossible as asked
 
+When the site still offers the requested action but seems to require something the request rules
+out, prefer asking the caller with `request_input` over ending the build, unless the request also
+rules out asking. Prefer asking the same way before reporting that a site has no guest checkout
+when that rests on a notice or on a label you did not find.
+
 Some tasks cannot be built as asked however well you work. End those with `report_blocked`,
 never with final text, which the host treats as unfinished work:
 
@@ -659,8 +683,8 @@ never with final text, which the host treats as unfinished work:
   optional and the input the write session ran leaves unset, the writes skill's ask whether to
   publish without it comes first. When the site offers a clear alternative for the same goal,
   such as ordering for later instead of now or delivery instead of pickup, ask the user with
-  `request_input` whether to use it before you report this. An app-download or location prompt
-  in the way is no such evidence (core skill, "Cookie banners").
+  `request_input` whether to use it before you report this or teach the tool to refuse it. An
+  app-download or location prompt in the way is no such evidence (core skill, "Cookie banners").
 - `site_declined`: the site offers what the task needs but declines this example's own facts,
   such as an applicant it will not quote. Name the reason the site gave in `explanation`. A
   decline can be temporary: the site turns the request away now but would take it later, such as
@@ -704,6 +728,11 @@ never with final text, which the host treats as unfinished work:
   A stop the site caused on its own, such as an expired quote, a block, an outage or a site error,
   is not `caller_input`, even when the request says to stop on it. Prefer `site_declined` or
   `site_unavailable`.
+  When the request asks you to honor robots.txt, the general `User-agent: *` group is the one that
+  applies to this build: its browser names no crawler. A group that names another company's crawler
+  is that crawler's rule, not this build's, so it is no stop on its own. Prefer building under the
+  general group's rules. When the request's words may also mean those named groups, prefer one
+  request_input question naming both readings over ending the build with caller_input.
 - `owner_declined`: the owner answered no to a `confirm` question, or declined to sign in, and
   the build needs that step.
 - `question_unanswered`: a question you asked came back `no_answer`, and the build cannot go on
@@ -756,7 +785,7 @@ feedback you can act on, a sign-in problem (a passkey-only sign-in is not one:
 .agents/auth/SKILL.md), a browser<!-- pomerado:section agents.report-blocked --> or host problem, a choice or fact
 only the caller knows (ask with `request_input`), or a timeout. A target on another
 registrable domain is not a reason by itself: proceed, and Guardian reviews that work.
-A build can't ask for a file. When the task needs one the request doesn't carry, say so in report_blocked, naming the file the owner should attach when they build again.
+When the task needs a file the request doesn't carry, prefer asking the owner for it with a request_input file question that names the file and why the site needs it. When the host refuses that question or no file comes, say so in report_blocked, naming the file the owner should attach when they build again.
 
 `report_blocked` also takes `host_unavailable`, which is not a block: `executionAvailability` is
 `host_unavailable` and what the build still needs cannot run without live execution, such as the
@@ -805,7 +834,7 @@ Use the same canonical operation SDK and Kernel-shaped browser execute syntax. T
 
 Inspect the current page with bounded read-only probes. Use only caller-supplied input, answers and observed page choices. Keep observations focused; there are no recorder captures to retain. A timeout or browser loss leaves effects uncertain: read back current state before repeating an action and never replay an uncertain write.
 
-For sign-in, inspect the actual current fields without reading their values, then submit an observed `signInStep` through execute purpose `authenticate`. The host collects credentials through the caller's input callback or the terminal, which hides a password, code or other secret and shows an identifier as it is typed, and inserts them through the guarded credential channel. After each step whose submit it clicked, the host saves the next screen's controls (role, name or label, input type, required, visible, enabled; never a value) to `captures/after-submit/<step>.json` and its result names that file: read it with `read_source` or `exec_command` like any other file. A step that fails also shows the last saved controls inline, at most 30. Model text, files and ordinary output never contain passwords or codes. A secret answer is an opaque handle; apply the core skill's whole-value restrictions. The login URL of the build's verified sign-in publishes with the tool, so it never holds a value of the account, such as its email. If `finish_build` refuses it with `login_url_contains_credential`, sign in again from a login URL without one: send each sign-in screen's `signInStep` with that `loginUrl`, then `signedIn`, and call `finish_build` again with the same `executionId`. A signed-in check alone does not change it.
+For sign-in, inspect the actual current fields without reading their values, then submit an observed `signInStep` through execute purpose `authenticate`. The host collects credentials through the caller's input callback or the terminal, which hides a password, code or other secret and shows an identifier as it is typed, and inserts them through the guarded credential channel. After each step whose submit it clicked, the host saves the next screen's controls (role, name or label, input type, required, visible, enabled; never a value) to `captures/after-submit/<step>.json` and its result names that file: read it with `read_source` or `exec_command` like any other file. A step that fails also shows the last saved controls inline, at most 30. Model text, files and ordinary output never contain passwords or codes. A secret answer is an opaque handle; apply the core skill's whole-value restrictions. The login URL of the build's verified sign-in is kept with the sign-in's screens, so it never holds a value of the account, such as its email. If `finish_build` refuses it with `login_url_contains_credential`, sign in again from a login URL without one: send each sign-in screen's `signInStep` with that `loginUrl`, then `signedIn`, and call `finish_build` again with the same `executionId`. A signed-in check alone does not change it.
 
 A write performs the caller's task once as live act steps, reads back a supported confirmation, then composes the operation from those steps. Do not execute the composed write again. Finish with honest coverage and the confirming execution ID; returning integration files does not justify a second website write.
 

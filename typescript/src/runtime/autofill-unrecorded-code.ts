@@ -1,4 +1,5 @@
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import { type AutofillRecipeStep, HandOffRecipeStep } from "../destinations/autofill-recipe.js";
 import type {
   AutofillInspection,
   AutofillRefusal,
@@ -16,7 +17,7 @@ import type { AutofillHooks } from "./autofill-state.js";
 /** Words in a field's name or id that alone name a one-time code. */
 const oneTimeCodeWords = ["otp", "totp", "2fa", "mfa"];
 /** Words in a field's name or id that name a one-time code only on a short numeric box. */
-const codeWords = ["code", "verification"];
+export const codeWords = ["code", "verification"];
 /**
  * Words in a field's name, id or autocomplete that name another kind of value, which win over the
  * words above: the one list to add such a word to, or `wholeOtherWords` when it sits inside common
@@ -71,6 +72,9 @@ const notOtherKind = `:not(${anyOf([
   '[autocomplete^="cc-" i]',
 ])})`;
 
+/** A form's submit control, as a code field's form shows one. */
+const submitControl = `:is(${anyOf(['button[type="submit" i]', 'input[type="submit" i]', "button:not([type])"])})`;
+
 /**
  * The code field and its form's submit, matched case-insensitively on attributes alone, never on
  * page text. A field marked
@@ -97,10 +101,9 @@ const codeFieldStep = (): AutofillStep => {
   // A page with a marked field matches only that, so a row of boxes whose first is marked and
   // whose ids name a code still matches that one box, as before.
   const unmarkedPage = `:root:not(:has(${marked}))`;
-  const submit = `:is(${anyOf(['button[type="submit" i]', 'input[type="submit" i]', "button:not([type])"])})`;
   return {
     fields: [{ selector: `${marked}, ${unmarkedPage} ${codeLike}`, slot: "code" }],
-    submit: `form:has(${marked}) ${submit}, ${unmarkedPage} form:has(${codeLike}) ${submit}`,
+    submit: `form:has(${marked}) ${submitControl}, ${unmarkedPage} form:has(${codeLike}) ${submitControl}`,
   };
 };
 export const unrecordedCodeStep = codeFieldStep();
@@ -214,17 +217,84 @@ export const codeBoxRow = <E>(
     };
     const inspection = yield* hooks.inspect(step);
     if ("outcome" in inspection) return inspection;
-    const fields = inspection.screen.fields;
-    const row =
-      fields.length === first.of &&
-      fields.every(
-        (field, index) =>
-          field.codeBox?.box === index + 1 &&
-          field.codeBox.of === first.of &&
-          !namesWholeOtherWord(field),
-      );
-    return row ? { step, inspection } : ambiguous;
+    return isCodeRow(inspection.screen.fields, first.of, true) ? { step, inspection } : ambiguous;
   });
+
+/**
+ * Whether inspected fields are a row of `count` code boxes in order, none naming a PIN
+ * (`namesWholeOtherWord`): with `row`, each the next box of a row of as many one-character boxes
+ * (`codeBox`).
+ */
+const isCodeRow = (
+  fields: AutofillInspection["screen"]["fields"],
+  count: number,
+  row: boolean,
+) =>
+  fields.length === count &&
+  fields.every(
+    (field, index) =>
+      (!row || (field.codeBox?.box === index + 1 && field.codeBox.of === count)) &&
+      !namesWholeOtherWord(field),
+  );
+
+/**
+ * Words of a box's labels, `aria-label` or placeholder that name a value a code never goes in: a
+ * PIN, a social security number or a date, as of birth, by name or by a date mask's letters.
+ */
+const otherRowWords = ["pin", "ssn", "social", "birth", "birthday", "dob", "date", "month", "day", "year"];
+const dateMaskWord = /^(?:m{1,2}|d{1,2}|y{1,4})$/u;
+
+/**
+ * Whether inspected fields typed by place are a row of `count` code boxes in order (`isCodeRow`),
+ * none of them named, by its labels, `aria-label` or placeholder, with `otherRowWords` or a date
+ * mask's letters as a word of its own (`wordsOf`), such as "PIN-1", "Date of birth 1", "Year" or
+ * "MM".
+ */
+export const isCodeRowByPlace = (
+  fields: AutofillInspection["screen"]["fields"],
+  count: number,
+  row: boolean,
+) =>
+  isCodeRow(fields, count, row) &&
+  fields.every((field) =>
+    [field.label, field.ariaLabel, field.placeholder].every(
+      (value) =>
+        value === null ||
+        !wordsOf(value).some((word) => otherRowWords.includes(word) || dateMaskWord.test(word)),
+    ),
+  );
+
+/**
+ * One-character boxes that are never a code's, beyond the code field's word rule: a password box,
+ * as a PIN's, one for a date of birth, in any autofill section, one named for a social security
+ * number or a birth date, and one whose `aria-label` holds the word PIN or opens with it.
+ */
+const notOtherRowKind = `:not(${anyOf([
+  '[type="password" i]',
+  '[autocomplete*="bday" i]',
+  '[aria-label~="pin" i]',
+  '[aria-label^="pin" i]',
+  ...["ssn", "social", "birth", "dob"].flatMap((word) => [
+    `[name*="${word}" i]`,
+    `[id*="${word}" i]`,
+    `[aria-label*="${word}" i]`,
+  ]),
+])})`;
+
+/**
+ * The code fields of a row of `count` code boxes taken by place, for a code screen whose recorded
+ * boxes never showed though the page shows its look: each box of a row of one-character boxes
+ * (`row`, by `maxlength` 1, the code field's word rule and `notOtherRowKind`), else each code field
+ * `unrecordedCodeStep` matches, the next in its frame's page order (`:nth-match`, as a selector
+ * never chains into another frame). A host's inspection of them passes `isCodeRowByPlace`, and
+ * shows no box at the next place, before anything is typed.
+ */
+export const codeRowFields = (count: number, row: boolean) => {
+  const box = row
+    ? `input[maxlength="1"]${notOtherKind}${notOtherRowKind}`
+    : (unrecordedCodeStep.fields[0]?.selector ?? "");
+  return Array.from({ length: count }, (_, index) => ({ selector: `:nth-match(${box}, ${index + 1})`, slot: "code" as const }));
+};
 
 /**
  * Whether the inspected code screen is on a sign-in origin: a recorded screen's (`recorded`), or
@@ -245,3 +315,33 @@ export const onSignInOrigin = (
       !sameSite(inspection.siteOrigin, page))
   );
 };
+
+/**
+ * A code screen found by attributes alone (`findCodeScreen`, `codeBoxRow`) as a recorded screen a
+ * library of sign-in states can keep, so a host can have the page recorded, read before the code
+ * is typed: each box by the selector its first box's inspection (`named`) keeps for it
+ * (`keptCodeBoxes`), and, where the found step has a submit, that submit within the first box's
+ * form, on the page they showed on. None where a box has no such selector, the screen passes a
+ * recipe's bounds, such as a selector over its length, or the host's inspection of the step finds
+ * other controls than the found step's, or more than one, as a name that a box in another frame or
+ * shadow root has too.
+ */
+export const recordedCodeScreen = <E>(
+  hooks: Pick<AutofillHooks<E>, "inspect">,
+  named: AutofillInspection,
+  found: { readonly step: AutofillStep; readonly inspection: AutofillInspection },
+) =>
+  Effect.gen(function* () {
+    const names = named.keptCodeBoxes ?? [];
+    const first = names[0];
+    const boxes = named.screen.fields[0]?.codeBox?.of ?? 1;
+    if (first === undefined || names.length !== boxes) return undefined;
+    const fields = names.map((selector) => ({ selector, slot: "code" as const }));
+    const submit = found.step.submit === undefined ? undefined : `form:has(${first}) ${submitControl}`;
+    const step: AutofillRecipeStep = { page: named.page, fields, ...(submit === undefined ? {} : { submit }) };
+    if (!Schema.is(HandOffRecipeStep)(step)) return undefined;
+    const inspected = yield* hooks.inspect({ fields, ...(submit === undefined ? {} : { submit }) });
+    const controls = ({ page, targets, screen }: AutofillInspection) =>
+      JSON.stringify([page, targets, screen.origin, screen.fields, screen.submit]);
+    return "outcome" in inspected || controls(inspected) !== controls(found.inspection) ? undefined : step;
+  });

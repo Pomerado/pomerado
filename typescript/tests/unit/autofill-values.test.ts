@@ -159,6 +159,27 @@ it("bounds rejected secondary answers without filling the rejected value", async
   expect(correctionRequests.phone).toBe(2);
 });
 
+it("tells the owner a correction repeats the value the site refused, which was not sent again", async () => {
+  const { autofill } = values();
+  const refused = "+1 415 555 0142";
+  const owner = scripted([refused, "+1 415 555 0199"], "text");
+  const filled = await Effect.runPromise(
+    autofill.valuesFor(phoneStep, {
+      ...login({ username: "primary-owner", phone: refused }, owner.ask),
+      rejectedValues: { phone: new Set([refused]) },
+      correctionRequests: { phone: 0 },
+    }),
+  );
+  expect(filled).toMatchObject({ values: ["+1 415 555 0199"] });
+  const [first, second] = owner.requests.map((request) => request.questions[0]?.prompt);
+  expect(first).toMatch(/^The site did not accept the last value, so it needs a correction\./u);
+  // Asked again at once, since nothing went to the site: the question says why, and that the
+  // site did not refuse it a second time.
+  expect(second).toMatch(
+    /^That's the value the site already refused, so it wasn't sent again\. Enter a different one\. This is your last try\./u,
+  );
+});
+
 it("fills a username slot with the stored identifier, even one that looks like a phone number", async () => {
   const { autofill } = values();
   const filled = await Effect.runPromise(
@@ -332,6 +353,38 @@ it("asks for the phone number of a login whose username is all digits, and fills
   expect(registered).toEqual([]);
 });
 
+// A field for an email address or phone number often takes a username too, though its words name
+// only those, so a login that holds neither types its own username there; once the site refuses
+// it, the owner is asked for either, as if it had never been typed.
+it("types a username-only login's username into an email-or-phone field, and asks for either once the site refuses it", async () => {
+  const { autofill } = values();
+  const asked: string[] = [];
+  const ask: InputAsker = (request) =>
+    Effect.suspend(() => {
+      asked.push(...request.questions.map((question) => question.id));
+      return Effect.fail(new InputRequestFailure({ code: "NoResponse" }));
+    });
+  const resolved = autofill.resolve(
+    { fields: [{ selector: "#identifier", accepts: ["email", "phone"] }] },
+    { username: "4155550142", password: "synthetic-password" },
+  );
+  const held = login({ username: "4155550142" }, ask);
+  expect(await Effect.runPromise(autofill.valuesFor(resolved, held))).toMatchObject({
+    values: ["4155550142"],
+    step: { fields: [{ slot: "email", guessed: true }] },
+  });
+  expect(asked).toEqual([]);
+  const refused = {
+    ...held,
+    rejectedValues: { email: new Set(["4155550142"]) },
+    correctionRequests: {},
+  };
+  expect(await Effect.runPromise(autofill.valuesFor(resolved, refused))).not.toHaveProperty(
+    "values",
+  );
+  expect(asked).toEqual(["email_or_phone"]);
+});
+
 it("refuses a repeated manual code on resume without asking indefinitely", async () => {
   const { autofill } = values();
   let asked = 0;
@@ -462,6 +515,27 @@ it("asks again for the newest code after a refusal, spending the sign-in's code 
   expect(codeRequests.current).toBe(2);
 });
 
+it("asks again for a code picked from named choices that names the refused code's choices in other words", async () => {
+  const { autofill } = values();
+  const owner = scripted(["seven three Kite", "9 3 kite"]);
+  const codeRequests = { current: 0 };
+  const filled = await Effect.runPromise(
+    autofill.valuesFor(
+      codeStep,
+      {
+        ...login({ username: "synthetic-user" }, owner.ask),
+        codeAgain: "rejected",
+        rejectedCodes: new Set(["7 3 kite"]),
+        codeRequests,
+      },
+      [{ codeChoices: ["seven", "three", "kite", "nine"], label: null, ariaLabel: null, placeholder: null }],
+    ),
+  );
+  expect(filled).toMatchObject({ values: ["9 3 kite"] });
+  expect(owner.requests).toHaveLength(2);
+  expect(codeRequests.current).toBe(2);
+});
+
 it("asks nothing once the sign-in's code re-asks are spent", async () => {
   const { autofill } = values();
   const result = await Effect.runPromise(
@@ -486,14 +560,26 @@ it("asks once for a screen of code boxes, again for a code that does not fit the
   expect(typedValues(filled.step, filled.values)).toEqual(["1", "2", "3", "4", "5", "6"]);
 });
 
-it("ends a screen of code boxes unanswered after three codes that do not fit them", async () => {
+it("ends a screen of code boxes unanswered after three codes that do not fit them, naming the code's length and saying why it asks again", async () => {
   const { autofill, registered } = values();
   const owner = scripted(["12345", "1234567", "12"]);
   const result = await Effect.runPromise(
     autofill.valuesFor(boxesStep, login({ username: "synthetic-user" }, owner.ask)),
   );
   expect(result).toEqual(new Unanswered(codeDoesNotFit));
-  expect(owner.requests).toHaveLength(3);
+  const question = (prompt: string) => [
+    { id: "code", type: "secret", secretKind: "one_time_code", prompt },
+  ];
+  const again = question(
+    "That answer didn't fit the sign-in screen's 6-character code boxes. Nothing was typed, so the website's code still works. Enter the sign-in code example.test sent you. Codes expire in a few minutes, so enter it as soon as it arrives.",
+  );
+  expect(owner.requests.map((request) => request.questions)).toEqual([
+    question(
+      "Enter the sign-in code example.test sent you. Codes expire in a few minutes, so enter it as soon as it arrives. The sign-in screen takes a 6-character code, one character per box.",
+    ),
+    again,
+    again,
+  ]);
   expect(registered).toEqual([]);
 });
 

@@ -10,13 +10,14 @@ screen's fields and its submit control, and the host fills them from the private
 the submit. You never see, type, request or read back a credential. Start with a `signInStep` for
 the first screen. If a step fails, inspect the site and correct the steps in this browser.
 
-A code the site sends as part of signing in, by text message, email or an authenticator app, is
+A code the site sends as part of signing in or after it, by text message, email or an authenticator app, is
 part of the sign-in: map its screen as a `signInStep` with a `code` field and let `authenticate`
 get the code, which the host fills or asks the caller for. Never ask for it separately with
-`request_input`. A `request_input` or script secret question for a code is only for a code that
-is not part of signing in: another code a later protected action after sign-in asks for, or a code
-the site sends during a write, signed out too (writes skill); `authenticate` is never started just
-for such a code.
+`request_input`. A code screen a later step of the operation shows the signed-in session to verify
+the login is a second sign-in: map it the same way and confirm it with `signedIn`, and the tool
+fills it in its runs, a read tool too. A `request_input` or script secret question for a code is
+only for a code the site sends during a write, signed out too (writes skill); `authenticate` is
+never started just for such a code.
 
 On a one-time-code screen, prefer one read that finds the code fields, the submit and any
 remember-this-device box with its checked state. Then send the code step at once. Codes expire in
@@ -36,8 +37,8 @@ or settings the task does not concern.
 
 # The login URL you record
 
-The `loginUrl` you pass on `authenticate` is published with the tool, and every run opens it to
-sign in. It must work in a new browser with no cookies. Follow the site's own sign-in link as a
+The `loginUrl` you pass on `authenticate` is kept with the sign-in's screens, and every run opens
+it to sign in. It must work in a new browser with no cookies. Follow the site's own sign-in link as a
 signed-out visitor sees it: record its exact `href`, read before you click it, never a trimmed,
 rebuilt or guessed copy. Never copy cookies or session values into it. When that link works only
 with one-time values or this browser's session values in it, record the page that shows the link
@@ -103,11 +104,17 @@ When the entry offers mutually exclusive account or plan types, decide before cl
 the branch only when the request or input names or clearly implies it, otherwise ask with
 `request_input` right away. A preselected option says nothing about the caller.
 
-Pick a sign-in method in this order: the one the request or caller names, the one the login's
-saved preference names, the password, then a code or approval; when several channels remain and
-nothing names one, ask the caller which, and never prefer one yourself. Never list or pick a
-passkey, security key or biometric option, even when the caller asks: the host cannot use one.
-When a passkey is the only way in, end with `report_blocked` `site_lacks_capability`.
+Never pick a sign-in method yourself when a screen offers more than one, a password among them,
+since taking one can spend or void a code the site already sent. The one the request or caller
+names settles it, else the one the login's saved preference names, else the owner picks. List every
+method the screen offers in the step's `methods` (below) and send it: the host's method question
+asks the owner which to use before anything is clicked, and refuses a step that takes another,
+naming the owner's pick, so send the step again taking that one. Without that question, first ask
+the owner with one `request_input` choice listing every method the screen offers. Never switch to
+another method once the sign-in took one, such as after a code was sent, unless the owner asks for
+it or the request, caller or saved preference names the other one. Never list or pick a passkey,
+security key or biometric option, even when the caller asks: the host cannot use one. When a
+passkey is the only way in, end with `report_blocked` `site_lacks_capability`.
 
 # One screen at a time
 
@@ -170,6 +177,9 @@ writes its options as attributes:
 - `role=button[name="sign in" i]` matches the whole name ignoring case.
 - `role=button[name=/sign in/i]` matches a pattern.
 
+Prefer a pattern of the name's steady words, as for any control (core skill). Use the whole name
+only to tell two controls apart.
+
 `exact` is an option of `getByRole` and `getByLabel`, never a selector attribute: `[exact]` or
 `[exact=true]` fails as an unknown attribute, and `[name="Sign in" exact]` fails to parse.
 `getByLabel` and `getByText` have no string form the host runs, since their `internal:` forms are
@@ -187,13 +197,20 @@ attribute.
     number, such as a national identity number or a PIN that is itself the sign-in identifier, is
     `["private_identifier"]` with the site's own label as `label`; prefer it over relabelling the
     field, which Guardian refuses. A step names one such field at most, and a PIN entered in place
-    of a password after another identifier is the `password` slot. Read
-    the label, type and placeholder. The host sends a kind the login holds (username first, then email, phone and
-    account number) or asks the caller once for one it accepts. If it refuses the step as
-    `identifier_conflict`, the answer was not this login's: send the step again to ask again.
+    of a password after another identifier is the `password` slot. Read the label, type and
+    placeholder: a field whose label names more than one kind lists each, even when its placeholder
+    shows one. A `private_identifier` field lists that kind alone, as the host's step format
+    requires, even when the field also takes another kind. The host sends a kind the login holds
+    (username first, then email, phone and account number) or asks the caller once for one it
+    accepts. If it refuses the step as `identifier_conflict`, the answer was not this login's: send
+    the step again to ask again.
     For a phone box that keeps only the local number and has no country picker, or a picker that
     already shows the number's country as the screen loads, prefer adding `format: "national"` to
-    that field: the host then types the number without its calling code.
+    that field: the host then types the number without its calling code. When the screen has a
+    country picker and you can't tell whether it shows the number's country, prefer sending the
+    step without `format` first: the host types the whole number and, if the picker changes it,
+    stops before submitting and names its calling code, so you can set the picker and send the step
+    again.
   - `slot: "password"` for the password.
   - `slot: "code"` for a one-time or authenticator code. A saved authenticator seed answers it;
     otherwise the host asks the caller for the code. Never ask for a code yourself. A code split
@@ -209,6 +226,8 @@ attribute.
     and which ones the step named; send the step again with all of them. When a code screen asks
     the person to do something, such as call a number or approve in an app, prefer naming the
     element with that instruction as the code field's `questionSelector`.
+    A code screen with no text box that has the code picked from named checkboxes is one `code`
+    field whose selector is the element holding only those checkboxes.
   - `slot: "date_of_birth"` for a date of birth, with `format`, how the field takes it, read from
     its placeholder, label, input mask or hint: `MM/DD/YYYY`, `DD/MM/YYYY`, `M/D/YYYY`,
     `D/M/YYYY`, `MM-DD-YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`, `YYYY-MM-DD`, `YYYY/MM/DD`, `MMDDYYYY`,
@@ -218,8 +237,8 @@ attribute.
     `YYYY` or `YY` for the year. A part may be a text box, a select or a custom dropdown: name the
     select, or the dropdown's own control (its combobox or the button that opens its list), never
     an option. The host fills the saved date into whatever control it finds, choosing the option
-    whose label or value matches, and records the format and the control's shape with the tool,
-    never the date. Every date layout, dropdowns included, is a screen you map.
+    whose label or value matches, and keeps the format and the control's shape with the sign-in's
+    screens, never the date. Every date layout, dropdowns included, is a screen you map.
   - `slot: "zip"` for a ZIP or postal code the site checks to prove the account.
   - `slot: "recovery_code"` for a backup or recovery code field. The host fills a saved one only
     while recovery codes are the method in force, else asks the caller. Never ask for one yourself.
@@ -236,12 +255,12 @@ attribute.
   A two-factor method choice ("Text me a code", "Use my authenticator app") fills no field: list
   every method the screen offers in `methods` (`sms`, `call`, `email`, `totp`, `push` or
   `recovery_code` for "use a backup code", each with
-  the selector of the control that picks it) and name the one to pick now as `submit`, by the
-  method order above. The tool's runs pick again from that list. A method's selector
-  publishes with the tool, so it never names the masked phone number or address the option shows
-  (such as `***-1234`): use the method's own words or a stable attribute.
+  the selector of the control that picks it) and name as `submit` the one the request, the caller,
+  the saved preference or the owner picked, as above. The tool's runs pick again from that list. A method's selector
+  is kept with the sign-in's screens, so it never names the masked phone number or address the
+  option shows (such as `***-1234`): use the method's own words or a stable attribute.
   A screen that offers a password route beside a code the site sends is a method choice too: list
-  `password` with each code method it offers, each with its own control, and name this login's
+  `password` with each code method it offers, each with its own control, and name the picked
   route as `submit`. So is a control that switches which identifier the screen asks for, when this
   login's identifier needs it: list it as `identifier_username`, `identifier_email`,
   `identifier_phone` or `identifier_account_number`, by the identifier it brings up. The tool's
@@ -252,7 +271,8 @@ attribute.
   drop-down.
 - `submitKey: "Enter"`, in place of `submit`: a code or password screen whose form has no submit
   control and submits on Enter. The host presses Enter in the step's last field.
-- Every selector and submit you send publishes with the tool, as does each screen's page address.
+- Every selector and submit you send is kept with the sign-in's screens, as is each screen's page
+  address.
   None may name this account's username, email or phone: not a "Continue as …" button's text, a
   data attribute holding it, or a placeholder for it. Name a control by its role, label or a stable
   attribute. The host refuses a step that names it (`selector_names_contact`), and a screen whose
@@ -373,10 +393,11 @@ When an observed screen asks the caller to follow an email link or approve on an
 submit `signInStep: { approval: "email_link" }` or `{ approval: "device" }`, with the same popup
 relation if that screen is in the popup. When an approval screen shows a number the owner must
 pick on their device, name the element that shows it as `matchSelector`; the host shows that
-number in the owner's confirmation. The host asks the caller through a protected confirmation
-after the identifier was submitted. Never ask an ordinary question for this approval or request
-the link, code or device contents. After confirmation, explore the account page and submit its
-signed-in indicator; confirmation alone does not verify the session.
+number in the owner's confirmation. After the identifier is submitted, the host asks the owner to
+approve a device, or to paste the newest link the site emailed. When the request rules out pasting
+a link or code, prefer its own fallback over the email-link step. Never ask an ordinary question
+for this approval or request the link, code or device contents. After confirmation, explore the
+account page and submit its signed-in indicator; confirmation alone does not verify the session.
 When the request asks for a person to sign in, prefer a hand-off sign-in: send
 `signInStep: { approval: "handoff" }`, with no popup or `matchSelector`, on the site's sign-in
 page, even when that page also shows a password form. The host hands the browser to a person
@@ -421,7 +442,7 @@ sign-in's recorded controls/form no longer show a password entry awaiting sign-i
 password controls on the account page do not fail this check. It also checks that this sign-in
 submitted the login's identifier with its password, code or protected approval (after a hand-off,
 that the person marked it done), then marks it verified; a Personal login locks to this site then.
-The marker is part of the published tool.
+The marker is kept with the sign-in's screens.
 Business work waits for a verified sign-in.
 
 # Popup sign-in
@@ -455,13 +476,13 @@ the same field on the same screen three times in a row ends sign-in in this buil
 
 Every sign-in you record ends with a deterministic sign-in check, sent as `signInStep.signedIn`: a
 marker every signed-in account shows and a signed-out page never does. Never put an account's
-name, email or number in it: the check publishes with the tool and runs for every login, and the
-host refuses one that names this account. Where the marker must show is under "Signed in" above.
+name, email or number in it: the check is kept with the sign-in's screens and runs for every login,
+and the host refuses one that names this account. Where the marker must show is under "Signed in" above.
 
 - Prefer stable attributes and names (`aria-label`, a role, visible text, a test id) over
   generated class names such as `css-1q2w3e`.
 - Send the marker as a selector string, as every sign-in step's selector is (above), such as
-  `role=link[name="Sign out"]`, never with `exact`. The signed-out check reads CSS (with
+  `role=link[name=/sign out/i]`, never with `exact`. The signed-out check reads CSS (with
   `:has-text()`, `:text-is()` and `:visible`), `text=`, `data-testid=` and `role=` with `name`,
   and `level` for a heading; it cannot read other attributes. A selector that crosses frames
   (`>>`, `internal:`) is refused.
@@ -484,8 +505,6 @@ pomerado:section auth.marker-checks:end --> When it reports the signed-out page 
   showed the sign-in form, the site keeps its session only in page memory or session storage, and
   the host signs in automatically at each operation start.
 
-The published tool records the check with its screens.
-
 ## A sign-in refusal found by operation code
 
 An operation may find a field-specific refusal after the host's sign-in setup. Use an error marker observed during normal authorized sign-in; never submit deliberately bad credentials to invent a marker. Call `await rejectedSignIn({ field: "password", selector: observedPasswordErrorSelector })` on the authorized page. The helper reads only boolean locator visibility: a visible marker throws `errors.CredentialsRejected(field)`, an absent marker returns, and unavailable or malformed inspection throws `OperationFailure` with its cause. When operation code already observed the specific refusal, it may instead throw `new errors.CredentialsRejected(field)` directly. Pass only the finite field kind, never a credential value or error text.
@@ -505,6 +524,13 @@ again before you go on. The host signs in on the same browser while your script 
 `ensureSignedIn`, and the operation's deadline pauses meanwhile. Any other browser call the script
 makes during that time, even from a timer or a promise it never awaited, is held until the host is
 done, then sent in order.
+
+When a signed-in start lands on a site error or access-denied page that moves on by itself, prefer
+waiting for the page's own move to its next address, not a fixed delay, before asking the host to
+sign in again: a sign-in screen that isn't showing yet can't be filled.
+
+A code screen a later step shows is a second sign-in (above): once `signedIn` confirmed it,
+`ensureSignedIn()` fills it in runs: call it right after the step that reaches that screen.
 
 Never call it between a write's commit and its read-back: read the outcome back first. Let its
 failure propagate. An `OperationFailure` with `sessionLoss: "session_not_kept"` means the host

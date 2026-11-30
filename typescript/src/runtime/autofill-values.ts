@@ -7,6 +7,7 @@ import type {
   FillSlot,
   IdentifierKind,
 } from "../destinations/autofill-step.js";
+import { choicePicks } from "../destinations/autofill-contracts.js";
 import { nationalDigits, wholeDateLayouts } from "../destinations/login-field-formats.js";
 import type { WebsiteCredentials } from "./authentication.js";
 import { correctionTriesLeft } from "./credential-prompts.js";
@@ -44,6 +45,15 @@ export { heldField } from "./login-values.js";
 
 type CorrectionField = AnsweredLoginField | "recovery_code";
 
+/** Why the owner is asked for a field again after the site refused the value sent. */
+const refusedValueNotice = "The site did not accept the last value, so it needs a correction.";
+/**
+ * Why the owner is asked again, at once, when their correction repeats a value the site already
+ * refused: it was not sent, so the site did not refuse it a second time.
+ */
+const repeatedValueNotice =
+  "That's the value the site already refused, so it wasn't sent again. Enter a different one.";
+
 /**
  * A saved private identifier, date of birth or ZIP the site has not refused: the owner's edit of
  * the saved login. A refused saved value is never read again.
@@ -65,6 +75,23 @@ export const holdsKind =
     kind === "username"
       ? separateUsername(credentials)
       : heldField(kind, credentials, given) !== undefined;
+
+/**
+ * Whether the site refused only the login's own username in an email or phone field, where it went
+ * as a guess, the login holding no value of that kind (`AutofillField.guessed`). That refusal is no
+ * correction: the owner is asked as if nothing had been typed there.
+ */
+export const guessRefused = (
+  slot: string,
+  rejected: ReadonlySet<string> | undefined,
+  credentials: WebsiteCredentials | undefined,
+  given: AnsweredLoginFields,
+) =>
+  (slot === "email" || slot === "phone") &&
+  credentials !== undefined &&
+  rejected?.size === 1 &&
+  rejected.has(credentials.username) &&
+  heldField(slot, credentials, given) === undefined;
 
 /** Why a sign-in needs a new code: the site rejected the last one, or a takeover restarted it. */
 export type CodeAgain = "rejected" | "resumed";
@@ -106,6 +133,8 @@ export type Found =
       readonly slot: AutofillField["slot"];
       readonly value: string;
       readonly recoveryCode?: TakenRecoveryCode;
+      /** The login's own username, guessed into an email or phone field (`AutofillField.guessed`). */
+      readonly guessed?: true;
     };
 
 /**
@@ -136,6 +165,7 @@ const valuesInOrder =
       login: L,
       shown: ShownAnswerField | undefined,
       passwordShown: boolean,
+      usernameTyped: boolean,
     ) => Effect.Effect<Found, E>,
     giveBackTaken: (login: L, taken: readonly TakenRecoveryCode[]) => Effect.Effect<void>,
   ) =>
@@ -147,12 +177,16 @@ const valuesInOrder =
     // read once. A screen that asked for two different codes would get the first in both.
     const boxes = step.fields.filter((field) => field.slot === "code").length;
     const instruction = codeInstruction(step, screen);
+    const choices = step.fields
+      .map((field, index) => (field.slot === "code" ? screen?.[index]?.codeChoices : undefined))
+      .find((names) => names !== undefined);
     const codeLogin =
-      boxes > 1 || instruction !== undefined
+      boxes > 1 || instruction !== undefined || choices !== undefined
         ? {
             ...login,
             ...(boxes > 1 ? { codeBoxes: boxes } : {}),
             ...(instruction === undefined ? {} : { codeInstruction: instruction }),
+            ...(choices === undefined ? {} : { codeChoices: choices }),
           }
         : login;
     return Effect.gen(function* () {
@@ -163,20 +197,26 @@ const valuesInOrder =
       const passwordShown = step.fields.some(
         (field, index) => field.slot === "password" && screen?.[index] !== undefined,
       );
+      const usernameTyped = step.fields.some((field) => field.slot === "username");
       let code: Exclude<Found, Unanswered> | undefined;
       for (const [index, field] of step.fields.entries()) {
         const found =
           field.slot === "code"
             ? (code ??
-              boxedCode(yield* valueFor(field, codeLogin, screen?.[index], passwordShown), boxes))
-            : yield* valueFor(field, login, screen?.[index], passwordShown);
+              boxedCode(
+                yield* valueFor(field, codeLogin, screen?.[index], passwordShown, usernameTyped),
+                boxes,
+                choices,
+              ))
+            : yield* valueFor(field, login, screen?.[index], passwordShown, usernameTyped);
         if (found instanceof Unanswered) {
           yield* giveBack;
           return found;
         }
         if (field.slot === "code") code = found;
         values.push(found.value);
-        fields.push({ ...field, slot: found.slot });
+        const { guessed: _guessed, ...sent } = field;
+        fields.push({ ...sent, slot: found.slot, ...(found.guessed ? { guessed: true } : {}) });
         if (found.recoveryCode !== undefined) recoveryCodes.push(found.recoveryCode);
       }
       return { values, step: { ...step, fields }, recoveryCodes };
@@ -190,10 +230,14 @@ const valuesInOrder =
  * does not fit them is never typed, since a box keeps only its first character and a widget that
  * sends itself would spend the site's try on it: an owner's answer was asked again already
  * (`codeBoxes`), and one the host gave ends the step (`codeDoesNotFit`). One code field takes the
- * code as given.
+ * code as given, unless it has the code picked from named choices (`choices`), which a code that
+ * does not name them one for one ends the same way (`choicePicks`).
  */
-const boxedCode = (found: Found, boxes: number): Found => {
-  if (found instanceof Unanswered || boxes < 2) return found;
+const boxedCode = (found: Found, boxes: number, choices?: readonly string[]): Found => {
+  if (found instanceof Unanswered) return found;
+  if (choices !== undefined)
+    return choicePicks(found.value, choices) === undefined ? new Unanswered(codeDoesNotFit) : found;
+  if (boxes < 2) return found;
   return fitsCodeBoxes(found.value, boxes)
     ? { ...found, value: bareCode(found.value) }
     : new Unanswered(codeDoesNotFit);
@@ -268,6 +312,11 @@ export interface AutofillLogin {
    * for the code with.
    */
   readonly codeChannel?: CodeChannel | undefined;
+  /**
+   * The names of the choices the code screen has the code picked from: an owner's answer that does
+   * not name them one for one is asked again.
+   */
+  readonly codeChoices?: readonly string[];
   /** Whether an asked field may be kept with the login, with the owner's yes (`SaveOffer`). */
   readonly offerSave?: boolean;
   /** Whether a corrected answer to a rejected field may be kept, with the owner's yes. */
@@ -332,7 +381,7 @@ export const makeAutofillValues = <
   const { askedCode, correctedValue } = makeFreshAutofillValues({ ask });
   /** The host's code, else the owner's, with why a new one is needed. */
   const codeValue = (login: L): Effect.Effect<Found, E> =>
-    hosted?.code?.(login) ?? askedCode(login, login.codeBoxes);
+    hosted?.code?.(login) ?? askedCode(login, login.codeBoxes ?? login.codeChoices);
   /** The host's recovery code, else the owner's; a rejected one is corrected in place. */
   const recoveryValue = (login: L): Effect.Effect<Found, E> =>
     hosted?.recoveryCode?.(login) ??
@@ -379,11 +428,11 @@ export const makeAutofillValues = <
       // Do not infer a secondary email from the primary after rejection.
       if (!login.correctionRequests) return new Unanswered("correction_history_unavailable");
       const offerSave = yield* login.secondaryCorrectionSave ?? Effect.succeed(false);
-      return yield* correctedValue(login, slot, (triesLeft) =>
+      return yield* correctedValue(login, slot, (triesLeft, repeated) =>
         ask(
           login.ask,
           requested,
-          `The site did not accept the last value, so it needs a correction. ${correctionTriesLeft(triesLeft)}`,
+          `${repeated ? repeatedValueNotice : refusedValueNotice} ${correctionTriesLeft(triesLeft)}`,
           offerSave,
         ),
       );
@@ -415,9 +464,16 @@ export const makeAutofillValues = <
       return { slot: "private_identifier" as const, value: answered.value };
     });
   /** Resolves a secondary identifier without guessing a rejected primary alias. */
-  const identifierValue = (field: AutofillField, slot: LoginIdentifierKind, login: AutofillLogin) =>
+  const identifierValue = (
+    field: AutofillField,
+    slot: LoginIdentifierKind,
+    login: AutofillLogin,
+    usernameTyped: boolean,
+  ) =>
     Effect.gen(function* () {
-      if (login.rejectedValues?.[slot]?.size) {
+      const rejected = login.rejectedValues?.[slot];
+      const refusedGuess = guessRefused(slot, rejected, login.credentials, given.current);
+      if (rejected?.size && !refusedGuess) {
         const corrected = yield* fieldValue(slot, login);
         return corrected instanceof Unanswered ? corrected : { slot, value: corrected.value };
       }
@@ -428,13 +484,32 @@ export const makeAutofillValues = <
       const asked = (field.accepts ?? [slot]).filter(
         (kind): kind is LoginIdentifierKind => kind !== "username" && kind !== "private_identifier",
       );
-      return yield* ask(login.ask, asked, undefined, login.offerSave === true);
+      const offerSave = login.offerSave === true;
+      // Once the site refused the guess below, the owner is asked as if it had never been typed,
+      // and an answer that repeats it is asked again, never sent.
+      if (refusedGuess)
+        return yield* correctedValue(login, slot, (_, repeated) =>
+          ask(login.ask, asked, repeated ? repeatedValueNotice : undefined, offerSave),
+        );
+      // A field for an email address or phone number often takes a username too, though its words
+      // name only those: a login that holds neither types its own username there first, unless
+      // another field of the screen takes it.
+      if (
+        !usernameTyped &&
+        (slot === "email" || slot === "phone") &&
+        asked.includes("email") &&
+        asked.includes("phone") &&
+        separateUsername(login.credentials)
+      )
+        return { slot, value: login.credentials.username, guessed: true as const };
+      return yield* ask(login.ask, asked, undefined, offerSave);
     });
   const valueFor = (
     field: AutofillField,
     login: L,
     shown: ShownAnswerField | undefined,
     passwordShown: boolean,
+    usernameTyped: boolean,
   ): Effect.Effect<Found, E> =>
     Effect.gen(function* () {
       const { slot } = field;
@@ -449,7 +524,7 @@ export const makeAutofillValues = <
       if (slot === "username") return { slot, value: login.credentials.username };
       if (slot === "date_of_birth" || slot === "zip") return yield* checkedValue(slot, login);
       if (slot === "private_identifier") return yield* privateIdentifierValue(field, login);
-      return yield* identifierValue(field, slot, login);
+      return yield* identifierValue(field, slot, login, usernameTyped);
     });
   const valuesFor = valuesInOrder<L, E>(
     valueFor,

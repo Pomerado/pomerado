@@ -38,6 +38,7 @@ import {
   LocatedError,
   notingHostTrust,
   Targets,
+  typesNothing,
   untrustedTarget,
 } from "./autofill-step.js";
 import {
@@ -45,7 +46,7 @@ import {
   type CredentialTypingMode,
   type InsertionRefusal,
 } from "./credential-keyboard.js";
-import { DateOfBirthFormat, IdentifierKinds } from "./autofill-contracts.js";
+import { choicePicks, DateOfBirthFormat, IdentifierKinds } from "./autofill-contracts.js";
 import { PageControls } from "./page-controls.js";
 import { PageNavigation, reportedNavigation } from "./sign-in-redirect.js";
 
@@ -77,14 +78,16 @@ const FillAnswer = Schema.Union(
   Schema.Struct({
     focused: Schema.Boolean,
     /**
-     * Why the field did not take the focus: the error focusing threw, the tag that holds it, or
-     * that the field takes no typing yet, which the call never focused.
+     * Why the field did not take the focus: the error focusing threw, the tag that holds it, that
+     * the field takes no typing yet, which the call never focused, or that its page put back what
+     * it held once the call emptied it (`emptied: false`), which the call never bound.
      */
     unfocused: Schema.optional(
       Schema.Union(
         Schema.Struct({ focusError: Schema.String }),
         Schema.Struct({ activeTag: Schema.String }),
         Schema.Struct({ editable: Schema.Literal(false) }),
+        Schema.Struct({ emptied: Schema.Literal(false) }),
       ),
     ),
     located: Schema.optional(FoundIn),
@@ -104,6 +107,12 @@ const FillAnswer = Schema.Union(
     url: Schema.String,
     document: Schema.optional(Schema.Number),
   }),
+  /** A `choose` call: whether the code's choices ended picked as it names them, and only those. */
+  Schema.Struct({
+    chosen: Schema.Boolean,
+    url: Schema.String,
+    document: Schema.optional(Schema.Number),
+  }),
   /** The submit call found that the page sent what was typed itself (`pageSentCode`). */
   Schema.Struct({ pageSent: Schema.Literal(true), url: Schema.String }),
   Schema.Struct({
@@ -114,6 +123,8 @@ const FillAnswer = Schema.Union(
      * control laid over it with its name (`click_layer`).
      */
     via: Schema.optional(Schema.Literal("keyboard", "click_layer")),
+    /** A request other than a navigation left the page from a submit key's press on. */
+    requestSent: Schema.optional(Schema.Literal(true)),
     url: Schema.String,
     navigated: Schema.optional(PageNavigation),
     controls: Schema.optional(PageControls),
@@ -474,8 +485,10 @@ interface FillInput extends CallInput {
    * host's own reading of the tab's requests that went out at or after `since` (epoch ms, when the
    * fill began), matched against `code`, the step's code fields' values joined in field order, in
    * the host alone and never in a page call. Asked on a step whose every field takes a code, with
-   * each look before the click that finds the screen as typed and again before each click; true
-   * reports the screen sent by the page (`page`) and clicks nothing. One that fails says no.
+   * each look before the click that finds the screen as typed and again before each click, or, on
+   * one with no submit, each look that finds it as typed while the host waits on the page, and on
+   * a code step once more when a call before any click finds a typed field empty; true reports the
+   * screen sent by the page (`page`) and clicks nothing. One that fails says no.
    */
   readonly codeSent?: (typed: {
     readonly since: number;
@@ -501,6 +514,9 @@ const pastedSlots: ReadonlySet<FillSlot | undefined> = new Set<FillSlot>([
  * field still to be typed must take typing: a refusal, or undefined to call again. A form that
  * changed how or where it submits, beyond an action's query or hash, and a page that changed them
  * a third time (`changes`, counted across every call the host makes again for it) are refused.
+ * On a sign-in step that types nothing, on a browser typed into nothing yet (`typesNothing`), only
+ * the third change is: inspection's rule judges how and where it now submits, since nothing typed
+ * can travel and the next screen is judged before anything is typed there.
  * Controls judged so are ones the host may act on, so the origins `trustSignInUrl` trusted for
  * them join the fill's (`progress.trusted`).
  */
@@ -529,7 +545,9 @@ const rejudge = (
   };
   const refusal =
     untrustedTarget(changed, input.step, trust, from, named) ??
-    resubmitted(judged, changed, named) ??
+    (typesNothing(input.step, input.inspection)
+      ? undefined
+      : resubmitted(judged, changed, named)) ??
     (changes >= 3
       ? withCheck(
           refused("credential_target_refused", target),
@@ -782,7 +800,8 @@ const submitCall = (
  * screen as typed, or is lost, looks again, and any other answer is taken as the submit call's
  * would be. Only then does the submit call click. On such a step each look that finds the screen
  * as typed, and each click, first asks the host whether the page sent the code itself (`sent`,
- * `codeSent`), and a yes is the page's own send. A click again of a blocked screen skips that
+ * `codeSent`), and a yes is the page's own send, as it is for each look of a step with no submit
+ * whose every field takes a code. A click again of a blocked screen skips that
  * first look, and none of its later looks takes every box locked or emptied as the page's own send
  * (`codeLook`): its dismiss may have emptied every box itself.
  */
@@ -813,6 +832,12 @@ const submitWhenEnabled = (
       if (look !== undefined && !looking && (yield* sent))
         return Either.right<CallAnswer>({ pageSent: true, url });
       const answered = yield* fillCall(input, progress, changes)(looking ? look : call);
+      // A code step with no submit: its page may have sent the code while the boxes stay as typed.
+      if (readsOnly && Either.isRight(answered) && "submit" in answered.right) {
+        url = answered.right.url;
+        if (answered.right.submit === "none" && (yield* sent))
+          return Either.right<CallAnswer>({ pageSent: true, url });
+      }
       if (looking && (Either.isLeft(answered) || unclicked(answered, "none"))) {
         if (Either.isRight(answered) && "submit" in answered.right) {
           url = answered.right.url;
@@ -885,17 +910,27 @@ const fillField = (
     const kept = tracked
       ? progress.earlier.findLast((box) => box.slot === field?.slot && box.value === value)
       : undefined;
+    // A code picked from named choices: the choices it names. One that names them not one for one
+    // fails, with nothing picked.
+    const choices = input.inspection.screen.fields[index]?.codeChoices;
+    const picked = choices === undefined ? undefined : choicePicks(value, choices);
+    if (choices !== undefined && picked === undefined) {
+      progress.statuses.push("failed");
+      return filledReport(input.step, progress, "not_attempted", input.inspection.url ?? "");
+    }
     const call: AutofillFillCall =
-      format === undefined
-        ? {
-            kind: "focus",
-            index,
-            bindingKey,
-            ...(index === boxes[0] ? { emptyBoxes: boxes } : {}),
-            ...(mark === undefined ? {} : { mark }),
-            ...(kept === undefined ? {} : { kept: kept.mark }),
-          }
-        : { kind: "date", index, iso: value, format };
+      picked !== undefined
+        ? { kind: "choose", index, names: picked }
+        : format === undefined
+          ? {
+              kind: "focus",
+              index,
+              bindingKey,
+              ...(index === boxes[0] ? { emptyBoxes: boxes } : {}),
+              ...(mark === undefined ? {} : { mark }),
+              ...(kept === undefined ? {} : { kept: kept.mark }),
+            }
+          : { kind: "date", index, iso: value, format };
     const changes = { count: 0 };
     const started = Date.now();
     let answered = yield* fillCall(input, progress, changes)(call);
@@ -905,8 +940,10 @@ const fillField = (
     }
     if (answered._tag === "Left")
       return failedCall(progress, answered.left, {
-        ...(format === undefined ? {} : { held: input.values }),
-        mayMutate: format !== undefined,
+        ...(format === undefined && picked === undefined
+          ? {}
+          : { held: [...input.values, ...(picked ?? [])] }),
+        mayMutate: format !== undefined || picked !== undefined,
       });
     const answer = answered.right;
     if ("refusal" in answer || "checked" in answer)
@@ -918,8 +955,9 @@ const fillField = (
 /**
  * A field that did not take the focus, or whose native insertion refused (`insertion`, its finite
  * cause), and why. A private answer's question that changed is a change on the screen, as when the
- * call found it changed before focusing. A field that still takes no typing once the host's wait
- * ran out is `not_editable`, as inspection refuses one.
+ * call found it changed before focusing, and so is a field whose page put back what it held once
+ * the call emptied it (`not_emptied`). A field that still takes no typing once the host's wait ran
+ * out is `not_editable`, as inspection refuses one.
  */
 const untypedRefusal = (
   input: FillInput,
@@ -931,6 +969,12 @@ const untypedRefusal = (
   if (answer.unfocused !== undefined && "editable" in answer.unfocused)
     return withCheck(refused("not_editable", index), "not_editable", {
       control: progress.judged.fields[index]?.control,
+      ...targetEvidence(progress.judged.fields[index], evidenceOrigins(input, progress)),
+      ...foundEvidence(answer.url, answer.located, evidenceOrigins(input, progress)),
+    });
+  if (answer.unfocused !== undefined && "emptied" in answer.unfocused)
+    return withCheck(refused("credential_target_refused", index), "change", {
+      cause: "not_emptied",
       ...targetEvidence(progress.judged.fields[index], evidenceOrigins(input, progress)),
       ...foundEvidence(answer.url, answer.located, evidenceOrigins(input, progress)),
     });
@@ -1094,15 +1138,17 @@ const fillRow = (
 
 /**
  * The host's own answer whether the page already sent the step's code (`codeSent`), typed from
- * `since`, asked afresh each time it runs: no without the hook or a code field the host submits,
- * or when the answer fails or the hook throws.
+ * `since`, asked afresh each time it runs: no without the hook, or a code field the host submits
+ * or a step whose every field takes a code, or when the answer fails or the hook throws.
  */
 const sentByPage = (input: FillInput, since: number): Effect.Effect<boolean> => {
   const code = input.step.fields
     .flatMap((field, index) => (field.slot === "code" ? [input.values[index] ?? ""] : []))
     .join("");
   const hook = input.codeSent;
-  return hook === undefined || code === "" || !codeSentBySite(input.step)
+  const asked =
+    codeSentBySite(input.step) || input.step.fields.every((field) => field.slot === "code");
+  return hook === undefined || code === "" || !asked
     ? Effect.succeed(false)
     : Effect.flatten(Effect.try(() => hook({ since, code }))).pipe(
         // error-reporting-allow: typed-recovery a host that can't tell whether the page sent the code leaves the click to the looks before it, as without the hook
@@ -1133,14 +1179,13 @@ const afterFieldCall = (
       progress.check = [index];
       return undefined;
     }
-    if ("dated" in answer) {
-      // A date's call may have changed the field even when it failed.
+    if ("dated" in answer || "chosen" in answer) {
+      // A date's or choice's call may have changed the field even when it failed.
+      const done = "dated" in answer ? answer.dated : answer.chosen;
       progress.typed = true;
       progress.typedIn = answer.document;
-      progress.statuses.push(answer.dated ? "filled" : "failed");
-      return answer.dated
-        ? undefined
-        : filledReport(input.step, progress, "not_attempted", answer.url);
+      progress.statuses.push(done ? "filled" : "failed");
+      return done ? undefined : filledReport(input.step, progress, "not_attempted", answer.url);
     }
     if (!("focused" in answer)) return refused("page_unavailable");
     let insertion: InsertionRefusal | undefined;
@@ -1204,7 +1249,13 @@ const afterFieldCall = (
  * the host clicked, each key into the box the page moved the focus to (`fillRow`), else one key per
  * box, and inserts at once a code whose one
  * field hands the focus on once a key went in, binding that field again first (`codeAtOnce`), so no value but a
- * date of birth ever enters a Kernel call's script text or its request to Kernel's REST API. It reports per-field outcomes and never a
+ * date of birth, and the selected choices of a sign-in code picked from named checkboxes, ever
+ * enters a Kernel call's script text or its request to Kernel's REST API. Such a code's call ticks
+ * the checkboxes its code names (`choose`), and is no typed field a submit checks again. Whatever
+ * the fill comes to, it unticks them before it returns while the page still holds them, however
+ * the page shows them (`untickChoices`), and a click again of its screen clicks nothing: the screen
+ * is filled again.
+ * It reports per-field outcomes and never a
  * value. Once anything was typed, a call that fails or finds a control refused can no longer say
  * nothing reached the site: a lost answer is `uncertain`, a control refused before a field's typing
  * fails that field, and one refused before the click, or a submission refused as it fires, refuses
@@ -1233,10 +1284,13 @@ const afterFieldCall = (
  * with it, before the click or within `pageSendMs` of a look that found them gone: the page sent
  * the form itself (`page`, `screenGone`, `awaitNewDocument`), and the host clicks nothing. A form
  * that locks, redraws itself or changes its address with pushState has sent nothing, and the host
- * waits on it or refuses as before. A code step gets the same looks once every box is typed, when
- * its submit call finds a box empty or fails, or the last box's typing loses its answer, as when
- * its page sends the code itself on the last digit and loads a new document while the host checks
- * the boxes (`codeSentBySite`). Its fields gone with a new document within `pageSendMs` is `page`,
+ * waits on it or refuses as before, unless, on a code step, a call before any click finds a typed
+ * field empty and the host's own reading finds the page's own request carried the code
+ * (`codeSent`): that is `page`, with every field filled. A code step gets the same looks once
+ * every box is typed, when its submit call finds a box empty or fails, or the last box's typing
+ * loses its answer, as when its page sends the code itself on the last digit and loads a new
+ * document while the host checks the boxes (`codeSentBySite`). Its fields gone with a new
+ * document within `pageSendMs` is `page`,
  * with every box filled; else the report is as it would have been. A step whose every field takes
  * a code, whose submit call finds its submit or a field gone from the very document the host typed
  * in, gets the same looks, and when no new document comes is `refused` with `closedInPlace`: it may
@@ -1266,10 +1320,6 @@ const afterFieldCall = (
  */
 export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepReport> =>
   Effect.gen(function* () {
-    const { step } = input;
-    const crossing = crossingSelector(step);
-    if (crossing !== undefined)
-      return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
     const progress: FillProgress = {
       statuses: [],
       typed: false,
@@ -1281,6 +1331,49 @@ export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepRe
       trusted: new Set(),
       earlier: [...(input.typedBoxes ?? [])],
     };
+    return yield* fillScreen(input, progress).pipe(Effect.ensuring(untickChoices(input, progress)));
+  });
+
+/**
+ * How long the host waits on the unticking of a step's choices once its fill ends, after which it
+ * stops waiting and goes on, while a call still running in the page may go on to its own limit.
+ */
+const untickMs = 15_000;
+
+/**
+ * Unticks the checkboxes of the step's code fields that have the code picked from them
+ * (`codeChoices`), each named as one of those choices, while the page still holds them, whatever
+ * the fill came to, a failure or an interruption of it too: a code's ticks never stay on the page
+ * for its snapshot to read, nor for a click again to send. Each call's step holds that field
+ * alone, with no submit, so a site that hides its submit once clicked is unticked too, and acts
+ * only while the field is as judged. Its answers are not read, the host waits on it `untickMs` at
+ * most, interrupting it then, and a page that went on finds no field and changes nothing.
+ */
+const untickChoices = (input: FillInput, progress: FillProgress) =>
+  Effect.suspend(() => {
+    progress.check = [];
+    const { popup } = input.step;
+    return Effect.forEach(
+      input.step.fields.flatMap((field, index) => {
+        const choices = input.inspection.screen.fields[index]?.codeChoices;
+        return choices === undefined ? [] : [{ field, index, choices }];
+      }),
+      ({ field, index, choices }) =>
+        fillCall(
+          { ...input, step: { fields: [field], ...(popup === undefined ? {} : { popup }) } },
+          progress,
+        )({ kind: "untick", index, choices }),
+      { discard: true },
+    );
+  }).pipe(Effect.interruptible, Effect.timeout(untickMs), Effect.ignore);
+
+/** The fill of `fillAutofillStep`, before its choices are unticked. */
+const fillScreen = (input: FillInput, progress: FillProgress): Effect.Effect<AutofillStepReport> =>
+  Effect.gen(function* () {
+    const { step } = input;
+    const crossing = crossingSelector(step);
+    if (crossing !== undefined)
+      return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
     const notice = yield* dismissNotice(input, progress);
     if (notice.refusal !== undefined) return notice.refusal;
     const boxes = codeBoxes(step, input.values);
@@ -1315,11 +1408,11 @@ export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepRe
     if (
       report.outcome === "filled" &&
       report.submit === "stayed_disabled" &&
-      typedFields(step, progress).length > 0
+      typedFields(input, progress).length > 0
     )
       return yield* typeAgain({ ...input, keyboard: byKeys(input.keyboard) });
     if (isBlocked(report) && (yield* closeFieldList(input, progress))) {
-      progress.check = typedFields(step, progress);
+      progress.check = typedFields(input, progress);
       return yield* submitStep(input, progress, boxes, typed, true);
     }
     if (!isBlocked(report) || step.dismiss === undefined) return report;
@@ -1327,13 +1420,14 @@ export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepRe
     // The dismiss emptied the fields before its click: the host types them all again.
     if (again.emptied) return yield* typeAgain(input);
     if (!again.dismissed) return report;
-    progress.check = typedFields(step, progress);
+    progress.check = typedFields(input, progress);
     return yield* submitStep(input, progress, boxes, typed);
   });
 
 /**
- * Clicks again the submit of a step whose fill the host reported `blocked`, typing nothing: the
- * fields still hold what that fill typed. It clicks the step's `dismiss` first, when the page shows
+ * Clicks again the submit of a step whose fill the host reported `blocked`, or presses its submit
+ * key in its last field as a fill of a keyed step does, typing nothing: the fields still hold what
+ * that fill typed. It clicks the step's `dismiss` first, when the page shows
  * it, and refuses with nothing clicked when it is no covering notice's own control
  * (`dismissNotice`), or a control is gone or moved where the host refuses it. A dismiss that
  * emptied the fields before its click left nothing typed to send: the first field the fill typed
@@ -1352,7 +1446,7 @@ export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepRe
 export const resubmitAutofillStep = (input: CallInput): Effect.Effect<AutofillStepReport> =>
   Effect.gen(function* () {
     const { step } = input;
-    if (step.submit === undefined) return refused("not_found", "submit");
+    if (!hostSubmits(step)) return refused("not_found", "submit");
     const crossing = crossingSelector(step);
     if (crossing !== undefined)
       return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
@@ -1369,12 +1463,18 @@ export const resubmitAutofillStep = (input: CallInput): Effect.Effect<AutofillSt
     };
     const notice = yield* dismissNotice(input, progress);
     if (notice.refusal !== undefined) return notice.refusal;
-    progress.check = typedFields(step, progress);
+    progress.check = typedFields(input, progress);
     // Nothing typed is left to send: the first typed field fails as the submit's check would find
-    // it, with no call for the page's own navigation after the dismiss to lose.
+    // it, with no call for the page's own navigation after the dismiss to lose. A code picked from
+    // named choices left nothing either, since its fill unticked them (`untickChoices`).
     const [emptiedField] = progress.check;
-    if (notice.emptied === true && emptiedField !== undefined) {
-      progress.statuses[emptiedField] = "failed";
+    const choiceField = input.inspection.screen.fields.findIndex(
+      (field) => field.codeChoices !== undefined,
+    );
+    const unsent =
+      choiceField !== -1 ? choiceField : notice.emptied === true ? emptiedField : undefined;
+    if (unsent !== undefined) {
+      progress.statuses[unsent] = "failed";
       return filledReport(step, progress, "not_attempted", notice.url ?? "");
     }
     const codeFields = step.fields.flatMap((field, index) => (field.slot === "code" ? [index] : []));
@@ -1438,11 +1538,15 @@ const isBlocked = (report: AutofillStepReport) =>
 /**
  * The fields the host typed itself and that still count as filled, which a submit it clicks again
  * checks still hold something: never a date, which the authoring library fills into the page's
- * own controls.
+ * own controls, nor a code picked from named checkboxes, which holds no value.
  */
-const typedFields = (step: AutofillStep<FillSlot>, progress: FillProgress) =>
-  step.fields.flatMap((field, index) =>
-    field.slot !== "date_of_birth" && progress.statuses[index] === "filled" ? [index] : [],
+const typedFields = (input: CallInput, progress: FillProgress) =>
+  input.step.fields.flatMap((field, index) =>
+    field.slot !== "date_of_birth" &&
+    input.inspection.screen.fields[index]?.codeChoices === undefined &&
+    progress.statuses[index] === "filled"
+      ? [index]
+      : [],
   );
 
 /**
@@ -1552,7 +1656,7 @@ return { closed: unchanged && clear };`;
  * types and clicks nothing.
  */
 const closeFieldList = (input: CallInput, progress: FillProgress): Effect.Effect<boolean> => {
-  const index = typedFields(input.step, progress).at(-1);
+  const index = typedFields(input, progress).at(-1);
   return index === undefined || input.step.submit === undefined
     ? Effect.succeed(false)
     : input.page.execute(closeFieldListCode(input, index), 30).pipe(
@@ -1570,7 +1674,10 @@ const closeFieldList = (input: CallInput, progress: FillProgress): Effect.Effect
  * (`navigated`, `reportedNavigation`) only when `typed`, every value the sign-in typed on this
  * browser, is known: a click again, or a fill whose host did not say what it typed before
  * (`typedBefore`), never reports it. `clickAgain`, on a click again only, presses the submit from
- * the keyboard when another element catches its click, and clicks with no look first.
+ * the keyboard when another element catches its click, and clicks with no look first. A call that
+ * found a typed field empty, or a code box holding other than one character, before any click asks
+ * `sent` once more: a code screen may empty its field as it sends the code itself, then move on
+ * with pushState, and a yes is the page's own send (`page`), with every field filled.
  */
 const submitStep = (
   input: CallInput,
@@ -1593,6 +1700,8 @@ const submitStep = (
       return failedCall(progress, clicked.left, { mayMutate: hostSubmits(step) });
     const answer = clicked.right;
     if ("pageSent" in answer) return filledReport(step, progress, "page", answer.url);
+    if ("checked" in answer && (yield* sent))
+      return filledReport(step, progress, "page", answer.url);
     if ("refusal" in answer || "checked" in answer)
       return stopped(step, progress, answer, "submit");
     if ("submission" in answer)
@@ -1633,6 +1742,7 @@ const submitStep = (
     return {
       ...filledReport(step, progress, answer.submit, answer.url),
       ...(answer.via === undefined ? {} : { via: answer.via }),
+      ...(answer.requestSent === true ? { requestSent: true as const } : {}),
       ...(navigated === undefined ? {} : { navigated }),
       ...(answer.controls === undefined ? {} : { controls: answer.controls }),
     };

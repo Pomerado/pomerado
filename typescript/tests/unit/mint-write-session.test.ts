@@ -163,6 +163,7 @@ describe("a write session's publication check", () => {
     readonly confirmation: "message" | "readback" | "unverifiable";
     readonly commits?: readonly unknown[];
     readonly commitsUnproven?: readonly unknown[];
+    readonly settings?: readonly unknown[];
   }) => ({ contract: write === undefined ? {} : { write }, inputDecodes: true });
   const check = (
     steps: readonly WriteSessionMarks[],
@@ -206,6 +207,16 @@ describe("a write session's publication check", () => {
     );
     expect(reason(result)).toBe("commit_marks_unentered");
     expect(extractions).toBe(1);
+  });
+
+  it("refuses setting steps outside its commit steps or with no other commit step after them", () => {
+    const settings = (commits: readonly string[], named: readonly string[]) =>
+      reason(
+        check([confirmed], contract({ confirmation: "readback", commits, settings: named })).result,
+      );
+    expect(settings(["save-tip", "place-order"], ["place-order"])).toBe("commit_settings_invalid");
+    expect(settings(["place-order"], ["save-tip"])).toBe("commit_settings_invalid");
+    expect(settings(["place-order"], [])).toBeUndefined();
   });
 
   it("then refuses a contract that does not match the session", () => {
@@ -481,6 +492,83 @@ describe("a write session's publication check", () => {
       );
     });
 
+    // The tool's own thrown refusal of the session's input, before any save, publishes the same
+    // way; its output schema declares nothing for it, since the run ends refused.
+    it.each([
+      { host: "publishes on refusals", publishOnRefusal: true, published: true },
+      { host: "leaves them unset", publishOnRefusal: false, published: false },
+    ])("publishes on the tool's own thrown refusal when its host $host: $published", (row) => {
+      const thrown: WriteSessionMarks = {
+        enteredMarks: [],
+        action: "write",
+        possiblySent: false,
+        thrownRefusal: true,
+      };
+      const extracted = contract({
+        confirmation: "message",
+        commits: ["save_property", "get_price"],
+        commitsUnproven: ["save_property", "get_price"],
+      });
+      const published = Effect.runSyncExit(
+        checkWriteSession({
+          session: { steps: [thrown] },
+          step: thrown,
+          extract: Effect.succeed(extracted),
+          writePath: path,
+          publishOnRefusal: row.publishOnRefusal,
+        }),
+      );
+      expect(published).toEqual(
+        row.published
+          ? Exit.succeed({
+              extracted,
+              declared: "message",
+              commitsUnproven: ["save_property", "get_price"],
+              thrownRefusal: true,
+            })
+          : Exit.fail(expect.objectContaining({ reason: "write_not_submitted" })),
+      );
+    });
+
+    // A thrown refusal stands only for a session that saved nothing: an earlier step that entered a
+    // mark, or may have sent the write, keeps the session's path to finish.
+    it.each([
+      {
+        earlier: "entered a mark",
+        step: { enteredMarks: ["save_property"] },
+        reason: "write_not_submitted",
+      },
+      {
+        earlier: "may have sent the write",
+        step: { enteredMarks: [], possiblySent: true },
+        reason: "write_path_unfinished",
+      },
+    ])("refuses a thrown refusal after an earlier step that $earlier", (row) => {
+      const earlier: WriteSessionMarks = { action: "write", ...row.step };
+      const thrown: WriteSessionMarks = {
+        enteredMarks: [],
+        action: "write",
+        possiblySent: false,
+        thrownRefusal: true,
+      };
+      const published = Effect.runSyncExit(
+        checkWriteSession({
+          session: { steps: [earlier, thrown] },
+          step: thrown,
+          extract: Effect.succeed(
+            contract({
+              confirmation: "message",
+              commits: ["save_property", "get_price"],
+              commitsUnproven: ["save_property", "get_price"],
+            }),
+          ),
+          writePath: path,
+          publishOnRefusal: true,
+        }),
+      );
+      expect(published).toEqual(Exit.fail(expect.objectContaining({ reason: row.reason })));
+    });
+
     it("publishes on the refusal when the output holds a recursive type in another branch", () => {
       const detailed = Schema.Struct({ ...quoted.fields, details: JsonData });
       const published = Effect.runSyncExit(
@@ -499,6 +587,40 @@ describe("a write session's publication check", () => {
         reason: "not_offered",
       });
     });
+  });
+
+  it("publishes a step that ran the tool's own path that saves nothing, every save step unproven, for a host that publishes on it", () => {
+    // A booking tool's mode that only checks whether a slot is free ran to its end and saved nothing.
+    const checked: WriteSessionMarks = { enteredMarks: [], action: "read", possiblySent: false };
+    const allUnproven = contract({
+      confirmation: "message",
+      commits: ["hold-slot", "confirm-booking"],
+      commitsUnproven: ["hold-slot", "confirm-booking"],
+    });
+    const publish = (publishOnNoSaveRun: boolean) =>
+      Effect.runSyncExit(
+        checkWriteSession({
+          session: { steps: [checked] },
+          step: checked,
+          extract: Effect.succeed(allUnproven),
+          writePath: {
+            steps: [
+              { commit: "hold-slot", does: "Holds the slot" },
+              { commit: "confirm-booking", does: "Confirms the booking" },
+            ],
+            ends: "The booking's confirmation",
+          },
+          publishOnNoSaveRun,
+        }),
+      );
+    expect(reason(publish(false))).toBe("write_not_submitted");
+    expect(publish(true)).toEqual(
+      Exit.succeed({
+        extracted: allUnproven,
+        declared: "message",
+        commitsUnproven: ["hold-slot", "confirm-booking"],
+      }),
+    );
   });
 });
 
@@ -731,6 +853,9 @@ describe("a write build's write path", () => {
       // A form filled and read back, never submitted.
       const filled: WritePath = { steps: [], ends: "The filled form, unsubmitted" };
       expect(writePathRefusal(act(filled), session(false))).toContain("writePath names no step");
+      // The ending it names is one the harness takes: the request's own stop is caller_input,
+      // never host_refused, which the harness refuses when no host check refused a step.
+      expect(writePathRefusal(act(filled), session(false))).toContain("reason caller_input");
       expect(
         writePathRefusal(act(filled), session(false), { publishOnReadBack: true }),
       ).toBeUndefined();

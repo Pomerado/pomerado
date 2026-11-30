@@ -82,10 +82,10 @@ When the results, prices or availability depend on a location or store, offer it
 input, a ZIP or postal code or a store as the site takes them, even when the request names
 neither: it tailors the answer. Apply it, read it back and always return it, as `applied_store`
 or `applied_zip`, the site's default included when the caller gave none, as the core skill's
-input schema says ("Inputs that tailor the answer"). When the caller gives a location but no
-store, use what the site would show for that location, such as the nearest store, rather than
-what the site guessed from the browser's own location, and return what was applied. Look up
-a value the caller names as the core skill's input schema says.
+input schema says ("Inputs that tailor the answer"). When the tool takes a store and the caller
+gives a location but no store, refuse with `InvalidInput`, `field` the store input and
+`available` listing the stores the site offers for that location (caller-input skill), rather
+than picking one. Look up a value the caller names as the core skill's input schema says.
 
 ## Results
 
@@ -110,16 +110,17 @@ as suggestions rather than matches, such as "no exact matches, showing similar i
 that. Keep the matches apart from related items, recommendations and sponsored carousels, and
 mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
 skill's "Results, related records and groups" says. Check that the
-page's echo of the query, such as a results heading, matches it as the core skill's Confirm step
-compares, except a query the site says it corrected or
-rewrote (below). A search
+page's echo of the query, such as a results heading, matches it with
+`sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
+corrected or rewrote (below). A search
 that applied every input and got the site's no-results message returns an empty list, never an
 error, unless other evidence on the same page contradicts it. The site's own error page or error
-banner, or an error status or error body from the data
+banner, or an error status or error body from any data
 request the page depends on, is a failure: throw `OperationFailure` naming what the site showed,
-never an empty list or a success built from it. When the page answers such a reply with its
-no-results message, as some store finders do for a 404, or with a refusal of the caller's value
-(caller-input skill), that answer stands. An empty answer that other evidence on the same page
+never an empty list or a success built from it. When such a reply is itself the site's
+no-results message, or the page answers it with its no-results message, as some store finders do
+for a 404, or with a refusal of the caller's value (caller-input skill), that answer stands. An
+empty answer that other evidence on the same page
 contradicts for the same inputs is a failure too: throw `OperationFailure` naming what that
 evidence shows.
 
@@ -130,9 +131,13 @@ IDs for a typical query, and check that no ID repeats and that the first rows ma
 Read the query the site applied from the page's embedded state, such as its search data, rather
 than from a selector scoped to one container, which another layout of the results page breaks.
 When the site corrected or rewrote the caller's query, such as fixing its spelling, its echo
-shows the query it searched: return the site's results and say so, never silently, with that
-query as `applied_query` and a `query_corrected` boolean. The same holds for the query an HTTP
-version's answer echoes.
+or search box shows the query it searched: return the site's results and say so, never silently
+and never as `InputNotApplied`, with that query as `applied_query` and a `query_corrected`
+boolean; when the site only fixed its spelling,
+a tool that ranks the results ranks them against that query as well as the caller's. The same
+holds for the query an HTTP version's answer echoes. An echo that passes the `sameText` check
+above, with nothing on the page saying the site searched another query, is the caller's query,
+with `query_corrected` false.
 
 ## Answer quickly
 

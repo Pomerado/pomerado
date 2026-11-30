@@ -8,6 +8,7 @@ import type { InputAsker } from "../runtime/input-request.js";
 import type { DialogDecider } from "../runtime/kernel-operation.js";
 import type { WriteDeclaration } from "../runtime/operation.js";
 import type { CommitMark } from "../runtime/context.js";
+import { commitEvidenceOf } from "../runtime/run-outcome.js";
 import type { InputIssue } from "../runtime/errors.js";
 import type {
   InputRefusalDetail,
@@ -48,6 +49,8 @@ export interface LocalOperationOptions {
   readonly browser?: { readonly sessionId: string; readonly executeResponse: BrowserExecute };
   readonly siteOrigin?: string;
   readonly siteDomain?: string;
+  /** The zone the browser runs in, the script's `browserTimeZone` (`PlaywrightExecutor.timeZone`). */
+  readonly browserTimeZone?: string;
   readonly timeoutMs?: number;
   readonly mode?: "run" | "contract";
   readonly validateInput?: boolean;
@@ -127,6 +130,8 @@ export class LocalOperationFailure extends Error {
   readonly sessionLoss?: "session_not_kept";
   /** The input a script's `InvalidInput` named and the choices the page offers for it. */
   readonly refusal?: InputRefusalDetail;
+  /** The script's `InvalidInput` named its input with an explicitly empty list of choices. */
+  readonly offersNone?: true;
   /** The input a script's `InputNotApplied` named and what the page kept instead. */
   readonly unapplied?: InputNotAppliedDetail;
   /** The authored source line that threw, such as `src/tool.mjs:12`, when the child named one. */
@@ -142,6 +147,7 @@ export class LocalOperationFailure extends Error {
       readonly reported?: boolean;
       readonly sessionLoss?: "session_not_kept";
       readonly refusal?: InputRefusalDetail;
+      readonly offersNone?: true;
       readonly unapplied?: InputNotAppliedDetail;
       readonly frame?: string;
     } = {},
@@ -150,6 +156,7 @@ export class LocalOperationFailure extends Error {
     this.reported = options.reported ?? true;
     if (options.sessionLoss !== undefined) this.sessionLoss = options.sessionLoss;
     if (options.refusal !== undefined) this.refusal = options.refusal;
+    if (options.offersNone !== undefined) this.offersNone = options.offersNone;
     if (options.unapplied !== undefined) this.unapplied = options.unapplied;
     if (options.frame !== undefined) this.frame = options.frame;
   }
@@ -227,6 +234,8 @@ const handleRequest = (
   deadline: Deadline,
   message: Exclude<LocalOperationMessage, { kind: "result" | "error" | "cancel" | "journal" }>,
   cardHandles: RunCardHandles,
+  /** The child's journal as it last streamed it, which it does on each change. */
+  journal: LocalOperationJournal,
   /** Tells the child that its request opened to the caller, as the asker says (`AskBounds`). */
   opened: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<unknown, Error> =>
@@ -308,7 +317,15 @@ const handleRequest = (
           }),
         );
       // The child marks a browser hand-off's commit steps sent once the asker opens it.
-      return suspended(deadline, options.ask(message.request, { opened: () => opened })).pipe(
+      const commitsUnsent =
+        journal.effect === "not_sent" || commitEvidenceOf(journal.commits) === "not_entered";
+      return suspended(
+        deadline,
+        options.ask(message.request, {
+          opened: () => opened,
+          ...(commitsUnsent ? { commitsUnsent } : {}),
+        }),
+      ).pipe(
         // ScriptInput validates raw answers in the child; the host has already typed them.
         Effect.map((answers) => scriptAnswers(message.request, answers, cardHandles)),
       );
@@ -364,6 +381,7 @@ const handleTerminalMessage = (
             ...(pending.size === 0 ? {} : { reported: false }),
             ...(message.sessionLoss === undefined ? {} : { sessionLoss: message.sessionLoss }),
             ...(message.refusal === undefined ? {} : { refusal: message.refusal }),
+            ...(message.offersNone === undefined ? {} : { offersNone: message.offersNone }),
             ...(message.unapplied === undefined ? {} : { unapplied: message.unapplied }),
             ...(message.frame === undefined ? {} : { frame: message.frame }),
           },
@@ -427,6 +445,7 @@ const receiveOperation = (
         deadline,
         message,
         cardHandles,
+        current,
         Effect.ignore(sendToChild(process, { kind: "opened", id: message.id })),
       ).pipe(
         Effect.exit,
@@ -586,6 +605,9 @@ export const runLocalOperation = (
           : { settledCommits: options.settledCommits }),
         ...(options.siteOrigin === undefined ? {} : { siteOrigin: options.siteOrigin }),
         ...(options.siteDomain === undefined ? {} : { siteDomain: options.siteDomain }),
+        ...(options.browserTimeZone === undefined
+          ? {}
+          : { browserTimeZone: options.browserTimeZone }),
         ...(options.files !== undefined ? { files: true } : {}),
         ...(options.list === undefined ? {} : { list: options.list }),
         ...(options.http === undefined || options.mode === "contract"

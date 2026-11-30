@@ -8,15 +8,15 @@
  * leftovers in a string are never what a page shows a person. The rest are flags for the reviewer:
  * a value read while collapsed or cut short, a field that never varies or is always empty,
  * repeated entries, records or item IDs, very long strings, one field restating its siblings (a
- * whole card's text), a date or timestamp not in the form its field declares or a timestamp with
- * no offset, and one value written in two letter cases in one list. Every finding is a lead,
+ * whole card's text), a date or timestamp not in the form its field declares, a timestamp with no
+ * offset or a clock time in a record that names no zone, and one value written in two letter cases in one list. Every finding is a lead,
  * never a verdict: when a flagged value is correct as returned, such as code on a tool that
  * returns code or page text that only resembles code, the minter names its path and check with
  * the reason as an override, and the reviewer sees both.
  *
  * `lintSchemas` adds advisory checks of the declared schemas rather than the values
- * (`loose_text`, `looser_than_input`, `unheld_format`). `lintOutput` never reports them, so a
- * run's checks and telemetry stay as they were.
+ * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`).
+ * `lintOutput` never reports them, so a run's checks and telemetry stay as they were.
  */
 
 export const outputChecks = [
@@ -38,6 +38,7 @@ export const outputChecks = [
   "case_variant",
   "loose_text",
   "looser_than_input",
+  "optional_where_input_required",
   "unheld_format",
 ] as const;
 export type OutputCheck = (typeof outputChecks)[number];
@@ -138,7 +139,11 @@ export const fieldFill = (output: unknown): FieldFill => {
   return Object.fromEntries(fill);
 };
 
-/** The paging fields every list tool returns (`listOutputFields`), null by design on a last page. */
+/**
+ * The paging fields every list tool returns (`listOutputFields`), null by design on a last page,
+ * and `missing`, what a read could not return (the core skill's Partial results), empty by design
+ * when it read everything.
+ */
 const listPagingFields = new Set([
   "next_cursor",
   "next_cursor_expires_at",
@@ -146,6 +151,7 @@ const listPagingFields = new Set([
   "total_results",
   "list_changed",
   "next_cursor_unavailable",
+  "missing",
 ]);
 
 /**
@@ -313,8 +319,102 @@ const expandControl =
 const isoDate = /^\d{4}-\d{2}-\d{2}$/u;
 const isoDateTime =
   /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})$/u;
-/** A timestamp with no offset, which names no moment, in any field. */
+/** A timestamp with no offset, which names no moment. */
 const zonelessDateTime = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u;
+/**
+ * A bare clock time, or a range of them, as a site writes it: `7:45 PM`, `7 pm`, `12:38-12:59 AM`
+ * or `7-9 PM`, and `19:45` alone in a field named for a time (`clockKey`). It names no moment
+ * until its day and zone are known.
+ */
+const clockPart = String.raw`\d{1,2}(?::\d{2}){1,2}\s*(?:[ap]\.?\s?m\.?)?|\d{1,2}\s*[ap]\.?\s?m\.?`;
+const meridiemClock = new RegExp(
+  String.raw`^(?:${clockPart}|(?:${clockPart}|\d{1,2})\s*[-\u2013\u2014]\s*(?:${clockPart}))$`,
+  "iu",
+);
+const meridiem = /[ap]\.?\s?m\.?$/iu;
+// One 24-hour time alone: `07:00-08:00` is a time of day with its offset.
+const twentyFourHourClock = /^\d{1,2}:\d{2}(?::\d{2})?$/u;
+const clockKey = /(?:^|_)(?:time|eta|at)$|(?:Time|Eta|At)$/u;
+// A field named for a length of time, such as `cook_time: "1:30"`, holds a duration, not a clock time.
+const durationKey =
+  /(?:duration|elapsed|cook|prep|run|wait|travel|drive|transit|total|lead|play|hold|response|turnaround|flight)_?time$/iu;
+const bareClock = (text: string, key: string | undefined) =>
+  (meridiemClock.test(text) && meridiem.test(text)) ||
+  (key !== undefined && clockKey.test(key) && !durationKey.test(key) && twentyFourHourClock.test(text));
+/**
+ * A 12-hour clock time within text, such as the `8:26 PM` of "Arrives 8:11-8:26 PM", checked only
+ * in a field about a time (`aboutTime`), so prose such as a review is left. A price such as
+ * `7.99` before "pm" is none.
+ */
+const clockInText = /(?<![\d:.,$\u00a3\u20ac])(?:1[0-2]|0?\d)(?:[:.][0-5]\d){0,2}\s*[ap]\.?\s?m\.?(?![a-z])/iu;
+/**
+ * Words of a field's name, or of its description, that say it is about a time, such as `eta`;
+ * `time` itself counts only in a name, since a description says "at the time" or "on time".
+ */
+const timeWords = new Set([
+  "eta",
+  "arrival",
+  "arrivals",
+  "arrive",
+  "arrives",
+  "arriving",
+  "delivery",
+  "deliveries",
+  "delivered",
+  "pickup",
+  "pickups",
+  "window",
+  "windows",
+  "hours",
+]);
+const timeNameWords = new Set([...timeWords, "time", "times"]);
+/** Words of a field's name that make it prose, whatever else it names, such as `delivery_policy`. */
+const proseWords = new Set([
+  "review",
+  "reviews",
+  "comment",
+  "comments",
+  "description",
+  "descriptions",
+  "policy",
+  "policies",
+  "instruction",
+  "instructions",
+  "note",
+  "notes",
+  "message",
+  "messages",
+  "terms",
+  "feedback",
+  "name",
+  "title",
+  "address",
+]);
+const wordsOf = (text: string) =>
+  text
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/u);
+/** A label, which beside a timestamp is the site's wording of a time, such as `start_label`. */
+const timeLabel = /(?:_label|Label)$/u;
+/**
+ * Whether a field is about a time: its name has a time word or is a label beside a timestamp, or
+ * its description has one, unless its name is prose's.
+ */
+const aboutTime = (key: string, description: unknown, besideTimestamp: boolean) => {
+  const words = wordsOf(key);
+  return (
+    !words.some((word) => proseWords.has(word)) &&
+    (words.some((word) => timeNameWords.has(word)) ||
+      (besideTimestamp && timeLabel.test(key)) ||
+      (typeof description === "string" && wordsOf(description).some((word) => timeWords.has(word))))
+  );
+};
+/**
+ * A field that names the zone of the times beside it, such as `time_zone`: a bare clock time in
+ * its record, or in a record within it, keeps its zone.
+ */
+const zoneKey = /(?:^|_)(?:time_?zone|tz)$|(?:TimeZone|Timezone|Tz)$|^timeZone$/u;
 /**
  * The notations a field's description can promise, each with the values written in it: a date as
  * `YYYY-MM-DD`, ISO 8601 (a date, a timestamp or a time of day with its offset, a month or a
@@ -326,14 +426,19 @@ const isoMonth = /^\d{4}-\d{2}$/u;
 const isoDuration =
   /^P(?=\d|T\d)(?:\d+Y)?(?:\d+M)?(?:\d+W)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/u;
 const currencyCode = /^[A-Z]{3}$/u;
-const notations: readonly { readonly named: RegExp; readonly holds: (text: string) => boolean }[] = [
+interface Notation {
+  readonly named: RegExp;
+  readonly holds: (text: string) => boolean;
+}
+const iso8601: Notation = {
+  named: /\bISO[\s-]?8601\b|YYYY-MM-DDT/iu,
+  holds: (text) =>
+    [isoDate, isoDateTime, isoTime, isoMonth, isoDuration].some((form) => form.test(text)),
+};
+const notations: readonly Notation[] = [
   // `YYYY-MM-DD` alone; `YYYY-MM-DDTHH:MM` names a timestamp.
   { named: /YYYY-MM-DD(?![A-Za-z0-9])/u, holds: (text) => isoDate.test(text) },
-  {
-    named: /\bISO[\s-]?8601\b|YYYY-MM-DDT/iu,
-    holds: (text) =>
-      [isoDate, isoDateTime, isoTime, isoMonth, isoDuration].some((form) => form.test(text)),
-  },
+  iso8601,
   { named: /\bISO[\s-]?4217\b/iu, holds: (text) => currencyCode.test(text) },
 ];
 const currencyName = /^(?:currency(?:_?code)?|[a-z][a-z0-9_]*_currency(?:_code)?|[a-z][a-zA-Z0-9]*Currency(?:Code)?)$/u;
@@ -599,7 +704,14 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
   // short.
   const idPaths = new Set<string>();
 
-  const lintString = (text: string, path: string, node: Json | undefined, inRow: boolean) => {
+  const lintString = (
+    text: string,
+    path: string,
+    node: Json | undefined,
+    inRow: boolean,
+    zoned: boolean,
+    besideTimestamp: boolean,
+  ) => {
     const mediaType = schema.annotation(node, "contentMediaType");
     const waived = typeof mediaType === "string" ? waivedByMediaType[mediaType.toLowerCase()] : undefined;
     const leak = (check: OutputCheck) =>
@@ -626,17 +738,19 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
       flag(path, "too_long", text);
     const format = schema.annotation(node, "format");
     // A value in another notation than its field declares, by its format or in its description,
-    // and a timestamp with no offset whatever its field declares.
+    // a timestamp with no offset whatever its field declares, and a clock time in a record that
+    // names no zone, alone or within the text of a field about a time.
     const key = keyOfPath(path);
+    const description = schema.annotation(node, "description");
     const promised =
-      key !== undefined && siteWordingKey.test(key)
-        ? []
-        : promisedNotations(schema.annotation(node, "description"), key);
+      key !== undefined && siteWordingKey.test(key) ? [] : promisedNotations(description, key);
+    const timeField = () => key !== undefined && aboutTime(key, description, besideTimestamp);
     if (
       (format === "date" && !isoDate.test(text)) ||
       (format === "date-time" && !isoDateTime.test(text)) ||
       (promised.length > 0 && !promised.some((notation) => notation.holds(text))) ||
-      zonelessDateTime.test(text)
+      zonelessDateTime.test(text) ||
+      (!zoned && (bareClock(text.trim(), key) || (clockInText.test(text) && timeField())))
     )
       flag(path, "format_mismatch", text);
     // A card_text section is a card's whole text, its controls included. An ending ellipsis
@@ -784,10 +898,18 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
     }
   };
 
-  const visit = (value: unknown, path: string, node: Json | undefined, inRow: boolean, depth: number) => {
+  const visit = (
+    value: unknown,
+    path: string,
+    node: Json | undefined,
+    inRow: boolean,
+    depth: number,
+    zoned = false,
+    besideTimestamp = false,
+  ) => {
     if (depth > 32) return;
     if (typeof value === "string") {
-      lintString(value, path, node, inRow);
+      lintString(value, path, node, inRow, zoned, besideTimestamp);
       return;
     }
     if (Array.isArray(value)) {
@@ -799,10 +921,19 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
       }
       const records = value.filter(isRecord);
       if (records.length > 0) lintRecords(records, path, node);
-      for (const item of value) visit(item, `${path}[]`, itemNode, true, depth + 1);
+      for (const item of value) visit(item, `${path}[]`, itemNode, true, depth + 1, zoned);
       return;
     }
-    if (isRecord(value))
+    if (isRecord(value)) {
+      const keepsZone =
+        zoned ||
+        Object.entries(value).some(
+          ([key, child]) => zoneKey.test(key) && typeof child === "string" && child.trim() !== "",
+        );
+      const timestamped = Object.values(value).some(
+        (child) =>
+          typeof child === "string" && (isoDateTime.test(child) || zonelessDateTime.test(child)),
+      );
       for (const [key, child] of Object.entries(value))
         visit(
           child,
@@ -810,7 +941,10 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
           schema.property(node, key),
           inRow,
           depth + 1,
+          keepsZone,
+          timestamped,
         );
+    }
   };
 
   visit(output, "$", schema.root, false, 0);
@@ -1103,7 +1237,6 @@ const unheldFormat = (field: DeclaredField) =>
 
 /** How `output` is looser than `input`, the input field of the same name. */
 const looserThan = (output: DeclaredField, input: DeclaredField) => {
-  if (input.required && !input.nullable && (!output.required || output.nullable)) return true;
   if (!textField(input) || !textField(output)) return false;
   // An enum is held when the output's values are all the input's; a format's pattern when the
   // output repeats it or takes an enum instead. A pattern written another way is a lead to check.
@@ -1140,11 +1273,12 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
  * pattern. `looser_than_input`: an output field looser than the input field of the same name,
  * found by property name at any depth when only one input field has it: an enum dropped or
  * widened, a format's pattern (one that refuses plain words) neither repeated nor replaced by an
- * enum, a smaller minLength, or optional
- * or nullable where the input is required. `unheld_format`: a text field whose description names
- * a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a currency's, that no format,
- * enum or pattern refusing plain words holds, so a value in another notation still decodes. None
- * blocks: whether a field holds a needed value is the publication review's judgment.
+ * enum, or a smaller minLength. `optional_where_input_required`: an output field, found the same
+ * way, optional or nullable where the input is required. `unheld_format`: a text field whose
+ * description names a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a
+ * currency's, that no format, enum or pattern refusing plain words holds, so a value in another
+ * notation still decodes. None blocks: whether a field holds a needed value is the publication
+ * review's judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
   const inputs = new Map<string, DeclaredField | undefined>();
@@ -1163,6 +1297,8 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
     )
       flag(field.path, "loose_text");
     const input = field.key === undefined ? undefined : inputs.get(field.key);
+    if (input?.required && !input.nullable && (!field.required || field.nullable))
+      flag(field.path, "optional_where_input_required");
     if (input !== undefined && looserThan(field, input)) flag(field.path, "looser_than_input");
     if (unheldFormat(field)) flag(field.path, "unheld_format");
   }
@@ -1216,11 +1352,13 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   loose_text:
     "is a required string whose declared schema accepts an empty string or whitespace alone",
   format_mismatch:
-    "is not in the form its field declares: a format date that is not YYYY-MM-DD, such as a timestamp or the site's own wording, a format date-time that is not ISO 8601 with an offset, a value in another notation than its description names (YYYY-MM-DD, ISO 8601 or ISO 4217), a currency field that is not a three-letter ISO 4217 code, or a timestamp with no offset",
+    "is not in the form its field declares: a format date that is not YYYY-MM-DD, such as a timestamp or the site's own wording, a format date-time that is not ISO 8601 with an offset, a value in another notation than its description names (YYYY-MM-DD, ISO 8601 or ISO 4217), a currency field that is not a three-letter ISO 4217 code, or a timestamp with no offset, or a clock time such as 7:45 PM, alone or within the text of a field about a time such as \"Arrives 8:11-8:26 PM\", or 19:45 in a field named for a time of day, in a record that names no time_zone (a duration such as cook_time 1:30 is not one)",
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
   looser_than_input:
-    "is declared looser than the input field of the same name: its enum or format pattern dropped, a smaller minLength, or optional or nullable where the input is required",
+    "is declared looser than the input field of the same name: its enum or format pattern dropped, or a smaller minLength",
+  optional_where_input_required:
+    "is optional or nullable where the input field of the same name is required",
   unheld_format:
     "promises a notation, in its description (YYYY-MM-DD, ISO 8601 or ISO 4217) or as a currency field, that its declared schema does not hold with a pattern, format or enum, so a value in another notation still passes",
 };
@@ -1238,5 +1376,5 @@ export const outputChecksNotice = (findings: readonly OutputFinding[]) =>
           meaning: outputCheckMeaning[finding.check],
         })),
         instruction:
-          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
+          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
       };

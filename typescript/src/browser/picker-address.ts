@@ -1,12 +1,13 @@
-import { foldChoiceText, spellingsOf } from "../runtime/text.js";
-import { rankChoices } from "./picker-rank.js";
+import { foldChoiceText } from "../runtime/text.js";
+import { placeMatch, placeMatchLimits } from "./placematch.js";
+import type { PlaceExplained, PlaceMatch } from "./placematch.js";
 
 /**
  * What `resolveAddress` accepted: the site's suggestion as `suggest` gave it (`choice`) and as
- * `label` reads it, the text that brought it (`query`) and the unit split off the caller's
- * address (`unit`, "" for none). Or a refusal that `pickRefusal` takes, listing every suggestion
- * the site gave as `available`: `option_missing` when no text brought a usable suggestion, or
- * `option_unclear`, with the usable ones as `matches`, when the best keeps the address only in part.
+ * `label` reads it, the text that brought it (`query`) and the unit for the site's own unit field
+ * (`unit`, "" for none). Or a refusal that `pickRefusal` takes, listing every suggestion the site
+ * gave as `available`: `option_missing` when no text brought a usable suggestion, or
+ * `option_unclear`, with the ones to ask about as `matches`.
  */
 export type AddressOutcome<T> =
   | {
@@ -16,32 +17,62 @@ export type AddressOutcome<T> =
       readonly query: string;
       readonly unit: string;
     }
-  | {
-      readonly picked: false;
-      readonly reason: "option_missing" | "option_unclear";
-      readonly wanted: string;
-      readonly available: readonly string[];
-      readonly matches: readonly string[];
-      readonly unit: string;
-    };
+  | AddressRefusal;
+
+/** Why no suggestion was accepted, for `pickRefusal`, with the unit split off the address. */
+export interface AddressRefusal {
+  readonly picked: false;
+  readonly reason: "option_missing" | "option_unclear";
+  readonly wanted: string;
+  readonly available: readonly string[];
+  readonly matches: readonly string[];
+  readonly unit: string;
+  /**
+   * How many usable rows the site listed, when PlaceMatch could not compare them all at once: more
+   * than 100, or one longer than 512 characters. `available` then holds at most the first 100.
+   */
+  readonly listed?: number;
+}
 
 /**
- * `resolveAddress` with its matching passed in. It is pure and self-contained: the page code of
- * `pickerCode` embeds this same function with the picker's own fold, spellings and ranking.
+ * A row a site's address list shows, as `pickerAddressRows` reads it: its text, its lines joined
+ * by commas, and whether the site shows it with a category of its own, such as a venue type, as it
+ * does not for a dropped map pin.
  */
-export const resolveAddressWith = async <T>(
-  address: string,
-  suggest: (text: string) => Promise<readonly T[]> | readonly T[],
-  label: (item: T) => string,
-  match: {
-    readonly fold: (text: string) => string;
-    readonly spellings: (text: string) => readonly string[];
-    readonly rank: typeof rankChoices;
-  },
-): Promise<AddressOutcome<T>> => {
+export interface AddressRow {
+  readonly text: string;
+  readonly categorized?: boolean;
+}
+
+/**
+ * What `matchAddressRows` accepted: the row at `index`, as `label`, the unit, and the caller's address
+ * as `wanted`, which a refusal quotes when the row is gone by the next call; or a refusal.
+ */
+export type AddressRowsMatch =
+  | { readonly picked: true; readonly index: number; readonly label: string; readonly unit: string; readonly wanted: string }
+  | AddressRefusal;
+
+/** How to match: a read or a write, and the address's country, such as `US`, when the tool knows it. */
+export interface AddressRowsMatchOptions {
+  readonly read?: boolean;
+  readonly country?: string;
+}
+
+/**
+ * The text to ask a site for an address, as a person types it, and the unit split off it. It is
+ * pure and self-contained: the page code of `pickerCode` embeds this same function with the
+ * picker's own fold.
+ *
+ * The unit is the part right after a street with a house number, else the part right before it,
+ * when it has at most two words, one of them holding a digit or a #, no ZIP, and no plain number
+ * opening it before another word; or a # and what follows it ending the street. A unit right after
+ * the street and before other parts is left out of `query`; one before the street or ending the
+ * address is asked for as typed first. `retry` is the text to ask once more when the first brings
+ * no row that is the caller's place: joined words split, the ZIP and a unit asked for as typed left
+ * out, and stray punctuation dropped, or "" when that is the first text again.
+ */
+export const addressRequest = (address: string, fold: (text: string) => string) => {
   const squash = (text: unknown) => String(text ?? "").replace(/\s+/gu, " ").trim();
-  const words = (text: string) => match.fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const phrase = (text: string) => " " + words(text).join(" ") + " ";
   const zipGroups = /(?<![\p{L}\p{N}])(\d{5})(?:-\d{4})?(?![\p{L}\p{N}])/gu;
   // A ZIP: the last group of five digits, unless it opens the text before other words, as a
   // house number does.
@@ -54,270 +85,287 @@ export const resolveAddressWith = async <T>(
     .split(",")
     .map(squash)
     .filter((part) => part !== "");
-  // A house number: the first word of the first part that opens with one, digits that may end in a
-  // letter or go on after a hyphen or slash, and goes on; read also joined to a one-letter word
-  // after it, so 12A and 12 A are one house.
   const tokens = (text: string) =>
-    match
-      .fold(text)
+    fold(text)
       .split(" ")
       .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
       .filter(Boolean);
-  const houseOf = (text: string) => {
-    const part = text.split(",").map(tokens).find((each) => each.length > 1 && /^\d+(?:\p{L}|[-/]\d+)?$/u.test(each[0] ?? ""));
-    if (part === undefined) return [];
-    const [number = "", next = ""] = part;
-    return next.length === 1 ? [number, number + next] : [number];
+  // Whether a part opens with a house number: digits that may end in a letter or go on after a
+  // hyphen or slash, before other words.
+  const housed = (text: string) => {
+    const each = tokens(text);
+    return each.length > 1 && /^\d+(?:\p{L}|[-/]\d+)?$/u.test(each[0] ?? "");
   };
   // The street: the first part with a house number, else the first.
-  const streetOf = (list: readonly string[]) => Math.max(0, list.findIndex((part) => houseOf(part).length > 0));
-  // A unit is the part right after a street with a house number, else the part right before it,
-  // when it has at most two words, one of them holding a digit or a #, no ZIP, and no plain number
-  // opening it before another word, as a street or a town may have; or a # and what follows it
-  // ending the street. Such a part may be a town and postcode, or a street, instead, so it is the
-  // unit only when the suggestion taken keeps none of its words, and one before the street or ending
-  // the address is asked for as typed first and left out of the retry.
-  const street = streetOf(parts);
+  const street = Math.max(0, parts.findIndex(housed));
   const unitShaped = (part: string) => {
     const each = part.split(" ");
     return part !== "" && each.length <= 2 && each.filter((word) => /[\d#]/u.test(word)).length === 1 && zipOf(part) === "" && !/^\d+ /u.test(part);
   };
-  const unitAt =
-    houseOf(parts[street] ?? "").length > 0 ? ([street + 1, street - 1].find((index) => index >= 0 && unitShaped(parts[index] ?? "")) ?? -1) : -1;
+  const unitAt = housed(parts[street] ?? "") ? ([street + 1, street - 1].find((index) => index >= 0 && unitShaped(parts[index] ?? "")) ?? -1) : -1;
   const next = parts[unitAt] ?? "";
-  const last = unitAt > street && unitAt === parts.length - 1;
-  const asTyped = last || (unitAt >= 0 && unitAt < street);
+  const asTyped = (unitAt > street && unitAt === parts.length - 1) || (unitAt >= 0 && unitAt < street);
   const marker = unitAt >= 0 ? null : /^(.*\S)\s*(#\s*[^\s#]+)$/u.exec(parts[street] ?? "");
   const lines = parts.flatMap((part, index) =>
     index === unitAt && !asTyped ? [] : index === street && marker ? [marker[1] ?? ""] : [part],
   );
   const query = lines.join(", ");
-  const zip = zipOf(query);
-  const house = houseOf(query);
-  // The caller's place: the parts after the street, ZIP left out, as words. A word counts as kept
-  // when a suggestion's parts after its own street hold it in one of its usual forms (Illinois for
-  // IL), or hold a usual form of its whole part (NY for New York).
-  const toPlace = (part: string) => ({
-    forms: match.spellings(part).map(phrase),
-    words: words(part).map((word) => match.spellings(word).map(phrase)),
-  });
-  const lineStreet = streetOf(lines);
-  const places = lines
-    .slice(lineStreet + 1, last ? -1 : undefined)
-    .map((part) => squash(part.replace(zipGroups, "")))
-    .filter((part) => part !== "")
-    .map(toPlace);
-  const unitPlace = next === "" ? [] : [toPlace(next)];
-  const total = places.reduce((sum, part) => sum + part.words.length, 0);
-  // Joined words split (La Salle for LaSalle) and punctuation other than commas, apostrophes and
-  // hyphens dropped.
-  const tidy = (text: string) =>
-    text
-      .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
-      .replace(/[^\p{L}\p{N}\s,'-]/gu, " ")
-      .split(",")
-      .map(squash)
-      .filter((part) => part !== "")
-      .join(", ");
-  // The caller's street words of two letters or more, its house number left out, as typed and as
-  // tidied. A suggestion's street keeps one when it holds the word in one of its usual forms (Street
-  // for St).
-  const streetForms = [...new Set([lines[lineStreet] ?? "", tidy(lines[lineStreet] ?? "")])].map((text) =>
-    words(text)
-      .filter((word) => word.length > 1 && !house.includes(word))
-      .map((word) => match.spellings(word).map((form) => match.fold(form))),
-  );
-  // The caller's street name: those words but the last, a street type such as Ave, when there is
-  // another, of three letters or more, so St or Ave ending the street or a direction letter alone
-  // never keeps it; and every word of the street holding a digit, as the 9 of Route 9, but the
-  // house number's own. A number reads without its ordinal ending, so 107 keeps 107th.
-  const numeral = (word: string) => word.replace(/^(\d+)(?:st|nd|rd|th)$/u, "$1");
-  const houseWords = house.flatMap(words);
-  const names = streetForms
-    .flatMap((list) => (list.length > 1 ? list.slice(0, -1) : list).filter((forms) => (forms[0] ?? "").length > 2))
-    .concat(words(lines[lineStreet] ?? "").filter((word) => /\d/u.test(word) && !houseWords.includes(word)).map((word) => [word]))
-    .map((forms) => forms.map(numeral));
-  // A street's words but its house number's, numbers without their ordinal ending.
-  const streetWords = (text: string) => words(text).filter((word) => !houseWords.includes(word)).map(numeral);
-  const callerWords = streetWords(lines[lineStreet] ?? "");
-  // Two streets' names are close when the numbers both show agree and, with their words of two
-  // letters or more joined, the last left out when there is another, fewer edits than a third of
-  // the shorter's letters, a swap of two letters one edit, turn one into the other (Exampel or Mian
-  // for Example or Main, LaSalle for La Salle); or when a word of three letters or more of one is
-  // among the first letters of the other's words but the last (MLK for Dr Martin Luther King Jr
-  // Blvd).
-  const close = (one: readonly string[], two: readonly string[]) => {
-    const numbers = (list: readonly string[]) => list.filter((word) => /\d/u.test(word)).join(" ");
-    if (numbers(one) !== "" && numbers(two) !== "" && numbers(one) !== numbers(two)) return false;
-    const name = (list: readonly string[]) => {
-      const kept = list.filter((word) => word.length > 1);
-      return kept.length > 1 ? kept.slice(0, -1) : kept;
-    };
-    const [a, b] = [name(one).join(""), name(two).join("")];
-    let [before, row] = [[] as number[], Array.from({ length: b.length + 1 }, (_, index) => index)];
-    for (let i = 1; i <= a.length; i++) {
-      const next = [i];
-      for (let j = 1; j <= b.length; j++) {
-        const swap = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? (before[j - 2] ?? 0) + 1 : Infinity;
-        next.push(Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1), swap));
-      }
-      [before, row] = [row, next];
-    }
-    const initials = (list: readonly string[]) => (list.length > 1 ? list.slice(0, -1) : list).map((word) => word[0]).join("");
-    return (
-      (row[b.length] ?? 0) * 3 < Math.min(a.length, b.length) ||
-      name(one).some((word) => word.length > 2 && initials(two).includes(word)) ||
-      name(two).some((word) => word.length > 2 && initials(one).includes(word))
-    );
-  };
-  // A suggestion's street, its parts after the street, and its parts but the street.
-  const sides = (text: string) => {
-    const split = text.split(",");
-    const at = streetOf(split);
-    return {
-      street: split[at] ?? "",
-      after: phrase(split.length > 1 ? split.slice(at + 1).join(",") : text),
-      others: phrase(split.length > 1 ? split.filter((_, index) => index !== at).join(",") : ""),
-    };
-  };
-  const holds = (forms: readonly string[], within: string) => forms.some((form) => form.trim() !== "" && within.includes(form));
-  const keeps = (list: readonly ReturnType<typeof toPlace>[], within: string) =>
-    list.reduce((sum, part) => sum + (holds(part.forms, within) ? part.words.length : part.words.filter((each) => holds(each, within)).length), 0);
-  // A suggestion with another house number, one whose street keeps none of the caller's street name
-  // words and whose name is not close to the caller's or shows another ZIP, or one that reads the
-  // caller's ZIP as its house number, is another address: undefined.
-  // Any other ranks, in order, by showing the caller's ZIP while its own street keeps more than half
-  // the caller's street words; by the place words, a unit-shaped part's included, it keeps after its
-  // own street; by the share of the caller's street words its street keeps; and by showing no other
-  // ZIP. It is whole when its street keeps any of the caller's street words, it keeps every place
-  // word, not counting a unit-shaped part, and it shows no other ZIP. It is clean when it keeps the
-  // address field by field: its street keeps a word of the caller's street, or of its name, its
-  // text holds every place word anywhere, as a suggestion whose lines were joined may hold its town
-  // in its street's part, and it shows no other ZIP; or it shows the caller's ZIP on a street that
-  // keeps more than half the caller's street words, or the caller's ZIP when that is all they gave.
-  // A clean one ranks above any other.
-  const score = (text: string) => {
-    const theirs = houseOf(text);
-    const shown = zipOf(text);
-    if (house.length > 0 ? !theirs.some((each) => house.includes(each)) : zip !== "" && theirs.includes(zip) && shown !== zip)
-      return undefined;
-    const { after, street: own } = sides(text);
-    const ownWords = words(own);
-    const other = zip !== "" && shown !== "" && shown !== zip;
-    const named = names.some((forms) => forms.some((form) => ownWords.some((word) => !houseWords.includes(word) && numeral(word) === form)));
-    if (house.length > 0 && names.length > 0 && !named && (other || !close(callerWords, streetWords(own)))) return undefined;
-    const share = Math.max(
-      0,
-      ...streetForms.map((list) => (list.length === 0 ? 0 : list.filter((forms) => forms.some((form) => ownWords.includes(form))).length / list.length)),
-    );
-    const kept = keeps(places, after);
-    const zipped = zip !== "" && shown === zip;
-    const clean =
-      ((share > 0 || named) && keeps(places, phrase(text)) === total && !other) ||
-      (zipped && (share > 0.5 || words(query.replace(zipGroups, "")).length === 0));
-    return {
-      value: [clean ? 1 : 0, zipped && share > 0.5 ? 1 : 0, kept + keeps(unitPlace, after), Math.round(share * 1000), other ? 0 : 1],
-      whole: share > 0 && kept === total && !other,
-      clean,
-    };
-  };
-  // Which of two scores ranks higher: above zero for the first, below for the second.
-  const compare = (one: readonly number[], two: readonly number[]) =>
-    one.map((each, index) => each - (two[index] ?? 0)).find((difference) => difference !== 0) ?? 0;
-  // The street as typed first, then once more tidied, with the ZIP and a unit asked for as typed
-  // left out, when the first brings no usable suggestion or none that is whole.
+  // The retry: the ZIP and a unit asked for as typed left out, joined words split (La Salle for
+  // LaSalle) and punctuation other than commas, apostrophes and hyphens dropped.
   const base = lines.filter((_, index) => !asTyped || index !== unitAt).join(", ");
+  const zip = zipOf(query);
   const at = zip === "" ? -1 : base.lastIndexOf(zip);
-  const tidied = tidy(at < 0 ? base : base.slice(0, at) + base.slice(at + zip.length).replace(/^-\d{4}/u, ""));
-  const seen: string[] = [];
-  const usable: string[] = [];
-  let best:
-    | { readonly choice: T; readonly label: string; readonly query: string; readonly value: readonly number[]; readonly clean: boolean }
-    | undefined;
-  for (const text of [...new Set([query, tidied])].filter((form) => form !== "")) {
-    const items = [...(await suggest(text))];
-    const labels = items.map((item) => squash(label(item)));
-    seen.push(...labels.filter((name) => name !== ""));
-    const scores = labels.map((name) => (name === "" ? undefined : score(name)));
-    usable.push(...labels.filter((_, index) => scores[index] !== undefined));
-    const top = scores.reduce<readonly number[] | undefined>(
-      (most, each) => (each === undefined || (most !== undefined && compare(each.value, most) <= 0) ? most : each.value),
-      undefined,
-    );
-    if (top === undefined) continue;
-    // Among the best, the one the typed text names most closely, else the site's first.
-    const tied = scores.flatMap((each, index) => (each !== undefined && compare(each.value, top) === 0 ? [index] : []));
-    const ranking = match.rank(
-      tied.map((index) => ({ names: [labels[index] ?? ""], value: "", disabled: false, key: String(index) })),
-      [text],
-      match.fold,
-      { spellings: match.spellings },
-    );
-    const pick = tied[ranking.status === "picked" ? ranking.index : ranking.status === "ambiguous" ? (ranking.indexes[0] ?? 0) : 0] ?? 0;
-    if (best === undefined || compare(top, best.value) > 0)
-      best = { choice: items[pick] as T, label: labels[pick] ?? "", query: text, value: top, clean: scores[pick]?.clean === true };
-    if (scores[pick]?.whole === true) break;
+  const tidied = (at < 0 ? base : base.slice(0, at) + base.slice(at + zip.length).replace(/^-\d{4}/u, ""))
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .replace(/[^\p{L}\p{N}\s,'-]/gu, " ")
+    .split(",")
+    .map(squash)
+    .filter((part) => part !== "")
+    .join(", ");
+  return { wanted: squash(address), query, retry: tidied === query ? "" : tidied, unit: next || (marker?.[2] ?? "") };
+};
+
+/** The rows one text brought, with PlaceMatch's answer about those that are no control. */
+interface Explained {
+  readonly labels: readonly string[];
+  /** Indexes of the rows that are no control, in the site's order. */
+  readonly usable: readonly number[];
+  readonly answer: PlaceExplained;
+  readonly text: string;
+}
+
+/**
+ * A text with a lone letter that ends a part right after a unit's number joined to it, as Apt 5B
+ * for Apt 5 B, 5-B or "5, B", since PlaceMatch reads such a letter as no part of the unit.
+ */
+const joinUnitLetter = (text: string) =>
+  text.replace(/((?:#|(?<![\p{L}\p{N}])(?:apt|apartment|unit|ste|suite|room|floor|bldg|building|lot|spc|space|flat)\.?)\s*\p{N}+)\s*[-,]?\s*([a-z])(?=\s*(?:,|$))/giu, "$1$2");
+
+/** `addressRequest` for the caller's address, its unit read with a unit's lone letter joined on. */
+const requestOf = (address: string) => ({ ...addressRequest(address, foldChoiceText), unit: addressRequest(joinUnitLetter(address), foldChoiceText).unit });
+
+/**
+ * PlaceMatch's answer about the rows one text brought, or `undefined` when it can't compare them all
+ * at once, more than 100 usable rows or one longer than 512 characters: no row is cut or left out
+ * unseen, so such a list is asked about.
+ */
+const explain = (
+  matcher: PlaceMatch,
+  wanted: string,
+  text: string,
+  rows: readonly AddressRow[],
+  country: string | undefined,
+): Omit<Explained, "answer"> & { readonly answer: PlaceExplained | undefined } => {
+  const labels = rows.map((row) => String(row.text ?? "").replace(/\s+/gu, " ").trim());
+  // A site's own control for the text, such as one listing more results for it, is no row, however
+  // long the text makes it: one longer than PlaceMatch reads is checked with a short stand-in for
+  // the typed text. Neither is an empty row.
+  const tooLongRow = (label: string) => label.length > placeMatchLimits.textLength;
+  const control = (typed: string, label: string) => {
+    if (!tooLongRow(label)) return matcher.isControl(typed, label);
+    const shown = typed === "" ? -1 : label.indexOf(typed);
+    const short = shown < 0 ? label : `${label.slice(0, shown)}x${label.slice(shown + typed.length)}`;
+    return !tooLongRow(short) && matcher.isControl("x", short);
+  };
+  const usable = labels
+    .flatMap((label, index) => (label === "" ? [] : [index]))
+    .filter((index) => ![wanted, text].some((typed) => control(typed, labels[index] ?? "")));
+  const answer =
+    usable.length > placeMatchLimits.rows || usable.some((index) => tooLongRow(labels[index] ?? ""))
+      ? undefined
+      : matcher.pickExplained(
+          joinUnitLetter(wanted),
+          usable.map((index) => ({ text: joinUnitLetter(labels[index] ?? ""), categorized: rows[index]?.categorized === true })),
+          country,
+        );
+  return { labels, usable, answer, text };
+};
+
+/** Whether PlaceMatch answered: it did unless it could not compare the list whole. */
+const answered = (found: ReturnType<typeof explain>): found is Explained => found.answer !== undefined;
+
+/**
+ * The caller's unit: the one split off the address, else the one PlaceMatch read inside it, such as
+ * a unit on the street's own line ("350 Example Ave Apt 3"), else none.
+ */
+const callerUnit = (found: Explained, split: string) => (split !== "" ? split : (found.answer.unit ?? ""));
+
+/** A text's words, folded, between single spaces. */
+const phrase = (text: string) => ` ${foldChoiceText(joinUnitLetter(text)).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+
+/**
+ * The row at `at` of the usable rows, with the unit split off the address for the site's own unit
+ * field unless the row shows that unit itself, word for word.
+ */
+const take = (found: Explained, at: number, split: string) => {
+  const index = found.usable[at] ?? -1;
+  const unit = callerUnit(found, split);
+  const notes = found.answer.rows[at]?.notes ?? [];
+  const shown = unit !== "" && phrase(found.labels[index] ?? "").includes(phrase(unit));
+  return { index, unit: notes.includes("unit_not_listed") || !shown ? unit : "" };
+};
+
+/**
+ * The row PlaceMatch takes as the caller's place: of the rows that are, the site's first that keeps
+ * the most of the address, such as the caller's unit or state.
+ */
+const placeRow = (found: Explained, unit: string) =>
+  found.answer.outcome === "match" && found.answer.index !== null ? take(found, found.answer.index, unit) : undefined;
+
+/**
+ * In a read, with no row that is the caller's place: the row PlaceMatch says a read may take (the
+ * categorized venue beside a same-name row, when it is in the area the caller gave); else, for a
+ * place's name with no house number that PlaceMatch found no row for, the site's first usable row
+ * when it is in the caller's area and does not show the caller's whole text after words of its own,
+ * as a control may (rows PlaceMatch asks about stay asked about, whatever their order); else, for a
+ * street address, the site's first row with the caller's house, street and town under another
+ * postcode.
+ */
+const readRow = (matcher: PlaceMatch, found: Explained, wanted: string, unit: string, country: string | undefined) => {
+  const label = (at: number) => found.labels[found.usable[at] ?? -1] ?? "";
+  const preferred = found.answer.prefer_on_read;
+  if (preferred !== null) return matcher.inArea(wanted, label(preferred), country) ? take(found, preferred, unit) : undefined;
+  if (!/\d/u.test(wanted.split(",")[0] ?? "")) {
+    const first = label(0);
+    return found.answer.outcome === "none" && found.usable.length > 0 && !matcher.showsTypedText(wanted, first) && matcher.inArea(wanted, first, country)
+      ? take(found, 0, unit)
+      : undefined;
   }
-  if (best === undefined || !best.clean)
-    return {
-      picked: false,
-      reason: best === undefined ? "option_missing" : "option_unclear",
-      wanted: squash(address),
-      available: [...new Set(seen)].slice(0, 100),
-      matches: best === undefined ? [] : [...new Set(usable)].slice(0, 100),
-      unit: next || (marker?.[2] ?? ""),
-    };
-  // A unit-shaped part the suggestion keeps, its number outside the suggestion's own street, was a
-  // town and postcode or a street rather than a unit.
-  const number = phrase(next.split(" ").find((word) => /[\d#]/u.test(word)) ?? "");
-  const unit = next !== "" && !holds([number], sides(best.label).others) ? next : (marker?.[2] ?? "");
-  return { picked: true, choice: best.choice, label: best.label, query: best.query, unit };
+  const at = found.usable.findIndex((_, each) => matcher.sameButPostcode(wanted, label(each), country));
+  return at < 0 ? undefined : take(found, at, unit);
+};
+
+/**
+ * Why no row was taken: `option_missing` when no text brought a usable row, or a read of a street
+ * address found none to compare, else `option_unclear` with the rows to ask about as `matches`:
+ * those PlaceMatch could not tell apart, or every usable row.
+ */
+const refusal = (
+  found: Explained | undefined,
+  available: readonly string[],
+  request: ReturnType<typeof addressRequest>,
+  read: boolean,
+): AddressRefusal => {
+  const base = { picked: false as const, wanted: request.wanted, available: [...new Set(available)].slice(0, 100), unit: found === undefined ? request.unit : callerUnit(found, request.unit) };
+  if (found === undefined) return { ...base, reason: "option_missing", matches: [] };
+  const named = !/\d/u.test(request.wanted.split(",")[0] ?? "");
+  if (read && !named && found.answer.outcome === "none") return { ...base, reason: "option_missing", matches: [] };
+  const asked = found.answer.outcome === "ambiguous" && found.answer.same.length > 0 ? found.answer.same : found.usable.map((_, at) => at);
+  const matches = asked.map((at) => found.labels[found.usable[at] ?? -1] ?? "");
+  return { ...base, reason: "option_unclear", matches: [...new Set(matches)].slice(0, 100) };
+};
+
+const tooLong = (request: ReturnType<typeof addressRequest>) => request.wanted.length > placeMatchLimits.textLength;
+
+/**
+ * A list PlaceMatch can't compare whole, more than 100 usable rows or one longer than 512
+ * characters: asked about, never cut, with how many rows it held as `listed`.
+ */
+const crowded = (available: readonly string[], request: ReturnType<typeof addressRequest>): AddressRefusal => ({
+  picked: false,
+  reason: "option_unclear",
+  wanted: request.wanted,
+  available: [...new Set(available)].slice(0, 100),
+  matches: [],
+  unit: request.unit,
+  listed: available.length,
+});
+
+/**
+ * Matches an address the caller typed against the rows a site's address list shows now, as
+ * `pickerAddressRows` reads them in a Kernel call body: it runs in the script, never on the page.
+ * `listed` is that call's answer, `{ rows, read }`, or the rows alone; `options.read` overrides
+ * the run's effect the call read, and `options.country` names the address's country when the
+ * tool knows it. It returns `{ picked: true, index, label, unit, wanted }`, the row to pass to
+ * `pickerMatchAddress` in the next call, which clicks it, or a refusal for `pickRefusal`.
+ *
+ * Matching is PlaceMatch's (third-party/placematch): a row is taken when PlaceMatch says it is the
+ * caller's place, the row PlaceMatch takes among such rows, the site's first that keeps the most of
+ * the address. A unit the caller gave that the row leaves out is a match, and the caller's unit,
+ * split off the address or read by PlaceMatch on the street's own line, is returned as `unit` for
+ * the site's own unit field unless the row shows it word for word. A lone letter that ends a part
+ * right after a unit's number, as in Apt 5 B, 5-B or "5, B", is part of the unit, so Apt 5 never
+ * matches Apt 5 B, either way round. Pass `country` when the tool knows the address's country: PlaceMatch reads an address by
+ * its country's conventions, and asks more often without one. A site's control that lists more results for
+ * the typed text is never a row. In a read, with no row that is the place, it takes the row
+ * PlaceMatch says a read may take, such as a categorized venue beside a map pin of the same name
+ * in the area the caller gave; else, for a place's name with no house number that PlaceMatch found
+ * no row for, the site's first row when it is in the caller's area and does not show the caller's
+ * whole text after words of its own; else, for a street address, the site's first row with the
+ * caller's house, street and town under another postcode. Otherwise it refuses: `option_missing`
+ * when no row is usable or a read of a street address found no near row, else `option_unclear` with
+ * the rows to ask about as `matches`, or with none, and the count of usable rows as `listed`, when
+ * PlaceMatch can't compare the list whole (more than 100 usable rows, or one longer than 512
+ * characters), since no row is cut or left out unseen.
+ */
+export const matchAddressRows = async (
+  address: string,
+  listed: readonly (AddressRow | string)[] | { readonly rows: readonly (AddressRow | string)[]; readonly read?: boolean },
+  options: AddressRowsMatchOptions = {},
+): Promise<AddressRowsMatch> => {
+  const given = "rows" in listed ? listed.rows : listed;
+  const rows = given.map((row) => (typeof row === "string" ? { text: row } : row));
+  const read = options.read ?? ("rows" in listed && listed.read === true);
+  const request = requestOf(String(address ?? ""));
+  const labels = rows.map((row) => String(row.text ?? "").replace(/\s+/gu, " ").trim()).filter((label) => label !== "");
+  if (tooLong(request)) return refusal(undefined, labels, request, read);
+  const matcher = await placeMatch();
+  const found = explain(matcher, request.wanted, request.query, rows, options.country);
+  const available = found.usable.map((index) => found.labels[index] ?? "");
+  if (found.usable.length === 0) return refusal(undefined, available, request, read);
+  if (!answered(found)) return crowded(available, request);
+  const row = placeRow(found, request.unit) ?? (read ? readRow(matcher, found, request.wanted, request.unit, options.country) : undefined);
+  return row === undefined
+    ? refusal(found, available, request, read)
+    : { picked: true, index: row.index, label: found.labels[row.index] ?? "", unit: row.unit, wanted: request.wanted };
 };
 
 /**
  * Resolves an address the caller typed through a site's own suggestions, as a person does:
  * `suggest(text)` returns what the site suggests for `text`, such as the predictions of its
- * address lookup request, and `label(item)` reads one as text (`String` by default).
+ * address lookup request, and `label(item)` reads one as text (`String` by default). Set
+ * `options.read` in a read, `options.country` when the tool knows the address's country, and
+ * `options.categorized(item)` when the site marks a suggestion with a category of its own, such as
+ * a venue type, as it does not for a dropped map pin.
  *
- * It splits off a unit first: the part right after a street with a house number, else the part
- * right before it, when it has at most two words, one of them holding a digit or a #, no ZIP, and
- * no plain number opening it before another word; or a # and what follows it ending the street. It
- * asks for the rest, and returns the unit for the site's own unit field unless the suggestion
- * taken keeps its number outside its own street, as a town and postcode or a street would be; such
- * a part before the street or ending the address is asked for as typed first. For an address whose
- * street opens with its house number, a suggestion with another one (12A and 12 A alike) is
- * another address and never usable, and so is one whose street keeps none of the caller's street
- * name words: its street's words but the last, a street type such as Ave, when it has another, of
- * three letters or more, and every word holding a digit but the house number's own, as the 9 of
- * Route 9, each in any of its usual forms from `spellingsOf` (Fifth for 5th) and a number without
- * its ordinal ending (107 for 107th), unless it shows no other ZIP and its street's name is close
- * to the caller's: the numbers both show agree and, with their words joined, fewer edits than a
- * third of the shorter's letters, a swap of two letters one edit, turn one into the other (Exampel
- * or Mian for Example or Main, LaSalle for La Salle), or a word of three letters or more of one is
- * among the first letters of the other's words but the last (MLK for Dr Martin Luther King Jr Blvd).
- * So St or Ave ending a street with a longer name word, or a direction letter, alone keeps none. So is one that reads a caller's ZIP as its house
- * number. Of the rest, it prefers one that keeps the address field by field (below), then the one
- * that shows the caller's ZIP while its own street keeps
- * more than half the caller's street words of two letters or more, as typed or tidied, each in any
- * of its usual forms from `spellingsOf`; then the one whose parts after its street keep the most
- * words of the caller's place, the words after the street in any of their usual forms; then the one whose
- * street keeps the largest share of the caller's street words, so a direction letter the site adds
- * or drops weighs less than the town and state; then one that shows no other ZIP; then the one the
- * text names most closely (`rankChoices`); then the site's first. When the text brings no usable
- * suggestion, or none that keeps any of the caller's street words and every place word and shows
- * no other ZIP, it asks once more with a tidied text: joined words split, the ZIP and a unit asked for as typed left out, and
- * stray punctuation dropped. It accepts the best suggestion either text brought when it keeps the
- * address field by field, so the tool reports the site's version as it does any rewrite: its
- * street keeps a word of the caller's street or of its name, its text holds every place word and
- * it shows no other ZIP; or it shows the caller's ZIP on a street that keeps more than half the
- * caller's street words, or shows the caller's ZIP when that is all the caller gave. Otherwise it refuses, with
- * `picked: false` and every suggestion the site gave as `available`, for `pickRefusal`: as
- * `option_missing` when neither text brought a usable one, else as `option_unclear`, with the
- * usable ones as `matches`. It keeps no list of words or addresses of its own.
+ * It asks for the address with its unit split off (`addressRequest`), and when that brings no
+ * suggestion that is the caller's place, once more with the retry text: joined words split, the ZIP
+ * and a unit asked for as typed left out, and stray punctuation dropped. Each answer is matched as
+ * `matchAddressRows` matches rows, PlaceMatch deciding which suggestion is the caller's place; in a
+ * read with no such suggestion, the read's rules apply to the first text that brought a usable
+ * one. It returns the suggestion it accepted, as `choice` and `label`, the text that brought it as
+ * `query`, and the unit for the site's own unit field, or `matchAddressRows`'s refusal, listing every
+ * suggestion the site gave as `available`.
  */
-export const resolveAddress = <T = string>(
+export const resolveAddress = async <T = string>(
   address: string,
   suggest: (text: string) => Promise<readonly T[]> | readonly T[],
   label: (item: T) => string = String,
-): Promise<AddressOutcome<T>> =>
-  resolveAddressWith(address, suggest, label, { fold: foldChoiceText, spellings: spellingsOf, rank: rankChoices });
+  options: AddressRowsMatchOptions & { readonly categorized?: (item: T) => boolean } = {},
+): Promise<AddressOutcome<T>> => {
+  const read = options.read === true;
+  const request = requestOf(String(address ?? ""));
+  const texts = [request.query, request.retry].filter((text) => text !== "");
+  const seen: string[] = [];
+  let first: { readonly found: Explained; readonly items: readonly T[] } | undefined;
+  const matcher = tooLong(request) ? undefined : await placeMatch();
+  for (const text of texts) {
+    const items = [...(await suggest(text))];
+    const rows = items.map((item) => ({ text: label(item), categorized: options.categorized?.(item) === true }));
+    if (matcher === undefined) {
+      seen.push(...rows.map((row) => row.text));
+      continue;
+    }
+    const found = explain(matcher, request.wanted, text, rows, options.country);
+    seen.push(...found.usable.map((index) => found.labels[index] ?? ""));
+    if (found.usable.length === 0) continue;
+    if (!answered(found)) return crowded(found.usable.map((index) => found.labels[index] ?? ""), request);
+    first ??= { found, items };
+    const row = placeRow(found, request.unit);
+    if (row !== undefined)
+      return { picked: true, choice: items[row.index] as T, label: found.labels[row.index] ?? "", query: text, unit: row.unit };
+  }
+  const taken = read && first !== undefined && matcher !== undefined ? readRow(matcher, first.found, request.wanted, request.unit, options.country) : undefined;
+  if (taken === undefined || first === undefined) return refusal(first?.found, seen, request, read);
+  return { picked: true, choice: first.items[taken.index] as T, label: first.found.labels[taken.index] ?? "", query: first.found.text, unit: taken.unit };
+};

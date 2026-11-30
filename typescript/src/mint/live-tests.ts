@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
 import { Clock, Effect, Either, Schema } from "effect";
 import { outputCheckMeaning, outputChecks, type OutputCheck } from "../runtime/output-lint.js";
+import type { RefusalValue } from "../runtime/operation-failure.js";
 
 /**
  * Live tests of a read: the cases the minting agent designs in `test/cases.json`, each case's
@@ -283,6 +284,8 @@ export interface PrimaryList {
   readonly nullable?: true;
   /** The output's other declared fields, set with `nullable`: what a null list's record is judged by. */
   readonly others?: readonly string[];
+  /** `field` is the first of several arrays of records beside the cursor, none named like results. */
+  readonly guessed?: true;
 }
 
 /**
@@ -316,12 +319,14 @@ export const primaryListOf = (
     const chosen = fields.find((field) => field.name === resultsList);
     return chosen === undefined ? { field: resultsList } : at(chosen);
   }
-  const arrays = fields.filter((field) => field.listOfRecords);
+  // `missing` lists what a read could not return (the core skill's Partial results), never results.
+  const arrays = fields.filter((field) => field.listOfRecords && field.name !== "missing");
   const named = fields.find((field) => field.types.includes("array") && listName.test(field.name));
   const cursor = cursorPairOf(inputSchema, outputSchema);
   if (cursor !== undefined) {
     const list = named ?? arrays[0];
-    return list === undefined ? undefined : at(list);
+    if (list === undefined) return undefined;
+    return named === undefined && arrays.length > 1 ? { ...at(list), guessed: true } : at(list);
   }
   const inputs = objectFields(inputSchema);
   const details =
@@ -381,7 +386,14 @@ export type LiveTestOutcome =
       readonly status: "invalid_input";
       readonly message?: string;
       readonly field?: string;
-      readonly available?: readonly string[];
+      readonly available?: readonly RefusalValue[];
+      readonly kind?: string;
+      /**
+       * The host reports the tool's own refusal with its explicitly empty list and its kind, so
+       * one without either names no choice. Absent, as from an older host, the refusal is judged
+       * as before.
+       */
+      readonly choicesReported?: boolean;
     }
   | {
       readonly status: "failed";
@@ -450,7 +462,7 @@ export interface JudgedCase {
   readonly errorClass?: string;
   readonly message?: string;
   readonly frame?: string;
-  readonly refusal?: { readonly field?: string; readonly available?: readonly string[] };
+  readonly refusal?: { readonly field?: string; readonly available?: readonly RefusalValue[] };
   /** The output the verdict judged, for an excerpt; absent when the run returned none. */
   readonly output?: unknown;
 }
@@ -513,6 +525,15 @@ const resultShape = (output: unknown, list: PrimaryList | undefined): Shape => {
   return { empty: false, got: "a result" };
 };
 
+/**
+ * Whether an output holds no results, as a case that expects empty judges it: an empty list, or a
+ * record whose nullable list is null. `list` is as `judgeCase` takes it.
+ */
+export const holdsNoResults = (output: unknown, list: PrimaryList | undefined) => {
+  const shape = resultShape(output, list);
+  return shape.empty || shape.nullList === true;
+};
+
 /** A list read's rows in an output, or undefined when it holds no such list. */
 const rowsOf = (output: unknown, list: PrimaryList): readonly unknown[] | undefined => {
   const items = list.field === undefined ? output : isRecord(output) ? output[list.field] : undefined;
@@ -542,6 +563,9 @@ const inconclusiveDetail: Readonly<Record<LiveTestInconclusiveReason, string>> =
   site_block: "The site refused this test browser the page or its data call, or showed a block page, so the case tested nothing about the tool. That is the site's refusal, not a script failure, and the script needs no change for it. It counts neither as a pass nor a fail toward review. The host opened this browser for testing, so a caller's rule about stopping at blocks, which is about the tool's own runs, does not cover it. Prefer going on: publish with this case inconclusive and say so in coverage.",
 };
 
+/** The start of an obvious refusal's message (`errors.InvalidInput`). */
+const callerInputErrorPrefix = "Caller input error:";
+
 /**
  * The failures a tool throws on purpose to refuse loudly, the only ones a case that expects
  * `error` passes on. Any other throw, an `OperationFailure` that wraps an unexpected exception
@@ -565,6 +589,10 @@ export const judgeCase = (
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
   const page = run.followUp !== undefined && outcome === run.followUp ? "Page 2: " : "";
+  const guess =
+    list?.guessed === true && list.field !== undefined
+      ? ` The host guessed that ${list.field} holds this tool's results; if another list does, prefer naming it as resultsList in test/cases.json.`
+      : "";
   switch (outcome.status) {
     case "inconclusive":
       return {
@@ -580,19 +608,22 @@ export const judgeCase = (
           ? {
               ...base,
               verdict: "fail",
-              detail: `${page}${shape.detail ?? `Expected results, but the tool returned ${shape.got}.`}`,
+              detail: `${page}${shape.detail ?? `Expected results, but the tool returned ${shape.got}.`}${guess}`,
             }
           : repeatsPageOne(run, list)
             ? {
                 ...base,
                 verdict: "fail",
-                detail: `${page}Every row page 2 returned was already on page 1: the tool read page 1 again instead of the page the cursor names. Fix how the tool applies its cursor.`,
+                detail:
+                  guess === ""
+                    ? `${page}Every row page 2 returned was already on page 1: the tool read page 1 again instead of the page the cursor names. Fix how the tool applies its cursor.`
+                    : `${page}Every row page 2 returned was already on page 1.${guess} Otherwise fix how the tool applies its cursor.`,
               }
             : { ...base, verdict: "pass" };
       if (testCase.expect === "empty")
-        return shape.empty || shape.nullList === true
+        return holdsNoResults(outcome.output, list)
           ? { ...base, verdict: "pass" }
-          : { ...base, verdict: "fail", detail: `${page}Expected no results, but the tool returned ${shape.got}.` };
+          : { ...base, verdict: "fail", detail: `${page}Expected no results, but the tool returned ${shape.got}.${guess}` };
       return {
         ...base,
         verdict: "fail",
@@ -613,14 +644,26 @@ export const judgeCase = (
         ...(outcome.message === undefined ? {} : { message: outcome.message.slice(0, 600) }),
         ...(Object.keys(refusal).length === 0 ? {} : { refusal }),
       };
+      // A host that repairs can't tell such a refusal is the caller's, so it would check it.
+      const unmarked =
+        outcome.choicesReported === true &&
+        outcome.message?.startsWith(callerInputErrorPrefix) === false &&
+        outcome.available === undefined &&
+        outcome.kind === undefined;
       if (testCase.expect === "invalid_input" || testCase.expect === "error")
-        return {
-          ...base,
-          verdict: "pass",
-          ...(outcome.available === undefined || outcome.available.length === 0
-            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
-            : {}),
-        };
+        return unmarked
+          ? {
+              ...base,
+              verdict: "fail",
+              detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
+            }
+          : {
+              ...base,
+              verdict: "pass",
+              ...(outcome.available === undefined || outcome.available.length === 0
+                ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+                : {}),
+            };
       return {
         ...base,
         verdict: "fail",
@@ -709,7 +752,7 @@ export interface LiveTestRecord {
   readonly errorClass?: string;
   readonly message?: string;
   readonly frame?: string;
-  readonly refusal?: { readonly field?: string; readonly available?: readonly string[] };
+  readonly refusal?: { readonly field?: string; readonly available?: readonly RefusalValue[] };
   /** A short screened excerpt of the output. */
   readonly excerpt?: string;
   /** The output check's findings on the output the verdict judged. */
@@ -750,7 +793,12 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   refusal: Schema.optionalWith(
     Schema.Struct({
       field: Schema.optionalWith(Schema.String, { exact: true }),
-      available: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
+      available: Schema.optionalWith(
+        Schema.Array(
+          Schema.Union(Schema.String, Schema.Number.pipe(Schema.finite()), Schema.Boolean),
+        ),
+        { exact: true },
+      ),
     }),
     { exact: true },
   ),

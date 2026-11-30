@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { opensCode } from "../browser/action-waits.js";
 import { opaqueOrigins } from "./autofill-refusal.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
 
@@ -149,15 +150,19 @@ const reactFormActionStrings = reactFormActionMessages
  * submitted.')`, as its server rendering writes it, and the longer message its client rendering
  * writes; and `javascript:throw new Error('React has blocked a javascript: URL as a security
  * precaution.')`, which it writes in place of a form action that is a script of the app's own.
- * A link's address never counts them. The scheme may be in any case, and whitespace may stand only
- * between the body's words and signs, where script reads it as whitespace: one inside `void` could
- * split it into two statements, the second a call of the page's own function, and a line break
- * after `throw` is no script at all. The words are in the case script reads them; `Void(0)` calls a
- * function of the page's. Any other body runs what it says, so it is judged as any action off the
- * site; so is any other message, and a body that does not decode. The step call and the submission
- * guard both judge by it.
+ * A link's address never counts them. As the address of a link in a form (`formLink`), the ASP.NET
+ * Web Forms postback of a control counts too, exactly `javascript:__doPostBack('<name>','')`: one
+ * name in a plain identifier's characters, as Web Forms writes a control's name, and an empty
+ * argument, with no whitespace, other quotes or closing semicolon. It only submits the page's form,
+ * whose own action is still judged, and the submission guard judges that submission as it fires.
+ * The scheme may be in any case, and whitespace may stand only between the body's words and signs,
+ * where script reads it as whitespace: one inside `void` could split it into two statements, the
+ * second a call of the page's own function, and a line break after `throw` is no script at all.
+ * The words are in the case script reads them; `Void(0)` calls a function of the page's. Any other
+ * body runs what it says, so it is judged as any action off the site; so is any other message, and
+ * a body that does not decode. The step call and the submission guard both judge by it.
  */
-export const noOpScriptCode = String.raw`(address, formAction = false) => {
+export const noOpScriptCode = String.raw`(address, formAction = false, formLink = false) => {
   let url;
   try {
     url = new URL(address);
@@ -174,7 +179,8 @@ export const noOpScriptCode = String.raw`(address, formAction = false) => {
   return (
     /^\s*(?:void\s*\(\s*0\s*\)|void\s+0)?\s*;?\s*$/.test(body) ||
     (formAction === true &&
-      /^\s*throw[^\S\n\r\u2028\u2029]+new\s+Error\s*\(\s*(?:${reactFormActionStrings})\s*\)\s*;?\s*$/.test(body))
+      /^\s*throw[^\S\n\r\u2028\u2029]+new\s+Error\s*\(\s*(?:${reactFormActionStrings})\s*\)\s*;?\s*$/.test(body)) ||
+    (formLink === true && /^__doPostBack\('[A-Za-z_$][A-Za-z0-9_$]*',''\)$/.test(body))
   );
 }`;
 
@@ -182,9 +188,9 @@ export const noOpScriptCode = String.raw`(address, formAction = false) => {
  * Page code: what a step call reads of one control it found (`readControls`): every form action
  * and method it could submit with, its form's own action first, whether that action is a script
  * that does nothing (`scriptAction`, `noOpScriptCode`), its link destination and whether that is a
- * script that does nothing (`scriptHref`), the code of its first script destination other than
- * those (`scriptCode`), whether it is disabled, inert or editable, whether it is empty, its shape
- * and the words that label it, never its value.
+ * script that does nothing or, in a form, a postback (`scriptHref`), the code of its first script
+ * destination other than those (`scriptCode`), whether it is disabled, inert or editable, whether
+ * it is empty, its shape and the words that label it, never its value.
  */
 const controlReadCode = `(element) => {
   const associated =
@@ -204,8 +210,9 @@ const controlReadCode = `(element) => {
   // A link-style sign-in action may navigate instead of submitting its containing form.
   const href = element instanceof HTMLAnchorElement ? element.getAttribute("href") : null;
   if (href !== null) actions.push(new URL(href, document.baseURI).href);
-  // Whether the link's own address is a script that does nothing, which sends nothing by itself.
-  const scriptHref = href !== null && (${noOpScriptCode})(actions[actions.length - 1]);
+  // Whether the link's own address is a script that does nothing, which sends nothing by itself,
+  // or in a form, a postback of a control, which only submits the page's form.
+  const scriptHref = href !== null && (${noOpScriptCode})(actions[actions.length - 1], false, associated !== null);
   // A form's elements leave out its image submits, so they are read beside them.
   const images = associated
     ? Array.from(associated.getRootNode().querySelectorAll("input[type=image]")).filter(
@@ -304,7 +311,11 @@ const ownFormCode = `(element) =>
  * visible matches, the one in the form every field sits in (`ownFormCode`) is its match, so a page
  * that adds a second submit in another form, such as a sign-in with an app, still has one. With
  * fields in no form or in more than one, or with none or several matches in their form, it has
- * none, and the search says each frame that matched as before.
+ * none, and the search says each frame that matched as before. A step with no fields, which types
+ * nothing, takes visible matches in one frame that are all links opening the same other page the
+ * same way (`opensCode`) as one, the first, and its `located` counts them (`sameDestinationMatches`),
+ * as a page that shows its sign-in link twice needs. A field's or a notice's search passes no
+ * `within`, so neither takes them.
  */
 const findCode = `${clipCode}
 // Questions are explicit observed locators, never inferred from names or routes.
@@ -353,7 +364,7 @@ const inFieldsForm = async (visible, within) => {
     return null;
   }
 };
-const locate = async (selector, questionSelector, within = []) => {
+const locate = async (selector, questionSelector, within) => {
   const visible = [];
   const frames = primary.frames();
   const matches = [];
@@ -376,9 +387,19 @@ const locate = async (selector, questionSelector, within = []) => {
     if (count > 100) return { error: "ambiguous_match", searched: { frames: frames.length, matches } };
     for (const locator of shown) visible.push({ frame, locator });
   }
-  if (visible.length > 1 && within.length > 0) {
+  if (visible.length > 1 && within?.length > 0) {
     const inForm = await inFieldsForm(visible, within);
     if (inForm !== null) visible.splice(0, visible.length, inForm);
+  }
+  let sameDestinationMatches;
+  if (visible.length > 1 && within?.length === 0 && visible.every((found) => found.frame === visible[0].frame)) {
+    const opens = [];
+    for (const found of visible)
+      opens.push(await found.locator.evaluate(${opensCode}, undefined, { timeout: ${elementReadMs} }).catch(() => null));
+    if (opens[0] !== null && opens.every((one) => one === opens[0])) {
+      sameDestinationMatches = visible.length;
+      visible.splice(1);
+    }
   }
   if (visible.length !== 1)
     return { error: visible.length === 0 ? "not_found" : "ambiguous_match", searched: { frames: frames.length, matches } };
@@ -391,7 +412,7 @@ const locate = async (selector, questionSelector, within = []) => {
   const ancestors = [];
   for (let up = owner ? owner.parentFrame() : null; up && up.parentFrame(); up = up.parentFrame())
     if (!["about:blank", "about:srcdoc"].includes(up.url())) ancestors.push(where(up.url(), false));
-  return { frame, locator, handle, owner, ancestors, questionSelector, frames: frames.length };
+  return { frame, locator, handle, owner, ancestors, questionSelector, frames: frames.length, sameDestinationMatches };
 };
 // The controls found in each frame, in the order found.
 const frameGroups = (founds) => {
@@ -430,7 +451,7 @@ const readControls = async (founds) => {
   }
   const controls = [];
   for (const found of founds) {
-    const { frame, locator, owner, ancestors, questionSelector, frames } = found;
+    const { frame, locator, owner, ancestors, questionSelector, frames, sameDestinationMatches } = found;
     const read = reads.get(found);
     const described = Object.fromEntries(Object.entries(read.described).map(([key, value]) => [key, key === "tag" ? value : clip(value)]));
     const question = await readQuestion(frame, questionSelector);
@@ -452,7 +473,7 @@ const readControls = async (founds) => {
       },
       destinations: read.target.actions,
       described,
-      located: { frameUrl: where(frame.url(), false), frames },
+      located: { frameUrl: where(frame.url(), false), frames, ...(sameDestinationMatches === undefined ? {} : { sameDestinationMatches }) },
     });
   }
   return controls;

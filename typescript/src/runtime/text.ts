@@ -42,6 +42,152 @@ export const foldChoiceText = (text: unknown): string => {
 };
 
 /**
+ * A text that is a number followed only by its unit, written one way: the number as written, a
+ * space and the unit's short form, so 2 lb, 2lb, 2-lb, 2 LBS. and 2 Pounds are all "2 lb", and
+ * .5 lb is ".5 lb", never "5 lb". Any other text is undefined, such as 2, 2 lb bag, Pack of 2,
+ * 2-pack or 2 for $5. The units are weights, volumes, lengths, spans of time, counts (ct) and
+ * pieces (pc), each by its usual short forms, names and plurals, and the inch and foot marks.
+ *
+ * It is pure and self-contained: the page code of `formControlsCode` and `pickerCode` embeds this
+ * same function, so both pickers read a unit alike.
+ */
+export const unitAmount = (text: unknown): string | undefined => {
+  const units =
+    "lb,pound|oz,ounce|fl oz,fluid ounce|mg,milligram|g,gram|kg,kilo,kilogram|ml,milliliter,millilitre|l,liter,litre|" +
+    "gal,gallon|qt,quart|pt,pint|mm,millimeter,millimetre|cm,centimeter,centimetre|m,meter,metre|km,kilometer,kilometre|" +
+    "in,inch,inches,\",”,″|ft,foot,feet,',’,′|yd,yard|mi,mile|min,minute|h,hr,hour|day|wk,week|mo,month|" +
+    "yr,year|night|ct,count|pc,piece";
+  const read = String(text ?? "").toLowerCase().replace(/\.(?!\p{N})/gu, " ").replace(/\s+/gu, " ").trim();
+  const [, number, unit = ""] = /^(\p{N}*[.,]?\p{N}+)[ -]?(\p{L}+(?: \p{L}+)?|["'”’″′])$/u.exec(read) ?? [];
+  const short = (name: string) => units.split("|").find((forms) => forms.split(",").includes(name))?.split(",")[0];
+  const known = short(unit) ?? (unit.length > 2 && unit.endsWith("s") ? short(unit.slice(0, -1)) : undefined);
+  return number === undefined || known === undefined ? undefined : `${number} ${known}`;
+};
+
+/**
+ * The one option among `labels`, such as an item's sizes, variants or packs, that the caller's
+ * `value` names. A label equal to the value, both read by `foldChoiceText` with an inch mark kept
+ * apart from a foot mark, wins, even when longer labels hold it. Otherwise each number, with its
+ * sign, point or slash, binds to the unit word right after it, else right before it: a unit as
+ * `unitAmount` reads it, or a pack (pk, and the N of pack of N). Next wins a label equal to the
+ * value once units are written one way, where a number the value gives with no unit takes the one
+ * unit the labels write for that number wherever they hold it, if it is always the same, and also a
+ * unit they carry to it, below, when the value carries none. So 3x3 names 3"x3" over 3"x3"
+ * (Pack of 2), and 3x3 in over 3x3 in (Pack of 2). Otherwise a label matches when it has each of
+ * the value's other words; writes each of the value's amounts, a number with its unit, and holds it
+ * at least as often as the value gives it; and has each number the value gives with no unit exactly
+ * once, where the value holds it only once, with or without a unit. With none, labels equal to the
+ * value but for the units of the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are
+ * ambiguous when there are two or more. A length written once, after its number, for numbers an x
+ * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
+ * otherwise only to rule labels out: a label must hold each amount the value then reads at least as
+ * often, and a carried unit never narrows several matches down to one. One match is `matched`, with
+ * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
+ * label.
+ */
+export const matchOption = (
+  value: string,
+  labels: readonly string[],
+):
+  | { readonly status: "matched"; readonly label: string }
+  | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] } => {
+  const unit = (word = "") => (/^(?:pack|pk)s?$/u.test(word) ? "pk" : unitAmount(`1 ${word}`)?.slice(2));
+  const isNumber = (token: string) => /^[-+]?\.?\p{N}/u.test(token);
+  const count = (list: readonly string[], item: string) => list.filter((entry) => entry === item).length;
+  const length = /^(?:mm|cm|m|km|in|ft|yd|mi)$/u;
+  // An inch mark folds to one foot mark, so it reads as a double quote first.
+  const fold = (text: string) => foldChoiceText(text.replace(/″|′′|''|’’/gu, '"'));
+  const read = (text: string) => {
+    // "pack of 2" reads as "2 pk", so the 2 binds to the pack and not to a number before it.
+    const folded = fold(text)
+      .replace(/\b(?:pack|pk)s? of (\p{N}+(?:[.,]\p{N}+)*)/gu, "$1 pk")
+      .replace(/(?<!\p{L})fl(?:uid)? (?:oz|ounces?)(?!\p{L})/gu, "fl oz");
+    const tokens =
+      folded.match(/(?:(?<![\p{L}\p{N}])[-+]?\.?)?\p{N}+(?:[.,/⁄]\p{N}+)*|fl oz|\p{L}+|(?<=\p{N})["'”’″′]/gu) ?? [];
+    const bound = new Set<number>();
+    const units = new Map<number, number>();
+    for (const [index, token] of tokens.entries()) {
+      if (!isNumber(token)) continue;
+      const at = [index + 1, index - 1].find((next) => !bound.has(next) && unit(tokens[next]) !== undefined);
+      if (at === undefined) continue;
+      bound.add(at);
+      units.set(index, at);
+    }
+    const keys = tokens.map((token) => unit(token) ?? token);
+    // Each number with its unit, if any, and whether that unit follows it, and each other word, in order.
+    const parts = keys.flatMap((key, index) => {
+      const at = units.get(index);
+      const own = at === undefined ? undefined : keys[at];
+      return bound.has(index) ? [] : [{ key, unit: own, carried: own, after: at !== index - 1 }];
+    });
+    // A length written once after numbers an x joins, as in 3x3 in, is carried to each of them.
+    for (const step of [-2, 2]) {
+      const order = [...parts.entries()];
+      for (const [index, part] of step < 0 ? order : order.reverse()) {
+        const across = parts[index + step];
+        const joined =
+          parts[index + step / 2]?.key === "x" && across?.after === true && length.test(across.carried ?? "");
+        if (part.carried === undefined && isNumber(part.key) && joined) part.carried = across.carried;
+      }
+    }
+    const amounts = (field: "unit" | "carried") =>
+      parts.flatMap((part) => (part[field] === undefined ? [] : [`${part.key} ${part[field]}`]));
+    const bare = parts.flatMap((part) => (part.unit === undefined && isNumber(part.key) ? [part.key] : []));
+    const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
+    return { text, tokens, keys, parts, stated: amounts("unit"), carried: amounts("carried"), bare, words };
+  };
+  const result = (found: readonly string[]) =>
+    found.length === 1 && found[0] !== undefined
+      ? ({ status: "matched", label: found[0] } as const)
+      : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
+  const wanted = read(value);
+  const options = labels.map(read);
+  const same = labels.filter((label) => fold(label) === fold(value));
+  if (same.length > 0 || wanted.tokens.length === 0) return result(same);
+  // The one unit the labels write for a number wherever they hold it, if it is always the same.
+  const unitOf = (key: string, field: "unit" | "carried") => {
+    const given = new Set(
+      options.flatMap((option) => option.parts.filter((part) => part.key === key)).map((part) => part[field]),
+    );
+    return given.size === 1 ? [...given][0] : undefined;
+  };
+  // A unit carried to the value only rules labels out: a label must hold each amount the value then
+  // reads at least as often, with its own units carried too.
+  const fits = (option: (typeof options)[number]) =>
+    wanted.carried.every((amount) => count(option.carried, amount) >= count(wanted.carried, amount));
+  const alike = (loose: boolean) =>
+    options.filter(
+      (option) =>
+        fits(option) &&
+        option.parts.length === wanted.parts.length &&
+        wanted.parts.every(
+          (part, index) =>
+            option.parts[index]?.key === part.key &&
+            (part.carried === undefined
+              ? loose || option.parts[index]?.carried === unitOf(part.key, "carried")
+              : option.parts[index]?.unit === (part.unit ?? unitOf(part.key, "unit"))),
+        ),
+    );
+  const strict = alike(false);
+  if (strict.length > 0) return result(strict.map((option) => option.text));
+  const matches = options.filter(
+    (option) =>
+      wanted.stated.every(
+        (amount) => count(option.stated, amount) > 0 && count(option.carried, amount) >= count(wanted.stated, amount),
+      ) &&
+      wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.keys, number) === 1) &&
+      wanted.words.every((word) => option.keys.includes(word)),
+  );
+  // With none, labels equal to the value but for the units of the numbers it gives none fit equally,
+  // so two or more are ambiguous, and one alone is never a match.
+  const loose = alike(true);
+  if (matches.length === 0 && loose.length > 1) return result(loose.map((option) => option.text));
+  // A carried unit never narrows several matches down to one.
+  const kept = matches.filter(fits);
+  return result((kept.length === 1 && matches.length > 1 ? matches : kept).map((option) => option.text));
+};
+
+/**
  * Whether `shown`, text read from the page, names what `wanted` names, as a person reads them.
  * Case, accents on Latin, Greek and Cyrillic letters, spacing and apostrophes are ignored, and so
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
@@ -84,16 +230,43 @@ export const foldChoiceText = (text: unknown): string => {
  * (555) 123-4567; and one more group after a postal code of five digits or more that ends the
  * caller's value, so 46204 matches 46204-1234. Other punctuation is ignored. A dropped or changed
  * word or number fails, so 1420 Oak Road, Springfield never matches 1420 Oak Rd, Riverton, except
- * a country code the caller typed where the site shows none. An email, domain or file name, or a
+ * a country code the caller typed where the site shows none, and the four digits after a ZIP code
+ * of five that ends both values, so 46204-1234 matches 46204. An email, domain or file name, or a
  * `wanted` with no letter or digit, compares as it does without the option.
+ *
+ * With `{ ignoreClockTimes: true }`, each time of day written with a colon or with am or pm, such
+ * as 7:21pm, 7 p.m. or 19:21, and each count of minutes or hours, such as 6 min or 25–40 minutes,
+ * leaves both texts first, ranges included, so a choice whose time moved with the clock still
+ * matches when every other word and number is the same. A number after a currency sign stays,
+ * and a range's first number leaves only as an hour from 1 to 12 joined to the second by a dash
+ * with no space, so a date before a time stays. Use it only for a choice whose shown time moves
+ * with the clock, since two times of day, or two lengths of time, the caller chose between match
+ * too.
+ *
+ * With `{ query: true }`, `shown` is a site's echo of a search query, `wanted`, such as its results
+ * heading or search box: double quotation marks leave both texts and & reads as and, so a query
+ * the site echoes only in its own format matches. Use it only for a query's echo, since a name
+ * or value a tool checks before acting stays exact on these marks.
  *
  * It is pure and self-contained, so page code can embed it.
  */
 export const sameText = (
   shown: string,
   wanted: string,
-  options: { readonly rewrite?: boolean } = {},
+  options: {
+    readonly rewrite?: boolean;
+    readonly ignoreClockTimes?: boolean;
+    readonly query?: boolean;
+  } = {},
 ): boolean => {
+  if (options?.ignoreClockTimes === true) {
+    // The same times readBackMatches leaves out: a time of day, an hour before am or pm, the
+    // first hour of such a range, and a count of minutes or hours.
+    const times =
+      /(?<![\p{N}\p{Sc}:.,])(?<!\p{Sc}\s)(?:\p{N}{1,2}(?::\p{N}{2}){1,2}(?:\s*[ap]\.?\s?m\.?)?|\p{N}{1,2}\s*[ap]\.?\s?m\.?|(?:1[0-2]|0?[1-9])(?=[-\u2010-\u2014]\p{N}{1,2}(?::\p{N}{2})?\s*[ap]\.?\s?m\.?(?![\p{L}\p{N}]))|\p{N}+(?:\s*[-\u2010-\u2014]\s*\p{N}+)?\s*(?:minutes?|mins?|hours?|hrs?)\.?)(?![\p{L}\p{N}:])/giu;
+    shown = String(shown ?? "").replace(times, " ");
+    wanted = String(wanted ?? "").replace(times, " ");
+  }
   // One period or comma between a number's digits is its decimal mark: the number reads with a
   // point and without the zeros after it, so 1,50 reads 1.5 and 28,0 reads 28. Three digits after
   // a lone mark may be thousands, as in 1,250, and a number right after a letter is a code, as in
@@ -105,7 +278,14 @@ export const sameText = (
   };
   const fold = (text: string) => {
     const raw = String(text ?? "").replace(/[\u00AD\u200B\u2060\uFEFF]/gu, "");
-    const folded = raw
+    const read =
+      options?.query === true
+        ? raw
+            .normalize("NFKD")
+            .replace(/["\u00AB\u00BB\u2039\u203A\u201C-\u201F\u301D-\u301F]/gu, " ")
+            .replace(/&/gu, " and ")
+        : raw;
+    const folded = read
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/gu, "")
       .normalize("NFC")
@@ -183,6 +363,10 @@ export const sameText = (
       if (part.joined && last !== undefined) last.push(part);
       else items.push([part]);
     }
+    const tail = items[items.length - 1];
+    const end = site[site.length - 1];
+    if (tail?.length === 2 && /^\p{N}{5}$/u.test(tail[0]?.text ?? "") && /^\p{N}{4}$/u.test(tail[1]?.text ?? "") && end?.joined === false && end.text === tail[0]?.text)
+      tail.pop();
     // A country code: one to three digits after a plus sign, before the groups of a number.
     const country = (part: Part | undefined) =>
       part !== undefined && part.plus && !part.joined && /^\p{N}{1,3}$/u.test(part.text);
@@ -469,10 +653,24 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
  * order: dates, phone numbers, amounts and decimals as `rankByWords` reads them, so 1,875 confirms
  * 1875 and a site's 1,50 confirms a caller's 1.5, and other numbers the same, so 125 Main St never
  * confirms 123 Main St, 1,5 never confirms 15 and "5 15" never confirms 5.
+ * With `{ ignoreClockTimes: true }`, the times `sameText` leaves out with that option leave both
+ * texts first, for both steps.
  * It calls `sameText` and `rankByWords`, so page code that embeds it embeds those two first.
  */
-export const readBackMatches = (shown: string, wanted: string): boolean =>
-  sameText(shown, wanted) || (rankByWords(wanted, [shown])[0] ?? 0) >= 0.7;
+export const readBackMatches = (
+  shown: string,
+  wanted: string,
+  options: { readonly ignoreClockTimes?: boolean } = {},
+): boolean => {
+  if (options?.ignoreClockTimes === true) {
+    // The same times sameText leaves out with ignoreClockTimes.
+    const times =
+      /(?<![\p{N}\p{Sc}:.,])(?<!\p{Sc}\s)(?:\p{N}{1,2}(?::\p{N}{2}){1,2}(?:\s*[ap]\.?\s?m\.?)?|\p{N}{1,2}\s*[ap]\.?\s?m\.?|(?:1[0-2]|0?[1-9])(?=[-\u2010-\u2014]\p{N}{1,2}(?::\p{N}{2})?\s*[ap]\.?\s?m\.?(?![\p{L}\p{N}]))|\p{N}+(?:\s*[-\u2010-\u2014]\s*\p{N}+)?\s*(?:minutes?|mins?|hours?|hrs?)\.?)(?![\p{L}\p{N}:])/giu;
+    shown = String(shown ?? "").replace(times, " ");
+    wanted = String(wanted ?? "").replace(times, " ");
+  }
+  return sameText(shown, wanted) || (rankByWords(wanted, [shown])[0] ?? 0) >= 0.7;
+};
 
 /**
  * The ways people commonly write `value`, itself first: each word or phrase that has a usual other

@@ -276,6 +276,42 @@ describe("a minter's answers to the prior round's findings", () => {
     ]);
   });
 
+  it("names the answer left unruled and the ruling that names no answer", async () => {
+    recorded([[message(firstDenial)]]);
+    const review = guardian();
+    const ids = await deniedFirst(review);
+    // The filter's id, mistyped by one character.
+    const stray = ids.filter.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+    const ruled = (filter: string) =>
+      message({
+        ...firstDenial,
+        responseRulings: [
+          { finding: ids.rating, ruling: "rejected", reason: "No case reads a rating." },
+          { finding: filter, ruling: "rejected", reason: "No case applies the filter." },
+        ],
+      });
+    const later = recorded([[ruled(stray)], [ruled(ids.filter)]]);
+    await Effect.runPromise(
+      review.review(
+        pendingFor({
+          findingResponses: [
+            { finding: ids.rating, response: "Unrated items show none." },
+            { finding: ids.filter, response: "Like size." },
+          ],
+        }),
+        reader,
+      ),
+    );
+    expect(later[1]?.input).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        content: expect.stringContaining(
+          `The host could not decode this decision: responseRulings must hold exactly one ruling for each answer in untrusted_finding_responses, by its exact finding id. Answers with no ruling: ${ids.filter}. Rulings that name no answer: ${stray}. Return`,
+        ),
+      }),
+    );
+  });
+
   it("keeps an answer to a finding the prior round never returned out of the review", async () => {
     recorded([[message(firstDenial)]]);
     const review = guardian();

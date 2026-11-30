@@ -2,6 +2,7 @@ export { ExecutionContext, makeEffectJournal, makeEffectJournalWith } from "../r
 export type {
   CaptureLifecycle,
   EffectJournal,
+  JournalNotCommittedOptions,
   NotCommittedOptions,
   EventSink,
   ExecutionServices,
@@ -65,16 +66,25 @@ export { CalendarDate, formControlsCode } from "./form-controls.js";
 export { outcomeWaitCode } from "./outcome-wait.js";
 export { PickManyOutcome, PickOutcome, pickChoices, pickRefusal, pickerCode } from "./picker.js";
 export { cleanRanks, closestFirst, pickerRanks, rankChoices } from "./picker-rank.js";
-export { resolveAddress } from "./picker-address.js";
-export type { AddressOutcome } from "./picker-address.js";
+export { matchAddressRows, resolveAddress } from "./picker-address.js";
+export type {
+  AddressRowsMatch,
+  AddressRowsMatchOptions,
+  AddressOutcome,
+  AddressRefusal,
+  AddressRow,
+} from "./picker-address.js";
 export type { PickerChoice, PickerRank, PickerRanking } from "./picker-rank.js";
 export { visibleTextCode } from "./visible-text.js";
 export { pageDataCode } from "./page-data.js";
 export { selectJson } from "../runtime/select-json.js";
 export type { JsonPath, JsonSelection, SelectJsonOptions } from "../runtime/select-json.js";
-export { normalizeText, rankByWords, readBackMatches, sameText, spellingsOf } from "../runtime/text.js";
+export { foldChoiceText, matchOption, normalizeText, rankByWords, readBackMatches, sameText, spellingsOf, unitAmount } from "../runtime/text.js";
+export { readPrice } from "../runtime/price.js";
+export type { PriceRead } from "../runtime/price.js";
 export { saveAndReadBack } from "../runtime/save-read-back.js";
-export { todayIn, zonedTime } from "../runtime/time-zone.js";
+export { browserTimeZoneCode, todayIn, zonedClock, zonedTime, zonedWindow } from "../runtime/time-zone.js";
+export type { ClockDay } from "../runtime/time-zone.js";
 export type { SavedValueDifference } from "../runtime/save-read-back.js";
 export { confirmCommitCode, waitCode } from "./wait.js";
 export {

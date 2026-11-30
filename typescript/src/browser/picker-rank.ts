@@ -44,8 +44,9 @@ export type PickerRanking =
  * above Example Square, Exampleton, CA), then the same name written another way: a name, or
  * with `options.leading` its leading part,
  * whose words pair one for one, in order, with a spelling's, splitting words at spacing and
- * punctuation (not a period, comma or colon between digits, nor a mark that ends a word, as in C#
- * or 1%, other than a bracket, quote or . , : ; ! ?), each pair equal, a singular and its
+ * punctuation (not a period, comma or colon between digits, nor a hyphen joining a ZIP's five
+ * digits to four more, nor a mark that ends a word, as in C# or 1%, other than a bracket, quote or
+ * . , : ; ! ?), each pair equal, a ZIP and its own ZIP+4, a singular and its
  * plural (a final s, not after s; es after s, x, z, ch, sh or o; or ies for a y after a consonant;
  * the singular three or more letters, so Adam pairs with Adams), or one written
  * short for the other either way, and at least one pair not short (`alike`: Union Square for
@@ -53,10 +54,21 @@ export type PickerRanking =
  * Sq alone). A word written short there is an abbreviation: two to four Latin letters with no
  * vowel (a, e, i, o, u or y), at least two fewer than the other, starting with its first letter
  * and holding the rest of its letters in order, such as Sq, Blvd or NW, so UK never pairs with
- * Ukraine nor Oak with Oakwood, either way; with `options.spellings`, a short word that has other
- * written forms there, such as St or a state's code, pairs only with those, so MS never pairs with
- * Missouri nor St with Station. Then a name holding a spelling as whole words (New
- * York for York), then a name made of a
+ * Ukraine nor Oak with Oakwood, either way; right before a word holding a digit, one of three
+ * letters or more may hold a vowel as its first or last letter when it is not the other's start;
+ * with `options.spellings`, a
+ * short word that has other written forms there, such as St or a state's code, pairs only with
+ * those, so MS never pairs with Missouri nor St with Station, and a state's code is one only where
+ * a place ends the value. With `options.units`, such as `unitAmount`, which writes a number
+ * followed only by its unit one way, a name that is a spelling's number followed only by the same
+ * unit, written another way, is `alike` too: 2lb, 2 lbs or 2 pounds for 2 lb, never 2 lb for 2.
+ * When no name matches so far, a name that is a spelling once both are `joined` is `alike` too:
+ * read folded, so periods and commas between letters are spaces, then without the spaces, hyphens,
+ * dashes and apostrophes between two letters or numbers, except between two digits or before a
+ * number's minus sign (Zorb150 for Zorb-150, AB C for ABC).
+ * Then a name holding a spelling as whole words (New
+ * York for York), or, when no name does, holding a spelling once both are `joined`, from the start
+ * of one of its words to the end of one (AB-C Sport for ABC, not Pencil for Pen), then a name made of a
  * spelling's words, no more and no fewer,
  * whose parts, as its own or the spelling's commas, semicolons, colons, slashes, bars, brackets or
  * spaced dashes separate them, come in another order, each part's words in order and the numbers
@@ -123,6 +135,7 @@ export const rankChoices = (
     readonly extraWords?: boolean;
     readonly searched?: boolean;
     readonly listedFirst?: boolean;
+    readonly units?: (text: string) => string | undefined;
     readonly spellings?: (
       text: string,
       options?: { readonly places?: "end" | "after-words" | "never" },
@@ -217,6 +230,34 @@ export const rankChoices = (
   };
   // Folded, with a leading "the" dropped, so The Example Tower names what Example Tower does.
   const bare = (text: string) => fold(text).replace(/^the\s+/u, "");
+  // Folded, without the spaces, hyphens, dashes and apostrophes between two letters or numbers,
+  // except between two digits or before a number's minus sign, with where each was dropped, so
+  // Zorb-150, Zorb 150 and Zorb150 read alike while 29-59 never reads as 2959.
+  const joined = (text: string) => {
+    const joins = new Set<number>();
+    let dropped = 0;
+    const read = fold(text).replace(/[\s'\u2018\u2019\u02bc\-\u2010-\u2015]+/gu, (run: string, at: number, all: string) => {
+      const before = all[at - 1] ?? "";
+      const after = all[at + run.length] ?? "";
+      const digits = /\p{N}/u.test(before) && /\p{N}/u.test(after);
+      const sign = /^\s.*[-\u2010-\u2015]$/u.test(run) && /\p{N}/u.test(after);
+      if (!/[\p{L}\p{N}]/u.test(before) || !/[\p{L}\p{N}]/u.test(after) || digits || sign) return run;
+      joins.add(at - dropped);
+      dropped += run.length;
+      return "";
+    });
+    // Where a word starts or ends in the joined text. A sign or mark right before a digit, as in
+    // -5, +5 or .5, is part of its number.
+    const inWord = (at: number) =>
+      /[\p{L}\p{N}\p{Cs}]/u.test(read[at] ?? "") || (/[.,+\-\u2010-\u2015]/u.test(read[at] ?? "") && /\p{N}/u.test(read[at + 1] ?? ""));
+    const edge = (at: number) => at === 0 || at === read.length || joins.has(at) || !inWord(at - 1) || !inWord(at);
+    // Whether `want`, a joined text, is here from the start of a word to the end of one.
+    const holds = (want: string) => {
+      for (let at = read.indexOf(want); at >= 0; at = read.indexOf(want, at + 1)) if (edge(at) && edge(at + want.length)) return true;
+      return false;
+    };
+    return { read, holds };
+  };
   const named = {
     lower: once(lower),
     fold: once(bare),
@@ -224,6 +265,8 @@ export const rankChoices = (
     phrase: once(phrase),
     parted: once(parted),
     alike: once((text: string) => alikeWords(text)),
+    joined: once(joined),
+    amount: once((text: string) => options.units?.(text)),
   };
   // Two words pair when they are equal, or when both are Latin letters only and the shorter, of
   // five or more letters, is the whole start of the longer.
@@ -240,11 +283,13 @@ export const rankChoices = (
     other === one + "s" || other === one + "es" || (one.endsWith("y") && other === one.slice(0, -1) + "ies");
   const pairsAsNoun = (want: string, have: string) => want === have || plural(want, have) || plural(have, want);
   // A text's words for `alike`, past a leading "the": spacing and punctuation split them, except a
-  // period, comma or colon between two digits, which is part of a number, and a mark that ends a
-  // word, as in C# or 1%, which is part of the word; brackets, quotes and . , : ; ! ? never are.
+  // period, comma or colon between two digits, or a period that opens a number, as in .5, which
+  // is part of a number, a hyphen between a
+  // ZIP's five digits and four more, which make one ZIP+4, and a mark that ends a word, as in C#
+  // or 1%, which is part of the word; brackets, quotes and . , : ; ! ? never are.
   const alikeWords = (text: string) => {
     const each = fold(text)
-      .split(/(?:\s|(?!(?<=[\p{L}\p{N}])(?:(?![.,:;!?'"\u00a1\u00bf])\p{Po})+(?=[^\p{L}\p{N}]|$))(?!(?<=\p{N})[.,:]\p{N})\p{P})+/u)
+      .split(/(?:\s|(?!(?<=[\p{L}\p{N}])(?:(?![.,:;!?'"\u00a1\u00bf])\p{Po})+(?=[^\p{L}\p{N}]|$))(?!(?<=\p{N})[.,:]\p{N})(?!(?<![\p{L}\p{N}])\.\p{N})(?!(?<=(?<![\p{L}\p{N}-])\d{5})-\d{4}(?![\p{L}\p{N}]|-\p{N}))\p{P})+/u)
       .filter(Boolean);
     return each[0] === "the" && each.length > 1 ? each.slice(1) : each;
   };
@@ -255,29 +300,47 @@ export const rankChoices = (
     (other === one + "es" && /(?:s|x|z|ch|sh|o)$/u.test(one)) ||
     (/[^aeiou]y$/u.test(one) && other === one.slice(0, -1) + "ies");
   // A short word whose other written forms are known, such as St or a state's code, stands only
-  // for those forms, so MS never pairs with Missouri nor St with Station.
-  const knownForms = once((brief: string) => {
-    const forms = (options.spellings?.(brief) ?? []).map(bare).filter((form) => form !== brief);
+  // for those forms, so MS never pairs with Missouri nor St with Station. Read with the word after
+  // it, a state's code is one only where a place ends the value.
+  const knownForms = once((text: string) => {
+    const [brief = "", ...rest] = text.split(" ");
+    const after = rest.length === 0 ? "" : " " + rest.join(" ");
+    const forms = (options.spellings?.(text) ?? [])
+      .map(bare)
+      .flatMap((form) => (form.endsWith(after) ? [form.slice(0, form.length - after.length)] : []))
+      .filter((form) => form !== brief);
     return forms.length === 0 ? undefined : new Set(forms);
   });
-  // An abbreviation: two to four Latin letters with no vowel, written short for a longer word, and
-  // for one of its known forms when it has any.
-  const abbreviates = (brief: string, full: string) =>
-    !/[aeiouy]/u.test(brief) && short(brief, full) && (knownForms(brief)?.has(full) ?? true);
-  // How two words pair at `alike`: "same" as written, "noun" as a singular and its plural, "short"
-  // as an abbreviation either way, or not at all.
-  const alikePair = (want: string, have: string) =>
-    want === have
+  // An abbreviation: two to four Latin letters, written short for a longer word, and for one of
+  // its known forms when it has any. It holds no vowel, unless the word after it holds a digit, as
+  // a unit's number follows its word, it has three letters or more, its vowels are its first or
+  // last letter and it is not the longer word's start.
+  const abbreviates = (brief: string, full: string, next: string) => {
+    const unit = /\p{N}/u.test(next);
+    return (
+      (!/[aeiouy]/u.test(brief) ||
+        (unit && brief.length > 2 && !/[aeiouy]/u.test(brief.slice(1, -1)) && !full.startsWith(brief))) &&
+      short(brief, full) &&
+      (knownForms(unit ? `${brief} ${next}` : brief)?.has(full) ?? true)
+    );
+  };
+  // A ZIP+4's own ZIP, its first five digits.
+  const zipOf = (word: string) => (/^\d{5}-\d{4}$/u.test(word) ? word.slice(0, 5) : undefined);
+  // How two words pair at `alike`: "same" as written, or as a ZIP and its own ZIP+4 either way,
+  // "noun" as a singular and its plural, "short" as an abbreviation either way, or not at all.
+  // `wantNext` and `haveNext` are the words after each.
+  const alikePair = (want: string, have: string, wantNext = "", haveNext = "") =>
+    want === have || zipOf(want) === have || zipOf(have) === want
       ? "same"
       : /^\p{L}{3,}$/u.test(want.length < have.length ? want : have) && (alikePlural(want, have) || alikePlural(have, want))
         ? "noun"
-        : abbreviates(want, have) || abbreviates(have, want)
+        : abbreviates(want, have, wantNext) || abbreviates(have, want, haveNext)
           ? "short"
           : undefined;
   // Whether two texts' words pair one for one, in order, not only through abbreviations.
   const alikeAll = (want: readonly string[], have: readonly string[]) => {
     if (want.length !== have.length || want.length === 0) return false;
-    const pairs = want.map((word, at) => alikePair(word, have[at] ?? ""));
+    const pairs = want.map((word, at) => alikePair(word, have[at] ?? "", want[at + 1], have[at + 1]));
     return pairs.every((pair) => pair !== undefined) && pairs.some((pair) => pair !== "short");
   };
   const spellings = wanted.map(squash).filter((spelling) => spelling !== "");
@@ -317,12 +380,18 @@ export const rankChoices = (
   }));
   const wordLists = perList((list) => list.map(words).filter((each) => each.length > 0));
   const alikeLists = perList((list) => list.map(alikeWords).filter((each) => each.length > 0));
+  const joinedLists = perList((list) => list.map((spelling) => joined(spelling).read));
+  const joinedAnywhere = perList((list) => list.filter((form) => !placed.has(form)).map((spelling) => joined(spelling).read));
+  // The spellings' amounts as given, never their other forms', so a state's code is no unit.
+  const amounts = new Set(spellings.map((spelling) => options.units?.(spelling)).filter((amount) => amount !== undefined));
   // A name's text up to each comma that is not a thousands separator, as in 1,000.
   const leadingParts = (text: string) =>
     [...text.matchAll(/(?<!\p{N}),|,(?!\p{N})/gu)].flatMap((comma) => ((comma.index ?? 0) > 0 ? [text.slice(0, comma.index)] : []));
   const partLists = perList((list) => list.map(parted).filter((each) => each.all.length > 1));
   type Test = (choice: PickerChoice, list: readonly string[]) => boolean;
-  const tests: readonly (readonly [PickerRank, Test, boolean])[] = [
+  // Each rank's test, whether it reads names, and the test it falls back on when no option passes
+  // the first with any list of spellings: a name read `joined`.
+  const tests: readonly (readonly [PickerRank, Test, boolean, Test?])[] = [
     ["exact", (choice, list) => choice.names.some((name) => list.includes(squash(name))), true],
     ["exact", (choice, list) => choice.value !== "" && list.includes(squash(choice.value)), false],
     ...(["lower", "fold"] as const).flatMap((form) => {
@@ -380,10 +449,12 @@ export const rankChoices = (
         return choice.names.some((name) => {
           const text = String(name ?? "");
           const texts = options.leading === true ? [text, ...leadingParts(text)] : [text];
-          return texts.some((each) => wants.some((want) => alikeAll(want, named.alike(each))));
+          const amount = named.amount(text);
+          return (amount !== undefined && amounts.has(amount)) || texts.some((each) => wants.some((want) => alikeAll(want, named.alike(each))));
         });
       },
       true,
+      (choice, list) => choice.names.some((name) => joinedLists(list).includes(named.joined(name).read)),
     ],
     [
       "words",
@@ -400,6 +471,7 @@ export const rankChoices = (
         });
       },
       true,
+      (choice, list) => choice.names.some((name) => joinedAnywhere(list).some((want) => named.joined(name).holds(want))),
     ],
     [
       "allWords",
@@ -462,12 +534,16 @@ export const rankChoices = (
   // each of the value's later comma parts, in any written form, as whole words in its text, as a
   // search lists the place it means first: those options and the matches come back in the list's
   // order, as matching by words.
-  const namedEarlier = (rank: PickerRank, list: readonly string[], matched: readonly number[]): PickerRanking | undefined => {
+  const namedEarlier = (rank: PickerRank, list: readonly string[], matched: readonly number[], byJoined: boolean): PickerRanking | undefined => {
     if (!["exact", "normalized", "folded", "leading", "place", "alike"].includes(rank)) return undefined;
-    // At `alike`, texts are the same, or a line holds a name, word for word as `alike` pairs them.
+    // At `alike`, texts are the same, or a line holds a name, word for word as `alike` pairs them,
+    // or, for matches read `joined`, as they read joined.
     const same = (one: string, other: string) =>
-      rank === "alike" ? alikeAll(alikeWords(one), alikeWords(other)) : phrase(bare(one)) === phrase(bare(other));
+      byJoined
+        ? joined(one).read === joined(other).read
+        : rank === "alike" ? alikeAll(alikeWords(one), alikeWords(other)) : phrase(bare(one)) === phrase(bare(other));
     const holds = (line: string, name: string) => {
+      if (byJoined) return joined(line).holds(joined(name).read);
       if (rank !== "alike") return phrase(bare(line)).includes(phrase(bare(name)));
       const want = alikeWords(name);
       const have = alikeWords(line);
@@ -516,16 +592,17 @@ export const rankChoices = (
       });
     return { status: "ambiguous", indexes, rank: "words" };
   };
-  for (const [rank, test, byName] of tests) {
+  for (const [rank, test, byName, fallback] of tests) {
     // At each rank the spellings as given decide first; their other forms only when they match
     // nothing there, and never an option's value.
     // At `extraWords`, a place's other form is never tried, since that rank reads words anywhere.
     const forms = rank === "words" ? wordOthers : rank === "extraWords" ? plainOthers : others;
     const lists = byName && forms.length > 0 ? [spellings, forms] : [spellings];
-    for (const list of lists) {
-      const matched = choices.flatMap((choice, index) => (test(choice, list) ? [index] : []));
+    // A rank's fallback is tried only once its test matches nothing with any list.
+    for (const each of fallback === undefined ? [test] : [test, fallback]) for (const list of lists) {
+      const matched = choices.flatMap((choice, index) => (each(choice, list) ? [index] : []));
       if (matched.length === 0) continue;
-      const withdrawn = byName && options.listedFirst === true ? namedEarlier(rank, list, matched) : undefined;
+      const withdrawn = byName && options.listedFirst === true ? namedEarlier(rank, list, matched, each === fallback) : undefined;
       if (withdrawn !== undefined) return withdrawn;
       const keys = [...new Set(matched.map((index) => choices[index]?.key))];
       if (keys.length > 1) {

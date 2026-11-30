@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
+import { choicePicks } from "../destinations/autofill-contracts.js";
 import { bareCode, Unanswered, type makeLoginFieldAsk } from "./login-field-asks.js";
 import type { AutofillLogin, AnsweredLoginField } from "./autofill-values.js";
 
@@ -22,10 +23,20 @@ const codeNotices: Record<NonNullable<AutofillLogin["codeAgain"]>, string> = {
 
 /**
  * A code this sign-in already sent and the site refused: as given, or as one-digit boxes sent it,
- * without its spaces and hyphens.
+ * without its spaces and hyphens, or on a screen that has it picked from named choices, one that
+ * names the same choices (`codeChoices`).
  */
-const refusedBefore = (login: AutofillLogin, code: string) =>
-  login.rejectedCodes?.has(code) === true || login.rejectedCodes?.has(bareCode(code)) === true;
+const refusedBefore = (login: AutofillLogin, code: string) => {
+  const choices = login.codeChoices;
+  const picked = (each: string) =>
+    choices === undefined ? undefined : choicePicks(each, choices)?.toSorted().join("\n");
+  const picks = picked(code);
+  return (
+    login.rejectedCodes?.has(code) === true ||
+    login.rejectedCodes?.has(bareCode(code)) === true ||
+    (picks !== undefined && [...(login.rejectedCodes ?? [])].some((each) => picked(each) === picks))
+  );
+};
 
 /**
  * The owner's answers that share the sign-in's bounded rejection history: a corrected field, and
@@ -39,27 +50,33 @@ export const makeFreshAutofillValues = <E extends YieldableError>({
   const correctedValue = (
     login: AutofillLogin,
     slot: AnsweredLoginField | "recovery_code",
-    /** Asks once, given the tries left with this one. */
-    request: (triesLeft: number) => ReturnType<typeof ask>,
+    /**
+     * Asks once, given the tries left with this one, and whether the last answer repeated a value
+     * the site already refused, which was not sent.
+     */
+    request: (triesLeft: number, repeated: boolean) => ReturnType<typeof ask>,
   ) =>
     Effect.gen(function* () {
       const counts = login.correctionRequests;
       if (!counts) return new Unanswered("correction_history_unavailable");
+      let repeated = false;
       while ((counts[slot] ?? 0) < 2) {
         const triesLeft = 2 - (counts[slot] ?? 0);
         counts[slot] = (counts[slot] ?? 0) + 1;
-        const answered = yield* request(triesLeft);
+        const answered = yield* request(triesLeft, repeated);
         if (answered instanceof Unanswered || !login.rejectedValues?.[slot]?.has(answered.value))
           return answered;
+        repeated = true;
       }
       return new Unanswered("field_corrections_exhausted", slot);
     });
   /**
    * Caller-provided codes consume the existing shared two-correction budget. An answer must fit
-   * `codeBoxes` code fields one character each, when the screen has several. The question quotes
-   * the screen's own instruction for the code when the step named one (`codeInstruction`).
+   * `codeBoxes` code fields one character each, when it is their count, or name the choices one for
+   * one, when it is the names of the choices the screen has the code picked from. The question
+   * quotes the screen's own instruction for the code when the step named one (`codeInstruction`).
    */
-  const askedCode = (login: AutofillLogin, codeBoxes: number | undefined) =>
+  const askedCode = (login: AutofillLogin, codeBoxes: number | readonly string[] | undefined) =>
     Effect.gen(function* () {
       while (true) {
         if (login.codeAgain === "rejected" && login.codeRequests) {
@@ -74,6 +91,7 @@ export const makeFreshAutofillValues = <E extends YieldableError>({
           0,
           codeBoxes,
           login.codeInstruction,
+          false,
           login.codeChannel,
         );
         if (answered instanceof Unanswered || !refusedBefore(login, answered.value))

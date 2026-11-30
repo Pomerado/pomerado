@@ -5,9 +5,13 @@ import type {
   AutofillSignedInCheck,
   AutofillStepReport,
 } from "../../src/destinations/autofill-step.js";
+import type { AutofillRecipeStep } from "../../src/destinations/autofill-recipe.js";
 import type { SignInRecipe } from "../../src/destinations/sign-in-recipe.js";
+import { appendSignInStates } from "../../src/destinations/sign-in-states.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { makeRunSecrets } from "../../src/inputs/secrets.js";
+import { replayAutofillRecipe } from "../../src/runtime/autofill-replay.js";
+import type { AutofillHooks } from "../../src/runtime/autofill-state.js";
 import type { InputAnswers, Question } from "../../src/runtime/input-request.js";
 import {
   signInForRun,
@@ -15,6 +19,7 @@ import {
   type SignInReplayBrowser,
 } from "../../src/runtime/sign-in-replay.js";
 import type { AutofillReplayTiming } from "../../src/runtime/autofill-replay-steps.js";
+import { parseHtml } from "../../src/runtime/html.js";
 import { localSignInLogin } from "../../src/standalone/authentication.js";
 import { runSignInBefore } from "../../src/standalone/session-sign-in.js";
 
@@ -51,6 +56,8 @@ interface SiteScript {
   readonly signedInPages?: readonly string[];
   /** The text each page's elements show, by page name and selector. */
   readonly texts?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /** Markup a page shows besides its listed controls, whose one match of a selector is a control. */
+  readonly markup?: Readonly<Record<string, string>>;
 }
 
 /** A scripted site and the run's trace on it: page loads, fills and the owner's questions. */
@@ -69,7 +76,13 @@ const scriptedSite = (script: SiteScript) => {
     state.markers = new Set();
     state.kept = new Set();
   };
-  const shows = (selector: string) => script.screens[state.page]?.includes(selector) === true;
+  const markup = (page: string) => {
+    const html = script.markup?.[page];
+    return html === undefined ? undefined : parseHtml(`<html><body>${html}</body></html>`);
+  };
+  const shows = (selector: string) =>
+    script.screens[state.page]?.includes(selector) === true ||
+    markup(state.page)?.select(selector).length === 1;
   const browser: SignInReplayBrowser<never> = {
     inspect: (step) =>
       Effect.sync((): AutofillInspection | { readonly outcome: "refused"; readonly reason: "not_found" } => {
@@ -180,6 +193,8 @@ interface Answers {
   readonly confirm?: boolean;
   /** The sign-in link the owner pastes. */
   readonly link?: string;
+  /** The owner gives no code when asked for one. */
+  readonly noCode?: boolean;
 }
 const owner = (fake: ScriptedSite, answers: Answers = {}) => {
   const codes = [...(answers.codes ?? [code])];
@@ -197,7 +212,7 @@ const owner = (fake: ScriptedSite, answers: Answers = {}) => {
       if (answers.confirm !== false) fake.approve();
       return { confirmed: answers.confirm !== false };
     }
-    if (question.id === "code") return codes.shift() ?? code;
+    if (question.id === "code") return answers.noCode === true ? undefined : (codes.shift() ?? code);
     if (question.id === "date_of_birth") return dates.shift() ?? "1990-04-12";
     if (question.id === "sign_in_link") return answers.link ?? "synthetic-answer";
     return "synthetic-answer";
@@ -452,9 +467,9 @@ it("waits out a write's skipped code screen when its landing shows no marker, th
   ]);
 });
 
-// The local host sets `startedEmpty` on every sign-in, so a read's check without values never takes
+// The local host sets `startedEmpty` on a new browser's sign-in, so a read's check without values never takes
 // a blank login page for a signed-in one: it waits for the form the page draws late, then asks.
-it("asks a read's login when its entry page draws the form late, since every local sign-in sets startedEmpty", { timeout: 20_000 }, async () => {
+it("asks a read's login when its entry page draws the form late, since a local sign-in on a new browser sets startedEmpty", { timeout: 20_000 }, async () => {
   const fake = scriptedSite({
     entry: "login",
     screens: { login: loginScreen, account: [] },
@@ -497,13 +512,17 @@ const signInBefore = (
   browser: SignInReplayBrowser<never>,
   typed: boolean,
   allowCantTell: boolean,
+  accountPage = true,
 ) => {
   const secrets = makeRunSecrets();
   const { ask } = owner(fake);
   return Effect.runPromise(
     Effect.either(
       runSignInBefore(() => typed, {
-        recipe: { ...recipe(loginStep), signedIn: { selector: "#account", openPath: "/account" } },
+        recipe: {
+          ...recipe(loginStep),
+          signedIn: { selector: "#account", ...(accountPage ? { openPath: "/account" } : {}) },
+        },
         entryUrl: `${origin}/login`,
         browser,
         login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
@@ -562,6 +581,52 @@ it.each([
   },
 );
 
+// A library scope's later run reuses the browser this host already signed in (`typed`), which is no
+// browser that started empty: a read whose login address sends the signed-in browser on to a page
+// of its own signs in on that page that can't tell, as any browser with a session may.
+it("signs a read in where its login address sends a browser this host already signed in, which started no empty browser", { timeout: 20_000 }, async () => {
+  const { fake, browser } = signedInSite("redirect");
+  const result = await signInBefore(fake, browser, true, true, false);
+  expect(result).toEqual(Either.right({ alreadySignedIn: true }));
+  expect(fake.trace).toEqual(["open:/login"]);
+});
+
+// On a browser this host already signed in whose session ended, the local host reads no page
+// state, so its untouched entry page never ends a read's check without values: it waits for the
+// login form the page draws late, then asks.
+it("asks a read's login on a browser this host typed into whose session ended, when its login form draws late", { timeout: 20_000 }, async () => {
+  const fake = scriptedSite({
+    entry: "login",
+    screens: { login: loginScreen, account: [] },
+    fill: (_page, values) => (signedLogin(values) ? { next: "account", signIn: true } : {}),
+  });
+  let openedAt = Date.now();
+  const browser: SignInReplayBrowser<never> = {
+    ...fake.browser,
+    open: (url) =>
+      fake.browser.open(url).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            openedAt = Date.now();
+          }),
+        ),
+      ),
+    inspect: (step) =>
+      Date.now() - openedAt < 2_500
+        ? Effect.succeed({ outcome: "refused" as const, reason: "not_found" as const })
+        : fake.browser.inspect(step),
+  };
+  const result = await signInBefore(fake, browser, true, true);
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(fake.trace).toEqual([
+    "open:/account",
+    "open:/login",
+    "ask:missing_credentials",
+    "open:/login",
+    "fill:login",
+  ]);
+});
+
 it("replays after the account page on a browser this host typed into whose session ended", { timeout: 20_000 }, async () => {
   const fake = scriptedSite({
     entry: "login",
@@ -591,20 +656,34 @@ it("opens no account page first on a new browser", { timeout: 20_000 }, async ()
 });
 
 it("never fills a password a later screen asks for again after it went out", async () => {
+  // The same box on another page is another screen, not the login screen shown again.
   const againStep = {
     page: `${origin}/again`,
-    fields: [{ selector: "#password-again", slot: "password" as const }],
+    fields: [{ selector: "#password", slot: "password" as const }],
     submit: "#again",
   };
   const fake = scriptedSite({
     entry: "login",
-    screens: { login: loginScreen, again: ["#password-again", "#again"], account: [] },
+    screens: { login: loginScreen, again: ["#password", "#again"], account: [] },
     fill: (page, values) =>
       page === "login" && signedLogin(values) ? { next: "again" } : { next: "account", signIn: true },
   });
   const { result } = await signIn(recipe(loginStep, againStep), fake);
   expect(result).toEqual(
     Either.left(new SignInRunFailed({ code: "RecipeFailed", reason: "credential_already_filled" })),
+  );
+  expect(fake.fills.map(({ page }) => page)).toEqual(["login"]);
+});
+
+it("ends with no verdict when the screen just submitted shows again as a later recorded screen with no error marker", async () => {
+  const fake = scriptedSite({
+    entry: "login",
+    screens: { login: loginScreen, account: [] },
+    fill: () => ({}),
+  });
+  const { result } = await signIn(recipe(loginStep, loginStep), fake);
+  expect(result).toEqual(
+    Either.left(new SignInRunFailed({ code: "RecipeFailed", reason: "credential_screen_returned" })),
   );
   expect(fake.fills.map(({ page }) => page)).toEqual(["login"]);
 });
@@ -884,8 +963,7 @@ it("names the number a device approval's matchSelector shows", async () => {
 // An emailed link that signs in only the browser that opens it: a step recorded with
 // `delivery: "paste"` asks the owner for the link and opens it on the run's own browser, and only
 // on the site.
-const pastedLinkSite = (link: string) => {
-  const fake = approvalSite("approve");
+const pastedLinkSite = (link: string, fake: ScriptedSite = approvalSite("approve")) => {
   const signIn = fake.approve;
   const open = fake.browser.open;
   return {
@@ -917,6 +995,107 @@ it("asks the owner to paste a recorded email link and opens it on the run's brow
   const { result } = await signIn(recipe(loginStep, pasteStep), fake, { link });
   expect(result).toEqual(Either.right({ alreadySignedIn: false }));
   expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:sign_in_link"]);
+  expect(fake.trace).toContain("open:/magic/AbCdEf0123456789");
+});
+
+// A site that emailed a link when the tool was built may text or email a code this time, on the
+// screen where the link's approval was recorded: the code goes in, and nobody is asked for a link.
+const codeInPlaceOfLinkSite = () =>
+  scriptedSite({
+    entry: "login",
+    screens: { login: loginScreen, approve: [], account: [] },
+    markup: {
+      approve:
+        '<form><input name="code" inputmode="numeric" maxlength="6"><button type="submit">Submit</button></form>',
+    },
+    fill: (page, values) =>
+      page === "login"
+        ? signedLogin(values)
+          ? { next: "approve" }
+          : {}
+        : values[0] === code
+          ? { next: "account", signIn: true }
+          : {},
+  });
+
+it.each([
+  ["pasted", pasteStep],
+  ["opened", { page: `${origin}/approve`, fields: [], approval: "email_link" as const }],
+] as const)(
+  "types the code a recorded %s email link's screen asks for this time, asking for no link",
+  async (_kind, approval) => {
+    const fake = codeInPlaceOfLinkSite();
+    const { result } = await signIn(recipe(loginStep, approval), fake);
+    expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+    expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:code", "fill:approve"]);
+    expect(fake.filled("approve")).toEqual([[code]]);
+  },
+);
+
+// A host's own code, as from a saved authenticator seed, never goes into a code box on a recorded
+// emailed link's screen: the recording says the site emails, so the seed's code would be refused.
+it("never types the host's own code into the code box on a recorded email link's screen", async () => {
+  const seedCode = "111111";
+  const fake = codeInPlaceOfLinkSite();
+  const { ask } = owner(fake);
+  const hooks: AutofillHooks<never> = {
+    inspect: fake.browser.inspect,
+    fill: fake.browser.fill,
+    check: (indicator, screens) => fake.browser.confirm(indicator, screens, screens),
+    confirm: (indicator, _identifiers, screens) => fake.browser.confirm(indicator, screens, screens),
+    open: fake.browser.open,
+    markerVisible: fake.browser.markerVisible,
+  };
+  const outcome = await Effect.runPromise(
+    Effect.scoped(
+      replayAutofillRecipe({
+        recipe: recipe(loginStep, pasteStep),
+        hooks,
+        entryUrl: `${origin}/login`,
+        credentials: login,
+        ask,
+        broker: {
+          register: () => Effect.void,
+          registeredSecretMatches: () => Effect.succeed([]),
+        },
+        site,
+        correlation: undefined,
+        emit: () => Effect.void,
+        failures: {
+          unanswered: () => new SignInRunFailed({ code: "NeedsInput", reason: "code" }),
+          unavailable: () => new SignInRunFailed({ code: "NeedsInput", reason: "unavailable" }),
+        },
+        sent: { current: false },
+        timing: fastTiming,
+        hosted: {
+          login: (base, step) => ({ ...base, seedAllowed: step.seedAllowed }),
+          code: (held) =>
+            Effect.succeed({
+              slot: "code" as const,
+              value: (held as { seedAllowed?: boolean }).seedAllowed === true ? seedCode : code,
+            }),
+        },
+      }),
+    ),
+  );
+  expect(outcome).toMatchObject({ outcome: "signed_in" });
+  expect(fake.filled("approve")).toEqual([[code]]);
+});
+
+// A code box beside a recorded emailed link may be for a code the owner can't give, such as an
+// authenticator app's: with no code given, the owner is asked for the link, as before.
+it("asks for a recorded email link when its screen's code box gets no code", async () => {
+  const link = `${origin}/magic/AbCdEf0123456789`;
+  const fake = pastedLinkSite(link, codeInPlaceOfLinkSite());
+  const { result } = await signIn(recipe(loginStep, pasteStep), fake, { link, noCode: true });
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual([
+    "ask:missing_credentials",
+    "fill:login",
+    "ask:code",
+    "ask:sign_in_link",
+  ]);
+  expect(fake.filled("approve")).toEqual([]);
   expect(fake.trace).toContain("open:/magic/AbCdEf0123456789");
 });
 
@@ -1204,4 +1383,131 @@ it("ends a replay whose submit a notice still caught as blocked, having sent not
   const { result } = await signIn(coveredRecipe, fake);
   expect(result).toMatchObject(Either.left({ reason: "submit_blocked" }));
   expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login"]);
+});
+
+// A run of an integration whose build recorded screens signs in through them, on core's replay of
+// states: the page read as a state (`observe`) picks the known one, and the step taken there.
+
+/** Each scripted page as a sign-in state: its controls as empty boxes on the site's origin. */
+const observeOn = (fake: ScriptedSite): NonNullable<SignInReplayBrowser<never>["observe"]> => () =>
+  Effect.sync(() => {
+    const boxes = (fake.state.page === "login" ? (["identifier", "password"] as const) : []).map(
+      (kind) => ({ frame: origin, kind, empty: true, submit: true }),
+    );
+    return {
+      fingerprint: {
+        top: origin,
+        boxes: boxes.map(({ frame, kind }) => ({ frame, kind })),
+        submit: boxes.length > 0,
+        ...(boxes.length === 0 ? { message: `~ ${fake.state.page}` } : {}),
+      },
+      boxes,
+      texts: [],
+    };
+  });
+const loginScreens = (step: AutofillRecipeStep = loginStep) => {
+  const added = appendSignInStates(
+    { states: [], transitions: [], signedIn: [] },
+    {
+      states: [
+        {
+          fingerprint: {
+            top: origin,
+            boxes: [
+              { frame: origin, kind: "identifier" },
+              { frame: origin, kind: "password" },
+            ],
+            submit: true,
+          },
+          step,
+        },
+      ],
+      signedIn: { selector: "#account" },
+    },
+  );
+  if ("refused" in added) throw new Error(added.refused);
+  return added.library;
+};
+const screensSignIn = (
+  fake: ScriptedSite,
+  states = loginScreens(),
+  observe: NonNullable<SignInReplayBrowser<never>["observe"]> = observeOn(fake),
+) => {
+  const secrets = makeRunSecrets();
+  const { ask } = owner(fake);
+  return Effect.runPromise(
+    Effect.either(
+      signInForRun({
+        states,
+        entryUrl: `${origin}/login`,
+        browser: { ...fake.browser, observe },
+        login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
+        ask,
+        secrets,
+        markerSettle: { within: Duration.millis(20), interval: Duration.millis(5) },
+        site,
+        siteOrigin: origin,
+        timing: fastTiming,
+      }),
+    ),
+  );
+};
+
+it("signs a run in through its screens, going on with the login from the screen the check without it stopped on", async () => {
+  // A replay of screens types each box alone, the last with the submit.
+  const typed: string[] = [];
+  const fake = scriptedSite({
+    entry: "login",
+    screens: { login: loginScreen, account: [] },
+    fill: (_page, values) => {
+      typed.push(...values);
+      return signedLogin(typed) ? { next: "account", signIn: true } : {};
+    },
+  });
+  const result = await screensSignIn(fake);
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  // The check that types nothing opened the entry and stopped on the login screen; the replay with
+  // the login went on from there without opening it again.
+  expect(fake.trace).toEqual([
+    "open:/login",
+    "ask:missing_credentials",
+    "fill:login",
+    "fill:login",
+  ]);
+  expect(fake.filled("login")).toEqual([[login.username], [login.password]]);
+});
+
+it("reads a run's screens apart from each notice its screens' steps dismiss", async () => {
+  const typed: string[] = [];
+  const fake = scriptedSite({
+    entry: "login",
+    screens: { login: loginScreen, account: [] },
+    fill: (_page, values) => {
+      typed.push(...values);
+      return signedLogin(typed) ? { next: "account", signIn: true } : {};
+    },
+  });
+  const dismissed: (readonly string[] | undefined)[] = [];
+  const observe: NonNullable<SignInReplayBrowser<never>["observe"]> = (workspace, identifiers, popup, dismiss) => {
+    dismissed.push(dismiss);
+    return observeOn(fake)(workspace, identifiers, popup, dismiss);
+  };
+  const result = await screensSignIn(fake, loginScreens({ ...loginStep, dismiss: "#accept-cookies" }), observe);
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(dismissed.length).toBeGreaterThan(0);
+  expect(new Set(dismissed.map((each) => JSON.stringify(each)))).toEqual(new Set([JSON.stringify(["#accept-cookies"])]));
+});
+
+it("fails a run whose site shows a screen its screens don't know, before typing anything", async () => {
+  const fake = scriptedSite({
+    entry: "landing",
+    screens: { landing: ["#start"], login: loginScreen, account: [] },
+    fill: () => ({}),
+  });
+  const result = await screensSignIn(fake);
+  expect(Either.isLeft(result) && result.left).toMatchObject({
+    code: "RecipeFailed",
+    reason: "unknown_state",
+  });
+  expect(fake.fills).toEqual([]);
 });

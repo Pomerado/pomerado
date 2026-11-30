@@ -1,6 +1,6 @@
 import { Effect, Either } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { batchFetchCode, batchRead } from "../../src/browser/index.js";
+import { batchFetchCode, batchRead, batchReadDefaults } from "../../src/browser/index.js";
 import type {
   BatchClock,
   BatchReadResult,
@@ -152,6 +152,37 @@ describe("classifyBatchAnswer", () => {
   });
 });
 
+describe("classifyBatchAnswer for rate limits in other shapes", () => {
+  /** How the loop sorts a JSON request's answer with this status, body and `Retry-After`. */
+  const kindOf = (status: number, body: string, retryAfter = "", contentType = "application/json") =>
+    classifyBatchAnswer(status, contentType, false, true, retryAfter, body);
+
+  it("throttles a 418 or 420 that names its wait or says it is a rate limit", () => {
+    expect(kindOf(418, "", "300", "text/plain")).toBe("throttled");
+    expect(kindOf(420, '{"message":"Rate limit exceeded"}')).toBe("throttled");
+  });
+
+  it("keeps a 418 that says nothing of a limit as an answer", () => {
+    expect(kindOf(418, "I'm a teapot", "", "text/plain")).toBe("answered");
+  });
+
+  it("throttles a 2xx JSON error answer whose status is 429, or whose error is a rate limit", () => {
+    expect(kindOf(200, '{"code":429,"message":"too many requests"}')).toBe("throttled");
+    expect(kindOf(200, '{"status":429,"error":"Slow down"}')).toBe("throttled");
+    expect(kindOf(200, '{"data":null,"errors":[{"extensions":{"code":"RATE_LIMITED"}}]}')).toBe("throttled");
+  });
+
+  it("keeps a 2xx JSON answer with data, a code as text, or a long body as an answer", () => {
+    expect(kindOf(200, '{"data":{"id":1},"errors":[{"message":"Rate limited"}]}')).toBe("answered");
+    expect(kindOf(200, '{"id":1,"code":"A429"}')).toBe("answered");
+    expect(kindOf(200, '{"code":"429","name":"Route 429","price":12}')).toBe("answered");
+    expect(kindOf(200, '{"results":[1],"errors":[{"message":"Rate limit on reviews exceeded"}]}')).toBe(
+      "answered",
+    );
+    expect(kindOf(200, JSON.stringify({ code: 429, message: "x".repeat(20_000) }))).toBe("answered");
+  });
+});
+
 describe("batchRateLimitResetMs", () => {
   it("gives the reset once the site's rate-limit headers say no request remains", () => {
     expect(batchRateLimitResetMs("0", "2", null)).toBe(2000);
@@ -264,6 +295,20 @@ describe("batchRead", () => {
     expect(result.batches).toEqual([4, 2, 3, 4]);
     expect(site.sent.slice(4, 6)).toEqual([itemUrl(2), itemUrl(4)]);
     expect(bodies(result.items)).toEqual(Array.from({ length: 12 }, (_, id) => ({ id })));
+  });
+
+  it("waits a 418's Retry-After and a 200 whose JSON says 429 as throttles, then reads both", async () => {
+    const site = scriptedSite((url) =>
+      url === itemUrl(1)
+        ? [{ status: 418, headers: { "retry-after": "2" }, body: "Rate limit exceeded" }, json({ id: 1 })]
+        : url === itemUrl(2)
+          ? [json({ code: 429, message: "too many requests" }), json({ id: 2 })]
+          : [json({ id: idOf(url) })],
+    );
+    const { clock, waits } = fakeClock();
+    const result = await Effect.runPromise(batchRead(site.http, reads(4), { clock, start: 4 }));
+    expect(waits).toEqual([2000]);
+    expect(bodies(result.items)).toEqual(Array.from({ length: 4 }, (_, id) => ({ id })));
   });
 
   it("honours a Retry-After given in fractional seconds", async () => {
@@ -445,6 +490,85 @@ describe("batchFetch in the page", () => {
     expect(answer?.results).toMatchObject([{ ok: false, error: "network" }]);
   });
 
+  it("halves and waits once a whole batch's fetches fail without an answer after 20 answered, as 429s without CORS headers do", async () => {
+    vi.useFakeTimers();
+    const sentAt: number[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      sentAt.push(Date.now());
+      if (sentAt.length > 20) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ id: idOf(url) }), { headers: { "content-type": "application/json" } });
+    });
+    const pending = runBatchFetch(Array.from({ length: 40 }, (_, index) => ({ url: itemUrl(index) })));
+    await vi.advanceTimersByTimeAsync(10_000);
+    const answer = await pending;
+    // The second batch holds answers, so its failures stay network errors; the third fails whole.
+    expect(answer.batches).toEqual([16, 16, 8, 8]);
+    expect((sentAt[40] ?? 0) - (sentAt[39] ?? 0)).toBe(batchReadDefaults.backoffMs);
+    expect(answer.stopped).toEqual({ reason: "rate_limited", index: 32 });
+  });
+
+  it("returns a network error for each request, without stopping, when every fetch fails from the first", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const answer = await runBatchFetch(Array.from({ length: 40 }, (_, index) => ({ url: itemUrl(index) })));
+    expect(answer.batches).toEqual([16, 16, 8]);
+    expect(answer.stopped).toBeNull();
+    expect(answer.results.map((result) => result.error)).toEqual(Array.from({ length: 40 }, () => "network"));
+  });
+
+  it("returns a network error, without slowing or stopping, for requests that always fail among answered ones", async () => {
+    const failing = new Set([5, 17, 35, 36, 37, 38, 39]);
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (failing.has(idOf(url))) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ id: idOf(url) }), { headers: { "content-type": "application/json" } });
+    });
+    const answer = await runBatchFetch(Array.from({ length: 40 }, (_, index) => ({ url: itemUrl(index) })));
+    expect(answer.batches).toEqual([16, 16, 8]);
+    expect(answer.stopped).toBeNull();
+    expect(answer.results.map((result) => (result.ok ? "ok" : result.error))).toEqual(
+      Array.from({ length: 40 }, (_, id) => (failing.has(id) ? "network" : "ok")),
+    );
+  });
+
+  it("does not count a batch of fetches past their own timeout as a throttle, after others were answered", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+      idOf(url) < 16
+        ? Promise.resolve(new Response(JSON.stringify({ id: idOf(url) }), { headers: { "content-type": "application/json" } }))
+        : new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted")))),
+    );
+    const pending = runBatchFetch(Array.from({ length: 17 }, (_, index) => ({ url: itemUrl(index) })));
+    await vi.advanceTimersByTimeAsync(60_000);
+    const answer = await pending;
+    expect(answer.batches).toEqual([16, 1]);
+    expect(answer.stopped).toBeNull();
+    expect(answer.results[16]).toMatchObject({ ok: false, error: "network" });
+  });
+
+  it.each([
+    ["before", 16, 17],
+    ["after", 17, 16],
+  ])(
+    "counts a quick failure %s a timed-out fetch in a batch with no answer as a throttle",
+    async (_order, quick, hung) => {
+      vi.useFakeTimers();
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+        idOf(url) === quick
+          ? Promise.reject(new TypeError("Failed to fetch"))
+          : idOf(url) === hung
+            ? new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+            : Promise.resolve(new Response(JSON.stringify({ id: idOf(url) }), { headers: { "content-type": "application/json" } })),
+      );
+      const pending = runBatchFetch(Array.from({ length: 18 }, (_, index) => ({ url: itemUrl(index) })));
+      await vi.advanceTimersByTimeAsync(60_000);
+      const answer = await pending;
+      // The quick failure is sent again alone; the timed-out fetch is not.
+      expect(answer.batches).toEqual([16, 2, 1, 1]);
+      expect(answer.results[hung]).toMatchObject({ ok: false, error: "network" });
+    },
+  );
+
   it("returns results in input order and stops at a block, marking the rest not sent", async () => {
     const site = scriptedSite((url) =>
       url === itemUrl(6)
@@ -463,6 +587,24 @@ describe("batchFetch in the page", () => {
       ...[7, 8, 9].map((id) => ({ id })),
       ...Array.from({ length: 10 }, () => "not_sent"),
     ]);
+  });
+
+  it("waits out a 418 naming its wait and a 200 whose JSON says 429, then reads both", async () => {
+    vi.useFakeTimers();
+    const site = scriptedSite((url) =>
+      url === itemUrl(1)
+        ? [{ status: 418, headers: { "retry-after": "1" }, body: "Rate limit exceeded" }, json({ id: 1 })]
+        : url === itemUrl(2)
+          ? [json({ code: 429, message: "too many requests" }), json({ id: 2 })]
+          : [json({ id: idOf(url) })],
+    );
+    vi.stubGlobal("fetch", site.fetch);
+    const pending = runBatchFetch(Array.from({ length: 4 }, (_, index) => ({ url: itemUrl(index) })));
+    await vi.advanceTimersByTimeAsync(5_000);
+    const answer = await pending;
+    expect(answer.stopped).toBeNull();
+    expect(answer.results.map((result) => result.data)).toEqual([0, 1, 2, 3].map((id) => ({ id })));
+    expect(site.sent.filter((url) => url === itemUrl(1) || url === itemUrl(2))).toHaveLength(4);
   });
 
   it("stops as rate_limited within two throttled batches when the site turns to 529 after a burst", async () => {

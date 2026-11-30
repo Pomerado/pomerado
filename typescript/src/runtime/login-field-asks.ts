@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
-import type { SignInMethodChoice } from "../destinations/autofill-contracts.js";
+import { choicePicks, type SignInMethodChoice } from "../destinations/autofill-contracts.js";
 import type { FailureContextValue } from "./failure-detail.js";
 import type { InputAsker, InputRequest, Question, ValidAnswers } from "./input-request.js";
 import {
@@ -84,27 +84,55 @@ const codeClock = (channel: CodeChannel | undefined) =>
     : "Codes expire in a few minutes, so enter it as soon as it arrives.";
 
 /**
+ * A code screen's code fields when it has several, or the names of the choices it has the code
+ * picked from, and whether the last answer did not fit them.
+ */
+interface CodeBoxes {
+  readonly count: number | readonly string[];
+  readonly misfit: boolean;
+}
+
+/**
  * The code question's prompt, which says how soon to enter it (`codeClock`). With the screen's own
  * instruction for the code (`instruction`), such as to call a number or approve in an app, it
  * quotes that, cut to fit, so the owner does what the site asks; without one it names the code the
- * site sent, and how it came when the host read that from the code screen (`channel`).
+ * site sent, and how it came when the host read that from the code screen (`channel`). On a screen
+ * of several code fields (`boxes`) it ends naming the code's length; asked again after an answer
+ * that did not fit them, it opens saying so in place of `notice`, and asks for the same code, since
+ * nothing was typed.
  */
 const codePrompt = (
   site: string,
   notice: string | undefined,
   instruction: string | undefined,
+  boxes: CodeBoxes | undefined,
   channel?: CodeChannel,
 ) => {
-  const lead = notice === undefined ? "" : `${notice} `;
+  const misfit = boxes?.misfit === true;
+  const count = boxes?.count;
+  // A screen that has the code picked from named choices lists them each time it asks.
+  const choices =
+    count === undefined || typeof count === "number"
+      ? ""
+      : ` The sign-in screen takes the code as a pick of these choices, so enter the ones your code shows: ${count.join(", ")}.`;
+  const said = !misfit
+    ? notice
+    : choices === ""
+      ? `That answer didn't fit the sign-in screen's ${String(count)}-character code boxes. Nothing was typed, so the website's code still works.`
+      : "That answer didn't match the sign-in screen's choices one for one, so nothing was picked and the website's code still works.";
+  const lead = said === undefined ? "" : `${said} `;
+  const newest = notice === undefined || misfit ? "" : "newest ";
+  const end =
+    typeof count !== "number" || misfit
+      ? choices
+      : ` The sign-in screen takes a ${count}-character code, one character per box.`;
   const clock = codeClock(channel);
-  if (instruction === undefined) {
-    const newest = notice === undefined ? "" : "newest ";
+  if (instruction === undefined)
     return channel?.kind === "authenticator"
-      ? `${lead}Enter the ${newest}sign-in code your authenticator app shows for ${site}. ${clock}`
-      : `${lead}Enter the ${newest}sign-in code ${sentBy(site, channel)}. ${clock}`;
-  }
+      ? `${lead}Enter the ${newest}sign-in code your authenticator app shows for ${site}. ${clock}${end}`
+      : `${lead}Enter the ${newest}sign-in code ${sentBy(site, channel)}. ${clock}${end}`;
   const opening = `${lead}${site} shows this on its sign-in screen: “`;
-  const closing = `” Follow it, then enter the ${notice === undefined ? "" : "newest "}code here. ${clock}`;
+  const closing = `” Follow it, then enter the ${newest}code here. ${clock}${end}`;
   return `${opening}${cutTo(instruction, promptLimit - opening.length - closing.length)}${closing}`;
 };
 
@@ -114,6 +142,7 @@ const question = (
   site: string,
   notice?: string,
   instruction?: string,
+  boxes?: CodeBoxes,
   channel?: CodeChannel,
 ): Question => {
   const withNotice = (prompt: string) => (notice === undefined ? prompt : `${notice} ${prompt}`);
@@ -125,7 +154,7 @@ const question = (
       id: "code",
       type: "secret",
       secretKind: "one_time_code",
-      prompt: codePrompt(site, notice, instruction, channel),
+      prompt: codePrompt(site, notice, instruction, boxes, channel),
     };
   if (asked === "recovery_code")
     return {
@@ -224,9 +253,10 @@ const askedQuestions = (
   notice: string | undefined,
   offered: Question | undefined,
   instruction: string | undefined,
+  boxes: CodeBoxes | undefined,
   channel?: CodeChannel,
 ): Question[] => [
-  question(asked, site, notice, instruction, channel),
+  question(asked, site, notice, instruction, boxes, channel),
   ...(offered !== undefined && asked !== "code" && asked !== "recovery_code" ? [offered] : []),
 ];
 
@@ -252,11 +282,13 @@ const answerQuestion = (site: string, shown: ShownAnswerField | undefined): Ques
 
 /**
  * What the inspection read of a security answer's field: its question and its own words. A code
- * field's `questionText` is the screen's own instruction for the code.
+ * field's `questionText` is the screen's own instruction for the code, and its `codeChoices` the
+ * names of the choices the screen has the code picked from.
  */
 export interface ShownAnswerField {
   readonly questionText?: string | undefined;
   readonly questionUnread?: true | undefined;
+  readonly codeChoices?: readonly string[] | undefined;
   readonly label: string | null;
   readonly ariaLabel: string | null;
   readonly placeholder: string | null;
@@ -278,9 +310,19 @@ export const bareCode = (code: string) => code.replaceAll(/[\s-]/gu, "");
 export const fitsCodeBoxes = (code: string, boxes: number) =>
   Array.from(bareCode(code)).length === boxes;
 
-/** Whether a kept code answer does not fill its screen's code fields one character each. */
-const misfitCode = (kept: { readonly value: string } | undefined, codeBoxes?: number) =>
-  kept !== undefined && codeBoxes !== undefined && !fitsCodeBoxes(kept.value, codeBoxes);
+/**
+ * Whether a kept code answer does not fill its screen's code fields one character each, or does
+ * not name its screen's choices one for one (`choicePicks`).
+ */
+const misfitCode = (
+  kept: { readonly value: string } | undefined,
+  codeBoxes?: number | readonly string[],
+) =>
+  kept !== undefined &&
+  codeBoxes !== undefined &&
+  (typeof codeBoxes === "number"
+    ? !fitsCodeBoxes(kept.value, codeBoxes)
+    : choicePicks(kept.value, codeBoxes) === undefined);
 
 /**
  * Why a step of several code fields got no code: the code the owner or the host gave does not
@@ -293,7 +335,9 @@ export const codeDoesNotFit = "code_does_not_fit_boxes";
  * Asks the owner, in place, for a value the login does not hold, as the same `system` source as
  * every login ask, and registers the answer with the broker. An answer the field cannot take is
  * asked again, twice at most: for a code, also one that does not fill its screen's code fields one
- * character each (`codeBoxes`), whose third ends the step unanswered (`codeDoesNotFit`). An
+ * character each (`codeBoxes`), or does not name the screen's choices one for one, whose third
+ * ends the step unanswered (`codeDoesNotFit`); such a question names the code's length or lists
+ * the choices, and is asked again saying the answer did not fit. An
  * identifier, date of birth or ZIP is kept for the attempt (`given`), and a host's save offer
  * (`saveOffer`) hears the answers; a code is not kept.
  */
@@ -337,10 +381,15 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
     notice?: string,
     offerSave = false,
     attempt = 0,
-    /** A code's screen's code fields, when it has several, such as one-character boxes. */
-    codeBoxes?: number,
+    /**
+     * A code's screen's code fields, when it has several, such as one-character boxes, or the
+     * names of the choices it has the code picked from (`choicePicks`).
+     */
+    codeBoxes?: number | readonly string[],
     /** A code screen's own instruction for the code, as the host read it (`codeInstruction`). */
     instruction?: string,
+    /** Whether the last answer did not fit `codeBoxes`, so the code is asked again saying so. */
+    didNotFit = false,
     /** How the site sent the code, as the host read it from the code screen (`codeChannel`). */
     channel?: CodeChannel,
   ): Effect.Effect<Unanswered | { slot: AskedSlot; value: string }, E> =>
@@ -351,6 +400,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
         notice,
         offerSave ? saveOffer?.field : undefined,
         asked === "code" ? instruction : undefined,
+        codeBoxes === undefined ? undefined : { count: codeBoxes, misfit: didNotFit },
         asked === "code" ? channel : undefined,
       );
       const response = yield* Effect.either(
@@ -377,6 +427,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
             attempt + 1,
             codeBoxes,
             instruction,
+            misfit,
             channel,
           );
         return misfit

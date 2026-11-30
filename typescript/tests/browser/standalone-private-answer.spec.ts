@@ -395,13 +395,15 @@ for (const [name, form, selector, account, failed] of [
   });
 
 // A verified sign-in through a private answer records its question selector in a version 1
-// recipe, with no question text, answer or login value in it.
-test("records a sign-in through a security question as a version 1 recipe without its question or answer", async ({ page }) => {
+// recipe, and its screens, with no question text, answer or login value in them, a question all in
+// lowercase included.
+for (const question of ["First pet?", "what was the name of your first pet?"])
+test(`records a sign-in through the security question "${question}" as a version 1 recipe and screens without its question or answer`, async ({ page }) => {
   const site = "https://bank.example.test";
   await page.route(`${site}/login`, (route) => route.fulfill({ contentType: "text/html", body:
     '<form method="post" action="/session"><label>Email<input id="email" name="email"></label><label>Password<input id="password" name="password" type="password"></label><button id="sign-in">Sign in</button></form>' }));
   await page.route(`${site}/session`, (route) => route.fulfill({ contentType: "text/html", body:
-    '<form method="post" action="/answer"><p id="question">First pet?</p><label>Security answer<input id="answer" name="answer"></label><button id="continue">Continue</button></form>' }));
+    `<form method="post" action="/answer"><p id="question">${question}</p><label>Security answer<input id="answer" name="answer"></label><button id="continue">Continue</button></form>` }));
   await page.route(`${site}/answer`, (route) => route.fulfill({ contentType: "text/html", body:
     '<p id="identity">Signed in</p>' }));
   await page.goto(`${site}/login`);
@@ -418,7 +420,9 @@ test("records a sign-in through a security question as a version 1 recipe withou
   await page.waitForURL(`${site}/answer`);
   expect(await Effect.runPromise(auth.fill({ signedIn: { selector: "#identity" } }))).toMatchObject({ verified: true });
   const published = auth.recorder.published();
-  expect(published).toEqual({
+  // Its screens hold the same steps.
+  expect(published?.states?.states.map((state) => state.step)).toEqual(published?.recipe.steps);
+  expect(published).toMatchObject({
     recipe: {
       version: 1,
       steps: [
@@ -439,10 +443,197 @@ test("records a sign-in through a security question as a version 1 recipe withou
     },
     entryUrl: `${site}/login`,
   });
-  const text = JSON.stringify(published);
-  for (const held of ["First pet", "synthetic-first-pet", login.username, login.password, "Security answer"])
-    expect(text).not.toContain(held);
+  const text = JSON.stringify(published).toLowerCase();
+  for (const held of ["pet", "synthetic", login.username, login.password, "security answer"])
+    expect(text).not.toContain(held.toLowerCase());
 });
+
+// A device approval's screen is the page the site shows while it waits, read before the owner
+// approves, never the account the site moves on to once they do.
+test("records a sign-in through a device approval with the approval's own page as its screen", async ({ page }) => {
+  const site = "https://bank.example.test";
+  await page.route(`${site}/login`, (route) => route.fulfill({ contentType: "text/html", body:
+    '<form method="post" action="/approve"><label>Email<input id="email" name="email"></label><button id="continue">Continue</button></form>' }));
+  await page.route(`${site}/approve`, (route) => route.fulfill({ contentType: "text/html", body:
+    "<h1>Approve the sign-in on your device</h1>" }));
+  await page.route(`${site}/account`, (route) => route.fulfill({ contentType: "text/html", body:
+    '<p id="identity">Signed in</p>' }));
+  await page.goto(`${site}/login`);
+  // The owner approves on their device, and the site moves on to the account.
+  const auth = await localSignIn(page, site, makeInputAsker(() => Effect.promise(async () => {
+    await page.goto(`${site}/account`);
+    return { approved: { confirmed: true } };
+  })));
+  await Effect.runPromise(auth.recorder.step({
+    fields: [{ selector: "#email", accepts: ["email"] }],
+    submit: "#continue",
+  }, `${site}/login`, Effect.void));
+  await page.waitForURL(`${site}/approve`);
+  expect(await Effect.runPromise(auth.fill({ approval: "device" }))).toMatchObject({ approved: true });
+  expect(await Effect.runPromise(auth.fill({ signedIn: { selector: "#identity" } }))).toMatchObject({ verified: true });
+  const states = auth.recorder.published()?.states?.states;
+  expect(states?.map((state) => [state.step.approval, state.fingerprint.message])).toEqual([
+    [undefined, undefined],
+    ["device", "~ the sign-in on your device"],
+  ]);
+});
+
+// Where the question reads as a notice beside a box like the screen before it's, or the answer box
+// is one the scan doesn't count, the question is the page's message: the screens keep none of it,
+// and a run in a new session signs in through them when the site asks another question.
+for (const layout of ["after an identifier-only screen", "with a box the scan doesn't count"] as const)
+  test(`records a sign-in through a security question ${layout} without its question, and replays it when another is asked`, async ({ page }) => {
+    test.slow();
+    const site = "https://bank.example.test";
+    const shown = { question: "what was the name of your first pet?" };
+    const identifierFirst = layout === "after an identifier-only screen";
+    const screens: readonly SignInStep[] = identifierFirst
+      ? [
+          { fields: [{ selector: "#email", accepts: ["email"] }], submit: "#continue" },
+          { fields: [{ selector: "#answer", slot: "private_answer", questionSelector: "#question" }], submit: "#next" },
+          { fields: [{ selector: "#password", slot: "password" }], submit: "#sign-in" },
+        ]
+      : [
+          { fields: [{ selector: "#email", accepts: ["email"] }, { selector: "#password", slot: "password" }], submit: "#sign-in" },
+          { fields: [{ selector: "#answer", slot: "private_answer", questionSelector: "#question" }], submit: "#next" },
+        ];
+    const pages: Record<string, () => string> = identifierFirst
+      ? {
+          login: () => '<form method="post" action="/question"><label>Email<input id="email" name="email" type="email"></label><button id="continue">Continue</button></form>',
+          question: () => `<form method="post" action="/password"><p id="question">${shown.question}</p><label>Security answer<input id="answer" name="answer"></label><button id="next">Continue</button></form>`,
+          password: () => '<form method="post" action="/account"><label>Password<input id="password" name="password" type="password"></label><button id="sign-in">Sign in</button></form>',
+          account: () => '<p id="identity">Signed in</p>',
+        }
+      : {
+          login: () => '<form method="post" action="/question"><label>Email<input id="email" name="email"></label><label>Password<input id="password" name="password" type="password"></label><button id="sign-in">Sign in</button></form>',
+          question: () => `<div><h2 id="question">${shown.question}</h2><input id="answer" aria-label="Answer"><div role="button" id="next" onclick="location.href='/account'">Continue</div></div>`,
+          account: () => '<p id="identity">Signed in</p>',
+        };
+    for (const [path, body] of Object.entries(pages))
+      await page.route(`${site}/${path}`, (route) => route.fulfill({ contentType: "text/html", body: body() }));
+    await page.goto(`${site}/login`);
+    const auth = await localSignIn(page, site, makeInputAsker(() => Effect.succeed({ private_answer: "synthetic-first-pet" })));
+    const [first, ...rest] = screens;
+    if (first === undefined) throw new Error("no screen");
+    await Effect.runPromise(auth.recorder.step(first, `${site}/login`, Effect.void));
+    for (const screen of rest) {
+      await page.waitForURL((url) => url.pathname !== "/login");
+      const from = page.url();
+      expect(await Effect.runPromise(auth.fill(screen))).toMatchObject({ report: { outcome: "filled" } });
+      await page.waitForURL((url) => url.href !== from);
+    }
+    expect(await Effect.runPromise(auth.fill({ signedIn: { selector: "#identity" } }))).toMatchObject({ verified: true });
+    const published = auth.recorder.published();
+    const states = published?.states;
+    if (states === undefined) throw new Error(`no screens: ${JSON.stringify(published)}`);
+    const text = JSON.stringify(published).toLowerCase();
+    for (const held of ["pet", "synthetic", login.username, login.password]) expect(text).not.toContain(held.toLowerCase());
+    // A run in a new session, where the site asks another question.
+    shown.question = "what was the name of your first school?";
+    await page.goto("about:blank");
+    const prompts: string[] = [];
+    const secrets = makeRunSecrets();
+    const ask = makeInputAsker((request) =>
+      Effect.sync(() => {
+        const question = request.questions[0];
+        if (question?.type === "credential") return { login: { ...login, saveLogin: false } };
+        prompts.push(question?.prompt ?? "");
+        return { private_answer: "synthetic-first-school" };
+      }),
+    );
+    const { keyboard } = await hostKeyboard(page);
+    expect(await Effect.runPromise(signInForRun({
+      states,
+      entryUrl: `${site}/login`,
+      browser: makeSignInBrowser({ page: await hostPage(page), keyboard, siteOrigin: site, authenticationOrigins: [], typing: { typed: false } }),
+      login: localSignInLogin({ ask, register: secrets.register, siteOrigin: site }),
+      ask,
+      secrets,
+      site: "bank.example.test",
+      siteOrigin: site,
+    }))).toEqual({ alreadySignedIn: false });
+    expect(prompts).toEqual(["bank.example.test asks this security question: what was the name of your first school?"]);
+  });
+
+// Two questions on one page in a row, or with a page between them, and a run in a new session
+// answers each question the site asks there, and only once: a question the site asks again after
+// its answer, whatever else the page says, ends the run.
+for (const between of [false, true])
+  test(`replays a sign-in through two security questions on one page${between ? " with a page between them" : " in a row"}`, async ({ page }) => {
+    test.slow();
+    const site = "https://bank.example.test";
+    const [pet, street] = ["what was the name of your first pet?", "what was the name of your first street?"];
+    const shown = { questions: [pet, street], at: 0 };
+    const answer: SignInStep = { fields: [{ selector: "#answer", slot: "private_answer", questionSelector: "#question" }], submit: "#next" };
+    const pages: Record<string, () => string> = {
+      login: () => '<form method="post" action="/question"><label>Email<input id="email" name="email"></label><label>Password<input id="password" name="password" type="password"></label><button id="sign-in">Sign in</button></form>',
+      question: () => {
+        const [intro, action] = shown.at % 2 === 0 ? ["answer to go on", between ? "/between" : "/question"] : ["one more to go", "/account"];
+        const question = shown.questions[shown.at % 2];
+        shown.at += 1;
+        return `<form method="post" action="${action}"><p>${intro}</p><p id="question">${question}</p><label>Security answer<input id="answer" name="answer"></label><button id="next">Continue</button></form>`;
+      },
+      between: () => '<form method="post" action="/question"><p>one more question</p><button id="more">Continue</button></form>',
+      account: () => '<p id="identity">Signed in</p>',
+    };
+    for (const [path, body] of Object.entries(pages))
+      await page.route(`${site}/${path}`, (route) => route.fulfill({ contentType: "text/html", body: body() }));
+    await page.goto(`${site}/login`);
+    const auth = await localSignIn(page, site, makeInputAsker(() => Effect.succeed({ private_answer: "synthetic-answer" })));
+    await Effect.runPromise(auth.recorder.step(
+      { fields: [{ selector: "#email", accepts: ["email"] }, { selector: "#password", slot: "password" }], submit: "#sign-in" },
+      `${site}/login`,
+      Effect.void,
+    ));
+    const more: SignInStep = { fields: [], submit: "#more" };
+    await page.getByText(pet).waitFor();
+    for (const [screen, shows] of [
+      [answer, between ? "one more question" : street],
+      ...(between ? [[more, street]] : []),
+      [answer, "Signed in"],
+    ] as [SignInStep, string][]) {
+      expect(await Effect.runPromise(auth.fill(screen))).toMatchObject({ report: { outcome: "filled" } });
+      await page.getByText(shows).waitFor();
+    }
+    expect(await Effect.runPromise(auth.fill({ signedIn: { selector: "#identity" } }))).toMatchObject({ verified: true });
+    const published = auth.recorder.published();
+    const states = published?.states;
+    if (states === undefined) throw new Error(`no screens: ${JSON.stringify(published)}`);
+    const text = JSON.stringify(published).toLowerCase();
+    for (const held of ["pet", "street", "synthetic"]) expect(text).not.toContain(held);
+    // Runs in a new session: the site asks two other questions, then asks one again after its answer.
+    const replay = async (questions: string[]) => {
+      shown.questions = questions;
+      shown.at = 0;
+      await page.goto("about:blank");
+      const prompts: string[] = [];
+      const secrets = makeRunSecrets();
+      const ask = makeInputAsker((request) =>
+        Effect.sync(() => {
+          const question = request.questions[0];
+          if (question?.type === "credential") return { login: { ...login, saveLogin: false } };
+          prompts.push(question?.prompt ?? "");
+          return { private_answer: "synthetic-answer" };
+        }),
+      );
+      const { keyboard } = await hostKeyboard(page);
+      const signedIn = await Effect.runPromise(Effect.either(signInForRun({
+        states,
+        entryUrl: `${site}/login`,
+        browser: makeSignInBrowser({ page: await hostPage(page), keyboard, siteOrigin: site, authenticationOrigins: [], typing: { typed: false } }),
+        login: localSignInLogin({ ask, register: secrets.register, siteOrigin: site }),
+        ask,
+        secrets,
+        site: "bank.example.test",
+        siteOrigin: site,
+        timing: { stepWaitMs: 8_000, pollMs: 250 },
+      })));
+      return { signedIn: signedIn._tag === "Right", prompts: prompts.map((prompt) => prompt.replace("bank.example.test asks this security question: ", "")) };
+    };
+    const [school, teacher] = ["what was the name of your first school?", "what was the name of your first teacher?"];
+    expect(await replay([school, teacher])).toEqual({ signedIn: true, prompts: [school, teacher] });
+    expect(await replay([school, school])).toEqual({ signedIn: false, prompts: [school] });
+  });
 
 // A run replays such a recipe, here the version 3 an earlier build wrote: it asks for the login and
 // the private answer on each run, from the question the screen shows then, and keeps neither once

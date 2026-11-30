@@ -953,13 +953,14 @@ test.describe("readiness before acting", () => {
 
   test("an Intro.js-style tour covering the page is closed with its skip button", async ({ page }) => {
     await page.setContent(`
-      <button id="target">Save</button>
+      <button id="target">Next</button>
       <div class="introjs-overlay" style="position:fixed;inset:0;opacity:0.8;background:#000"></div>
       <div class="introjs-tooltipReferenceLayer" style="position:fixed;top:40px;left:40px">
         <div class="introjs-tooltip" role="dialog">
           <div class="introjs-tooltip-header"><h1 class="introjs-tooltip-title">Welcome</h1>
           <a class="introjs-skipbutton" role="button" tabindex="0">×</a></div>
           <div class="introjs-tooltiptext">Here is your dashboard.</div>
+          <a class="introjs-nextbutton" role="button" tabindex="0">Next</a>
         </div>
       </div>
       <script>
@@ -968,7 +969,7 @@ test.describe("readiness before acting", () => {
           document.querySelector(".introjs-tooltipReferenceLayer").remove();
         }, 100);
       </script>`);
-    const answer = await ready(page, `page.locator("#target")`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
+    const answer = await ready(page, `page.getByRole("button", { name: "Next" })`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
     expect(answer).toMatchObject({ dismissed: 1 });
   });
 
@@ -1005,14 +1006,49 @@ test.describe("readiness before acting", () => {
     expect(answer).toMatchObject({ dismissed: 0, extra: { clicks: "1", tour: 0 } });
   });
 
-  test("a cookie banner over the control is accepted, then the control is ready", async ({ page }) => {
+  test("a panel that opens later in a second tab is closed in that tab before the next click", async ({ page }) => {
+    const tab = await page.context().newPage();
+    await tab.setContent(`
+      <button id="target" onclick="this.textContent = 'Saved'">Save</button>
+      <script>window.openPanel = () => document.body.insertAdjacentHTML("beforeend",
+        '<div style="position:fixed;inset:0;background:#fff"><button id="close" onclick="this.parentElement.remove()">Close</button></div>');</script>`);
+    const answer = await ready(
+      page,
+      `context.pages()[1].locator("#target")`,
+      `dismiss: context.pages()[1].locator("#close")`,
+      `(async () => {
+        const tab = context.pages()[1];
+        await tab.evaluate(() => window.openPanel());
+        await tab.locator("#target").click({ timeout: 2000 });
+        await result.release();
+        return tab.locator("#target").textContent();
+      })()`,
+    );
+    expect(answer.extra).toBe("Saved");
+  });
+
+  test("a cookie banner that hides the page is accepted, then the control is ready", async ({ page }) => {
     await page.setContent(`
-      <button id="target" style="position:fixed;bottom:10px;left:10px">Continue</button>
+      <main hidden><button id="target">Continue</button></main>
       <div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;height:120px;background:#fff">
         <button id="onetrust-accept-btn-handler">Accept All Cookies</button></div>
-      <script>document.querySelector("#onetrust-accept-btn-handler").onclick = () => { document.querySelector("#onetrust-banner-sdk").style.display = "none"; };</script>`);
+      <script>document.querySelector("#onetrust-accept-btn-handler").onclick = () => { document.querySelector("#onetrust-banner-sdk").style.display = "none"; document.querySelector("main").hidden = false; };</script>`);
     const answer = await ready(page, `page.locator("#target")`, `dismiss: page.locator("#onetrust-accept-btn-handler"), stableMs: 100`);
     expect(answer).toMatchObject({ dismissed: 1 });
+  });
+
+  test("a close control is never read while the control is ready", async ({ page }) => {
+    await page.setContent(`<button id="target">Save</button>`);
+    const answer = await call(
+      page,
+      `const close = page.locator("#close");
+      let reads = 0;
+      const filter = close.filter.bind(close);
+      close.filter = (options) => { reads += 1; return filter(options); };
+      const result = await waitForReady(page.locator("#target"), { dismiss: close, watch: false, noProgressMs: 600, timeout: 4000 });
+      return { dismissed: result.dismissed, reads };`,
+    );
+    expect(answer.result).toEqual({ dismissed: 0, reads: 0 });
   });
 
   test("a control inside a collapsed accordion section is expanded once, then ready", async ({ page }) => {
@@ -1126,6 +1162,21 @@ test.describe("readiness before acting", () => {
     const answer = await ready(page, `page.getByRole("button", { name: "Save" })`, "");
     expect(answer.reason).toBe("ready_ambiguous");
     expect(answer.message).toMatch(/: 2 visible elements match; /u);
+  });
+
+  test("two visible links that open the same page are one control", async ({ page }) => {
+    const link = `<a href="https://shop.example.test/orders/1">View order</a>`;
+    await page.setContent(`<p>Box 1 ${link}</p><p>Box 2 ${link}</p>`);
+    const answer = await ready(page, `page.getByRole("link", { name: "View order" })`, "");
+    expect(answer).toMatchObject({ waitedFor: [] });
+  });
+
+  test("two visible links with the same text that open different pages stay ambiguous", async ({ page }) => {
+    await page.setContent(`
+      <p>Order 1 <a href="https://shop.example.test/orders/1">View order</a></p>
+      <p>Order 2 <a href="https://shop.example.test/orders/2">View order</a></p>`);
+    const answer = await ready(page, `page.getByRole("link", { name: "View order" })`, "");
+    expect(answer.reason).toBe("ready_ambiguous");
   });
 
   test("a control that never appears fails naming it absent, and a hidden one naming it hidden", async ({ page }) => {

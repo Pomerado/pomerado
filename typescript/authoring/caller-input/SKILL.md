@@ -21,7 +21,8 @@ separately are both applied as given, even when they're far apart.
 1. Express in the input schema everything it can hold, so the host refuses a bad value before
    the script runs: each field's type, an enum of the site's full set of options when the
    options are fixed, a minimum and maximum for numbers, counts and lengths, a format such as a
-   date-only `CalendarDate` or a pattern for a code, and which fields are required.
+   date-only `CalendarDate` or a pattern for a code, and which fields are required. A URL input
+   accepts every link form the site itself uses for the same kind of page.
 2. Check every rule the schema cannot hold before any site action, and throw
    `new errors.InvalidInput(message, { field })` at once, starting "Caller input error:" and
    naming the field and the rule. Such rules include:
@@ -38,7 +39,7 @@ separately are both applied as given, even when they're far apart.
    - at least one of a set the tool needs one of, such as a record's number or its name.
 
    When the refusal is obvious, start the message with "Caller input error:" so the caller gets
-   it at once. It is obvious when the input alone breaks a rule of the task, as above, checked
+   it. It is obvious when the input alone breaks a rule of the task, as above, checked
    before any site action. It is also obvious when the page itself refuses the value in its own
    words, which the message quotes, or when the site's own lookup of a record's own key, such as
    an order, ticket or item number, or the site's own link to that record, shows the site's
@@ -51,8 +52,20 @@ separately are both applied as given, even when they're far apart.
 3. Throw the error that matches what happened:
    - `InvalidInput`: the caller's value is wrong or the site does not offer it. It breaks a rule
      above, or is not among the options the page lists, such as a store missing from its
-     picker. Pass `field`, and `available`, every option the page offers
-     as selectable, exactly as shown, whenever the page lists them. When the page refuses the
+     picker. For a filter or checkbox list, prefer reading the options the control offers
+     before acting on one named after the caller's value, and refuse with those options when
+     the value isn't there. Pass `field`, and `available`, every option the page offers
+     as selectable, exactly as shown, whenever the page lists them, and `available: []` when it
+     lists none, the refusal has no `kind` and its message doesn't start "Caller input error:".
+     `available` lists only values
+     the caller could send back in that field, and a range goes in the message. When a refusal
+     lists choices, list the site's standalone named options before entries from a broader list
+     or picker. When those choices are ids, prefer giving each one's name in the message, plus
+     whatever tells near-duplicates apart. In any list of choices a result returns, prefer
+     pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
+     option taken from the
+     caller's own account goes in `available` as `{ label, accountSpecific: true, maskedLabel }`,
+     marked as a question's option is ("Declare, read, ask", step 3). When the page refuses the
      value with an error of its own, prefer passing as `field` the input that error belongs to,
      matched by where the page puts it, such as the field or label it sits under, or the field
      whose `aria-describedby` points at it, even when its words don't name the field. An error
@@ -85,15 +98,15 @@ separately are both applied as given, even when they're far apart.
      won't apply, or a location it says it does not serve, on a read: not an error (core skill,
      the input schema, "Inputs that tailor the answer").
    - An option the page lists but greys out, such as a booked date or a sold-out size: not an
-     error on a read, `InvalidInput` with `available` on a write (core skill, "Configure, then
+     error on a read, the site's no to a valid request on a write (core skill, "Configure, then
      read"); a write follows the site's preselected substitute only when the caller's own task
      asks for whatever the site ends up with (writes skill).
    - A read whose site says no to the whole request, such as a product it no longer sells,
      prefers returning that no as a declared refusal with `site_message` over throwing (writes
      skill).
-   - A write that declines the task because the caller's own limit or the page's state rules it
-     out, such as a total over the caller's price limit or a product number whose page names
-     another item than the caller's: `InvalidInput`, thrown before the mark of the commit it
+   - A write that declines the task because the caller's own limit or value rules it out, such
+     as a total over the caller's price limit or a product number whose page names another item
+     than the caller's: `InvalidInput`, thrown before the mark of the commit it
      guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason
      as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available`
      where the page lists choices, and give in the message the values the caller needs, such as
@@ -108,26 +121,28 @@ separately are both applied as given, even when they're far apart.
      differs from the caller's value: prefer `InvalidInput`, with `field` that input and
      `available` that record as the input takes it, over `InputNotApplied`, which is for a valid
      value the page didn't apply. Don't return that record's data as the caller's answer.
-   - When the site itself says no to a valid request, such as an item out of stock or a variant
-     it does not offer, prefer the writes skill's refusal quoting the site.
+   - When the site itself says no to a valid request, such as an item out of stock, return the
+     writes skill's refusal quoting the site.
    - A write whose steps may have changed the site and then failed or could not confirm the
      change: let it end as a possible change, which is never retried. Never throw
      `InvalidInput` or `InputNotApplied` to make it look untouched (writes skill).
-   - A control the tool could not find, open or read, or a page that changed: `OperationFailure`,
-     never `InvalidInput` or `InputNotApplied`.
+   - A control the site has but the tool could not find, open or read, or a page that changed:
+     `OperationFailure`, never `InvalidInput` or `InputNotApplied`.
    - Prefer a fast refusal for an item the site has no record of. A tool that takes an item's
      id, key or URL, such as a product, listing, stock or order number, treats the site's own
      not-found or no-results page for that value as `InvalidInput`, with `field` that input and
-     the site's words quoted in the message, before any commit mark. It never throws another
+     the site's words quoted in the message, before any commit mark; in a read over several
+     identifiers, list it as missing instead (core skill, Partial results). It never throws another
      error for that page and never waits out a timeout for controls the page won't show. This
      holds for signed-in tools and writes too.
 
    Never pick another value for the caller, such as a near match, the page's default or the
-   first option, except a value that matches several site entries equally, where the tool may
+   first option, except a value that matches several site entries equally, where a read may
    take the first and return the one it used, or a read's looser match, returning the option it
-   used (core skill), and never report a refused or
-   unapplied value in the output instead of throwing, such as a `sort_applied: false` flag or a
-   "best-effort" or "lookup-only" description. The cases above that return results with what
+   used, but never for an address, pickup or drop-off value (core skill), and never report a
+   refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
+   flag or a "best-effort" or "lookup-only" description. The cases above that return results
+   with what
    applied, and a declared refusal, are the only exceptions.
 
 ## Ask the caller during a run
@@ -142,13 +157,13 @@ Try first. Ask only for what the page or the caller uniquely knows at that point
   tool's purpose is declined, never asked (writes skill);
 - which of several site entries the caller's value matches equally, such as a restaurant with
   several locations or a city with several airports, with those entries as the options, each
-  selecting exactly one, when the tool asks instead of taking the first in the site's order;
-  each tool decides which (core skill). That is ambiguous, as is a near-miss name the site
+  selecting exactly one, when the tool asks rather than refusing with them or, in a read, rather
+  than taking the first in the site's order; no tool takes the first for an address, pickup or
+  drop-off value (core skill). That is ambiguous, as is a near-miss name the site
   offers alternatives for: prefer not starting a refusal of either with "Caller input error:"
   (above). A day or option the page greys out, with or without a reason, is not ambiguous and
   never a question (core skill, "Configure, then read");
-- a code that is not part of signing in (auth skill): another code the site sends to confirm a
-  protected action after sign-in, or a code the site sends during a write, signed out too
+- a code that is not part of signing in (auth skill): a code the site sends during a write, signed out too
   (writes skill), such as a confirmation code by text or email;
 - a fact only the caller has that the site now asks for.
 
@@ -199,7 +214,7 @@ already asked for, or to solve a CAPTCHA.
    - `{ type: "text", prompt, maxLength? }`: free text.
    - `{ type: "confirm", prompt, followUp? }`: yes or no, returned as `{ confirmed }`.
    - `{ type: "secret", secretKind, prompt, maxLength? }`: a code the site sent that is
-     not part of signing in, to confirm an action after sign-in or during a write, signed
+     not part of signing in, during a write, signed
      out too (`one_time_code`; a code that is part of signing in is a `code` field of the
      `authenticate` step, never a question), an
      authenticator code (`totp`, which a saved login's TOTP fills without asking) or
@@ -212,38 +227,64 @@ already asked for, or to solve a CAPTCHA.
      with `ask` instead. Prefer a `secret` question of kind `private_text` for an access
      code, such as a gate, door, alarm or lockbox code.
    - When the host says it fills the card from a payment method, never ask for card
-     parts: call `fillCard({ fields: [{ selector, slot }], total })` with each card
-     field's own selector, even inside the payment processor's frame, its slot
+     parts: call `fillCard({ fields: [{ selector, slot }], total })` in the act step that
+     presses pay, never as a `card_fill` execution, with each card field's own CSS selector, matching one editable field across the page's frames,
+     even inside the payment processor's frame, its slot
      (`card_number`, `card_expiry`, `card_cvc`) and the order total the checkout shows as
      `{ amount, currency }`. On a checkout the site opened in a pop-up, also pass
      `popup: { opener: "primary", origin }` as a sign-in step names it. The host fills
-     the card and clicks nothing, so submit the payment in a later call under the
-     write's commit rules. Prefer filling the card last: settle and read back everything
-     else the order needs first, then fill the card and submit the payment with no step
-     between where the checkout allows it, since a step that leaves or reloads the
-     checkout can clear the card. Wherever source calls `fillCard`, no source reads a
-     field's value or the page's markup, runs or plants code in the page, opens a
-     DevTools session, takes an accessibility snapshot, screenshot or PDF of the page,
-     records the page, or reads a request body, so delete such probes before you fill
-     the card. A ZIP or postal-code field in the card form is slot `billing_postal_code`,
-     named in the same call as the card's other fields: the host fills it from the
-     payer's billing address.
+     the card and clicks nothing, so the step that calls `fillCard` goes straight on to
+     every press after it, under the write's commit rules: any submit that sends the
+     card, then pay. The host reviews that whole step before the cardholder approves,
+     then runs it through with no other review. Fill the card last: first settle and read
+     back everything that can change the order, such as the pickup or delivery time,
+     quantities and options, and every pre-checked box, such as one that saves the payment
+     details, with any question about them answered; then fill the card and press pay in
+     that one step, with no question between them unless the checkout itself requires one.
+     The filled card lasts only minutes, a step that leaves or reloads the checkout clears
+     it, and a host may refuse to fill it again once a request that may have charged went
+     out. So never leave the checkout once the card is in: when something must change
+     after that, such as a pickup time that moved from 12:15 to 12:30, don't go back to
+     change it, and don't press again in a later step after a press failed, unless the
+     host says the press never reached the site. Report it instead: a build ends with
+     `report_blocked` naming it, and a run fails saying so, before the order's commit
+     mark when it can. A tool that pays never reads a field's
+     value or the page's markup, runs or plants code in the page, opens a DevTools
+     session, takes an accessibility snapshot, screenshot or PDF of the page, records the
+     page, or reads a request body, in any step: write every act step that way from the
+     start, reading what the page shows as text instead. Only an explore step before the
+     card is filled may, so delete such probes before the step that fills the card. A ZIP
+     or postal-code field in the card form is slot `billing_postal_code`, named in the
+     same call as the card's other fields: the host fills it from the payer's billing
+     address.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
-   reads. Values are unique within a question. Offer only options the page will accept:
-   skip taken seats, disabled slots and sold-out items. The value never leaves the run;
-   the caller sees only the label.
+   reads. Values are unique within a question. Take each option from the items the page
+   lists for that choice, never from other text on the page. Offer only options the page
+   will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
+   the run; the caller sees only the label. Mark an option that stops the write with
+   `declines: true`. Picking it is the caller's no, as a confirm's no is.
 3. Mark an option taken from the caller's own account (a saved traveler, address, card
-   or account) with `accountSpecific: true` and a `maskedLabel` that keeps it
-   recognizable without its numbers or email, such as `"Jane D. •••• 7890"`. The API
-   and MCP show the masked label with a notice; only the owner's protected page shows
-   the full label. A masked label that still shows five or more digits or an email
-   address is replaced by the label's last four digits or a numbered placeholder.
+   or account) with `accountSpecific: true`, a `label` that reads in full as the site
+   shows the entry, and a `maskedLabel` that keeps it
+   recognizable without its numbers or email: a card's brand and last four digits, an
+   address's saved label name without its recipient, street, city or ZIP, or a numbered
+   placeholder for an address with no label name. A host that masks shows the masked
+   label with its own notice; other hosts show the full label. A masked label
+   that still shows five or more digits or an email address is replaced by the label's
+   last four digits or a numbered placeholder. Prefer a prompt that doesn't say labels
+   are masked or point the caller to a protected page: a host that masks says so itself.
+   Prefer taking the saved entry the caller
+   can name as an optional input, matching each entry whose full label contains it as
+   whole words or whose masked label it is, and ask only when the input is empty or
+   matches no entry or several,
+   offering only the matches when several match.
    A purchase's final confirm, a choice or a confirm, also passes `order` with the
    checkout's `currency`, its `items` (each `name`, `quantity`, `unit` for an item sold by
    weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
-   which everyone sees unmasked, so never the address or card.
+   and `delivery` (`method` and `date`) when the checkout shows them, which everyone sees
+   unmasked, so never the address or card.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;
@@ -259,7 +300,8 @@ already asked for, or to solve a CAPTCHA.
 
 The run waits with its browser open and its active budget stopped, and the next call
 starts on the same page. Continue from there. Do not reload, search again or repeat an
-earlier step, and never resubmit anything the run already submitted. A second click on a
+earlier step, except to take a quote again as the writes skill says, and never resubmit anything
+the run already submitted. A second click on a
 marked step is not a resubmission when `blockingRequiredFields` returned the fields you
 asked for and you called `notCommitted` for that step before asking: fill the answers, check
 the step again, then call `enteringCommit` again for that step, and click once, as the writes

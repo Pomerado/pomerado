@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { foldChoiceText } from "../runtime/text.js";
+import { foldChoiceText, unitAmount } from "../runtime/text.js";
 import { typeKeys, typingPauses } from "../runtime/typing-pace.js";
 import { fieldName } from "./field-name.js";
 
@@ -82,6 +82,18 @@ export const CalendarDate = Schema.String.pipe(
 export const blockingFieldsHook = "__pomeradoBlockingFields";
 
 /**
+ * The attribute core's pickers put on an option of a site's list before it is pressed, so a host
+ * can tell their press from one of a script's own by its presence on the pressed element or an
+ * element holding it, while it handles the press. Its value varies: `pickValue` and `pickValues`
+ * set their own (and `-hit` on a row's button) and clear it when they end, and `chooseOption` and
+ * the row `pickerMatchAddress` returns for the script to click carry it empty, left in place.
+ */
+export const pickedOptionMark = "data-pomerado-pick";
+
+/** Words of a validation message, such as "Required" or "This field is required.", rather than a field's name. */
+export const formControlMessageWords = /\brequired\b|\b(?:is|are) (?:missing|not valid)\b|\bthis field\b|\bplease (?:enter|select|choose|provide|fill|complete|correct)\b|\benter a valid\b|\bmust (?:be|contain|have|match)\b|\bcan(?:not|'t|’t| not) be (?:blank|empty)\b|\binvalid\b|\bist erforderlich\b|\bes (?:obligatorio|requerido)\b|\best (?:obligatoire|requis)\b/i;
+
+/**
  * Page code for a Kernel call body, where `page` is in scope: paste it at the top of the code
  * string, then call its functions with your verified Playwright locators. Every function reads
  * back that the page took the value and throws an Error whose message is a fixed reason, never a
@@ -115,8 +127,12 @@ export const blockingFieldsHook = "__pomeradoBlockingFields";
  * - `chooseOption(control, wanted, { timeout }?)`: chooses the one option of a native select or a
  *   custom dropdown whose label or value is one of `wanted` (a string or a list of alternate
  *   spellings, such as `["CA", "California"]`), ignoring case, accents, spacing and punctuation.
- *   A label that equals one wins over a value that does; a label that only holds it among other
- *   words is no match; two different options at the winning rank are ambiguous, while copies with one label and a value, both as read, such as a country
+ *   A label that equals one wins over a value that does, and a value that does over a label that
+ *   states the same number followed only by the same unit written another way, such as 2lb,
+ *   2 lbs or 2 pounds for 2 lb, while 2 alone never takes 2 lb, and that over a label that is
+ *   one of them read joined, as `rankChoices` reads names, such as Zorb150 for Zorb-150; a label
+ *   that only holds it among other words is no match; two different options at the winning rank are
+ *   ambiguous, while copies with one label and a value, both as read, such as a country
  *   listed twice, are one option, so the first enabled copy is chosen. A custom dropdown is
  *   opened, its own listbox found through `aria-controls` or `aria-owns` (else the one visible
  *   listbox), typed into when it filters as you type, and scrolled when it renders its options as
@@ -188,9 +204,24 @@ export const blockingFieldsHook = "__pomeradoBlockingFields";
 export const formControlsCode = String.raw`
 const formControlFailure = (reason) => Object.assign(new Error(reason), { name: "FormControlFailure" });
 /** Words of a validation message, such as "Required" or "This field is required.", rather than a field's name. */
-const formControlMessageWords = /\brequired\b|\b(?:is|are) (?:missing|not valid)\b|\bthis field\b|\bplease (?:enter|select|choose|provide|fill|complete|correct)\b|\benter a valid\b|\bmust (?:be|contain|have|match)\b|\bcan(?:not|'t|’t| not) be (?:blank|empty)\b|\binvalid\b|\bist erforderlich\b|\bes (?:obligatorio|requerido)\b|\best (?:obligatoire|requis)\b/i;
+const formControlMessageWords = ${String(formControlMessageWords)};
 /** Folds case, accents, spacing and punctuation, so "Joe’s Café" and "joes cafe" name the same option. */
 const formControlText = ${String(foldChoiceText)};
+/** A number followed only by its unit, written one way, so "2 pounds" and "2lb" state "2 lb". */
+const formControlAmount = ${String(unitAmount)};
+/**
+ * Folded text without the spaces, hyphens, dashes and apostrophes between two letters or numbers,
+ * except between two digits or before a number's minus sign, as rankChoices joins a name, so
+ * "Zorb-150" and "Zorb150" name the same option while "29-59" never names "2959".
+ */
+const formControlJoined = (text) =>
+  formControlText(text).replace(/[\s'\u2018\u2019\u02bc\-\u2010-\u2015]+/gu, (run, at, all) => {
+    const before = all[at - 1] ?? "";
+    const after = all[at + run.length] ?? "";
+    const digits = /\p{N}/u.test(before) && /\p{N}/u.test(after);
+    const sign = /^\s.*[-\u2010-\u2015]$/u.test(run) && /\p{N}/u.test(after);
+    return !/[\p{L}\p{N}]/u.test(before) || !/[\p{L}\p{N}]/u.test(after) || digits || sign ? run : "";
+  });
 const formControlFrame = async (control, options) => {
   const handle = await control.elementHandle(options);
   const frame = handle === null ? null : await handle.ownerFrame();
@@ -228,16 +259,21 @@ const formControlDateCandidates = (iso, format, locale) => {
   return [...new Set(candidates)];
 };
 /**
- * The one option a choice names, by rank: label, then value, then, only with words set, as for a
- * date's part, whole words of the label.
+ * The one option a choice names, by rank: label, then value, then a label stating its number and
+ * unit another way, then a label that is one once both are joined (formControlJoined), then, only
+ * with words set, as for a date's part, whole words of the label.
  */
 const formControlPick = (read, wanted, words = false) => {
-  const options = read.map((option) => ({ ...option, label: formControlText(option.label), value: formControlText(option.value) }));
+  const options = read.map((option) => ({ ...option, label: formControlText(option.label), value: formControlText(option.value), amount: formControlAmount(option.label) }));
   const names = new Set(wanted.map(formControlText).filter((name) => name !== ""));
+  const amounts = new Set(wanted.map(formControlAmount));
+  const joinedNames = new Set(wanted.map(formControlJoined).filter((name) => name !== ""));
   const wordsOf = (label) => label.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const ranks = [
     (option) => names.has(option.label),
     (option) => option.value !== "" && names.has(option.value),
+    (option) => option.amount !== undefined && amounts.has(option.amount),
+    (option) => joinedNames.has(formControlJoined(option.label)),
     ...(words ? [(option) => [...names].some((name) => (" " + wordsOf(option.label).join(" ") + " ").includes(" " + name + " "))] : []),
   ];
   for (const rank of ranks) {
@@ -371,6 +407,7 @@ const formControlChooseCustom = async (control, wanted, timeout, words) => {
   if (picked.failure) throw formControlFailure(picked.failure);
   const option = listbox.locator("[role=option]").nth(picked.option.index);
   await option.scrollIntoViewIfNeeded({ timeout });
+  await option.evaluate((element, mark) => element.setAttribute(mark, ""), ${JSON.stringify(pickedOptionMark)}, { timeout });
   await option.click({ timeout });
   const chosen = options[picked.option.index];
   // The control shows the choice as its label or one of the wanted names, alone or as whole words

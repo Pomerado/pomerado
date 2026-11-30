@@ -1,7 +1,12 @@
 import { Schema } from "effect";
 import { formControlsCode } from "../browser/form-controls.js";
 import { accessibleNames } from "./accessible-name.js";
-import { maximumCodeBoxes, type AutofillPopup, type DateOfBirthFormat } from "./autofill-contracts.js";
+import {
+  digitNames,
+  maximumCodeBoxes,
+  type AutofillPopup,
+  type DateOfBirthFormat,
+} from "./autofill-contracts.js";
 import { elementReadMs, locateCode, questionTextCode } from "./autofill-locate-code.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
 import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
@@ -28,10 +33,78 @@ import { pageControlsCode } from "./page-controls.js";
  * A field that is no box, or a screen with fewer than two, has none. Attributes only, never a value.
  * When the step names one code field and it is the first box of such a row by its `maxlength`, as
  * a code screen the recipe never recorded may show, `codeBoxRow` names each other box of that same
- * row, in order, by a selector that matches it alone in its document or shadow root: its id, else
- * its name, else its `aria-label`. A row with a box none of those name alone, or with more than
- * `maximumCodeBoxes` boxes, has none.
+ * row, in order, by a selector that matches it alone in its document or shadow root (`nameOfCode`):
+ * its id, else its name, else its `aria-label`. A row with a box none of those name alone, or with
+ * more than `maximumCodeBoxes` boxes, has none. A step that names one code field also has that
+ * field, then each other box of such a row, named for a library to keep (`keptCodeBoxes`), so a
+ * code screen found by attributes alone can be kept as a recorded screen.
  */
+/**
+ * The slots whose field must hold nothing at all before the host types into it: a secret that may
+ * hold symbols alone, so any remnant may be part of one.
+ */
+const strictSlots: ReadonlySet<string> = new Set(["password", "private_answer"]);
+
+/**
+ * Page code: the row of one-character boxes a box sits in, by the rule `codeBoxesCode` gives, else
+ * null: its boxes in page order and how they take one character (`limit`), by their `maxlength` of 1
+ * (`maxlength`), or by the page's own script (`script`) only where `script` says to look for one,
+ * among at most `mostBoxes`. A row by its `maxlength` may hold fewer than two boxes, or more than
+ * `mostBoxes`; with `off`, it holds the boxes the page switched off too, as a page that switches
+ * each box on once the one before it holds a digit, which a fill waits for (`untrustedTarget`).
+ */
+export const codeRowCode = `(element, script, mostBoxes, off = false) => {
+  const textTypes = ["", "text", "tel", "number", "password", "search"];
+  const shown = (node) => {
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && node.checkVisibility({ visibilityProperty: true });
+  };
+  const shownChildren = (node) => Array.from(node.children).filter(shown);
+  const editable = (control, switchedOff = false) => {
+    if (control.tagName !== "INPUT") return false;
+    if (!textTypes.includes((control.getAttribute("type") ?? "").toLowerCase())) return false;
+    if ((control.disabled && !switchedOff) || control.readOnly) return false;
+    return shown(control);
+  };
+  if (!editable(element)) return null;
+  if (element.maxLength === 1) {
+    const screen = element.form ?? element.getRootNode();
+    const boxes = Array.from(screen.querySelectorAll("input")).filter((control) => editable(control, off) && control.maxLength === 1);
+    return { boxes, limit: "maxlength" };
+  }
+  if (element.maxLength >= 0 || !script || element.parentNode === null) return null;
+  let boxes = Array.from(element.parentNode.children).filter(editable);
+  const wrapper = element.parentElement;
+  if (boxes.length === 1 && wrapper?.parentNode) {
+    boxes = shownChildren(wrapper.parentNode).map((child) => {
+      const held = shownChildren(child);
+      return held.length === 1 ? held[0] : null;
+    });
+    if (!boxes.every((control) => control !== null && editable(control))) return null;
+  }
+  if (boxes.length > mostBoxes || boxes.some((control) => control.maxLength >= 0 || control.type !== element.type))
+    return null;
+  return { boxes, limit: "script" };
+}`;
+
+/**
+ * Page code: a selector that matches `control` alone in its document or shadow root, else null: by
+ * its id, else its name, else its `aria-label`. With `kept`, for a screen a library keeps, by its
+ * name, else its `aria-label`, else an id with no digit in it, since a page that makes up an id on
+ * each load, such as `input67` or `ember45`, gives it one.
+ */
+const nameOfCode = `(control, kept) => {
+  const root = control.getRootNode();
+  for (const attribute of kept ? ["name", "aria-label", "id"] : ["id", "name", "aria-label"]) {
+    const value = control.getAttribute(attribute);
+    if (!value || (kept && attribute === "id" && /[0-9]/.test(value))) continue;
+    const selector = "input[" + attribute + '="' + CSS.escape(value) + '"]';
+    const matches = root.querySelectorAll(selector);
+    if (matches.length === 1 && matches[0] === control) return selector;
+  }
+  return null;
+}`;
+
 const codeBoxesCode = `const codeBoxes = [];
 const codeFields = codeSlots.filter(Boolean).length;
 for (const [index, field] of fields.entries()) {
@@ -40,72 +113,95 @@ for (const [index, field] of fields.entries()) {
     continue;
   }
   const codeBox = await field.locator.evaluate((element, [codeFields, mostBoxes]) => {
-    const textTypes = ["", "text", "tel", "number", "password", "search"];
-    const shown = (node) => {
-      const rect = node.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && node.checkVisibility({ visibilityProperty: true });
-    };
-    const shownChildren = (node) => Array.from(node.children).filter(shown);
-    const editable = (control) => {
-      if (control.tagName !== "INPUT") return false;
-      if (!textTypes.includes((control.getAttribute("type") ?? "").toLowerCase())) return false;
-      if (control.disabled || control.readOnly) return false;
-      return shown(control);
-    };
-    const place = (boxes, limit) => {
-      const at = boxes.indexOf(element);
-      return boxes.length < 2 || at < 0 ? null : { box: at + 1, of: boxes.length, limit };
-    };
-    const nameOf = (control) => {
-      const root = control.getRootNode();
-      for (const attribute of ["id", "name", "aria-label"]) {
-        const value = control.getAttribute(attribute);
-        if (!value) continue;
-        const selector = "input[" + attribute + '="' + CSS.escape(value) + '"]';
-        const matches = root.querySelectorAll(selector);
-        if (matches.length === 1 && matches[0] === control) return selector;
-      }
-      return null;
-    };
-    if (!editable(element)) return null;
-    if (element.maxLength === 1) {
-      const screen = element.form ?? element.getRootNode();
-      const boxes = Array.from(screen.querySelectorAll("input")).filter((control) => editable(control) && control.maxLength === 1);
-      const found = place(boxes, "maxlength");
-      if (found === null || codeFields !== 1 || found.box !== 1 || boxes.length > mostBoxes) return found;
-      return { ...found, rest: boxes.slice(1).map(nameOf) };
-    }
-    if (element.maxLength >= 0 || codeFields < 2 || element.parentNode === null) return null;
-    let boxes = Array.from(element.parentNode.children).filter(editable);
-    const wrapper = element.parentElement;
-    if (boxes.length === 1 && wrapper?.parentNode) {
-      boxes = shownChildren(wrapper.parentNode).map((child) => {
-        const held = shownChildren(child);
-        return held.length === 1 ? held[0] : null;
-      });
-      if (!boxes.every((control) => control !== null && editable(control))) return null;
-    }
-    if (boxes.length > mostBoxes || boxes.some((control) => control.maxLength >= 0 || control.type !== element.type))
-      return null;
-    return place(boxes, "script");
+    const nameOf = ${nameOfCode};
+    const row = (${codeRowCode})(element, codeFields >= 2, mostBoxes);
+    const at = row === null ? -1 : row.boxes.indexOf(element);
+    if (row === null || row.boxes.length < 2 || at < 0) return null;
+    const found = { box: at + 1, of: row.boxes.length, limit: row.limit };
+    if (row.limit === "script" || codeFields !== 1 || found.box !== 1 || row.boxes.length > mostBoxes) return found;
+    const rest = row.boxes.slice(1);
+    return { ...found, rest: rest.map((box) => nameOf(box, false)), kept: rest.map((box) => nameOf(box, true)) };
   }, [codeFields, ${maximumCodeBoxes}], { timeout: ${elementReadMs} }).catch(() => null);
   codeBoxes.push(codeBox);
 }
-const rowRest = codeBoxes.find((codeBox) => codeBox?.rest !== undefined)?.rest;
-const codeBoxRow = rowRest === undefined || rowRest.includes(null) ? undefined : rowRest;
+const row = codeBoxes.find((codeBox) => codeBox?.rest !== undefined);
+const codeBoxRow = row === undefined || row.rest.includes(null) ? undefined : row.rest;
 const scriptBoxes = codeBoxes.filter((codeBox) => codeBox?.limit === "script");
 const scriptAgree =
   new Set(scriptBoxes.map(({ box }) => box)).size === scriptBoxes.length &&
   new Set(scriptBoxes.map(({ of }) => of)).size <= 1;
 for (const [index, codeBox] of codeBoxes.entries())
   codeBoxes[index] =
-    codeBox === null || (codeBox.limit === "script" && !scriptAgree) ? null : { box: codeBox.box, of: codeBox.of };`;
+    codeBox === null || (codeBox.limit === "script" && !scriptAgree) ? null : { box: codeBox.box, of: codeBox.of };
+const keptName =
+  codeFields === 1
+    ? await fields[codeSlots.indexOf(true)].locator.evaluate(${nameOfCode}, true, { timeout: ${elementReadMs} }).catch(() => null)
+    : null;
+const keptCodeBoxes =
+  keptName === null || (row?.kept ?? []).includes(null) ? undefined : [keptName, ...(row?.kept ?? [])];`;
+
+/**
+ * Page code: the named checkboxes a code field holds when it takes no typing, as a screen that has
+ * the code picked from checkboxes drawn as digits and pictures does: each checkbox inside it that
+ * the accessibility tree shows and that is enabled, with its accessible name (`accessibleNames`),
+ * trimmed, in page order. Null unless it holds 2 to 30 of them, each named by one digit or one word
+ * of up to 30 letters, which a code can name (`choicePicks`), no two by one name, case aside, or by
+ * a digit and its word, which no code could tell apart, and no text field. Names only, never a
+ * state; `choices` are the elements the choose call clicks.
+ */
+export const choicesCode = `(element) => {
+  if (element.matches(":read-write, select") || element.querySelector(":read-write, select") !== null) return null;
+  const name = (${String(accessibleNames)})();
+  const choices = Array.from(element.querySelectorAll('input[type="checkbox"], [role="checkbox"]')).filter(
+    (choice) =>
+      choice.checkVisibility({ visibilityProperty: true }) &&
+      choice.closest('[aria-hidden="true"]') === null &&
+      !choice.matches(":disabled") &&
+      choice.closest('[aria-disabled="true"]') === null,
+  );
+  const names = choices.map((choice) => name(choice).trim());
+  const digits = ${JSON.stringify(digitNames)};
+  const keys = names.map((each) => {
+    const key = each.normalize("NFKC").toLowerCase();
+    return digits.includes(key) ? String(digits.indexOf(key)) : key;
+  });
+  return choices.length >= 2 &&
+    choices.length <= 30 &&
+    keys.every((key) => /^(?:[0-9]|[\\p{L}\\p{M}]{1,30})$/u.test(key)) &&
+    new Set(keys).size === keys.length
+    ? { choices, names }
+    : null;
+}`;
+
+/**
+ * Page code: the checkboxes in a code field named as one of `choices`, by their accessible names
+ * (`accessibleNames`), trimmed, however the page shows them: hidden, disabled or covered too. A box
+ * named as no choice, such as one to remember the device, is never among them.
+ */
+const choiceBoxesCode = `(element, choices) => {
+  const name = (${String(accessibleNames)})();
+  return Array.from(element.querySelectorAll('input[type="checkbox"], [role="checkbox"]')).filter((box) => choices.includes(name(box).trim()));
+}`;
+
+/**
+ * Page code: each code field that takes no typing, read for the named choices its code is picked
+ * from (`choicesCode`): their names, else null, and its target marked `choices` when it has them.
+ */
+const codeChoicesCode = `const codeChoices = [];
+for (const [index, field] of fields.entries()) {
+  const names = codeSlots[index] && !field.target.editable
+    ? await field.locator.evaluate((element) => (${choicesCode})(element)?.names ?? null, undefined, { timeout: ${elementReadMs} }).catch(() => null)
+    : null;
+  if (names !== null) field.target.choices = true;
+  codeChoices.push(names);
+}`;
 
 /**
  * Page code: the step's controls and visible native and ARIA actions, for the host and Guardian.
  * The page keeps the controls as found, with every form destination as found, under `observed`.
+ * With `hostFillChecked`, it also answers the first field `hostFillSelectorsCode` found unsupported.
  */
-const inspectCode = `await keep(observed, {
+const inspectCode = (hostFillChecked: boolean) => `await keep(observed, {
   questions: fields.map(({ described }) => described.questionText ?? null),
   targets: { fields: fields.map(({ target }) => target), submit: submit === null ? null : submit.target },
   destinations: [submit, ...fields].flatMap((found) => found?.destinations ?? []),
@@ -133,7 +229,11 @@ ${codeBoxesCode}
 return {
   fields: fields.map(({ target, described }, index) => ({
     target,
-    described: codeBoxes[index] === null ? described : { ...described, codeBox: codeBoxes[index] },
+    described: {
+      ...described,
+      ...(codeBoxes[index] === null ? {} : { codeBox: codeBoxes[index] }),
+      ...(codeChoices[index] === null ? {} : { codeChoices: codeChoices[index] }),
+    },
   })),
   submit: submit === null ? null : { target: submit.target, described: submit.described },
   located,
@@ -141,12 +241,14 @@ return {
   ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
+  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}
   url: primary.url(),
   document: await documentStart(),
 };`;
 
 /**
- * One call of a step's fill, after its inspection. None carries a value but a date's: the host
+ * One call of a step's fill, after its inspection. None carries a value but a date's and the
+ * selected choices of a sign-in code picked from named choices: the host
  * types every other value itself over its own DevTools socket, into the field `focus` left focused. `check` names the field the host typed just before, which must now hold
  * something, so typing that went to another element never leads to a click.
  * - `focus`: empties the field when it holds something and focuses it, or clicks it with the
@@ -158,6 +260,10 @@ return {
  *   holds something (`kept`).
  * - `date`: fills a date of birth with the authoring library's `fillDate`, which needs the page's
  *   own options, so this call's code holds the date (`iso`).
+ * - `choose`: ticks the checkboxes a sign-in code names among the named checkboxes of its field
+ *   (`choicesCode`) and unticks the rest, so this call's code holds those choices' names (`names`).
+ * - `untick`: unticks the checkboxes of a field that has a code picked from them, over a step that
+ *   holds that field alone (`choiceBoxesCode`).
  * - `dismiss`: clicks a covering notice's own control (`dismissCode`).
  * - `submit`: first reads whether the page sent what was typed itself (`pageSentCode`). Otherwise
  *   it guards the submission as it fires (`submissionGuardCode`, under the host's
@@ -173,8 +279,10 @@ return {
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
  *   (`submitVia`), waits for the page to
  *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
- *   before the click (`newAlerts`) when it read them. A disabled or inert submit it never clicks:
- *   it says so and does nothing, and the host calls again while the page may still enable it.
+ *   before the click (`newAlerts`) when it read them, and, for a submit key, whether a request
+ *   other than a navigation left the page from the press until it settled (`requestSent`). A
+ *   disabled or inert submit it never clicks: it says so and does nothing, and the host calls
+ *   again while the page may still enable it.
  */
 export type AutofillFillCall =
   | {
@@ -224,6 +332,26 @@ export type AutofillFillCall =
       readonly index: number;
       readonly iso: string;
       readonly format: DateOfBirthFormat;
+    }
+  | {
+      /**
+       * Picks a code from the named checkboxes a code field holds (`choicesCode`): `names`, the
+       * choices the code names, in its order. This call's code holds them, as a date's call holds
+       * its date, and nothing else of the code.
+       */
+      readonly kind: "choose";
+      readonly index: number;
+      readonly names: readonly string[];
+    }
+  | {
+      /**
+       * Unticks the checkboxes named as one of `choices`, every name the inspection read, of the
+       * code field at `index` in the step's judgment, which the call's step holds alone, with no
+       * submit: it acts only while that field is as judged.
+       */
+      readonly kind: "untick";
+      readonly index: number;
+      readonly choices: readonly string[];
     }
   | {
       readonly kind: "submit";
@@ -318,7 +446,12 @@ const same = (found, expected, editable = true) =>
       JSON.stringify(found.methods) === JSON.stringify(expected.methods) &&
       found.submitMethod === expected.submitMethod;
 const found = { fields: fields.map(({ target }) => target), submit: submit === null ? null : submit.target };
-if (
+${
+  call.kind === "untick"
+    ? `// An untick's step holds its field alone, judged at its own place in the step's judgment.
+if (judged === null || !same(found.fields[0], judged.fields[${call.index}] ?? null))
+  return { error: "target_changed", target: 0, url: primary.url() };`
+    : `if (
   judged === null ||
   found.fields.some((target, index) => !same(target, judged.fields[index] ?? null)) ||
   // A submit the page enables is no change: the submit call reads whether it is disabled itself.
@@ -326,6 +459,7 @@ if (
 ) {
   await keep(observed, { targets: found, questions });
   return { changed: found, located, url: primary.url() };
+}`
 }
 // Where the page was as the host typed each field, kept in the page under the fill's id, so the
 // submit call compares against it with no address in its code.
@@ -336,7 +470,7 @@ const readsOnly = ${JSON.stringify(call.kind === "submit")} && fields.length > 0
 // emptied every box itself.
 const looking = ${JSON.stringify(call.kind === "submit" && call.look === true)};
 const codeLook = looking && ${JSON.stringify(call.kind === "submit" && call.pressCovered !== true)} && fields.length > 0 && codeSlots.every(Boolean);
-${call.kind === "submit" ? pageSentCode : call.kind === "dismiss" ? "" : "await keep(typedAt, primary.url());"}
+${call.kind === "submit" ? pageSentCode : call.kind === "dismiss" || call.kind === "untick" ? "" : "await keep(typedAt, primary.url());"}
 for (const check of ${JSON.stringify(check)}) {
   // Its length only, never its value.
   const holding = fields[check].locator.evaluate(
@@ -801,10 +935,19 @@ ${
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, "");
       element.dispatchEvent(new Event("input", { bubbles: true }));
     }, undefined, { timeout: ${elementReadMs} }, true);
-  // Emptied only when it holds something: Playwright clears with a Delete key a page sees.
-  if (await field.evaluate((element) => typeof element.value === "string" && element.value.length > 0, undefined, { timeout: ${elementReadMs} }))
+  // Emptied only when it holds something: Playwright clears with a Delete key a page sees. A field
+  // that still holds something then, or once it took the focus, as one whose page puts back what it
+  // held (a remembered username, a refused password or code), takes no typing: the host never types
+  // a value after what a field holds (\`emptiedFields\`). Whether it holds something, never a value.
+  const holding = (rule) => field.evaluate((element, rule) => typeof element.value === "string" && (rule === "mask" ? /[\\p{L}\\p{N}]/u.test(element.value) : element.value.length > 0), rule, { timeout: ${elementReadMs} });
+  const emptied = emptiedFields[${call.index}];
+  const notEmptied = { focused: false, unfocused: { emptied: false }, located: fieldLocated, url: primary.url() };
+  if (await holding("any")) {
     await field.fill("", { timeout: 5000 });
+    if (emptied !== null && (await holding(emptied))) return notEmptied;
+  }
   ${call.row === undefined ? "await field.focus({ timeout: 5000 });" : "await field.click({ timeout: 5000 });"}
+  if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
   // The tag of the element that holds the focus instead, if another does: the deepest one, read
   // through open shadow roots; a closed root shows only its host.
@@ -853,6 +996,63 @@ ${
   if (question !== undefined) await field.evaluate((element, key) => {
     delete element.ownerDocument.defaultView[key];
   }, ${JSON.stringify(call.bindingKey)}, { timeout: 1000 }, true).catch(() => undefined);
+}`;
+  if (call.kind === "untick")
+    return `try {
+  // Each checkbox named as one of the choices ends unticked, however the page shows it now: under
+  // an overlay, hidden from the accessibility tree or disabled. One still ticked is clicked through
+  // its label, as a person clicks the picture over a hidden box, else clicked in the page, which no
+  // overlay catches, and a disabled box is unticked in place with the events a click fires.
+  const boxes = await fields[0].locator.evaluateHandle(${choiceBoxesCode}, ${JSON.stringify(call.choices)}, { timeout: ${elementReadMs} });
+  const ticked = () => boxes.evaluate((all) => all.map((box) => box instanceof HTMLInputElement ? box.checked : box.getAttribute("aria-checked") === "true"));
+  for (const [place, on] of (await ticked()).entries()) {
+    if (!on) continue;
+    const label = (await boxes.evaluateHandle((all, place) => {
+      const box = all[place];
+      return box instanceof HTMLInputElement && !box.disabled && box.labels?.length ? box.labels[0] : null;
+    }, place)).asElement();
+    if (label !== null) await label.click({ timeout: 1000 }).catch(() => undefined);
+    await boxes.evaluate((all, place) => {
+      const box = all[place];
+      if (box instanceof HTMLInputElement ? !box.checked : box.getAttribute("aria-checked") !== "true") return;
+      if (!(box instanceof HTMLInputElement && box.disabled)) return box.click();
+      box.checked = false;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    }, place);
+  }
+  return (await ticked()).some((on) => on)
+    ? { chosen: false, url: primary.url() }
+    : { chosen: true, url: primary.url(), document: await documentStart() };
+} catch {
+  return { chosen: false, url: primary.url() };
+}`;
+  if (call.kind === "choose")
+    return `try {
+  // The checkboxes as found now, each picked by its own name; a name no checkbox or several hold
+  // picks nothing. Each ends ticked when the code names it and unticked otherwise. One with a label
+  // is clicked through it, as a person clicks the picture over a hidden box. Its failure says
+  // nothing more.
+  const found = await fields[${call.index}].locator.evaluateHandle(${choicesCode}, undefined, { timeout: ${elementReadMs} });
+  const names = await found.evaluate((read) => read?.names ?? null);
+  const picked = ${JSON.stringify(call.names)};
+  const at = picked.map((pick) => (names?.indexOf(pick) === names?.lastIndexOf(pick) ? (names?.indexOf(pick) ?? -1) : -1));
+  if (names === null || at.includes(-1)) return { chosen: false, url: primary.url() };
+  const ticked = () => found.evaluate((read) => read.choices.map((choice) => choice instanceof HTMLInputElement ? choice.checked : choice.getAttribute("aria-checked") === "true"));
+  const wanted = names.map((_, place) => at.includes(place));
+  for (const [place, on] of (await ticked()).entries()) {
+    if (on === wanted[place]) continue;
+    const target = await found.evaluateHandle((read, place) => {
+      const choice = read.choices[place];
+      return choice instanceof HTMLInputElement && choice.labels?.length ? choice.labels[0] : choice;
+    }, place);
+    await target.asElement().click({ timeout: 5000 });
+  }
+  const after = await ticked();
+  if (after.some((on, place) => on !== wanted[place])) return { chosen: false, url: primary.url() };
+  return { chosen: true, url: primary.url(), document: await documentStart() };
+} catch {
+  return { chosen: false, url: primary.url() };
 }`;
   if (call.kind === "date")
     return `try {
@@ -947,13 +1147,24 @@ const noteHop = (request) => {
       hops.push(new URL(request.url()).origin);
   } catch {}
 };
+// Whether a request other than a navigation, a fetch, an XHR or a POST, left the page from the
+// press of a submit key until the page settled, as a page's own script sends a code on a key.
+let requestSent = false;
+const noteSent = (request) => {
+  try {
+    if (!request.isNavigationRequest() && (request.method() === "POST" || ["fetch", "xhr"].includes(request.resourceType())))
+      requestSent = true;
+  } catch {}
+};
 // An answer the call returns before the page settled, once it stopped noting navigations.
 const unwatched = (answer) => {
   primary.off("request", noteHop);
+  primary.off("request", noteSent);
   return answer;
 };
 primary.on("request", noteRequest);
 primary.on("request", noteHop);
+if (submitKey !== null) primary.on("request", noteSent);
 primary.on("framenavigated", noteCommit);
 let late = false;
 // "keyboard" once the host pressed Enter on the submit itself, which activates it as a click does
@@ -1049,6 +1260,7 @@ let submission = await refusedSubmission();
 if (submission === null && ((await navigated) || (await lateCommit)))
   await primary.waitForLoadState("domcontentloaded", { timeout: ${call.settleMs} }).catch(() => undefined);
 primary.off("request", noteHop);
+primary.off("request", noteSent);
 submission ??= await refusedSubmission();
 if (submission !== null) return { submission, url: primary.url() };
 const settled = await documentStart();
@@ -1060,6 +1272,7 @@ const newAlerts =
 return {
   submit: "clicked",
   ...(via === null ? {} : { via }),
+  ...(requestSent ? { requestSent: true } : {}),
   url: primary.url(),
   navigated: {
     clicked: clickedFrom,
@@ -1076,7 +1289,8 @@ return {
  * key: the field's own place and destinations (its form's action and method, every form action and
  * method its controls could submit with), described for Guardian as that form, by its own name,
  * id and label and its method, never a value; and how many submit controls the form shows. A
- * field in no form submits nothing (`submitMethod` null), which the host refuses.
+ * field in no form submits nothing (`submitMethod` null), which the host refuses but for a
+ * replay's key in a code box (`codeKey`).
  */
 const keySubmitCode = `const keySubmit = async (field) => {
   const form = await field.locator.evaluate((element) => {
@@ -1128,20 +1342,26 @@ const keySubmitCode = `const keySubmit = async (field) => {
 const documentStartCode = `const documentStart = () =>
   primary.mainFrame().evaluate(() => performance.timeOrigin).catch(() => undefined);`;
 
+/**
+ * Page code: the pages `opener` opened that are still open on an origin of `origins`, page code for
+ * an array of origins, oldest first, as `name`.
+ */
+export const openPopupsCode = (opener: string, origins: string, name: string) => `const ${name} = [];
+for (const candidate of context.pages()) {
+  if (candidate === ${opener} || candidate.isClosed()) continue;
+  if (await candidate.opener() !== ${opener}) continue;
+  let origin;
+  try { origin = new URL(candidate.url()).origin; } catch { continue; }
+  if (${origins}.includes(origin)) ${name}.push(candidate);
+}`;
+
 /** Resolves only a real child of the stable primary opener, on the recorded origin. */
 export const autofillPageCode = (targetId: string, popup: AutofillPopup | undefined) =>
   popup === undefined
     ? primaryPageCode(targetId)
     : `${pageCode(targetId, "opener")}
 const popupOrigin = ${JSON.stringify(popup.origin)};
-const matches = [];
-for (const candidate of context.pages()) {
-  if (candidate === opener || candidate.isClosed()) continue;
-  if (await candidate.opener() !== opener) continue;
-  let origin;
-  try { origin = new URL(candidate.url()).origin; } catch { continue; }
-  if (origin === popupOrigin) matches.push(candidate);
-}
+${openPopupsCode("opener", "[popupOrigin]", "matches")}
 if (matches.length !== 1) return {
   error: matches.length === 0 ? "popup_missing" : "popup_ambiguous", target: "popup"
 };
@@ -1163,8 +1383,56 @@ const questionRead = (
     : null;
 
 /**
+ * Inspection page code, with `selectors` bound, once every control was found: each field at
+ * `checked`, the ones a host's own card fill types, must be a CSS selector that matches exactly one
+ * editable input or select across the tab's frames, itself or inside an element it matches, as
+ * that fill finds it. The first that isn't is `hostFillUnsupported`, which the host refuses after
+ * its own checks. It only reads each frame's document.
+ */
+const hostFillSelectorsCode = (checked: readonly number[]) =>
+  checked.length === 0
+    ? ""
+    : `const cssFields = ${JSON.stringify(checked)};
+// Each field's editable matches across the frames so far; null once a frame read it as no CSS.
+const editableMatches = cssFields.map(() => 0);
+for (const frame of primary.frames()) {
+  let counts;
+  // A frame the page took away mid-search, such as an ad slot, is skipped, as locate skips it. One
+  // that navigated mid-search is read again, up to three times.
+  for (let attempt = 1; counts === undefined && !frame.isDetached(); attempt++) {
+    try {
+      counts = await frame.evaluate((list) => list.map((selector) => {
+        let matched;
+        try {
+          matched = document.querySelectorAll(selector);
+        } catch {
+          return null;
+        }
+        const editable = "input:read-write, select:enabled";
+        const found = new Set();
+        for (const element of matched) {
+          if (element.matches(editable)) found.add(element);
+          for (const inside of element.querySelectorAll(editable)) found.add(inside);
+        }
+        return found.size;
+      }), cssFields.map((index) => selectors[index]));
+    } catch (error) {
+      if (attempt === 3 && !frame.isDetached()) throw error;
+    }
+  }
+  if (counts === undefined) continue;
+  counts.forEach((count, at) => {
+    const sum = editableMatches[at];
+    editableMatches[at] = count === null || sum === null ? null : sum + count;
+  });
+}
+const hostFillUnsupported = cssFields.find((_, at) => editableMatches[at] !== 1);
+`;
+
+/**
  * One host call for a step: its inspection, or with `fill`, one call of its fill. What it finds,
- * the page keeps under `observed`; a fill call compares against what it kept under `judged`.
+ * the page keeps under `observed`; a fill call compares against what it kept under `judged`. An
+ * inspection also checks the selectors of the fields at `hostFilled` (`hostFillSelectorsCode`).
  */
 export const autofillStepCode = (
   targetId: string,
@@ -1176,6 +1444,7 @@ export const autofillStepCode = (
     }[];
     readonly submit?: string | undefined;
     readonly submitKey?: string | undefined;
+    readonly codeKey?: string | undefined;
     readonly submitVia?: string | undefined;
     readonly option?: string | undefined;
     readonly popup?: AutofillPopup | undefined;
@@ -1190,6 +1459,7 @@ export const autofillStepCode = (
     /** The fill's id for where the page was as each field was typed. */
     readonly typedAt: string;
   },
+  hostFilled: readonly number[] = [],
 ) => `${autofillPageCode(targetId, step.popup)}
 let popupTargetId;
 ${
@@ -1207,8 +1477,15 @@ const observed = ${JSON.stringify(observed)};
 const selectors = ${JSON.stringify(step.fields.map((field) => field.selector))};
 const questionSelectors = ${JSON.stringify(step.fields.map((field) => questionRead(field, fill === undefined)))};
 const codeSlots = ${JSON.stringify(step.fields.map((field) => field.slot === "code"))};
+// What a field may hold once emptied and focused, before the host types into it: a phone field
+// its own mask, such as a calling code, which its typing allows for (null); a password or private
+// answer nothing ("any"); every other field, whose value is letters and digits, a mask with no
+// letter or digit, such as "______" for a code or "__ / __" for a card expiry, which a mask script
+// may write once the field takes the focus and which holds no earlier value ("mask"). A mask with
+// letters, such as "mm/yy", counts as a value.
+const emptiedFields = ${JSON.stringify(step.fields.map((field) => (field.slot === "phone" ? null : strictSlots.has(field.slot ?? "") ? "any" : "mask")))};
 const submitSelector = ${JSON.stringify(step.submit ?? null)};
-const submitKey = ${JSON.stringify(step.submitKey ?? null)};
+const submitKey = ${JSON.stringify(step.codeKey ?? step.submitKey ?? null)};
 const submitVia = ${JSON.stringify(step.submitVia ?? null)};
 const submitOption = ${JSON.stringify(step.option ?? null)};
 // Every control is found first, then read in one pass (readControls). A control that is not found
@@ -1232,6 +1509,7 @@ if (foundSubmit !== null && "error" in foundSubmit) {
 }
 const readFound = await readControls(foundSubmit === null ? foundFields : [...foundFields, foundSubmit]);
 const fields = readFound.slice(0, foundFields.length);
+${codeChoicesCode}
 ${keySubmitCode}
 const submit =
   submitKey !== null && fields.length > 0
@@ -1249,7 +1527,7 @@ if (
 )
   return { error: "not_found", target: "submit", located: submit.located, url: primary.url() };
 const located = { fields: fields.map((field) => field.located), submit: submit === null ? null : submit.located };
-${fill === undefined ? inspectCode : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
+${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
 
 /** What named a control when the host inspected it, each as `clip` keeps it. */
 export interface ControlIdentity {
@@ -1367,7 +1645,10 @@ const recordedChallengeVisible = async (fields) => {
  * after `popups` and default to none, so a caller that passes no challenge fields gets no
  * challenge check. A page the primary page opened that is still open on one of `popups`' origins
  * answers `signInPopupOpen` while it shows one of `popupFields` (by selector), or any password
- * field when they are none; otherwise its frames on the site count for the indicator too.
+ * field when they are none; otherwise its frames on the site count for the indicator too. Once
+ * the indicator shows, on the marker's `urlPath` when it names one, the password field counts only
+ * in the page's own document and in the first frame on the site that shows the indicator, and no
+ * other frame is read for it.
  */
 export const autofillSignedInCode = (
   targetId: string,
@@ -1381,16 +1662,11 @@ export const autofillSignedInCode = (
   }[] = [],
   authenticationOrigins: readonly string[] = [],
   popupFields: readonly string[] = [],
+  urlPath?: string,
 ) =>
   `${primaryPageCode(targetId)}
 const popupOrigins = ${JSON.stringify(popups.map((popup) => popup.origin))};
-const openPopups = [];
-for (const candidate of context.pages()) {
-  if (candidate === primary || candidate.isClosed() || await candidate.opener() !== primary) continue;
-  let origin;
-  try { origin = new URL(candidate.url()).origin; } catch { continue; }
-  if (popupOrigins.includes(origin)) openPopups.push(candidate);
-}
+${openPopupsCode("primary", "popupOrigins", "openPopups")}
 const onSiteHost = ${hostOnSiteSource(siteHost)};
 const onSite = (frame) => {
   let host = "";
@@ -1402,15 +1678,17 @@ const onSite = (frame) => {
   return onSiteHost(host);
 };
 const authenticationOrigins = ${JSON.stringify(authenticationOrigins)};
-const visibleIn = async (selector, scopes) => {
+// The first of the scopes the selector shows in, or null when it shows in none.
+const shownIn = async (selector, scopes) => {
   for (const scope of scopes) {
     const located = scope.locator(selector);
     const count = Math.min(await located.count(), 100);
     for (let index = 0; index < count; index++)
-      if (await located.nth(index).isVisible()) return true;
+      if (await located.nth(index).isVisible()) return scope;
   }
-  return false;
+  return null;
 };
+const visibleIn = async (selector, scopes) => (await shownIn(selector, scopes)) !== null;
 ${signedInChallengeFormCode}
 const password = 'input[type="password"]';
 // The field itself, or a control of its form as locate reads the form (its form attribute too),
@@ -1431,8 +1709,8 @@ const passwordInForm = (element, matched) => {
     );
   });
 };
-const signInPasswordVisible = async (selectors) => {
-  for (const frame of primary.frames())
+const signInPasswordVisible = async (selectors, frames) => {
+  for (const frame of frames)
     for (const fieldSelector of selectors) {
       const located = frame.locator(fieldSelector);
       const count = Math.min(await located.count(), 100);
@@ -1448,6 +1726,7 @@ const selector = ${JSON.stringify(selector ?? null)};
 const signInFields = ${JSON.stringify(signInFields)};
 const challengeFields = ${JSON.stringify(challengeFields)};
 const popupFields = ${JSON.stringify(popupFields)};
+const urlPath = ${JSON.stringify(urlPath ?? null)};
 // A sign-in pop-up still open that still asks is a sign-in under way; otherwise its frames on the
 // site show the indicator as the primary page's do. One that closes as the host reads it shows
 // nothing.
@@ -1463,13 +1742,25 @@ for (const popup of openPopups) {
   }
 }
 const siteFrames = primary.frames().filter(onSite);
+const url = primary.url();
+const markerFrame = selector === null || popupIndicator ? null : await shownIn(selector, siteFrames);
+const indicator = selector === null ? null : popupIndicator || markerFrame !== null;
+// Once the marker shows on its path, only the page's own document, and the frame the marker shows
+// in, can still show the sign-in's form: no other frame is read for it, so the check waits for
+// none still loading.
+const markerShown = indicator === true && (urlPath === null || new URL(url).pathname === urlPath);
+const formFrames = !markerShown
+  ? primary.frames()
+  : markerFrame === null || markerFrame.parentFrame() === null
+    ? [primary.mainFrame()]
+    : [primary.mainFrame(), markerFrame];
 return {
-  url: primary.url(),
-  indicator: selector === null ? null : popupIndicator || await visibleIn(selector, siteFrames),
+  url,
+  indicator,
   challengeFormVisible: await recordedChallengeVisible(challengeFields),
   // With no field of the sign-in's own to go by, any password field on the page still counts.
   passwordVisible:
     signInFields.length === 0
-      ? popupOrigins.length === 0 && await visibleIn(password, primary.frames())
-      : await signInPasswordVisible(signInFields),
+      ? popupOrigins.length === 0 && await visibleIn(password, formFrames)
+      : await signInPasswordVisible(signInFields, formFrames),
 };`;

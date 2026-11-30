@@ -42,7 +42,9 @@ const RefusalText = Schema.String.pipe(
 export const InputRefusal = Schema.Struct({
   field: Schema.optionalWith(RefusalText, { exact: true }),
   available: Schema.optionalWith(
-    Schema.Array(RefusalText).pipe(Schema.minItems(1), Schema.maxItems(maximumRefusalChoices)),
+    Schema.Array(
+      Schema.Union(RefusalText, Schema.Number.pipe(Schema.finite()), Schema.Boolean),
+    ).pipe(Schema.minItems(1), Schema.maxItems(maximumRefusalChoices)),
     { exact: true },
   ),
   kind: Schema.optionalWith(
@@ -72,6 +74,7 @@ export const LocalOperationStart = Schema.Struct({
   sessionId: Schema.String,
   siteOrigin: Schema.optionalWith(Schema.String, { exact: true }),
   siteDomain: Schema.optionalWith(Schema.String, { exact: true }),
+  browserTimeZone: Schema.optionalWith(Schema.String, { exact: true }),
   timeoutMs: Schema.Number.pipe(Schema.positive(), Schema.finite()),
   mode: Schema.Literal("run", "contract"),
   validateInput: Schema.optionalWith(Schema.Boolean, { exact: true }),
@@ -120,13 +123,18 @@ const JournalFields = {
   effect: Schema.Literal("not_started", "may_have_dispatched", "verified"),
   confirmation: Schema.optionalWith(Schema.Literal("message", "readback"), { exact: true }),
   commits: Schema.Array(
-    Schema.Struct({ name: Schema.String, state: Schema.Literal("not_sent", "sent", "confirmed") }),
+    Schema.Struct({
+      name: Schema.String,
+      state: Schema.Literal("not_sent", "sent", "confirmed"),
+      setting: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+    }),
   ),
 };
 const WriteDeclaration = Schema.Struct({
   confirmation: Schema.Literal("message", "readback", "unverifiable"),
   commits: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   commitsUnproven: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
+  settings: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
 });
 export const LocalOperationMessage = Schema.Union(
   Schema.Struct({
@@ -216,6 +224,8 @@ export const LocalOperationMessage = Schema.Union(
       { exact: true },
     ),
     refusal: Schema.optionalWith(InputRefusal, { exact: true }),
+    /** The script's refusal named its input with an explicitly empty list of choices. */
+    offersNone: Schema.optionalWith(Schema.Literal(true), { exact: true }),
     unapplied: Schema.optionalWith(InputNotApplied, { exact: true }),
     ...JournalFields,
   }),

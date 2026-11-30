@@ -29,6 +29,7 @@ import { Context, Data, Schema, type Effect } from "effect";
 import { commitMarkMaxLength, commitMarkPattern } from "../runtime/operation.js";
 import { cardFillFields } from "../runtime/script-card-fill.js";
 import { DownloadCap } from "../runtime/files.js";
+import type { RefusalValue } from "../runtime/operation-failure.js";
 import type { SiteAccessDiagnostic } from "./site-access-contracts.js";
 import type { SignInVersionFinding } from "./sign-in-version.js";
 import {
@@ -89,6 +90,7 @@ import {
 } from "../guardian/task-update.js";
 import {
   ConfirmQuestion,
+  FileQuestion,
   LoginDecline,
   ProposedChoiceQuestion,
   ProposedMultiChoiceQuestion,
@@ -147,8 +149,10 @@ export interface RunnerChannels {
  * login but never verified and was not rejected, the host's identical refusals in a row while
  * typing into a sign-in screen (`maximumHostRefusals`), which no correction of the step got past,
  * Guardian's correctable denials in a row of one unchanged sign-in step (`maximumSignInDenials`),
- * or the caller's refusal to trust the origin off the site that the site's sign-in sent the login
- * to, so no sign-in of the site can verify.
+ * the caller's refusal to trust the origin off the site that the site's sign-in sent the login
+ * to, so no sign-in of the site can verify, or the host's refusal of a verified sign-in as one every
+ * login on the site may run, so no tool may rest on it. A host sends `site_sign_in_refused` with no
+ * `authentication` and no `sessionLoss`, and it ends the build at once, even with a retained receipt.
  */
 export type SpentSignIn =
   | "relogin_spent"
@@ -156,7 +160,8 @@ export type SpentSignIn =
   | "sign_in_retry_spent"
   | "host_refusals_repeated"
   | "guardian_denials_repeated"
-  | "sign_in_origin_untrusted";
+  | "sign_in_origin_untrusted"
+  | "site_sign_in_refused";
 
 export type { SessionLoss };
 
@@ -191,6 +196,11 @@ const ClosedCode = Schema.String.pipe(
   Schema.pattern(/^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)*|[A-Z][A-Za-z0-9]*)$/u),
   Schema.maxLength(64),
 );
+/** A commit mark's name, as a script's `enteringCommit` takes it and its contract declares it. */
+const CommitMarkName = Schema.String.pipe(
+  Schema.maxLength(commitMarkMaxLength),
+  Schema.pattern(commitMarkPattern),
+);
 /**
  * The host check that refused a step the build needs, which a `host_refused` ending stands on, by
  * closed codes alone, never page text:
@@ -204,7 +214,11 @@ const ClosedCode = Schema.String.pipe(
  *   (`DownloadCap`);
  * - `source_rule`: the host refused an execution before it ran, as `unsupported`, because its
  *   source broke a host source rule core states, with the rule: a placed or downloaded file's
- *   bytes stay with the host (`file_readback`), or a typed card does (`card_readback`).
+ *   bytes stay with the host (`file_readback`), or a typed card does (`card_readback`);
+ * - `preflight`: the host's preflight refused an execution before it ran and marked the refusal
+ *   `hostRefusal`, as one no change to the request gets past;
+ * - `commit_hold`: in a repair that runs no outcome review, the host held an act step at a commit
+ *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark.
  */
 export const HostRefusalSource = Schema.Union(
   Schema.Struct({
@@ -240,6 +254,8 @@ export const HostRefusalSource = Schema.Union(
     source: Schema.Literal("source_rule"),
     rule: Schema.Literal("file_readback", "card_readback"),
   }),
+  Schema.Struct({ source: Schema.Literal("preflight") }),
+  Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
 );
 export type HostRefusalSource = typeof HostRefusalSource.Type;
 
@@ -247,7 +263,12 @@ export type HostRefusalSource = typeof HostRefusalSource.Type;
  * What a `host_refused` ending stood on, in the blocked diagnostic: the source that set the
  * attempt's host refusal (`HostRefusalSource`), a sign-in screen the host refused because the
  * password's fills are spent (`sign_in_refill`), one it refused at its destination check
- * (`sign_in_destination`), live tests the host refuses with no batch left (`live_tests_spent`), a
+ * (`sign_in_destination`), a `signedIn` on a page showing the signed-in marker that the host
+ * would not verify because the sign-in, after sending a screen, submitted no identifier with a
+ * password or code (`sign_in_check`), a one-time code the site asked for that the host refused to
+ * ask anyone for (`sign_in_code`), a card fill the host refused because a purchase may already
+ * have charged (`card_refill`), live tests the host refuses with no batch left
+ * (`live_tests_spent`), a
  * challenge on the site the host recorded and could not get past (`challenge`), and a refusal an
  * older worker's checkpoint kept without its source (`unrecorded`).
  */
@@ -257,6 +278,9 @@ export type HostRefusalBasis =
       readonly source:
         | "sign_in_refill"
         | "sign_in_destination"
+        | "sign_in_check"
+        | "sign_in_code"
+        | "card_refill"
         | "live_tests_spent"
         | "challenge"
         | "unrecorded";
@@ -342,11 +366,27 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
    */
   readonly publishesOnRefusal?: true;
   /**
+   * Set by a host whose publication refusal lets the step named for publication, a step that saved
+   * nothing, run once more on the current source, which the host stops before its first save step.
+   * Only the generic not-published reply reads it, for a refusal core has no reply of its own for: it
+   * reports that step as repeatable and leaves out the rule against repeating an example or a write
+   * step. It adds no sentence, so the refusal's review rationale names the rerun, and core's own
+   * execution checks are unchanged. Absent otherwise, and the minter hears what it always has.
+   */
+  readonly rerunBeforeSave?: true;
+  /**
    * Set on a `write_path_unfinished` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnReadBack`, so the minter hears how a session whose page
    * already showed the request's end state publishes. Absent otherwise.
    */
   readonly publishesOnReadBack?: true;
+  /**
+   * Set on a `commit_marks_unentered` refusal when the host passed `checkWriteSession` its
+   * `publishOnNoSaveRun`, the step named for publication recorded no confirmation and no step of the
+   * session entered or streamed a commit mark, so the minter hears to prefer listing every commit
+   * step in `commitsUnproven`. Absent otherwise.
+   */
+  readonly publishesOnNoSaveRun?: true;
   /**
    * On a publication refusal, the other refusals the host found in the same submission, each one
    * the minter fixes in its source or metadata. A host that runs every check before answering
@@ -355,6 +395,11 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
   readonly alsoRefused?: readonly MintFailure[];
   /** Where the input schema rejected the input a `contract_input_mismatch` refusal names. */
   readonly inputIssues?: readonly InputIssue[];
+  /**
+   * On a tool request the agent sent that failed its format: the reason each of the format's own
+   * checks that refused it gives, once each. Fixed text that carries none of the request.
+   */
+  readonly formatReasons?: readonly string[];
   /**
    * Where the output schema rejected the output a `contract_output_mismatch` refusal names, which
    * a host may list; the harness returns at most `maximumOutputIssues` of them to the minter.
@@ -521,6 +566,11 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     /** A write session's composed script names none of its commit steps in `write.commits`. */
     | "commit_marks_undeclared"
     /**
+     * The composed script's `write.settings` names a step outside `write.commits`, or no step that
+     * is not a setting comes after the last of them.
+     */
+    | "commit_settings_invalid"
+    /**
      * The composed script declares a commit step no act step of the session ever entered, and
      * `write.commitsUnproven` does not name it as one after the last mark the session entered, or
      * as one the host lets it skip (`skippableCommits`).
@@ -539,6 +589,12 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     | "write_path_undeclared"
     /** The session step named for publication did not record the confirmation the script declares. */
     | "confirmation_unrecorded"
+    /**
+     * The session step named for publication read back through a file other than the one
+     * published, and the write session is closed with no act step left to run that file, so
+     * nothing left in the attempt can prove it. A host sends it alone, with no `alsoRefused`.
+     */
+    | "read_back_unrepeatable"
     /**
      * The composed write's output schema lists a `refused` status the host cannot read as a
      * declared refusal (`unreadableRefusal`), so a run that returns one would end as an unknown
@@ -663,7 +719,10 @@ export const MintRequest = Schema.Struct({
    * More example inputs the caller sent beside `businessInput`, in the caller's order. A read's
    * example runs `businessInput` first; these are the caller's own values for its live tests and,
    * once the tool refused `businessInput` with `InvalidInput`, for an example in its place. A
-   * write runs only `businessInput`. Absent when the caller sent one example.
+   * write runs `businessInput` first. On a host that claims them (`otherExamples`), a later act
+   * step may run each of these once, in its own write session, naming it in `example`. Each is a
+   * real write on the site, and a paying one stops at its confirm, as `businessInput` does.
+   * Absent when the caller sent one example.
    */
   otherExampleInputs: Schema.optional(Schema.Array(Schema.Unknown).pipe(Schema.maxItems(9))),
   observations: Schema.Unknown,
@@ -936,11 +995,6 @@ export const CardFillStep = cardFillFields(
 );
 export type CardFillStep = typeof CardFillStep.Type;
 
-/** A commit mark's name, as a script's `enteringCommit` takes it and its contract declares it. */
-const CommitMarkName = Schema.String.pipe(
-  Schema.maxLength(commitMarkMaxLength),
-  Schema.pattern(commitMarkPattern),
-);
 /** The most steps a write path names. */
 export const writePathStepLimit = 32;
 /**
@@ -1015,7 +1069,7 @@ export const ExecutionRequest = Schema.Struct({
   cardFillStep: Schema.optional(
     CardFillStep.annotations({
       description:
-        "Only with purpose card_fill, target liveBrowser and entrypoint operation/card-fill-step.json: the payment card fields on the checkout showing now, each the field's own selector, on the site's page or inside the payment provider's frame (the host finds the frame that holds it), and the card handle a request_input answer gave you for it. On a checkout the site opened in a pop-up, also name popup as a sign-in step does. The host types the caller's card into them and clicks nothing.",
+        "Only with purpose card_fill, target liveBrowser and entrypoint operation/card-fill-step.json: the payment card fields on the checkout showing now, each the field's own selector, on the site's page or inside the payment provider's frame (the host finds the frame that holds it), and the card handle a request_input answer gave you for it. Handles only: when the host fills the card from a payment method, call fillCard in the act step that presses pay instead. On a checkout the site opened in a pop-up, also name popup as a sign-in step does. The host types the caller's card into them and clicks nothing.",
     }),
   ),
   /**
@@ -1028,6 +1082,13 @@ export const ExecutionRequest = Schema.Struct({
    * repeat it unchanged, or omit it where the host keeps the session's input and runs it on them.
    */
   exampleInput: Schema.optional(Schema.String),
+  /** Which of the request's `otherExampleInputs` a write's act step runs, 1 for the first. */
+  example: Schema.optional(
+    Schema.Number.pipe(Schema.int(), Schema.between(1, 9)).annotations({
+      description:
+        "Only on a write's act step, when the request lists otherExampleInputs: which of them the step runs, 1 for the first, as the caller sent it. Omit it to run the caller's input, which runs first. Each example runs in a write session of its own, once, and the next one opens only after the session before it confirmed its write or ended with nothing possibly sent. Each is a real write on the site, and a paying one stops at its confirm.",
+    }),
+  ),
   /**
    * On a write build's first `act` step: the build's whole write path (`WritePath`). On a later
    * `act` step: a revision of it, which keeps every mark the session already entered.
@@ -1078,7 +1139,8 @@ export interface LiveTestHost {
    * case a host problem, a challenge, a site block or the deadline stopped is `inconclusive`; a
    * case not run by `batch.deadlineAt` (epoch milliseconds) is `inconclusive` with reason
    * `deadline`. A host may record the batch as one history entry marked `agent_chosen_batch`, as
-   * the local host does; none is required.
+   * the local host does; none is required. A host's own batch of a caller's recent inputs, which it
+   * runs outside the harness before a repair publishes, is marked `recent_inputs_batch` instead.
    */
   readonly run: (batch: LiveTestBatch) => Effect.Effect<LiveTestBatchResult, MintFailure>;
   /** The most browsers this host runs a batch on at once, the build's own included. */
@@ -1101,6 +1163,12 @@ export interface LiveTestHost {
    * failing cases, as before this field existed.
    */
   readonly holdReviewOnFailingCases?: true;
+  /**
+   * The host guides a maintenance mint's tests itself: a repair's or a change's first passing
+   * example carries no build test plan (`testPlan`). Its live tests still run. Absent,
+   * maintenance gets the test plan as a build does, as before this field existed.
+   */
+  readonly noMaintenanceTestPlan?: true;
   /**
    * How long one case may run on this host, in milliseconds; `defaultLiveTestCaseMs` when
    * absent. The harness refuses a batch as `no_time`, running nothing, when less than this is
@@ -1234,7 +1302,9 @@ export type ScriptQuestionOutcome =
 export const ExecutionRefusal: Schema.Schema<NonNullable<ExecutionEvidence["refusal"]>> =
   Schema.Struct({
     field: Schema.optionalWith(Schema.String, { exact: true }),
-    available: Schema.Array(Schema.String),
+    available: Schema.Array(
+      Schema.Union(Schema.String, Schema.Number.pipe(Schema.finite()), Schema.Boolean),
+    ),
   });
 
 export interface ExecutionEvidence {
@@ -1280,6 +1350,13 @@ export interface ExecutionEvidence {
    * agent's result carries it; the execution ledger and checkpoints never hold it.
    */
   readonly scriptQuestion?: ScriptQuestionOutcome;
+  /**
+   * Trusted host marker: the caller said no to a question this execution's script asked, with a
+   * confirm's no or an option marked `declines`. An `owner_declined` block stands on it, as on a no
+   * to the minter's own confirm question. `proof`: the host takes that no as the proof of the
+   * build's change, and the minter is told to keep its edits and call finish_build.
+   */
+  readonly ownerDeclined?: { readonly proof: boolean };
   /** Emitted only by the harness when capability preflight rejects before a claim. */
   readonly preflight?: "rejected_before_claim";
   /**
@@ -1287,7 +1364,7 @@ export interface ExecutionEvidence {
    * input and listing every choice the page offers for it. A read repair's example that ends
    * this way is its publication receipt, since maintenance cannot change the caller's input.
    */
-  readonly refusal?: { readonly field?: string; readonly available: readonly string[] };
+  readonly refusal?: { readonly field?: string; readonly available: readonly RefusalValue[] };
   /**
    * Trusted host marker on a failed execution whose failure is the host's refusal of a download
    * over its own file caps, with the cap (`RunFiles.overCap`). No change to the source makes that
@@ -1295,6 +1372,13 @@ export interface ExecutionEvidence {
    * settles without one. Optional, so a host that never sets it keeps today's answers.
    */
   readonly fileCap?: DownloadCap;
+  /**
+   * Trusted host marker on a failed act step: the commit step the host refused it entering
+   * (`CommitAlreadySent`), since an earlier act step entered it and may have sent it. In a repair
+   * that runs no outcome review nothing lets it go, so a `host_refused` report stands on it.
+   * Optional, so a host that never sets it keeps today's answers.
+   */
+  readonly heldCommit?: string;
   readonly resultRef?: string;
   /** Private output is screened before returning to the agent. */
   readonly observations: unknown;
@@ -1369,6 +1453,7 @@ export const ExecutionEvidence: Schema.Schema<ExecutionEvidence> = Schema.Struct
     ),
     { exact: true },
   ),
+  ownerDeclined: Schema.optionalWith(Schema.Struct({ proof: Schema.Boolean }), { exact: true }),
   preflight: Schema.optionalWith(Schema.Literal("rejected_before_claim"), { exact: true }),
   refusal: Schema.optionalWith(ExecutionRefusal, { exact: true }),
   fileCap: Schema.optionalWith(DownloadCap, { exact: true }),
@@ -1555,6 +1640,11 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   and no change it could ask for would make it build it. It needs no refusal on record, and
  *   Guardian reviews its explanation like any blocked ending. Never a site's, Guardian's or the
  *   owner's refusal. Optional: no host has to handle it until its core reports it.
+ * - `example_unreachable`: the example can't reach the part the task needs while another example
+ *   would, the site refused nothing, and no other example can run in this attempt, so a host may
+ *   ask its caller for one. Never the site's refusal. In maintenance the harness refuses it as
+ *   `example_kept` while `taskUpdateConfirmer` answers `owner` or `owner_requirements`, a repair
+ *   that keeps its caller's input. Optional: no host has to handle it until its core reports it.
  * The host refuses each ending without its basis on record. A `policy` report whose only basis is
  * the owner's no or an unanswered question ends as `owner_declined` or `question_unanswered`. A
  * target on another registrable domain is never a reason by itself: Guardian reviews such work.
@@ -1585,6 +1675,7 @@ export const BuildBlocked = Schema.Struct({
     "host_refused",
     "caller_input",
     "agent_declined",
+    "example_unreachable",
   ),
   explanation: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(blockedExplanationLimit)),
 });
@@ -1611,6 +1702,7 @@ export const BlockedReport = Schema.Struct({
     "host_refused",
     "caller_input",
     "agent_declined",
+    "example_unreachable",
     "host_unavailable",
   ),
   explanation: BuildBlocked.fields.explanation,
@@ -1851,13 +1943,15 @@ export type PublicationDenial = typeof PublicationDenial.Type;
  * - `final_text_without_tool`: the minter answered without a tool call three times in a row.
  * - `turn_budget_spent`: the attempt spent the model calls it may make.
  * - `model_quota_exhausted`: the model provider refused a call because the quota is spent.
- * - `sign_in_failed`: the site could not be signed in, or rejected the login.
+ * - `sign_in_failed`: the site could not be signed in, or rejected the login, or the host refused
+ *   to save a verified sign-in for every login on the site.
  * - `account_locked`: the site said the account is locked, suspended or disabled.
  * - `question_unanswered`: a question the build needed went unanswered.
  * - `owner_declined`: the owner said no to a step the build needs.
  * - `owner_ended`: the owner chose in an answer to end the build.
  * - `site_lacks_capability`, `site_declined`, `site_unavailable`, `policy`, `host_refused`,
- *   `caller_input`, `agent_declined`: the minter's blocked ending of the same name.
+ *   `caller_input`, `agent_declined`, `example_unreachable`: the minter's blocked ending of the
+ *   same name.
  * - `host_unavailable`: the host, not the task, ended the build, such as when Guardian twice returned
  *   no outcome its review allows (`InvalidOutcome`).
  */
@@ -1877,6 +1971,7 @@ export const mintStopReasons = [
   "host_refused",
   "caller_input",
   "agent_declined",
+  "example_unreachable",
   "host_unavailable",
 ] as const;
 export const MintStopReason = Schema.Literal(...mintStopReasons);
@@ -1932,9 +2027,17 @@ export type MintOutcome = {
    * its blocked report's explanation when the harness ended that report as sign-in unavailable
    * instead (`sign_in_failed` beside `recoveryReason: "sign_in_unavailable"`). Either is screened
    * for credentials and host-private values and kept only when Guardian's question review allowed
-   * its caller to read it, as a blocked explanation is.
+   * its caller to read it, as a blocked explanation is, or, for the minter's last answer, asked
+   * only for other words (a reword labelled `unclear`). A blocked report's explanation Guardian
+   * asked to reword goes back to the minter once, and the revision is kept when Guardian allows it.
    */
   readonly stopExplanation?: string;
+  /**
+   * The reason the minter's blocked report named when the harness ended that report as sign-in
+   * unavailable instead (`recoveryReason: "sign_in_unavailable"`), kept whether or not Guardian
+   * allowed its explanation, so a host can say what the minter reported.
+   */
+  readonly stopReportReason?: (typeof BlockedReport.Type)["reason"];
   /** Host-only references: preserve first execution independently of build success. */
   readonly example?: ExecutionEvidence;
   readonly currentInvocation?: CurrentInvocation;
@@ -1969,14 +2072,17 @@ export interface BuildAssumption {
 /**
  * A confirm question as the minting agent proposes it. `endsBuild` marks one that asks whether to
  * end the build: its yes is the owner's choice to end it (`owner_ended`), and its no means keep
- * going, never a declined step (`owner_declined`). `confirmsReview` marks one that asks the owner
- * to confirm the step an execution review refused for want of that confirmation, by that review's
- * `reviewId`: the review of the question is told, and the owner's yes then authorizes exactly that
- * step. The host keeps both marks to itself, so the request the caller reads is a plain confirm.
+ * going, never a declined step (`owner_declined`). `narrowsRequest` marks one that proposes doing
+ * less than the request asks: its no keeps the request as asked, never a declined step.
+ * `confirmsReview` marks one that asks the owner to confirm the step an execution review refused
+ * for want of that confirmation, by that review's `reviewId`: the review of the question is told,
+ * and the owner's yes then authorizes exactly that step. The host keeps these marks to itself, so
+ * the request the caller reads is a plain confirm.
  */
 export const ProposedConfirmQuestion = Schema.Struct({
   ...ConfirmQuestion.fields,
   endsBuild: Schema.optional(Schema.Boolean),
+  narrowsRequest: Schema.optional(Schema.Boolean),
   confirmsReview: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),
 });
 
@@ -1994,6 +2100,7 @@ export const AgentRequest = Schema.Struct({
       TextQuestion,
       ProposedConfirmQuestion,
       SecretQuestion,
+      FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
   notice: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(16_384))),
@@ -2126,8 +2233,9 @@ export interface MintTurn {
   readonly hostToolDescriptions?: HostToolDescriptions;
   /**
    * The host's own wording of the note the minter gets after a compaction, given the skills it
-   * read with `read_source` before it, in catalog order, never none. Absent, the minter's default
-   * note.
+   * read with `read_source` before it, in catalog order, none when it read none, so the note may
+   * carry the host's own standing instructions too. Absent, the minter's default note, sent only
+   * once some skill was read.
    */
   readonly compactionSkillsNote?: (skills: readonly string[]) => string;
   /**
@@ -2154,6 +2262,15 @@ export interface MintTurn {
    * `isComplete` then reports, so the loop ends without another prompt.
    */
   readonly unresolvedGuidance?: () => Effect.Effect<string | undefined, MintFailure>;
+  /**
+   * Called once when the repeated-final guard is about to end the attempt, with the model's last
+   * final answer, unscreened. A screened message asks for one revised answer: the loop sends it
+   * and makes one more model call, with no tool allowed, whose answer becomes `finalText`.
+   * Undefined ends the attempt as before.
+   */
+  readonly stopExplanationRevision?: (
+    finalText: string | undefined,
+  ) => Effect.Effect<string | undefined, MintFailure>;
 }
 
 export interface MintModel {
@@ -2162,7 +2279,10 @@ export interface MintModel {
       readonly history: readonly AgentInputItem[];
       /** The model kept giving final answers with no tool call, so the loop stopped. */
       readonly stopReason?: "repeated_final_without_tool";
-      /** With `stopReason`: the model's last final answer, unscreened. */
+      /**
+       * With `stopReason`: the model's last final answer, unscreened, or its answer to the
+       * revision `stopExplanationRevision` asked for.
+       */
       readonly finalText?: string;
     },
     MintFailure
@@ -2327,6 +2447,11 @@ export interface MintHarnessSnapshot {
   readonly exampleId?: string;
   readonly exampleClaimed: boolean;
   readonly writeSession: "none" | "open" | "closed";
+  /**
+   * Each example that opened a write session once one named in `example` did, in order, 0 for the
+   * caller's own input; the last runs now. Absent while only the caller's own input ran.
+   */
+  readonly examplesRun?: readonly number[];
   readonly unavailableOutputRefusals: number;
   readonly terminal?: Pick<
     MintOutcome,
@@ -2340,6 +2465,7 @@ export interface MintHarnessSnapshot {
     | "rejectedCredential"
     | "stopReason"
     | "stopExplanation"
+    | "stopReportReason"
   > & {
     /** Only the minter's blocked ending; the intake refusal ends a build before any harness. */
     readonly blocked?: BuildBlockedOutcome;
@@ -2552,12 +2678,14 @@ const HarnessTerminal = Schema.Struct({
   // Optional, and dropped as an excess field by an older worker's decode, so a rollout's old and
   // new workers each restore the other's checkpoint, except a terminal whose blocked reason is
   // one an older worker does not know (`owner_declined`, `question_unanswered`, `site_declined`,
-  // `host_refused`, `owner_ended`, `site_unavailable`, `caller_input`): that one does not decode
-  // there.
+  // `host_refused`, `owner_ended`, `site_unavailable`, `caller_input`, `example_unreachable`): that
+  // one does not decode there.
   blocked: Schema.optionalWith(BuildBlockedOutcome, { exact: true }),
   // Optional, and dropped by an older worker's decode.
   stopReason: Schema.optionalWith(MintStopReason, { exact: true }),
   stopExplanation: Schema.optionalWith(Schema.String, { exact: true }),
+  // Optional, and dropped by an older worker's decode.
+  stopReportReason: Schema.optionalWith(BlockedReport.fields.reason, { exact: true }),
 });
 
 export const MintHarnessSnapshot: Schema.Schema<MintHarnessSnapshot> = Schema.Struct({
@@ -2578,6 +2706,7 @@ export const MintHarnessSnapshot: Schema.Schema<MintHarnessSnapshot> = Schema.St
   exampleId: Schema.optionalWith(Schema.String, { exact: true }),
   exampleClaimed: Schema.Boolean,
   writeSession: Schema.Literal("none", "open", "closed"),
+  examplesRun: Schema.optionalWith(Schema.Array(Schema.NonNegativeInt), { exact: true }),
   unavailableOutputRefusals: Schema.NonNegativeInt,
   terminal: Schema.optionalWith(HarnessTerminal, { exact: true }),
   noResponse: Schema.optionalWith(Schema.Struct({ possibleCommit: Schema.Boolean }), {
@@ -2731,9 +2860,9 @@ export interface LedgerTestFailure {
 
 /**
  * The harness's own record of what this build's reviews decided and its live tests showed, for
- * the review of a blocked explanation, so the review does not depend on what Guardian's
- * conversation still holds. Bounded: the latest denials and failing cases, with counts of what
- * the bound left out.
+ * the review of a blocked explanation or of the last answer a stopped build gave, so the review
+ * does not depend on what Guardian's conversation still holds. Bounded: the latest denials and
+ * failing cases, with counts of what the bound left out.
  */
 export interface DecisionLedger {
   readonly denials: readonly LedgerDenial[];
@@ -2752,15 +2881,37 @@ export interface DecisionLedger {
   readonly testFailures: readonly LedgerTestFailure[];
   readonly omittedTestFailures?: number;
   /**
-   * The host's latest refusals of a live test batch or an execution, such as a cap on live runs:
-   * the tool refused, the failure code or status, the screened reason and when, in ISO time.
+   * The host's latest refusals of a tool call, such as a cap on live runs: the tool refused, the
+   * failure code, status or refusal reason, the screened reason and when, in ISO time, the same
+   * refusal kept once at its latest. An execution's include a hold on a live step
+   * (`ReconciliationRequired`), a saved login another job holds (`login_in_use`, as on
+   * `request_input`'s login), a failure of the host's own dependency and a failure before
+   * dispatch (`dispatch: not_sent`, such as a sandbox that did not start), each with the finite
+   * fields the minter read as the reason, and a signed-in check the host answered with
+   * `signedIn: false`, with its `failed` code and next step, and a repair's commit step the host
+   * held for the rest of the attempt (`commit_hold`). `report_blocked` names a blocked
+   * report the host refused, such as `host_not_refused`, with the reported reason, `mint_update` a
+   * task update the host held for a confirmation or refused, and `request_browser_recovery` a new
+   * browser the host could not give (`unavailable`, with its reason) or lost part way (`lost`). A
+   * host on an older core sends only `live_tests` and `execute`.
    */
   readonly hostRefusals?: readonly {
-    readonly tool: "live_tests" | "execute";
+    readonly tool:
+      | "live_tests"
+      | "execute"
+      | "request_input"
+      | "report_blocked"
+      | "mint_update"
+      | "request_browser_recovery";
     readonly code: string;
     readonly reason: string;
     readonly atUtc: string;
   }[];
+  /**
+   * The HTTP error status the site answered the host's own load of the requested page with,
+   * before the minter's first step, from `MintDependencies.entryNavigation`.
+   */
+  readonly entryPageStatus?: number;
   /**
    * Each no-match case's latest verdict, a pass included: a case that expects no results, or one
    * marked `noMatch`, with a short screened excerpt of its output.
@@ -2780,8 +2931,8 @@ export interface DecisionLedger {
 export interface UnansweredQuestion {
   /**
    * Where it was asked: `question` is the minter's own `request_input`, the read-or-write and
-   * capability questions included; `sign_in` is a question a sign-in asked; `execution` is a
-   * question an execution's script asked.
+   * capability questions included; `sign_in` is a question a sign-in or its signed-in marker
+   * check asked; `execution` is a question an execution's script asked.
    */
   readonly step: "question" | "sign_in" | "execution";
   /** The id the question was asked under, when the harness knows it. */
@@ -2905,6 +3056,15 @@ export interface MintDependencies {
    * stands. A core without it ignores it.
    */
   readonly handBackWriteRepairQuestions?: true;
+  /**
+   * A read build (`mode` `mint` with effect read) hands an unanswered request back to the minter
+   * as no answer even while it is signed in or holds a login, when the request asks no consent as
+   * `handBackWriteRepairQuestions` reads it, or is one confirm the minter marked
+   * `asksConsent: false` that Guardian's question review allowed as `changes_output`: a read build
+   * saves nothing, so such a confirm guards no save. Every other rule for an unanswered question
+   * stands. A core without it ignores it.
+   */
+  readonly handBackSignedInReadBuildQuestions?: true;
   /** See `MintTurn.autofillSignIn`. */
   readonly autofillSignIn?: true;
   /**
@@ -2923,9 +3083,9 @@ export interface MintDependencies {
        */
       readonly publicationDecisions?: readonly PublicationDecision[];
       /**
-       * A blocked explanation's review only: the build's Guardian denials and failing live test
-       * cases, already screened. A host that forwards it lets the review judge the report against
-       * them; an older host leaves it out.
+       * A blocked outcome's review only, a stopped build's last answer included: the build's
+       * Guardian denials, failing live test cases and host refusals, already screened. A host that
+       * forwards it lets the review judge the report against them; an older host leaves it out.
        */
       readonly decisionLedger?: DecisionLedger;
       /**
@@ -2961,7 +3121,8 @@ export interface MintDependencies {
   /**
    * Asks the caller in place (source `agent`) while the attempt keeps its browser and lease.
    * A `secret` answer's value is the host's handle (`{{secret.sN}}`), never the secret: the host
-   * fills it into a live execution's source after review. An unanswered request fails with
+   * fills it into a live execution's source after review. A `file` answer's value is the host's
+   * file handle (`{{file.fN}}`), never the caller's reference (`answeredFile`). An unanswered request fails with
    * `noResponse`. `reviewId` names the Guardian review that allowed it and `requestId` the id it
    * was reviewed under (a fresh one when absent), for its lifecycle events.
    */
@@ -2969,6 +3130,13 @@ export interface MintDependencies {
     request: AgentInputRequest,
     ids?: { readonly reviewId?: string; readonly requestId?: string },
   ) => Effect.Effect<ValidAnswers, MintFailure>;
+  /**
+   * The file a `file` answer's handle names, as the minting model sees it: its handle, name, media
+   * type and size, never its bytes or the caller's reference; undefined for a handle it never
+   * issued. A live step resolves the handle as it resolves one from the build's input. Absent, the
+   * host takes no file answers, and the harness refuses a file question before review.
+   */
+  readonly answeredFile?: (handle: string) => MintFile | undefined;
   /**
    * Lets the host suspend the build, to resume it later, where an unanswered question would
    * otherwise end it as `no_response`. The harness calls it only there: never for a question it
@@ -3069,6 +3237,13 @@ export interface MintDependencies {
    */
   readonly siteMoveUnsupported?: true;
   /**
+   * The host can't switch this build's login to another now: `applyTaskUpdate` would refuse a
+   * `login` `different_login` change. The harness reads it at each update review, which reads it
+   * as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new build the minter
+   * recommends for another login needs no refused update first. Absent, as before.
+   */
+  readonly loginSwitchUnsupported?: true;
+  /**
    * The host takes a `login` `signed_out` change as narrowing what the build may do: it gives up
    * the sign-in only where the build may go on signed out, and keeps any sign-in that must stay,
    * such as a write's that its owner has not agreed to drop. The harness then sends such an update
@@ -3091,7 +3266,12 @@ export interface MintDependencies {
    * `none`. The harness asks it before review; `none`, a failure or an absent hook refuses an
    * update that loosens the contract as `owner_unavailable`, so a repair without the owner keeps
    * it. With `owner_request`, an update that cites no answer goes to Guardian, which accepts the
-   * owner's request as confirmation of an output change the request plainly names.
+   * owner's request as confirmation of an output change the request plainly names, and an `input`
+   * change, which the harness refuses as `maintenance_setting` under every other answer, may set
+   * another example input once it cites the owner's answer in this build. With
+   * `owner_requirements`, a requirement or purpose change takes the `owner` path, while an update
+   * that loosens or removes an output is refused as `owner_unavailable` before review, as with
+   * `none`. A harness older than that value reads it as `none`.
    */
   readonly taskUpdateConfirmer?: () => Effect.Effect<TaskUpdateConfirmer, MintFailure>;
   /** Receives the owner's answer to the host's capability question. */
@@ -3173,6 +3353,8 @@ export interface MintDependencies {
    * (`evaluateSignedInMarker` matches it), whether the live page shows it now, after the host
    * loads `openPath` (or the site's origin) again, and on another page the agent visited signed
    * in. It never signs in or sends a value. Absent, the tool reports the check unavailable.
+   * A `noResponse` failure, from a question the check asked that went unanswered, ends the build
+   * as `no_response`, as one from a sign-in does.
    */
   readonly checkSignedInMarker?: (
     marker: SignedInMarkerCheckRequest,
@@ -3210,6 +3392,23 @@ export interface MintDependencies {
    */
   readonly signInRefillRefused?: () => boolean;
   /**
+   * Whether the host refused to ask anyone for a one-time code the site asked for in this attempt's
+   * sign-in, because its policy lets no one be asked here, such as a build that runs beside other
+   * jobs signed in with the same login, whose code may be theirs, and no sign-in verified since. No
+   * step left in the attempt can get that code, so a `host_refused` block stands on it, named as the
+   * source `sign_in_code`, as on any host refusal of a sign-in. The harness reads it when the
+   * minter reports `host_refused`. Absent, the harness knows only the refusals it was handed as
+   * failures.
+   */
+  readonly signInCodeRefused?: () => boolean;
+  /**
+   * Whether the host refused the attempt's latest card fill because a purchase of the job may
+   * already have charged, so no step left in the attempt can pay. A `host_refused` block stands on
+   * it, named as the source `card_refill`. The harness reads it when the minter reports
+   * `host_refused`. Absent, the harness knows only the refusals it was handed as failures.
+   */
+  readonly cardRefillRefused?: () => boolean;
+  /**
    * Whether the host refused a sign-in screen at its destination check, typing nothing because a
    * field, its form or its submit would send the login somewhere credentials may not go (an
    * inspection's `credential_target_refused`, a step result, not a failure), and no sign-in
@@ -3230,12 +3429,25 @@ export interface MintDependencies {
    * it when the minter reports `host_refused`. Absent, the harness knows only its own refusals.
    */
   readonly hostChallengeRefused?: () => boolean;
+  /**
+   * Whether the host refused the sign-in's latest `signedIn` although the page showed the
+   * signed-in marker, because no screen of that sign-in submitted the login's identifier with a
+   * password or code (`credentials_not_submitted`), and that sign-in had sent at least one screen,
+   * as when the site went on signed in past screens it skipped; and no sign-in verified and no
+   * sign-in screen was sent since. A `signedIn` before any screen of the sign-in, or on a page that
+   * doesn't show the marker, never counts: the minter can still send the site's sign-in screens. A
+   * `host_refused` block stands on it, named as the source `sign_in_check`, as on any host refusal
+   * of a sign-in. The harness reads it when the minter reports `host_refused`. Absent, the harness
+   * knows only the refusals it was handed as failures.
+   */
+  readonly signInCheckRefused?: () => boolean;
   /** The host's own descriptions of its optional tools, in place of the generic ones. */
   readonly hostToolDescriptions?: HostToolDescriptions;
   /**
    * The host's own wording of the note the minter gets after a compaction, given the skills it
-   * read with `read_source` before it, in catalog order, never none. Absent, the minter's default
-   * note.
+   * read with `read_source` before it, in catalog order, none when it read none, so the note may
+   * carry the host's own standing instructions too. Absent, the minter's default note, sent only
+   * once some skill was read.
    */
   readonly compactionSkillsNote?: (skills: readonly string[]) => string;
   readonly projection: MintProjection;
@@ -3258,11 +3470,16 @@ export interface MintDependencies {
   readonly promptCacheKey?: string;
   readonly skills: readonly SkillDescriptor[];
   readonly model: MintModel;
-  /** Validate available host facilities before reserving the one-use example claim. No execution. */
+  /**
+   * Validate available host facilities before reserving the one-use example claim. No execution.
+   * A refusal is the minter's to fix unless it sets `hostRefusal`: no change to the request gets
+   * past it, so the harness records it as a host refusal (`HostRefusalSource` `preflight`).
+   */
   readonly preflight: (
     request: ExecutionRequest,
   ) => Effect.Effect<
-    { readonly supported: true } | { readonly supported: false; readonly reason: string },
+    | { readonly supported: true }
+    | { readonly supported: false; readonly reason: string; readonly hostRefusal?: true },
     MintFailure
   >;
   /** Each call MUST perform fresh Guardian review, await beforeDispatch after approval,
@@ -3292,6 +3509,17 @@ export interface MintDependencies {
    * claim.
    */
   readonly claimExample: Effect.Effect<void, MintFailure>;
+  /**
+   * A host that runs a write's other example inputs: `claim` persists the claim of the example an
+   * act step names in `example` before its session's first dispatch, as `claimExample` does for
+   * the caller's own input, and refuses a second claim of one example. `settled` says whether the
+   * current write session confirmed its write or has nothing possibly sent, which another
+   * example's session needs. Absent, act steps take no `example`, as before.
+   */
+  readonly otherExamples?: {
+    readonly claim: (example: number) => Effect.Effect<void, MintFailure>;
+    readonly settled: Effect.Effect<boolean>;
+  };
   readonly authorizeResidual: Effect.Effect<void, MintFailure>;
   /** Review current source and validate/screen public definition before atomic registry publication. */
   readonly publish: (
@@ -3326,6 +3554,17 @@ export interface MintDependencies {
     request: ExecutionRequest,
     repeats: readonly string[],
   ) => Effect.Effect<boolean>;
+  /**
+   * Whether a write build's closed session may run this act step anyway. A host that knows the
+   * session saved nothing may let one more step run the file it publishes, when the read-back
+   * that closed the session ran another file. It is asked for every act step a closed session
+   * would refuse, a session that starts closed on an earlier attempt's claim included, and before
+   * the repeat check, the host's preflight and review, any of which may still refuse the step, so a
+   * host that allows a bounded number counts the steps its session recorded, not its answers.
+   * Each example a write runs (`example`) has a session of its own.
+   * Absent, or false, a closed session runs no act step, as before.
+   */
+  readonly closedSessionAct?: (request: ExecutionRequest) => boolean;
   /** Host evidence of each publication decision; absent, reviews get none. */
   readonly publicationDecisions?: PublicationDecisionLog;
 }

@@ -29,7 +29,7 @@ import type { CardFillTotal, ScriptCardFillAnswer } from "../runtime/script-card
  * payment frame origin, has Guardian review the step and the screen with handles only, then inserts
  * each value natively into the field it bound. No value ever enters page code, Guardian's input,
  * the minter's context or the step's result, and the step clicks nothing: the submit that books or
- * buys is a later step under the write rules. A step that names each field's card slot instead,
+ * buys comes after it under the write rules. A step that names each field's card slot instead,
  * with the checkout's total, is one a host fills from a payment method the caller named
  * (`fillVia`): core runs the same checks and review, then hands the host the checked fields and
  * reads no card value.
@@ -127,6 +127,11 @@ const inspectionRefused = (
       refusal,
     );
   const field = typeof refusal.target === "number" ? refusal.target + 1 : undefined;
+  if (refusal.reason === "selector_unsupported" && field !== undefined)
+    return refusedWith(
+      `The host typed nothing: field ${field}'s selector is not a CSS selector that matches exactly one editable input or select across the page's frames. Give each card field's own CSS selector.`,
+      refusal,
+    );
   const allowed = origins.join(", ");
   const inFrame = (origin: string | undefined) =>
     refusedWith(
@@ -308,6 +313,7 @@ export const runCardFill = <E>(input: {
       // A card form may switch its postal field on only once it holds the host's card, and core
       // checks that field again before it types the code.
       postalCodeAfterCard: fillVia !== undefined,
+      hostCardFill: fillVia !== undefined,
     });
     if ("outcome" in inspected)
       return inspectionRefused(inspected, origins, input.checkoutOrigins);

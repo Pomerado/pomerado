@@ -18,7 +18,9 @@ import type { WriteDeclaration } from "./operation.js";
 import { kernelTimeoutSec } from "./kernel-execute-client.js";
 import type { KernelExecuteClient } from "./kernel-execute-client.js";
 import { inspectSignInRejection } from "./sign-in-rejection.js";
+import { typeExtensions } from "./file-types.js";
 import {
+  downloadUrlMaxLength,
   FileField,
   FileRefused,
   ScreenshotTarget,
@@ -137,6 +139,12 @@ export interface KernelOperationContext<
    * live browser; then only `siteOrigin` itself is the site. Never derive it from `siteOrigin`.
    */
   readonly siteDomain: string | undefined;
+  /**
+   * The IANA zone the job's browser runs in, such as `America/New_York`, as the host set or read
+   * it: the zone a page writes the times it computes from a timestamp in, which can differ from
+   * the caller's and the script's own. Undefined when the host knows none.
+   */
+  readonly browserTimeZone: string | undefined;
   readonly input: Input;
   /**
    * Asks the host to decide a native dialog a call left open. Kernel keeps a dialog open between
@@ -186,9 +194,10 @@ export interface KernelOperationContext<
    * billing_postal_code, which the host fills from the payer's billing address), each slot once,
    * and the order total the checkout shows. The host fills only when the page's top document
    * is on this site and each field is on the site or in a frame on an allowlisted payment
-   * processor's origin. It clicks nothing: submit the payment in a later call, under the write's
-   * commit rules. It returns `outcome: "filled"` with each field's part and status, and throws
-   * `OperationFailure`, with no value in it, when it filled nothing or not every field.
+   * processor's origin. It clicks nothing: submit the payment in the same step's calls right
+   * after it, under the write's commit rules. It returns `outcome: "filled"` with each field's
+   * part and status, and throws `OperationFailure`, with no value in it, when it filled nothing
+   * or not every field.
    */
   readonly fillCard: (step: ScriptCardFillRequest) => Promise<{
     readonly outcome: "filled";
@@ -218,7 +227,8 @@ export interface KernelOperationContext<
    * order. The mark reads `sent` from then on, even if the call fails, because the site may
    * already have the request. An offline run ignores it. During maintenance, a step the original
    * confirmed, or sent without this run's read-back finding it missing, throws `CommitAlreadySent`
-   * before its execute call.
+   * before its execute call. Once the caller answered a question that passes `order`, a step in
+   * `write.settings` not sent by then throws `OperationFailure` before its mark.
    */
   readonly enteringCommit: (name: string) => void;
   /**
@@ -274,10 +284,11 @@ export interface KernelOperationContext<
    */
   readonly ensureSignedIn: () => Promise<{ readonly signedInAgain: boolean }>;
   /**
-   * The run's files: `place` puts a caller's file into a file input on the site, `collect`
-   * captures a download the page starts, `collectAll` every download a trigger starts and
-   * `screenshot` a picture of the page. The bytes stay with the host. A run without the host's
-   * file service, such as an offline run, throws `OperationFailure` on each.
+   * The run's files: `place` puts a caller's file into a file input on the site, `collect` captures
+   * a download the page starts, `collectAll` every download a trigger starts, `fetch` a file at an
+   * address the page can read and `screenshot` a picture of the page. The bytes stay with the host.
+   * A run without the host's file service, such as an offline run, throws `OperationFailure` on
+   * each.
    */
   readonly files: ScriptFiles;
   readonly errors: typeof operationErrors;
@@ -434,6 +445,8 @@ interface ScriptBrowser {
   readonly siteOrigin?: string;
   /** The host's registrable domain for `siteOrigin`; the sandbox has no public suffix list. */
   readonly siteDomain?: string;
+  /** The zone the host put the browser on or read from its page, the script's `browserTimeZone`. */
+  readonly browserTimeZone?: string;
   /** An offline run cannot reach a site, so it never signs in. */
   readonly offline?: boolean;
   readonly dialogs?: DialogDecider;
@@ -515,6 +528,90 @@ const collectFailure = (error: unknown) => {
     ? fileFailure(error, true)
     : new OperationFailure(overCap, { cause: error, dispatch: "unknown" });
 };
+
+/**
+ * Runs in the page: fetches `url` with the page's own session, under the page's own CORS rules
+ * (once more with cookies for the page's own site only, if that request failed), and, when the site
+ * answers a file, hands its bytes to the browser as a download named for the file, which the armed
+ * capture takes as it takes any other. A non-2xx answer, or a web page sent without `attachment`,
+ * is no file. Pasted into the page, so it refers to nothing outside its own body.
+ */
+async function fetchFileInPage(request: {
+  readonly url: string;
+  readonly timeoutMs: number;
+  readonly extensions: Readonly<Record<string, string>>;
+}): Promise<
+  | { readonly started: true }
+  | { readonly failed: "unreachable" | "page" }
+  | { readonly failed: "status"; readonly status: number }
+> {
+  const signal = AbortSignal.timeout(request.timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(request.url, { credentials: "include", signal });
+  } catch {
+    // Another site's public link that allows any page (`*`), asked directly or reached through
+    // a redirect, refuses a request with cookies, so the address is asked once more, within the
+    // same time limit, with cookies only for the page's own site.
+    try {
+      response = await fetch(request.url, { credentials: "same-origin", signal });
+    } catch {
+      return { failed: "unreachable" };
+    }
+  }
+  if (!response.ok) return { failed: "status", status: response.status };
+  const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const disposition = response.headers.get("content-disposition") ?? "";
+  if ((type === "text/html" || type === "application/xhtml+xml") && !/^\s*attachment/iu.test(disposition))
+    return { failed: "page" };
+  const encoded = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/iu.exec(disposition)?.[1];
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/iu.exec(disposition);
+  const segment = new URL(response.url || request.url).pathname.split("/").pop();
+  let name = "";
+  for (const [candidate, escaped] of [
+    [encoded, true],
+    [plain?.[1] ?? plain?.[2], false],
+    [segment, true],
+  ] as const) {
+    if (name !== "" || candidate === undefined) continue;
+    try {
+      name = (escaped ? decodeURIComponent(candidate) : candidate).trim();
+    } catch {
+      name = candidate.trim();
+    }
+  }
+  if (name === "") name = "download";
+  const extension = request.extensions[type];
+  if (!name.includes(".") && extension !== undefined) name = `${name}.${extension}`;
+  let blob: Blob;
+  try {
+    blob = await response.blob();
+  } catch {
+    return { failed: "unreachable" };
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  link.style.display = "none";
+  (document.body ?? document.documentElement).append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  return { started: true };
+}
+
+const FetchedInPage = Schema.Union(
+  Schema.Struct({ started: Schema.Literal(true) }),
+  Schema.Struct({ failed: Schema.Literal("unreachable", "page") }),
+  Schema.Struct({ failed: Schema.Literal("status"), status: Schema.Number }),
+);
+
+/** What a caller's script reads when `files.fetch` took no file from the address. */
+const fetchFailureMessages = {
+  unreachable:
+    "files.fetch could not read the address from the page: it did not answer in time, or it is on another site that does not share it with this page",
+  page: "files.fetch got a web page, not a file, from the address; it is usually a sign-in or error page",
+} as const;
 
 /**
  * The context's `files` over the host's channel. A live run marks a possible dispatch once a
@@ -633,6 +730,60 @@ const scriptFiles = (
         throw collectFailure(error);
       }
     },
+    fetch: async (url, fetchOptions) => {
+      const files = channel();
+      const address = typeof url === "string" ? URL.parse(url) : null;
+      if (
+        address === null ||
+        (address.protocol !== "https:" && address.protocol !== "http:") ||
+        address.href.length > downloadUrlMaxLength
+      )
+        throw new OperationFailure("files.fetch takes the file's http: or https: address", {
+          dispatch: "not_sent",
+        });
+      const timeoutMs = Math.min(
+        fetchOptions?.timeoutMs ?? downloadWaitMs,
+        Math.max(0, options.deadline.remainingMs()),
+      );
+      let slot: string;
+      try {
+        slot = await settle(files.arm());
+      } catch (error) {
+        throw fileFailure(error);
+      }
+      const request = { url: address.href, timeoutMs, extensions: typeExtensions };
+      const ended = () => Effect.runPromise(Effect.ignore(files.collect({ slot, timeoutMs: 0 })));
+      let fetched: typeof FetchedInPage.Type;
+      try {
+        const answer = await options.kernel.browsers.playwright.execute(options.sessionId, {
+          code: `return await page.evaluate(${fetchFileInPage.toString()}, ${JSON.stringify(request)});`,
+          timeout_sec: kernelTimeoutSec(Math.min(timeoutMs + 10_000, options.deadline.remainingMs())),
+        });
+        if (answer.success !== true) throw new Error(String(answer.error));
+        fetched = Schema.decodeUnknownSync(FetchedInPage)(answer.result);
+      } catch (error) {
+        // The capture ends with the fetch, so nothing it armed outlives the failure.
+        await ended();
+        throw new OperationFailure(`files.fetch failed in the page: ${String(error)}`, {
+          cause: error,
+          dispatch: "unknown",
+        });
+      }
+      if ("failed" in fetched) {
+        await ended();
+        throw new OperationFailure(
+          fetched.failed === "status"
+            ? `files.fetch got HTTP ${fetched.status} from the address, not a file`
+            : fetchFailureMessages[fetched.failed],
+          { dispatch: "unknown" },
+        );
+      }
+      try {
+        return await settle(files.collect({ slot, timeoutMs }));
+      } catch (error) {
+        throw collectFailure(error);
+      }
+    },
     screenshot: async (shot = {}) => {
       const files = channel();
       if (files.screenshot === undefined)
@@ -727,6 +878,7 @@ const makeKernelOperationContext = <Input>(
     sessionId: options.sessionId,
     siteOrigin: options.siteOrigin,
     siteDomain: options.siteDomain,
+    browserTimeZone: options.browserTimeZone,
     input: options.input,
     // Records how the run proved its effect, a read-back unless the site's message says so.
     verified: (proof) => {
@@ -868,9 +1020,35 @@ const clickNavigationWait = String.raw`(until) => {
 export const withRunEffect = (code: string, effect: "read" | "write") =>
   `const __pomeradoEffect = ${JSON.stringify(effect)};${code}`;
 
-/** A call's code inside `clickNavigationWait`, which ends a second before its `timeout_sec`. */
+/**
+ * A commit's own call, the first a script sends after `enteringCommit`, with that declared ahead of
+ * its code on the same line (`__pomeradoCommitting`): an outcome wait its click starts then reads
+ * the site's refusal on the page before it ends `outcome_unknown` (`waitCode`).
+ */
+export const withCommitCall = (code: string) => `const __pomeradoCommitting = true;${code}`;
+
+/** An `ask` whose question passes an `order`: a purchase's final confirm (`ScriptInput`). */
+const passesOrder = (input: unknown) =>
+  typeof input === "object" &&
+  input !== null &&
+  !Array.isArray(input) &&
+  Object.values(input).some(
+    (spec: unknown) =>
+      typeof spec === "object" && spec !== null && Reflect.get(spec, "order") !== undefined,
+  );
+
+/** A commit call that failed because its outcome wait read the site's refusal on the page. */
+const siteRefusedCall = (answer: { readonly success: boolean; readonly error?: string }) =>
+  answer.success === false &&
+  typeof answer.error === "string" &&
+  /^(?:OutcomeWaitFailure:\s*)?outcome_refused after \d+ ms\b/u.test(answer.error);
+
+/**
+ * A call's code inside `clickNavigationWait`, which ends a second before its `timeout_sec`, with
+ * that end declared as `__pomeradoCallEnds`, where a pending `waitForOutcome` ends its hold.
+ */
 const withClickNavigationWait = (code: string, timeoutSec = 60) =>
-  `const __pomeradoClickNavigation = (${clickNavigationWait})(Date.now() + ${timeoutSec * 1000 - 1000}); try {${code}
+  `const __pomeradoCallEnds = Date.now() + ${timeoutSec * 1000 - 1000}; const __pomeradoClickNavigation = (${clickNavigationWait})(__pomeradoCallEnds); try {${code}
 } finally { __pomeradoClickNavigation(); }`;
 
 /**
@@ -889,6 +1067,18 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
   Effect.suspend(() => {
     let actionTimeout: string | undefined;
     let calls = 0;
+    // The commit step the script entered last, until its own next call goes out
+    // (`withCommitCall`), or it asks a question, since a person may send the step meanwhile.
+    let entering: string | undefined;
+    // Steps the runtime put back after their call's `outcome_refused`, until entered again: the
+    // script's own put-back of one still unsent finds it done.
+    const putBack = new Set<string>();
+    // The steps already sent when the caller last answered a purchase confirm (an `ask` passing
+    // `order`). A setting step not among them changes the order after that answer, so it is
+    // refused before its mark; one sent before it may be set again, as a hold taken again does.
+    let sentAtConfirm: ReadonlySet<string> | undefined;
+    const declaredSettings: unknown = operation.write?.settings;
+    const settings: readonly unknown[] = Array.isArray(declaredSettings) ? declaredSettings : [];
     const effect = browser.effect ?? (operation.write === undefined ? "read" : "write");
     // The host's sign-in under way. Every browser call the script starts meanwhile, from a timer
     // or an un-awaited promise too, waits for it and is only then sent, in order, so its own
@@ -896,44 +1086,71 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
     let signingIn: Promise<{ readonly signedInAgain: boolean }> | undefined;
     const afterSignIn = <A>(call: () => Promise<A>): Promise<A> =>
       signingIn === undefined ? call() : signingIn.then(call, call);
+    const send = (
+      commit: string | undefined,
+      ...[sessionId, body, options]: Parameters<KernelExecuteClient["browsers"]["playwright"]["execute"]>
+    ) => {
+      // Counted when made: a held call goes out later, even after the script ends.
+      calls += 1;
+      return afterSignIn(() =>
+        settle(
+          Effect.sync(() => {
+            actionTimeout = undefined;
+          }).pipe(
+            Effect.flatMap(() =>
+              Effect.tryPromise({
+                try: () =>
+                  browser.kernel.browsers.playwright.execute(
+                    sessionId,
+                    {
+                      ...body,
+                      code: withClickNavigationWait(
+                        withRunEffect(commit === undefined ? body.code : withCommitCall(body.code), effect),
+                        body.timeout_sec,
+                      ),
+                    },
+                    options,
+                  ),
+                catch: (error) =>
+                  error instanceof Error ? error : new Error(String(error), { cause: error }),
+              }),
+            ),
+            Effect.tap((answer) =>
+              Effect.sync(() => {
+                actionTimeout = nativeActionTimeout(answer);
+                // The site refused the commit's click and its wait read that on the page:
+                // the step goes back unsent, once, as the script's own put-back would. A
+                // step the journal can't put back stays sent.
+                const revert = browser.journal?.notCommitted;
+                if (commit !== undefined && revert !== undefined && siteRefusedCall(answer)) {
+                  const reverted = Effect.runSync(
+                    Effect.either(revert(commit, { siteRefused: true, outcomeRefused: true })),
+                  );
+                  if (Either.isRight(reverted)) putBack.add(commit);
+                }
+              }),
+            ),
+          ),
+        ),
+      );
+    };
+    // The runtime's own calls, such as a challenge wait or a sign-in check, are never a commit's.
     const kernel: KernelExecuteClient = {
+      browsers: { playwright: { execute: (...call) => send(undefined, ...call) } },
+    };
+    // The script's own: the first after `enteringCommit` is that step's.
+    const scriptKernel: KernelExecuteClient = {
       browsers: {
         playwright: {
-          execute: (sessionId, body, options) => {
-            // Counted when made: a held call goes out later, even after the script ends.
-            calls += 1;
-            return afterSignIn(() =>
-              settle(
-                Effect.sync(() => {
-                  actionTimeout = undefined;
-                }).pipe(
-                  Effect.flatMap(() =>
-                    Effect.tryPromise({
-                      try: () =>
-                        browser.kernel.browsers.playwright.execute(
-                          sessionId,
-                          {
-                            ...body,
-                            code: withClickNavigationWait(withRunEffect(body.code, effect), body.timeout_sec),
-                          },
-                          options,
-                        ),
-                      catch: (error) =>
-                        error instanceof Error ? error : new Error(String(error), { cause: error }),
-                    }),
-                  ),
-                  Effect.tap((answer) =>
-                    Effect.sync(() => {
-                      actionTimeout = nativeActionTimeout(answer);
-                    }),
-                  ),
-                ),
-              ),
-            );
+          execute: (...call) => {
+            const commit = entering;
+            entering = undefined;
+            return send(commit, ...call);
           },
         },
       },
     };
+    const scriptInput = browser.scriptInput;
     // The host's sign-in, with the deadline paused. A refusal before the script's first call
     // sent nothing; after it, the script's own calls may have.
     const signInOnce = async (signIn: NonNullable<ScriptBrowser["signIn"]>) => {
@@ -968,6 +1185,29 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
         const context = makeKernelOperationContext({
           ...browser,
           kernel,
+          ...(scriptInput === undefined
+            ? {}
+            : {
+                scriptInput: {
+                  ...scriptInput,
+                  ask: (...question: Parameters<typeof scriptInput.ask>) => {
+                    entering = undefined;
+                    return scriptInput.ask(...question).pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() => {
+                          const journal = browser.journal;
+                          if (journal === undefined || !passesOrder(question[0])) return;
+                          sentAtConfirm = new Set(
+                            Effect.runSync(journal.commits)
+                              .filter((mark) => mark.state !== "not_sent")
+                              .map((mark) => mark.name),
+                          );
+                        }),
+                      ),
+                    );
+                  },
+                },
+              }),
           input,
           ensureSignedIn,
           ...(operation.write === undefined ? {} : { write: operation.write }),
@@ -975,6 +1215,27 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
         });
         const output = await operation.run({
           ...context,
+          kernel: scriptKernel,
+          // The next call is that step's own (`withCommitCall`).
+          enteringCommit: (name) => {
+            if (sentAtConfirm !== undefined && settings.includes(name) && !sentAtConfirm.has(name))
+              throw new OperationFailure(
+                `The setting step "${name}" comes after the caller answered a question that passes an order: pass \`order\` only on the confirm right before the commit that pays, once every setting is saved.`,
+              );
+            context.enteringCommit(name);
+            putBack.delete(name);
+            entering = name;
+          },
+          // A hand-off since enters the step again without the script, and the journal's rule
+          // then holds.
+          notCommitted: (name, said) => {
+            const journal = browser.journal;
+            const done =
+              putBack.has(name) &&
+              journal !== undefined &&
+              Effect.runSync(journal.commits).some((mark) => mark.name === name && mark.state === "not_sent");
+            if (!done) context.notCommitted(name, said);
+          },
           decideDialog: (report) => afterSignIn(() => context.decideDialog(report)),
           // Typing a card is a browser call too.
           fillCard: (step) => {

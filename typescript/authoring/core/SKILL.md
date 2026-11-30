@@ -78,6 +78,10 @@ answers `{ success, result, error, stderr }`. Throw
   snapshot shows a link with no name, prefer its `href`. On a sign-in screen, prefer reading each
   field's label, type, placeholder, id and name over an `ariaSnapshot()`, which can include typed
   values.
+- Name a site's control by the steady words of its name, with `getByRole`'s default name match,
+  which takes part of the name in any case, or a case-insensitive pattern, rather than
+  `exact: true` or a `role=…[name="…"]` string, which need the whole name: a site may add words to
+  it. Use the whole name only to tell two controls apart.
 - After a step whose answer can vary or that redraws part of the page, such as a click that may
   navigate, a search, a filter, a pick from a list, a date pick, adding a table row or a submit,
   prefer `waitForOutcome`, the step passed as its `action`, naming every result it can lead to: the
@@ -85,13 +89,18 @@ answers `{ success, result, error, stderr }`. Throw
   choice (`getByRole(role, { name, disabled: true })` or the site's own disabled marker), the site's
   error or validation message, a pick-one list, or the element the next step uses. Prefer it over
   `waitForURL` or `waitForLoadState`: a dialog keeps the URL, and a page that changes route without
-  loading a document passes `waitForLoadState` at once. Opening a record by its identifier or URL
+  loading a document passes `waitForLoadState` at once. A list of the account's own records can be
+  empty for another caller: name the site's empty message as an answer even when the list had rows
+  while you built the tool. Opening a record by its identifier or URL
   can also answer with a removed or not-found page, or an exact lookup of its key with an empty
   result: name it, and throw `InvalidInput` with `field` and what the page shows, before any
-  commit mark, never a readiness timeout; below says when it starts "Caller input error:". The waits paragraph below shows how to
+  commit mark, never a readiness timeout; in a read over several identifiers, list it as missing
+  instead ("Partial results"); below says when it starts "Caller input error:". The waits paragraph below shows how to
   paste `waitCode` and call it.
 - For a search step, wait for either the site's results or its own no-match state, and return the
   site's no-match answer with its message rather than waiting on results that may never appear.
+  When the search looks up something in the signed-in account, check the account's own list before
+  returning a no-match.
   Prefer refusing a typed value on that no-match state, quoting it, over an empty suggestion list
   read before the site answered, which is still loading. Prefer refusing a requested date only on
   what the site's own calendar shows for that day once its month has loaded, such as a greyed-out,
@@ -102,6 +111,9 @@ answers `{ success, result, error, stderr }`. Throw
   anything or skipping a control already in the requested state. The values you return still get
   their one `waitForRows` or `waitForValues` after the last change, which passes at once on a
   settled page.
+- Skip a step whose result the page already shows. Click a control that only reveals more of the
+  page only when what the next step needs isn't shown: wait for that or the control, whichever shows
+  first.
 - `waitForOutcome` already waited for its answer, so prefer no extra wait for that same answer after it.
 - A step that changes the site's own setting, such as a store, location, currency or language,
   may reload the page some time after the site saves it, or redraw it without loading a new one,
@@ -110,7 +122,13 @@ answers `{ success, result, error, stderr }`. Throw
   name an outcome only the new page shows, such as a changed URL, and look the next element up
   again before typing. If it only redraws, name the new setting shown outside its dialog.
 - Check the null case if possible. Make sure the tool handles a lookup or filter that matches
-  nothing.
+  nothing or more than one. Count matches by the site's own item ID where the page shows one:
+  one item shown more than once, such as a sponsored copy beside the regular result, is one
+  match. When the site's own results leave the tool unable to go on, that is the caller's to
+  settle: ask the caller or refuse with `InvalidInput` (the input schema, below), not
+  `OperationFailure`, which reads as a broken tool and starts a repair (a control or element the
+  site has but the tool could not find, open or read stays `OperationFailure`, caller-input
+  skill).
 - Start a response wait in the same call as the click that causes it: name the response as a
   `{ response }` answer of `waitForOutcomeResult`, beside the page's other answers, with the click
   as its `action`. Listeners do not outlive a call.
@@ -130,15 +148,33 @@ pomerado:section core.execute-calls:end -->
   challenge, or `waitPastChallenge` throws there, prefer letting the call fail over retrying or
   looping inside the tool, or over returning the rows read so far: a host may give a blocked
   read another browser or one rerun, and only a failed call reaches it.
+- When the site's own answer says it is limiting requests, prefer throwing
+  `errors.SiteRateLimited` with the site's wording over a plain failure. The host then ends the
+  run as the site's limit, with no repair.
+- An answer that lacks the data you read is not always a changed page. A bot check often answers
+  with its own page in place of the site's, sometimes with status 200: a few KB where the site's
+  page is far larger, answered faster, with little visible text and none of the site's layout.
+  Before you treat the data as missing, compare the answer's status, size and title with the
+  example's, and tell which kind of check it is by what the page holds, not by its title, since
+  sites give both kinds the same titles, such as "Security Check":
+  - A check that clears by itself, one that holds a captcha frame or a script that reloads into
+    the site, such as an interstitial titled "Just a moment": on a page, name it as one answer of
+    the same wait and call `waitPastChallenge`.
+  - A refusal, a page with only static text that says the visitor was refused, such as "Access
+    Denied", or a short 403 or 200 that only refuses: it never clears, so never wait on it. Fail
+    the call at once as the block above, with `new errors.OperationFailure(message)` whose
+    message names the answer's status, size and title.
+  For a request the tool sent, both kinds fail the call that way, never as missing data. A site
+  that changed lacks the data on a new browser too; test that before you change a parser.
 - Never repeat a call that may have run.
 - When the site itself refuses a caller's value, such as a past date, an unknown airport code
   or a party size over its limit, throw `new errors.InvalidInput(message, { field })` saying why,
   with `field` the input's name, starting the message "Caller input error:" only when the
   refusal is obvious (caller-input skill). When the value is not among choices the page lists, throw
   `new errors.InvalidInput(message, { field, available })` instead, as "Configure, then read"
-  below says. Add `kind`, the reason as a stable lowercase token such as `out_of_stock`, when
-  a caller needs to tell refusals apart (caller-input skill). `errors` exists only in the
-  script, never in a call's `code`, so when the page
+  below says. Add `kind`, the reason as a stable lowercase token, when a caller needs to tell
+  refusals apart (caller-input skill). `errors` exists only in the script, never in a call's
+  `code`, so when the page
   shows the refusal, return a marker such as `{ refused: "why", field, available }` from the
   call and throw once it returns. The run then fails as the caller's input; with `available`,
   the host ends it at once with those choices and no repair. A repair never asks the caller for
@@ -146,6 +182,13 @@ pomerado:section core.execute-calls:end -->
   page does not offer the caller's value, the repair makes the code throw with `available`,
   shows it with the caller's own input, and the run ends with those choices. A write that throws it before entering a commit mark reports that it changed nothing. A page,
   control or response that changed is still `OperationFailure`.
+- Give every error you throw a message that says what failed: the step, the record and field,
+  what the code expected and what it found, such as `item 4521: the detail answer has no price`
+  rather than `fields did not match`, naming IDs, fields and statuses, never a personal value.
+  A check comparing two values quotes both, or, for a personal value, only which part differed.
+  The caller and a repair see only that message. Check an answer's shape before reading into it,
+  so a changed answer fails with your message, not a `TypeError` such as `Cannot read properties
+  of undefined`.
 - Check every rule the input alone breaks before any site action, such as a check-out on or
   before its check-in, a count below one or a past date, and throw `InvalidInput` at once. Hold
   in the input schema every rule it can express. The caller-input skill, "Validate it, and
@@ -191,10 +234,24 @@ exception: it is optional unless the task can't run without it (below).
   site offers no control for it, and say so in the description.
 - Every value the code types, selects or fills on the site comes from the input and
   accepts what the site's field accepts. An enum lists the site's full set of options,
-  never just the example's value. The example's values are one case, never limits.
+  never just the example's value. The example's values are one case, never limits. A form can
+  open filled in from an earlier search: first set or clear every field the code fills, and don't
+  rely on what a field showed before.
 - Prefer keying only on what the caller asked for. A detail that changes from one listing to
   the next, such as a seating label or a room name, shouldn't decide whether the tool books or
-  refuses unless the caller chose it.
+  refuses unless the caller chose it. A tool's check guards what the caller asked for or what the
+  tool itself changes: it proves the caller's request before the step it guards and the tool's
+  own change after it, stops on anything else only for a problem the page shows, not for
+  something it can't find, and passes on every page where the task went right. A write never
+  stops on page state the caller did not ask for and its action does not depend on, and reads it
+  as it is and reports it; its action depends on whether the site refuses it and, for a purchase,
+  on what it buys and how many, each paid option, the price or total against a limit the caller
+  set, the address, the payment and the final confirm with the items and total it showed. Compare
+  a value with the caller's input only where the page shows it in full; a summary that shows only
+  part of it is unknown, not a mismatch. A repair's first move on a check that stopped a run where
+  the task went right is to loosen it, or remove it when it guards neither the caller's request nor
+  the tool's own change, not to add another; a check on what a write's action depends on stays,
+  and the repair fixes how it reads and matches the page.
 - Read results for every option the schema lists. When an option leads to a page with a
   different structure (other fields or sections), handle that layout too, and on a read signed
   out run it live as a test case (testing skill); an option that only reorders or filters the
@@ -216,7 +273,8 @@ exception: it is optional unless the task can't run without it (below).
   suggestion's full display text or an internal id the caller cannot know (an id the site
   shows on its own pages, such as a product number, is not internal). Prefer a unique input,
   such as an ID: a tool that acts on one record takes the ID the site's other tools use for it,
-  and finds the record another way, such as by name, only when the caller gives none. A closed
+  and finds the record another way, such as by name, only when the caller gives none. When
+  look-alike records can share a name, the tool also takes the record's time as an input. A closed
   list of options stays an enum of the site's options, as above. When the options come from a
   query, as in a search box, autocomplete, typeahead or searchable combobox, look the value
   up the way a person would, with `pickValue` from `pickerCode` (forms skill), or with
@@ -225,9 +283,9 @@ exception: it is optional unless the task can't run without it (below).
   them with `rankChoices` and `spellingsOf` too, never with matching of its own: it returns the
   best matches, and with none, the site's rows in the site's order as candidates, saying so.
   With `rankChoices` on options or rows read as data, as in an HTTP version, take the clean
-  ranks from `cleanRanks` in `pomerado/runtime` and follow `pickValue`'s rule: a read takes the
-  best match at any rank and returns the option it used, and a write asks the caller about a
-  looser one.
+  ranks from `cleanRanks` in `pomerado/runtime` and follow `pickValue`'s rule, except for an
+  address, pickup or drop-off value (below): a read takes the best match at any rank and returns
+  the option it used, and a write asks the caller about a looser one.
   `pickValue` types the caller's value into the site's own search,
   reads every suggestion, tries the usual other forms of the value's words, such as 5th
   and Fifth, St and Street or Saint, or a state's code and name, and picks the best match. A
@@ -240,7 +298,8 @@ exception: it is optional unless the task can't run without it (below).
   holds the value's text before its first comma, as whole words, in its first line, and the
   value's later comma parts in its text. In a read, a looser best match, such as a name with
   words the value lacks, or the site's first result that shares a word with the value, is
-  picked with `loose: true`: return the option it used, as the site labels it. In a write,
+  picked with `loose: true`, except for an address, pickup or drop-off value (below): return the
+  option it used, as the site labels it. In a write,
   `pickValue` returns it as `option_unclear`, with the site's options, each by its full text:
   before the first commit mark, ask the caller with a declared choice question with
   `allowOther`, offering `pickChoices(outcome)`, then pick the answer with `query` set to the
@@ -248,15 +307,44 @@ exception: it is optional unless the task can't run without it (below).
   `pickRefusal`. A value it lacks lists the site's closest options first. With no match, throw
   its `pickRefusal`, an
   `InvalidInput` with `field` and `available`, the entries the site showed, even when the site
-  offered only one. With one, use it. With several, decide per tool: take the first in the site's own
-  order and return the one it used, as the site labels it, or list those matches as the site
-  labels them for the caller to choose one, each selecting exactly one, with a declared choice
-  question (.agents/caller-input/SKILL.md) or `pickRefusal`, which lists them as `available`.
-  Resolve a typed address through the site's suggestions with `pickAddress` from `pickerCode`, or
-  `resolveAddress` from `pomerado/runtime` over the site's own suggestion request; fill the site's
-  unit field, or its second address line, with the `unit` it returns, return the suggestion it
-  accepted as the site's version of the address, and throw its `pickRefusal` only when it accepts
-  none.
+  offered only one. With one, use it. With several, except for an address, pickup or drop-off
+  value, which only the address helpers below choose, list those matches as the site labels
+  them for the caller to choose one, each selecting exactly one, with a declared choice
+  question (.agents/caller-input/SKILL.md) or `pickRefusal`, which lists them as `available`;
+  a read may instead take the first in the site's own order and return the one it used, as the
+  site labels it.
+  Resolve a typed address, pickup or drop-off value through the site's suggestions in two calls:
+  in one, `pickerTypeAddress`,
+  then, once the list shows every suggestion the site offers for it, `pickerAddressRows` from
+  `pickerCode`, returning its answer; in the script, `matchAddressRows(address, answer)` from
+  `pomerado/runtime`; in the next call, `pickerMatchAddress` with that match and the same options,
+  clicking the `row` it returns. Pass `category`, a selector for the category the site shows a
+  venue's row with, when it shows one, and `country` to `matchAddressRows` when the tool knows the
+  address's country. Or use `resolveAddress` from `pomerado/runtime` over the site's own
+  suggestion request, with `{ read: true }` in a read. Fill the site's unit field, or its second
+  address line, with the `unit` it returns, return the suggestion it accepted as the site's
+  version of the address, and throw its `pickRefusal` only when it accepts none.
+  The site's own resolution of the suggestion the helper picked, such as its formatted address
+  with local spelling, a postal code or a district, is the applied address: return it as the site
+  wrote it, report what differs from the caller's text, and never refuse for its wording alone.
+  Never write address normalization or matching of your own, in the tool or in a file beside it:
+  no word lists, street-type or city tables, house-number, unit or postal-code comparisons,
+  regular expressions that split an address, similarity scores or "contains" tests. When the
+  helper's answer looks wrong for a site, refuse with its `available`; the fix belongs in the
+  helper, not in the tool. A site that takes the address as typed, such as a search or form that
+  goes on with the caller's text without a pick from its list, needs no match: type the caller's
+  text and read back what the site kept. Prefer matching the caller's whole address, unit
+  included, or the site's version of it that the writes skill takes, against an address the page
+  shows, read where the page shows it whole, such as one read back before and after a commit as
+  the writes skill asks or one the account or cart already uses, with the host's place matcher,
+  `matchAddressRows(address, [shown])` from `pomerado/runtime`, and `sameText`, over a text compare
+  of your own: the usual forms of an address, such as Street and St. or a state's name and its
+  code, match the same place. It matches only when the matcher returns `picked: true` and
+  `sameText(shown, address)` or `sameText(address, shown)` holds, or both hold with
+  `{ rewrite: true }`; any other answer is a different address. Compare an address the site
+  rewrote as it was typed with `sameText(shown, typed, { rewrite: true })` as the writes skill
+  says, never with normalization of your own. When a hosted
+  build's workspace guide names its own address helper, use that one instead of these.
 - Match the caller's proper nouns, such as places, venues and company names, with a fuzzy
   match that accepts the usual forms of the same name, such as a name with or without its
   accents (Abaca for Abacá), or a city alone or with its state and country after a comma.
@@ -267,9 +355,15 @@ exception: it is optional unless the task can't run without it (below).
   with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with
   the choice, but not for choosing from a list, where a short label can match a longer name it
   isn't, such as UK for Ukraine.
-  When more than one option matches equally, decide per tool: take the first in the site's
-  order and return the one it used, as the site labels it, or list them for the caller to
-  choose one, each selecting exactly one.
+  When more than one option matches equally, a read may take the first in the site's order and
+  return the one it used, as the site labels it; a write asks the caller to choose among them
+  with a declared choice question, or refuses with `InvalidInput`, `field` that input and
+  `available` listing each match, each selecting exactly one, before any commit mark. The same
+  option listed more than once is one match. Prefer taking its listing from context: the group the
+  page still needs filled, else the one with no extra price, else the first; return the one used,
+  as the site labels it, with its group, and ask before taking one that may cost more than
+  another. An
+  address, pickup or drop-off value is the exception: only the address helpers choose it (above).
 - In a product or catalog search, a result whose name has every word of the caller's value
   among words the value lacks is a looser match, which a read picks and a write asks about, as
   above: with no match, throw
@@ -285,7 +379,11 @@ exception: it is optional unless the task can't run without it (below).
   as a new address or payee, matching the account's saved entries is fine.
 - On a write, every choice the session met is an input, costly choices included, and any
   other option, such as a seat, is an optional input, as the writes skill says ("Compose and
-  publish").
+  publish"). When a purchase offers no free delivery option and the input names none of them, or
+  asks for the standard one, ask the caller to choose among the offered options, each with its fee
+  where the page shows it, and an option to stop that orders nothing (`declines: true`, the
+  caller-input skill), rather than refusing or taking a paid option the caller didn't choose, the
+  one the site presents as standard included.
 - Never make an account-specific value (a passenger, loyalty number, saved card or
   address, account or member ID) an enum member, example or default in a public
   schema. Take it as a free-form input when the caller can name it, such as a loyalty
@@ -395,11 +493,14 @@ exception: it is optional unless the task can't run without it (below).
   for an optional one. Callers see each beside its name.
 - Shape inputs and outputs like Pomerado's own API, so every tool reads alike. A notation the
   request states, such as amounts as decimal strings or signed amounts, always wins, but a time
-  always keeps its zone; follow it and say so in the field's description. Otherwise: field names
+  keeps its zone when known; follow it and say so in the field's description. Otherwise: field names
   in snake_case; dates as `YYYY-MM-DD` and every time as an ISO 8601 timestamp with its zone's
-  offset; money as an integer in minor units
-  with the ISO 4217 `currency` the page shows beside it, such as `total_minor` 12999 and
-  `currency` `"EUR"` read from "€129.99", and an amount that can go either way, such as a
+  offset when the zone is known (below); money as an integer in that currency's ISO 4217 minor
+  units, whatever decimals the page shows, with the ISO 4217 `currency` the page shows beside it,
+  such as `total_minor` 12999 and
+  `currency` `"EUR"` read from "€129.99", and the unit a price is per beside it whenever the page
+  shows one, each read with `readPrice` from `pomerado/runtime`, given the site's currency for a
+  sign several currencies share, and an amount that can go either way, such as a
   ledger entry, unsigned with a field that says its direction, such as `direction` `"debit"`
   or `"credit"`; enum values, statuses included, in lowercase
   snake_case (`"premium_economy"`, `"partially_paid"`), with the site's own wording, where a
@@ -407,10 +508,13 @@ exception: it is optional unless the task can't run without it (below).
   booleans named as statements (`refundable`, not `is_refundable_flag`); lists named in the
   plural; and the unit in the field name or its description (`duration_minutes`). Convert
   between these and the site's own formats in code. The output check flags a date or timestamp
-  not in the form its field declares, a value in another notation than its description names
-  and a currency that is not an ISO 4217 code (`format_mismatch`), a field whose description
+  not in the form its field declares, a value in another notation than its description names,
+  a currency that is not an ISO 4217 code and a clock time in a record that names no
+  `time_zone`, alone or within the text of a field about a time, such as "Arrives 8:11-8:26 PM"
+  in an `eta` (`format_mismatch`), a field whose description
   promises such a notation that no `pattern` holds (`unheld_format`), and one value in two
-  letter cases across a list (`case_variant`).
+  letter cases across a list (`case_variant`). Return a site label the tool doesn't recognise as
+  the site shows it, not under a catch-all value.
 - When `reference/site-tools.json` exists, you can view the site's other tools. Read
   `reference/site-tools/README.md` first: it indexes them, one folder each, with each tool's
   effect, sign-in and a short description. Then read the folders you need: each holds a
@@ -474,14 +578,17 @@ description says, except as below and for a write's record later cancelled, refu
   the code failed to read, or anything personal or account-specific.
 - Type each output field as strictly as its value: required text is non-empty and trimmed
   (`Schema.NonEmptyTrimmedString`), a date or time keeps its `pattern`, and a field that reports
-  an input's value reuses that input's enum or pattern. Make one optional or nullable only where
-  the page may genuinely not show the value. Trim every string you return from the site before
+  an input's value reuses that input's enum or pattern. Make a needed value optional or nullable
+  only where the page may genuinely not show it. Trim every string you return from the site before
   returning it.
 - The one exception is a record whose own page genuinely does not show the value, such as an
   item that is sold out and shows no amount, or a listing that shows no date yet. Then the value may be null only together with a
-  field that says why, such as its availability, and both descriptions say so.
-- Null never covers a value the page shows that the code failed to read: that throws
-  `OperationFailure` naming it. Never turn a read that found nothing into null
+  field that says why, such as its availability, and both descriptions say so. In a new build,
+  when the request asks for a value some records' own pages genuinely don't show, prefer returning
+  it this way, as not shown and saying so, over refusing; a price limit's check and refusal, a
+  shown total and a purchase's confirm keep their rules.
+- Null never covers a needed value the page shows that the code failed to read: that throws
+  `OperationFailure` naming it. Never turn a read of one that found nothing into null
   (`?.innerText ?? null`); a missing element is a failure, not an absence.
 - Before your first example, list the needed values. If the page may not show one, settle it
   then: find where the site shows it, on every layout its records use, or ask the owner.
@@ -495,8 +602,8 @@ the request names. Leave out what is unrelated to the tool's purpose or of no us
   line above a linked name or an author line above a title, return each part in its own field. Never drop either part.
 - Prefer a separate typed field for each fact over folding it into another field's text. Never
   derive a value the page does not show.
-- A field that is not a needed value is nullable when records on this site can lack it, and it
-  is null exactly when this record does not show it.
+- A field that is not a needed value is nullable, and it is null exactly when this record does
+  not show it.
 - Never declare a field the code does not read. A field that is always null, empty or fixed is
   not a disclosed limit: read it from the page, or leave the field out.
 - Prefer returning both a unit price and a line total for each line with a quantity, such as a
@@ -504,6 +611,10 @@ the request names. Leave out what is unrelated to the tool's purpose or of no us
   each read as the site shows it. When the site shows only one, keep both fields anyway, an
   exception to the rules here on unread, always-null and never-filled fields: the other is null,
   never computed, and its description says when it is null.
+- A total's label can change with the item count, so read each amount from its own element, found
+  by its role, not from its label's exact text or the whole row's text.
+- A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero:
+  prefer returning it marked as a minimum.
 - Expand collapsed text (a "more", "show all" or similar control) before reading it, and read it
   back: a value that ends in an ellipsis or holds the control's own label was read collapsed or
   cut short.
@@ -524,6 +635,23 @@ the request names. Leave out what is unrelated to the tool's purpose or of no us
   precedence over the lean toward more fields above and one typed field per fact below: a small
   default keyed by field name, with every other field through its `fields` and `include` inputs.
   A record type whose fields are fixed and known keeps one typed field per fact.
+
+**Partial results.** When a read cannot return everything the call asked for, prefer returning
+what it could read and listing each record or part it could not, over failing the whole call. Fail
+the call only when it has nothing usable to return. Catch only that record's or part's own read
+failure: a block, a challenge, the site's rate limit and a caller's value the site refused or did
+not apply still end the call, as the rules above say, so tell a block from the record's own
+failure before listing it, as "An answer that lacks the data" says. In a call over several
+identifiers, list one the site's own answer refuses, removes or does not find as missing, and
+throw `InvalidInput` only when none was found. A part that holds a needed value makes its record
+missing. List each missing record or part apart from the ones returned, in the output's top-level
+`missing` array: each entry's `key` is the record's identifier, its `part` names the part when
+only a part is missing, its `cause` is `site` only for the site's own answer about that record or
+part that the code names, and `read` for every other failure, and its `reason` says why. A record
+returned without a listed part returns that part's fields null, and each record returned stays as
+strict as the rules here say. `missing` and a listed part's null fields are an exception to the
+rules here on unread, always-null and unfilled fields. Prefer fixing the read behind a `read`
+entry the build sees, as for a failing case.
 
 **Optional sections (`include`).** Some parts of a page cost every run extra clicks or waits, or
 are large and repeated on every record: the filters, facets and sorts the site offers, each
@@ -566,6 +694,9 @@ Then, for every field:
 - Prefer parsing what the page shows into typed fields over returning a result row, card or
   itinerary as one text blob or summary, and keep every result row of the main list the page
   shows, up to the call's `limit` (pagination skill).
+- A new tool's build sees only some of a list's rows, so type each row field that is neither the
+  row's key nor a needed value as `Schema.NullOr(...)` and pass it to `waitForRows` as
+  `optional`; a row that lacks one stays in the list with that field null.
 - Read every output from the page or response on every run, so every returned field has
   observable support: never a literal, a default you invented, or a constant `null`, `[]`,
   `false`, `0` or fixed label where the page can show the value.
@@ -581,6 +712,24 @@ Then, for every field:
   it holds as a timestamp too. Compare a site's date or time with today or now only in the
   site's or the place's zone, never UTC's: `todayIn` and `zonedTime` from `pomerado/runtime`
   give both.
+- Give each time its zone when you can: with a clock time alone, such as "7:45 PM" or
+  "12:38-12:59 AM", a caller cannot tell which moment it is. Return it as a timestamp with its offset, with
+  `zonedClock` from `pomerado/runtime` for a clock time the page shows, and name the IANA zone
+  the site's text is in, such as `"America/New_York"`, in a `time_zone` field of the record or
+  of the whole output, beside any `*_label` field that keeps the site's wording:
+  `{ "eta_start": "2026-11-16T00:38:00-05:00", "eta_end": "2026-11-16T00:59:00-05:00",
+  "eta_label": "12:38-12:59 AM", "time_zone": "America/New_York" }`. Give a range's two ends
+  with `zonedWindow`, which puts an end at or before its start on the next day.
+  A time the page shows with no zone beside it is in
+  the browser's own zone whenever the page computes it from a timestamp, as order trackers,
+  estimates and activity feeds do; take that zone from the context's `browserTimeZone`, never
+  from the script's own clock, the caller's place or an address,
+  since the browser's clock can be in another zone than the caller's. Use the zone the page
+  names instead when it names one, such as a store's hours or a flight's local times, and a
+  timestamp in the page's own data, such as its embedded JSON, over its text. When the zone is
+  unknown, return the site's local time in a field whose description says it is local time,
+  with an output override giving the reason; a missing zone never stops a build, repair or
+  change.
 
 **Configure, then read.** Many pages show values that depend on choices made on the page: a
 record's options or variants, a plan or tier, dates, a party size or quantity, units, a
@@ -588,15 +737,22 @@ location or store. A search's filters and sort are such choices too. Before read
 that depends on them:
 
 1. Discover. While building, read every choice group the page offers and each group's options
-   exactly as shown, including which are unavailable, opening collapsed groups and menus as
-   above. On a run, open and read only the groups the caller's inputs use. A group
-   with one option, or a disabled control showing one value, is a
-   fixed value: read it, never click it.
+   exactly as shown, including which are unavailable and which the page preselects, which a read
+   returns as that group's default, opening collapsed groups and menus as above. On a run, open
+   and read only the groups the caller's inputs use. A group with one option, or a disabled
+   control showing one value, is a fixed value: read it, never click it.
 2. Set. Apply each input's value through the page's own control, in the order the page
    presents the groups, since one choice can change the options of the next. An input whose
    options depend on another goes after it, such as times after their date, slots after the
    party size, models after the make or regions after the country, even when the page shows it
-   first. When the value is not among the options the page lists at all, throw
+   first. Read each group's required number of picks as the page states it, and confirm the page
+   shows every required group complete before adding; when one isn't, ask for the missing picks as
+   a declared question with the group's live options, naming each short group with the picks it has
+   and the picks it needs. Match the value to options the tool reads itself, not through a picker,
+   with `matchOption` from `pomerado/runtime`, never with matching of your own; several matches
+   are the caller's choice, asked or refused with them as `available`, but the same option listed
+   more than once is one match (input schema above). When the value is not
+   among the options the page lists at all, throw
    `new errors.InvalidInput(message, { field, available })` before any commit mark, with
    `field` the input's name and `available` every option the page currently offers as
    selectable, exactly as shown. Leave disabled, sold-out and other unselectable options out of
@@ -609,8 +765,8 @@ that depends on them:
      date, a sold-out size or a full time slot: a read returns it as data, the requested value
      with `available: false`, the page's own reason when it shows one, and the alternatives the
      page offers beside it, such as the in-stock sizes, the open times or the valid stays, and
-     the run succeeds. A write throws `InvalidInput` with `field` and `available`, the
-     selectable options. Neither picks another value for the caller; a write follows the site's
+     the run succeeds. A write treats it as the site's no to a valid request (writes skill), with
+     the selectable options as its alternatives. Neither picks another value for the caller; a write follows the site's
      preselected substitute only when the caller's own task asks for whatever the site ends up
      with (writes skill).
    - For an input whose options depend on another, such as a check-out after a check-in or a
@@ -621,6 +777,8 @@ that depends on them:
      booking controls, such as "Reservations open November 1": the site says no to the whole
      request (caller-input skill), so a read returns those words, preferably as a declared
      refusal with `site_message`, never as no open times or an empty list.
+   - When the page shows why an item isn't available now, refuse with that reason as the page
+     states it.
    - A number on a scale the site steps, such as a price range slider or price boxes, is a
      number, not a choice: never refuse it because no label matches. Set the nearest step inside
      the caller's bound, down for a maximum and up for a minimum, so a maximum of 47 on steps of
@@ -709,7 +867,9 @@ element. Prefer values the list page already holds, in its rows or its embedded 
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
 the request is better served as two tools, a search and a details read by identifier; say so in
-`coverage`. Prefer opening those detail pages only for the rows the call returns, after
+`coverage`. A details read takes a list of identifiers, up to a bound its schema states, such as
+20, and reads them together in one run, not one identifier per run: a caller who needs ten items
+then waits for one run's start, not ten. Prefer opening those detail pages only for the rows the call returns, after
 `readList`, not inside the list reader (pagination skill). When a read opens item pages, pop-ups
 or new tabs to collect details, prefer the list data the page already loads, and close each page
 before opening the next. A browser whose memory fills stops answering, and the run fails. When a
@@ -717,11 +877,17 @@ call needs many independent
 lookups or detail reads, such as one for each returned row, prefer running them in parallel
 batches over one after another, such as the site's own data request for each row sent together
 in one `evaluate` with the runtime's `batchFetch` (paste `batchFetchCode`), or with `batchRead`
-in an HTTP version. They start at 16 at once, halve on a 429 or a 5xx, grow again after clean
-batches and stop at a block, and give each read 8 s unless it names its own `timeoutMs`. Send no
+in an HTTP version. They start at 16 at once, grow again after clean batches and stop at a block,
+and give each read 8 s unless it names its own `timeoutMs`. Add no sleep, interval or fixed delay
+between independent requests or batches sent through them. A site's backend may rate-limit a
+burst: they halve on a 429 or a 5xx, and `batchFetch` on a failed fetch too, and wait as long as
+the site's `Retry-After` asks, so add no retry loop, throttle or pacing of your own to requests
+sent through them. Send no
 more at once than the build showed the site handling without
-refusing or challenging (their `max`), and fewer, spaced out, where it refused or challenged; a
-block at run time still fails the call, as the 429 rule above says.
+refusing or challenging (their `max`), and fewer where it refused or challenged; a
+block at run time still fails the call, as the 429 rule above says. In a read that lists an item's
+choice groups, when each choice's nested options cost their own request, return the groups and
+their choices, and read a choice's nested options only for the choices an input names.
 Prefer the page's own structured data, its embedded JSON or the data response it renders from,
 to its rendered cards when it holds the same fields for the same records, and check on the
 example that it matches what the page shows. Embedded JSON holds the page as first rendered:
@@ -745,8 +911,8 @@ page gets 8 s without progress to show one of the answers you named, and up to 3
 keeps progressing: a loading sign showing, the part of the page you named changing, the site's own
 request in flight, the URL changing, or the values you read filling in. Values the site fills in
 after its answer get up to 15 s. The runtime's waits (`waitCode`, below) apply these budgets. Give
-every other Playwright call in the code an explicit `timeout`, and keep `timeout_sec` within
-`remainingMs()`.
+every other Playwright call in the code an explicit `timeout`, at least 30 s on a wait for something
+to draw or load, and keep `timeout_sec` within `remainingMs()`.
 Child waits cannot extend the outer deadline. Explicitly name observation conditions.
 `domcontentloaded` is document readiness, not readiness of the requested page or
 control. Initial navigation can land on a temporary verification page before the
@@ -755,8 +921,10 @@ delayed rendering can be intermittent: a fast exploration load does not establis
 that later executions will be immediately ready. Include a bounded wait for the
 expected page or control even when exploration never observed a delay. Derive
 that readiness condition from the intended page, not from having seen a particular
-challenge. Wait for a unique operation control or page state before testing absence
-or choosing a fallback. Use `locator.waitFor` for one expected state, `waitForOutcome`
+challenge. After navigation or any action, wait for a unique operation control or page state
+before testing absence or choosing a branch or fallback; after an action, prefer the site's own
+reply to the request the action sent over what the page shows, apart from an error the page shows.
+Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of
 your own that reads every condition in one `evaluate` per pass;
@@ -775,7 +943,7 @@ and reading the same twice (`waitForRows`); keeping every result row means every
 page size. A slot that is present but empty, a skeleton, `aria-busy` or reading "Loading…" is
 still loading, never absent; a slot with no identifier is not a result. A value still loading
 when the page stops progressing fails the run, optional or not: null is only for a field this
-record's markup lacks altogether, as the build saw on records without it, never for a slow one.
+record's markup lacks altogether, never for a slow one.
 When a list row shows the site's own plain "unavailable" state for a value, such as a price,
 prefer treating that row as settled in the readiness wait and returning that state in an output
 that can carry it, over waiting for a value the site will not show.
@@ -815,7 +983,8 @@ answer beside them (writes skill).
 For an unknown destination, inspect after the document transition; do not invent a
 selector or repeat the action in a follow-up read.
 Import `waitCode` from the runtime (`outcomeWaitCode` declares `waitForOutcome` alone, for code
-written before; paste one, never both), paste it once at the top of the call's code, and wait with `waitForOutcome({ refused, failed, unavailable, empty,
+written before; paste one, never both), paste it once at the top of the call's code, and each
+other shared code block once too, even in code joined from several parts, and wait with `waitForOutcome({ refused, failed, unavailable, empty,
 results }, { action, loading, region })`, one scoped locator per answer, each an element only
 that answer has and the step can cause, such as a results list that holds a
 row. Prefer closing a banner, tour or dialog that opens on its own with `waitForReady`'s
@@ -846,12 +1015,15 @@ started. Without an `action`, a list beside a loader that never leaves costs abo
 no-progress window. A request already in flight when a wait starts is not seen: on a page still
 loading its list, name its loading sign as `loading`. Read results;
 return an empty list for a listing's empty state;
-throw `InvalidInput` with `field` and the site's own words for a refusal; handle a greyed-out
-choice the input asked for as "Configure, then read" says; ask the caller about a pick-one list
+throw `InvalidInput` with `field` and the site's own words for a refusal of the caller's value;
+handle a greyed-out choice the input asked for as "Configure, then read" says; ask the caller about a pick-one list
 (.agents/caller-input/SKILL.md). It throws an
 `Error` named `OutcomeWaitFailure` whose message says what each outcome matched, which progress
 signs it saw and when progress stopped: `outcome_ambiguous` when the winning locator matches more
-than one element; `outcome_unknown` when the page stops progressing for `noProgressMs` (8 s)
+than one element, unless more than one is visible and the visible ones all read the same text or,
+in the wait whose `action` is a commit's click, are all new since it while no other outcome shows (read
+such an answer's text from `waitForOutcomeResult`'s `evidence`, or scope the locator to one element before acting on it or reading inside it);
+`outcome_unknown` when the page stops progressing for `noProgressMs` (8 s)
 while showing none of the answers; and `outcome_timeout` when it is still progressing at
 `timeout` (30 s). An unknown page is a challenge, the site's error or a layout you have not
 handled: do not turn it into your own timeout; the host reports it as one. `references/navigation.ts` waits for a search's answer and
@@ -866,8 +1038,9 @@ Prefer the wait helpers' own settling over loops of your own that poll until val
 the same on two looks.
 `waitForChange(fields, { before, action, loading })` returns `{ values, changed }` after a choice:
 changed, or the same with no progress sign for `unchangedMs`. They throw a `ValueWaitFailure`:
-`values_loading` when a value is still loading as progress stops, `change_unknown` when the
-fields are missing, `values_timeout` at the cap. A host may retry a read once after
+`values_loading` when a value is still loading as progress stops, `page_mismatch` when a needed
+field is missing then, `change_unknown` when the fields are missing, `values_timeout` at the
+cap. A host may retry a read once after
 `outcome_timeout`, `outcome_unknown`, `values_loading`, `values_timeout` or `change_unknown`,
 so let them throw. `waitReport()` returns a one-line summary of how each wait in the call ended.
 A field is a Playwright locator, or `{ locator, attribute, optional, all }`, where `all` reads
@@ -901,7 +1074,7 @@ If the deadline expires, report the named readiness failure and use current
 screened evidence to distinguish a remaining challenge, loading and changed
 layout.<!-- pomerado:section core.challenge-reference --> Do not invent a CAPTCHA bypass or replace the target with an arbitrary
 first element. Resolve role and computed accessible name from observed evidence;
-`searchbox` and `textbox`, and their exact names, are not interchangeable.
+`searchbox` and `textbox` are not interchangeable.
 When a locator is missing or a Playwright timeout names one, first check that the page's URL and
 heading are the page you meant: a wrong or error page needs the site's own route to the right
 page, never a new selector. Otherwise repair that wait and keep the checks that already
@@ -915,8 +1088,11 @@ click it or to wait for readiness: collapsed menus often hold an earlier hidden
 match. Scope a role locator to its evidenced container and to visible elements,
 for example `nav.getByRole("link", { name: /log in/i }).filter({ visible: true })`,
 then check that exactly one element matches; `waitForOutcome` checks it for the outcome it
-returns. When several candidates remain, inspect them and choose by evidence such as
-section, accessible name and destination before clicking or waiting. A readiness wait targets one specific
+returns unless its visible matches all read the same text, or all came after a commit's click while no other outcome shows. Links that open the same other page count as one match, as `waitForReady` does: act on the first visible one. When several candidates remain, inspect them and choose by evidence such as
+section, accessible name and destination before clicking or waiting. When the page shows a control or item more
+than once, prefer scoping the read and the click to the container of the requested item or offer, else the
+first visible copy when every copy reads the same and belongs to that item or offer, over failing because more
+than one matched. A readiness wait targets one specific
 evidenced element or page state.
 
 Never search the open web, such as Google, to find the page a task needs. Make its URL an
@@ -1021,8 +1197,12 @@ See the compiling `references/variants.ts` example.
 Whenever a cookie or tracking consent banner shows, or a privacy notice, consent dialog or survey
 pop-up, dismiss it before you do anything else on the page: in an `explore`, in each sign-in step as
 its `dismiss` (the auth skill), and in the tool's own code, which dismisses it on every run where it
-shows. Use its own control, in this order: its close or dismiss control, then one that rejects or
-declines what is not essential in one click, then accept. A control such as
+shows. In the tool's code, close one that opens on its own with a standing handler, `waitForReady`'s
+`dismiss` naming its close control, so one that opens later, after a page change or partway through
+a form, closes too; never with a one-time visibility check at the start, which misses a pop-up that
+opens after it, such as a survey a site shows a minute into a visit. Use its own control, in this
+order: its close or dismiss control, then one that rejects or declines what is not essential in one
+click, then accept. A control such as
 "I understand" or "OK" accepts too, so prefer its close or decline control whenever it has one.
 Never click anything else in it, such as its settings or partner lists. A request that says
 otherwise about cookies wins. Such a banner stays one even when its text says accepting it or using
@@ -1039,7 +1219,7 @@ itself, accepting it is the write.
 
 An app-download, open-in-app or location-permission prompt is an obstacle, not a reason to stop.
 Dismiss it with its skip, close, "not now", "continue on the web" or "type address instead"
-control, in the tool's code only when it shows. When a path ends at an app-only wall, try the
+control, in the tool's code with `waitForReady`'s `dismiss`. When a path ends at an app-only wall, try the
 page's other routes, such as a web or delivery storefront on the site's own linked domain, before
 you decide the site has no web data.
 
@@ -1114,7 +1294,7 @@ that waits out a long timeout for a missing element learns nothing a count would
 Supported login challenges during `authenticate` belong to the host's sign-in
 (autofill or an explicit direct HTTP step) and its protected input requests. Generated `operation.run` and `explore` code
 never request or enter a sign-in code, or sign in themselves: a code that is part of signing in
-belongs to the `authenticate` step (auth skill). A code the site sends later, to confirm a protected action after sign-in or partway through a write, signed out too (writes skill), is different:
+belongs to the `authenticate` step (auth skill). A code the site sends later, partway through a write, signed out too (writes skill), is different:
 declare it as a `secret` question and ask it with `ask`, as the caller-input skill's
 `caller-code.ts` shows. A missing ordinary page
 control alone does not establish a human-verification challenge. Observe the
@@ -1143,11 +1323,13 @@ So is an anonymous recent-search, prefill or search-state save the site fires wh
 you submit a search.
 
 For a read tool, look for a write your own action caused, such as adding an item to
-a cart, submitting a form, saving a preference or starting a checkout. If you find
+a cart, submitting a form or saving a preference. If you find
 one, change the code so it reads without causing it, for example by reading the
 value from the page instead of clicking the control that changes it, and run it
 again. Setting a read's location, filter, sort or option through the site's control is part of
-the read, not a saved preference (the input schema above). For a write session, the list shows the commit your step caused and any
+the read, not a saved preference (the input schema above). So is opening a checkout only to read
+what it offers, choosing, entering and saving nothing, with the requests its page sends. So is filling a
+guest cart that places no hold and lives only inside one run to return its quote (cart skill). For a write session, the list shows the commit your step caused and any
 autosave, with the status the site answered: a 2xx or 3xx on the commit's route, with no
 error after it, is what the writes skill confirms from. A 200 whose body reports an error, as
 GraphQL can, did not go through. The list is the evidence for the `http` version, and any

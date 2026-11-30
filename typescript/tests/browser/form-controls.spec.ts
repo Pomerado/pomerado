@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
-import { formControlsCode } from "../../src/browser/form-controls.js";
+import { formControlsCode, pickedOptionMark } from "../../src/browser/form-controls.js";
 import { sameText } from "../../src/runtime/text.js";
 import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 
@@ -480,6 +480,30 @@ test("chooseOption types into a dropdown that filters as you type", async ({ pag
   expect(await submitted(page)).toEqual({ Country: "CH" });
 });
 
+test("chooseOption marks the option it clicks, so a host can tell its click from a script's own", async ({
+  page,
+}) => {
+  await page.setContent(`<form>${dropdown("Size", [["s", "Small"], ["l", "Large"]])}</form>`);
+  await page.evaluate((mark) => {
+    const presses: unknown[] = [];
+    Reflect.set(window, "presses", presses);
+    document.addEventListener("pointerdown", (event) => {
+      const target = event.target as Element;
+      presses.push({
+        option: target.closest("[role=option]")?.textContent ?? null,
+        marked: target.closest(`[${mark}]`) !== null,
+      });
+    }, true);
+  }, pickedOptionMark);
+  expect(await call(page, `return await chooseOption(page.getByLabel("Size"), "Large");`)).toEqual({
+    result: { shape: "combobox", label: "Large", value: "l" },
+  });
+  expect(await page.evaluate(() => Reflect.get(window, "presses"))).toEqual([
+    { option: null, marked: false },
+    { option: "Large", marked: true },
+  ]);
+});
+
 test("chooseOption matches a name whatever its apostrophe style", async ({ page }) => {
   await page.setContent(`<form><label>Shop<select name="shop">
 <option value="">Choose</option><option value="1">Joe’s Bakery</option><option value="2">Anaʼs Market</option>
@@ -527,6 +551,27 @@ test("chooseOption matches a hyphenated name spelled with a space", async ({ pag
   expect(await submitted(page)).toEqual({ City: "SD" });
 });
 
+test("chooseOption matches a name written without the spaces or hyphens between its letters and numbers", async ({ page }) => {
+  await page.setContent(`<form><label>Model<select name="model">
+<option value="">Choose</option><option value="a">AB</option><option value="b">AB-C</option>
+<option value="c">Zorb-150</option><option value="d">29-59</option></select></label>
+<label>Trim<select name="trim"><option value="">Choose</option><option value="e">AB-C</option>
+<option value="f">A BC</option></select></label></form>`);
+  const model = 'page.getByLabel("Model")';
+  expect(await call(page, `return await chooseOption(${model}, "ABC");`)).toEqual({
+    result: { shape: "select", label: "AB-C", value: "b" },
+  });
+  expect(await call(page, `return await chooseOption(${model}, "zorb150");`)).toEqual({
+    result: { shape: "select", label: "Zorb-150", value: "c" },
+  });
+  // Two digits stay apart, and two options that both read as the value tie.
+  expect(await call(page, `return await chooseOption(${model}, "2959");`)).toEqual({ error: "option_missing" });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Trim"), "ABC");`)).toEqual({
+    error: "option_ambiguous",
+  });
+  expect(await submitted(page)).toEqual({ model: "c", trim: "" });
+});
+
 test("chooseOption refuses two options that differ only by accents", async ({ page }) => {
   await page.setContent(`<form><label>Place<select name="place">
 <option value="1">Abaca</option><option value="2">Abacá</option></select></label></form>`);
@@ -534,6 +579,27 @@ test("chooseOption refuses two options that differ only by accents", async ({ pa
     error: "option_ambiguous",
   });
   expect(await submitted(page)).toEqual({ place: "1" });
+});
+
+// A label that states the wanted number followed only by its unit written another way is the
+// option; a count never takes an option in a unit, a pack or a deal.
+test("chooseOption picks the number in its own unit however the label writes it, and none for a count", async ({ page }) => {
+  const labels = ["2lb", "2 lbs", "2 pounds", "2 LB"];
+  await page.setContent(`<form>${labels.map((label, index) => `<label>Weight ${index}<select name="w${index}">
+<option value="">Choose</option><option value="kg">2 kg</option><option value="lb">${label}</option></select></label>`).join("")}
+<label>Quantity<select name="quantity"><option value="">Choose</option><option value="a">2 lb</option>
+<option value="b">Pack of 2</option><option value="c">2-pack</option><option value="d">2 for $5</option></select></label>
+<label>Small<select name="small"><option value="">Choose</option><option>.5 lb</option><option>1 lb</option><option>10 lb</option></select></label>
+<label>Large<select name="large"><option value="">Choose</option><option>5 lbs</option><option>10 lbs</option></select></label></form>`);
+  for (const [index, label] of labels.entries())
+    expect(await call(page, `return await chooseOption(page.getByLabel("Weight ${index}"), "2 lb");`)).toEqual({
+      result: { shape: "select", label, value: "lb" },
+    });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Quantity"), "2");`)).toEqual({ error: "option_missing" });
+  // A decimal's leading point is part of its number, so 5 is never .5.
+  expect(await call(page, `return await chooseOption(page.getByLabel("Small"), "5 lb");`)).toEqual({ error: "option_missing" });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Large"), ".5 lb");`)).toEqual({ error: "option_missing" });
+  expect(await submitted(page)).toEqual({ w0: "lb", w1: "lb", w2: "lb", w3: "lb", quantity: "", small: "", large: "" });
 });
 
 // A label that only holds the name among other words is no clean match, so nothing is chosen.

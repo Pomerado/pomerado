@@ -23,9 +23,10 @@ export interface InvalidField {
 }
 
 /**
- * What showed the winning outcome, by kind: the locator's one visible match and its text, how long
- * a `gone` element stayed gone, the fields marked invalid, the URL reached, the response's method,
- * URL and status, the native dialog's type and message, the popup's URL, or a `check`'s value.
+ * What showed the winning outcome, by kind: the locator's matches and its first visible one's
+ * text, how long a `gone` element stayed gone, the fields marked invalid, the URL reached, the
+ * response's method, URL and status, the native dialog's type and message, the popup's URL, or a
+ * `check`'s value.
  */
 export interface OutcomeEvidence {
   readonly count?: number;
@@ -58,6 +59,8 @@ export interface OutcomeKindObservation {
 export interface OutcomeResult {
   readonly outcome: string;
   readonly kind: OutcomeKind;
+  /** The outcome is one `pending` named, still showing when the wait's hold ended. */
+  readonly pending?: true;
   readonly afterMs: number;
   readonly looks: number;
   readonly evidence: OutcomeEvidence;
@@ -370,18 +373,30 @@ const outcomeWaitInvalidInPage = (roots) => {
     }
   return fields.slice(0, 20);
 };
-// Reads one outcome at a look: what it matched, and whether it shows.
-const outcomeWaitRead = async (candidate, state, key, events) => {
+// Reads begun together, each kept from failing unheard: the code awaits them in the order begun,
+// so the first that failed throws, as reading them one after another would.
+const outcomeWaitSent = (reads) => {
+  for (const read of reads) read.catch(() => undefined);
+  return reads;
+};
+// A locator's matches and its visible ones, both counts sent at once: one round trip to the
+// browser. A locator with no match shows none, whatever the second count read.
+const outcomeWaitCounts = async (locator) => {
+  const [counting, showing] = outcomeWaitSent([locator.count(), locator.filter({ visible: true }).count()]);
+  const count = await counting;
+  return { count, visible: count === 0 ? 0 : await showing };
+};
+// Reads one outcome at a look: what it matched, and whether it shows. A locator or gone outcome
+// takes its counts, read beside the others' (outcomeWaitObserve).
+const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   const { kind, name } = candidate;
   if (kind === "locator") {
-    const count = await candidate.locator.count();
-    const visible = count === 0 ? 0 : await candidate.locator.filter({ visible: true }).count();
+    const { count, visible } = counts;
     return key === undefined ? { count, visible }
       : { count, visible, changed: visible === 0 ? 0 : await outcomeWaitChanged(candidate.locator, key) };
   }
   if (kind === "gone") {
-    const count = await candidate.locator.count();
-    const visible = count === 0 ? 0 : await candidate.locator.filter({ visible: true }).count();
+    const { count, visible } = counts;
     const now = Date.now();
     if (visible > 0) {
       state.goneSeen.add(name);
@@ -438,14 +453,21 @@ const outcomeWaitShows = (candidate, observation, state, stale, now) => {
 const outcomeWaitShowsAny = (candidate, observation) =>
   observation !== undefined &&
   (candidate.kind === "locator" ? observation.visible > 0 : candidate.kind !== "url" && candidate.kind !== "check" && observation.matched);
+// Whether a locator's visible matches, two to 20, all read the same text, spacing aside. A form
+// control has no text here, and matches with no text never read the same.
+const outcomeWaitSameText = (locator) =>
+  locator.filter({ visible: true }).evaluateAll((elements) => {
+    if (elements.length < 2 || elements.length > 20) return false;
+    const texts = new Set(elements.map((element) =>
+      element.matches("input, textarea, select") ? "" : String(element.innerText ?? "").replace(/\s+/g, " ").trim()));
+    return texts.size === 1 && !texts.has("");
+  });
 const outcomeWaitEvidence = async (candidate, observation, state, events, now) => {
   const { kind, name } = candidate;
   if (kind === "locator") {
     let text;
     try {
-      text = await candidate.locator.evaluateAll((elements) =>
-        elements.find((element) =>
-          typeof element.checkVisibility === "function" ? element.checkVisibility() : element.getClientRects().length > 0)?.innerText);
+      text = await candidate.locator.filter({ visible: true }).evaluateAll((elements) => elements[0]?.innerText);
     } catch {
       text = undefined;
     }
@@ -469,6 +491,13 @@ const outcomeWaitEvidence = async (candidate, observation, state, events, now) =
 `;
 
 /**
+ * Page code: where an element opens another page, its address and `target`, else null. Links that
+ * answer the same are one control, to `waitForReady` and to a sign-in step that types nothing.
+ */
+export const opensCode = String.raw`(element) => typeof element.href === "string" && /^https?:$/.test(element.protocol) &&
+    element.href.split("#")[0] !== location.href.split("#")[0] ? element.href + " " + element.target : null`;
+
+/**
  * Page code for `waitForReady`. Uses `page`, and the limits, progress tracker and records of the
  * progress code before it.
  */
@@ -485,7 +514,11 @@ const readyWaitInPage = (elements, spec) => {
   const visible = elements.filter(shows);
   if (elements.length === 0) return { blockers: ["absent"] };
   if (visible.length === 0) return { blockers: ["hidden"] };
-  if (visible.length > 1) return { blockers: ["ambiguous"], visible: visible.length };
+  // Links that open the same other page the same way are one control, such as one record a page
+  // lists twice. A link to the page itself, such as "#" or a script's, says nothing of where it goes.
+  const opens = ${opensCode};
+  if (visible.length > 1 && (opens(visible[0]) === null || visible.some((element) => opens(element) !== opens(visible[0]))))
+    return { blockers: ["ambiguous"], visible: visible.length };
   const element = visible[0];
   const blockers = [];
   const details = {};
@@ -580,20 +613,21 @@ const waitForReady = async (target, options = {}) => {
       summary: "waitForReady: " + summary + "; " + progress.describe(),
     });
   // A panel that opens on its own, such as a tour or a what's-new dialog, may open after the wait
-  // returns: from then on Playwright closes it before each action on the page, up to dismissLimit
-  // times, until release(). During the wait the wait closes it itself.
+  // returns: from then on Playwright closes it before each action on its own page, such as a
+  // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself
+  // while the control is missing, hidden, ambiguous or covered.
   const handlers = [];
   const watch = async () => {
     if (options.watch === false || typeof page.addLocatorHandler !== "function") return;
     for (const close of dismiss) {
-      await page.addLocatorHandler(close, async () => {
+      await close.page().addLocatorHandler(close, async () => {
         await close.filter({ visible: true }).first().click({ timeout: waitLimits.action }).catch(() => undefined);
       }, { times: dismissLimit, noWaitAfter: true });
       handlers.push(close);
     }
   };
   const release = async () => {
-    for (const close of handlers.splice(0)) await page.removeLocatorHandler(close).catch(() => undefined);
+    for (const close of handlers.splice(0)) await close.page().removeLocatorHandler(close).catch(() => undefined);
   };
   try {
     progress.begin();
@@ -608,17 +642,22 @@ const waitForReady = async (target, options = {}) => {
       // all of them past it: a page held up by a pending navigation reads as absent until then.
       const left = () => Math.max(1, until + readyWaitLateMs - Date.now());
       const read = async () => {
-        // Close what opened on its own first: it may be what covers the control. After a click,
-        // the panel gets a moment to close before it is clicked again.
-        for (const close of dismiss) {
-          if (dismissed >= dismissLimit) break;
-          const shown = close.filter({ visible: true }).first();
-          if ((await close.filter({ visible: true }).count()) === 0) continue;
-          dismissed += 1;
-          await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
-          await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
+        let state = await target.evaluateAll(readyWaitInPage, spec);
+        // Close what opened on its own only while the control is missing, hidden, ambiguous or
+        // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
+        // at once never reads for one. After a click, the panel gets a moment to close before it is
+        // clicked again. After the loop, whose reads may have waited, the control is read again.
+        if (dismiss.length > 0 && ["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker))) {
+          for (const close of dismiss) {
+            if (dismissed >= dismissLimit) break;
+            const shown = close.filter({ visible: true }).first();
+            if ((await close.filter({ visible: true }).count()) === 0) continue;
+            dismissed += 1;
+            await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
+            await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
+          }
+          state = await target.evaluateAll(readyWaitInPage, spec);
         }
-        const state = await target.evaluateAll(readyWaitInPage, spec);
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
         if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&

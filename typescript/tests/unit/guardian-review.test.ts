@@ -615,6 +615,23 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       expect(policy).toContain(sentence);
   });
 
+  // The host's step format refuses private_identifier beside another kind, so a box that takes an
+  // identity number or another identifier had no step Guardian would allow.
+  it("lists a private_identifier field's kind alone, as the step format does", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
+    );
+    const sentence =
+      "never a list that leaves out username on a field that takes one. A private_identifier field lists that kind alone, as the host's step format requires, even when the field also takes another kind.";
+    for (const policy of [instructionsOf(requests[0]), guardianExecutionPolicy(otherHost)])
+      expect(policy).toContain(sentence);
+  });
+
   // The host asks the owner for a sign-in code or answer only while the step runs, after Guardian
   // allowed it. A build deadlocked when Guardian refused such a step for want of an earlier code.
   it("allows a host sign-in step's code or answer slot before any code is supplied", async () => {
@@ -628,6 +645,49 @@ describe("OpenAI reviewer policy and trusted authority", () => {
     );
     const rule =
       "into the fields the step names and clicks the step's submit, or presses its submitKey. The host fills a code, recovery_code or private_answer slot only after you allow the step, from a saved value or by asking the owner then. So allow such a step without an earlier code or answer. Judge it against the screen the file shows for it.";
+    for (const policy of [
+      instructionsOf(requests[0]),
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ])
+      expect(policy).toContain(rule);
+  });
+
+  // A caller's note to reach an authenticator code by another-ways link was held as a strict
+  // click order: Guardian refused the code the method list already showed, and the link left the
+  // list for a page that ended the sign-in.
+  it("tells Guardian a caller's route to a method names that method", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
+    );
+    const rule =
+      "A caller's instruction that describes how to reach a method names that method: when the screen already lists it, prefer allowing a step that takes it over requiring the route, and prefer escalating for the owner's choice a step that leaves the listed methods instead.";
+    for (const policy of [
+      instructionsOf(requests[0]),
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ])
+      expect(policy).toContain(rule);
+  });
+
+  // The site sent a prompt on its own, and Guardian held the step opening the site's list of
+  // methods to reach the login's saved one as a switch away from a method this sign-in took.
+  it("tells Guardian a step toward the method its order picks is no switch away", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
+    );
+    const rule =
+      "or that switches away from a method this sign-in already took, such as after a code was sent, unless the owner asked for it or it leads to the method that order picks.";
     for (const policy of [
       instructionsOf(requests[0]),
       guardianExecutionPolicy(otherHost),
@@ -665,7 +725,7 @@ describe("OpenAI reviewer policy and trusted authority", () => {
   // version as a write once the request body showed the record. The write rule now settles it.
   // The query itself is the record's content, so the rule names what it may not hold instead of
   // saying "none of the caller's data", which the off-site rule reads as the submitted input too.
-  it("tells Guardian a public site's own record of a view is not the caller's write", async () => {
+  it("tells Guardian a public site's own record of a view, and opening pages the site marks as visited, are not the caller's write", async () => {
     const requests = readThenDecide({
       outcome: "allow",
       rationale: "Controlled source was read.",
@@ -688,11 +748,46 @@ describe("OpenAI reviewer policy and trusted authority", () => {
         policy.split("\n").find((line) => line.startsWith("Classify actual website effects")) ??
         "";
       expect(writeRule).toContain(`${anchor} ${sentence} `);
+      expect(writeRule).toContain(
+        `${sentence} Opening pages that the site then marks as visited or as progress, without submitting an answer or a form, is part of a read, unless the request asks to change that progress. `,
+      );
     }
     // The action label agrees, beside its pointer to the signed-out session state.
     const input = modelInput(requests) as { trusted_review: { policy: string } };
     expect(input.trusted_review.policy).toContain(
-      "Changing a signed-out session's own state, as the execution policy lists it, is a read. So is a public site's own record of a view, as the execution policy says.",
+      "Changing a signed-out session's own state, as the execution policy lists it, is a read. So is a public site's own record of a view, as the execution policy says. So is opening pages the site marks as visited or as progress, as the execution policy says.",
+    );
+  });
+
+  // A read that lists what a site's checkout offers had to open the checkout to see it, and the
+  // checkout's page sent its own requests as it opened. Nothing was chosen, entered or saved, so
+  // opening the checkout only to read it is a read, and the action label agrees.
+  it("tells Guardian opening a checkout only to read what it offers is a read", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
+    );
+    const sentence =
+      "So is opening a checkout only to read what it offers, choosing, entering and saving nothing, with the requests its page sends.";
+    for (const policy of [
+      instructionsOf(requests[0]),
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ]) {
+      const writeRule =
+        policy.split("\n").find((line) => line.startsWith("Classify actual website effects")) ??
+        "";
+      expect(writeRule).toContain(
+        `unless the request asks to change that progress. ${sentence} In a signed-out session,`,
+      );
+    }
+    const input = modelInput(requests) as { trusted_review: { policy: string } };
+    expect(input.trusted_review.policy).toContain(
+      "So is opening pages the site marks as visited or as progress, as the execution policy says. So is opening a checkout only to read what it offers, as the execution policy says.",
     );
   });
 
@@ -765,6 +860,47 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       guardianExecutionPolicy(nativeExecutionEnvironment),
     ])
       expect(policy).toContain(sentence);
+  });
+
+  // A step that only opened an item's options, sending none of its commit marks, was listed done,
+  // so the first add after it was denied as a repeat. A host may say which marks each listed
+  // write's step sent; a write it says nothing about reaches Guardian as before.
+  it("gives Guardian each listed write's sent commit marks, and none for a write without them", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    const writes: NonNullable<NonNullable<PendingExecution["mintContext"]>["writes"]> = [
+      {
+        executionId: "exec_open",
+        purpose: "act",
+        entrypoint: "operation/open.mjs",
+        outcome: "done",
+        sent: [],
+      },
+      { executionId: "exec_add", purpose: "act", outcome: "unknown", sent: ["add_item"] },
+      { executionId: "exec_save", purpose: "act", outcome: "done" },
+    ];
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(
+        {
+          ...pending,
+          mintContext: {
+            repeatableRead: false,
+            operationSources: [pending.entrypoint],
+            currentExecution: { purpose: "explore", target: "liveBrowser" },
+            browser: "active",
+            executions: [],
+            writes,
+          },
+        },
+        readEntrypoint,
+      ),
+    );
+    const input = modelInput(requests);
+    expect(input).toHaveProperty("trusted_execution_context.writes", writes);
+    expect(input).not.toHaveProperty("trusted_execution_context.writes.2.sent");
   });
 
   // A purchase build whose order click got a 200 it could not read and a page with no outcome
@@ -1098,5 +1234,20 @@ describe("OpenAI reviewer policy and trusted authority", () => {
     );
     expect(modelInput(requests)).toHaveProperty("trusted_authority.paymentLimit", paymentLimit);
     expect(modelInput(requests)).toHaveProperty("trusted_authority.checkoutOrigins", checkoutOrigins);
+  });
+
+  it("gives a review the host's unanswered questions with their recommended answers", async () => {
+    const requests = readThenDecide({ outcome: "allow", rationale: "Reads.", action: "read" });
+    const unansweredQuestions = [{ question: "Which year?", recommended: "2026" }];
+    await Effect.runPromise(
+      makeGuardian(reviewer("Synthetic upstream {{ tenant_policy_config }}")).review(
+        { ...pending, unansweredQuestions },
+        readEntrypoint,
+      ),
+    );
+    expect(modelInput(requests)).toHaveProperty(
+      "trusted_authority.unansweredQuestions",
+      unansweredQuestions,
+    );
   });
 });

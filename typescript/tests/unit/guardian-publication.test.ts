@@ -11,8 +11,10 @@ import { answersForReview } from "../../src/guardian/question.js";
 import {
   decodePublicationDecision,
   guardianPublicationPolicy,
+  publicationApprovedChoicePolicy,
   publicationCallerDecisionPolicy,
   publicationCartPolicy,
+  publicationCostlyChoiceDefault,
   publicationDecisionPolicy,
   publicationPaidChoiceLimit,
   publicationLiveTestsPolicy,
@@ -958,6 +960,14 @@ describe("the publication policy", () => {
     expect(policy).not.toContain("  ");
   });
 
+  // A host that keeps a sign-in as screens ships no sign-in file in the bundle, so the review never
+  // treats its absence as a problem; every host's decision policy carries the rule.
+  it("says a signed-in tool may ship no sign-in file when its host keeps the screens", () => {
+    expect(publicationDecisionPolicy).toContain(
+      "is a confirmation finding. A tool that runs signed in may ship no sign-in file, since the host keeps its sign-in screens apart from the bundle: that is never a finding.",
+    );
+  });
+
   // A site's choice longer than an option label holds reaches the caller shortened, and the review
   // refused the tool for not showing the site's full text, a fix it said only the host could make,
   // though the question's prompt can hold that text.
@@ -999,10 +1009,12 @@ describe("the publication policy", () => {
   });
 
   // A caller's place, venue or company name matches in its usual forms, so neither the review of
-  // a live step nor the publication review asks a tool to require an exact match.
+  // a live step nor the publication review asks a tool to require an exact match. A tool took the
+  // site's first suggestion for a pickup place, since the equal-match rule left that choice to each
+  // tool: only the address helpers choose an address, pickup or drop-off value.
   it("gives the execution and publication reviews the same fuzzy proper-noun rule", () => {
     const rule =
-      "A tool matches the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name. Never ask a tool to require an exact match. When more than one option matches a caller's value equally, the tool either takes the first in the site's order and returns the one it used, as the site labels it, or lists them for the caller to choose one, in a question or a refusal whose options each select exactly one of them. Which of the two is the tool's own choice, never a finding or a reason to deny. A tool that takes the first and does not return the one it used is a schema_mismatch finding with reason source_correction.";
+      "A tool matches the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name. Never ask a tool to require an exact match. In a read, a looser best match is the tool's own choice when it returns the option it used, as the site labels it, except for an address, pickup or drop-off value; a write asks the caller about it. When more than one option matches a caller's value equally, the tool lists them for the caller to choose one, in a question or a refusal whose options each select exactly one of them, or, in a read, takes the first in the site's order and returns the one it used, as the site labels it. Which of the two a read does is the tool's own choice, never a finding or a reason to deny, except for an address, pickup or drop-off value, which only the address helpers choose. A write that takes the first, or a read that takes the first and does not return the one it used, is a schema_mismatch finding with reason source_correction. So is a lookup that fails or refuses on several copies of one item rather than counting them as one match by the site's own item ID where the page shows one. The same option listed more than once is one match too, whose listing a tool may take from context; a write that takes a listing that may cost more than another without asking, or a tool that does not return the listing it took, is a schema_mismatch finding with reason source_correction.";
     expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
     expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(`\n${rule}\n`);
   });
@@ -1020,13 +1032,44 @@ describe("the publication policy", () => {
     expect(publicationOutputPolicy).not.toMatch(/Shortlist place|a place the caller gives/u);
   });
 
-  // Of several equal matches, taking the first or letting the caller choose is the tool's own
-  // choice. Only taking the first without returning the match it used is a finding, and one the
-  // publication review can return.
-  it("finds a tool that takes the first of equal matches without returning it, never the choice", () => {
-    const choice = "Which of the two is the tool's own choice, never a finding or a reason to deny.";
+  // A tool that checks an address the page shows after it set it in its own way, or over an
+  // element that also holds a saved address's name, fails runs where the site applied the right
+  // address. The shared helpers compare it, for a saved address too.
+  it("finds an address read back through a comparison of the tool's own", () => {
+    const rule =
+      "Own address read-back: source that fails a run because an address the site shows after the tool set it fails the tool's own comparison with the address it applied or the caller gave. Such a comparison normalizes the address its own way, tests exact equality, or runs over a whole element or field that holds more than the address. This holds for a saved address too. Prefer checking the site's own record id where it gives one. Otherwise, prefer reading the element or field that holds the address alone and matching it with matchAddressRows(wanted, [shown]) and sameText as the core skill says, or comparing it with sameText(shown, typed, { rewrite: true }) for a value the site rewrote as typed.";
+    expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
+  });
+
+  // A read that lists a record it could not read beside the ones it returns, as the core skill's
+  // Partial results says, keeps every returned needed value strict; a `site` cause the captures
+  // contradict would hide the tool's own failed read from repair.
+  it("accepts a record listed as missing and finds a missing entry that blames the site wrongly", () => {
+    expect(publicationOutputPolicy).toContain(
+      "A record or part the code lists in the output's top-level `missing` array in place of returning it, as the core skill's Partial results says, is not this finding; a record it returns is judged by this rule as any other.",
+    );
+    expect(publicationOutputPolicy).toContain(
+      "So is a `missing` entry whose `cause` is `site` where the captures show the site served that record or part, source that sets `site` for a failure other than the site's own answer it names, or source that lists a block, a challenge or the site's rate limit in `missing`. So is the source behind a `read` entry in the example output.",
+    );
+  });
+
+  // A write that throws for a value that differs once its last commit step showed the written
+  // record fails a run whose write landed, verified() or not: the caller gets an error in place of
+  // the output.
+  it("finds a write that throws for a value that differs once its last commit step landed", () => {
+    const rule =
+      "Throw after a save, a confirmation finding instead: write source that throws for a value that differs, InputNotApplied included, once its last commit step's response or read-back showed the written record, whether or not it called verified(), instead of reporting the difference in an output field its schema declares. Prefer checking each requested value before that step's mark, then calling verified() and reporting any difference.";
+    expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
+  });
+
+  // Of several equal matches, a read may take the first or let the caller choose, as the tool
+  // chooses; a write lets the caller choose. Taking the first in a write, or in a read without
+  // returning the match it used, is a finding, and one the publication review can return.
+  it("finds a write that takes the first of equal matches, or a read that doesn't return it, never a read's choice", () => {
+    const choice =
+      "Which of the two a read does is the tool's own choice, never a finding or a reason to deny, except for an address, pickup or drop-off value, which only the address helpers choose.";
     const missing =
-      "A tool that takes the first and does not return the one it used is a schema_mismatch finding with reason source_correction.";
+      "A write that takes the first, or a read that takes the first and does not return the one it used, is a schema_mismatch finding with reason source_correction.";
     expect(guardianPublicationPolicy.split(`${choice} ${missing}`)).toHaveLength(2);
     expect(publicationFindingCategories).toContain("schema_mismatch");
     expect(publicationReasons).toContain("source_correction");
@@ -1036,11 +1079,15 @@ describe("the publication policy", () => {
   // returns its quote, may publish signed out, as the cart skill lets it build: no later call needs
   // that cart. A cart a later call must find still needs
   // a verified sign-in, and the same-run guest checkout keeps its own clause. Hosts with their own
-  // publication policy get it with publicationCartPolicy.
+  // publication policy get it with publicationCartPolicy. A site notice in another container than
+  // the tool's controls never makes that finding, even when the accessibility snapshot hides the
+  // divider between them.
   it("lets a cart tool whose own guest cart lives only inside one run publish signed out", () => {
     const rule =
       "A cart tool (one that reads, adds to, changes or checks out a cart) runs signed in, unless it fills the cart and places the order in the same run through the site's guest checkout and its description says so, or its description says it starts its own guest cart that lives only inside one run, which no later call or person must find, as a tool that fills a cart and returns its quote before checkout may, and the source and trusted evidence agree; without a verified sign-in in trusted_execution_context, any other cart tool is a cart_sign_in finding with reason evidence at the description.";
-    expect(publicationCartPolicy.startsWith(`${rule} `)).toBe(true);
+    const notice =
+      "A site notice applies only to the controls in its own container in the captured page's structure, not by its place in the accessibility snapshot, which can hide dividers, so a cart_sign_in finding never rests on a notice whose container holds no control the tool uses.";
+    expect(publicationCartPolicy.startsWith(`${rule} ${notice} `)).toBe(true);
     expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
     expect(publicationFindingCategories).toContain("cart_sign_in");
   });
@@ -1048,13 +1095,35 @@ describe("the publication policy", () => {
   // A purchase tool built before `order` existed asked its final confirm with no items or total,
   // and a repair that fixed something else published it unchanged. The review finds that confirm
   // wherever it is, a repair's unchanged code included, beside the rule on checks before a commit.
-  it("finds a write's last question before a commit that pays with no order, in a repair too", () => {
+  // A delivery window picked before that confirm lapsed while it was reviewed and answered, so the
+  // site refused the order after the yes; the review finds a hold taken only before it. A step
+  // after the yes switched the account's credits off, so the order charged more than the caller
+  // approved; the review finds a setting step, or any other step that can change the items or
+  // total, between that confirm and the commit, apart from taking that hold again. A Buy Now click
+  // marked as a full commit before that confirm made the caller's no read as a possible change; the
+  // review finds a step marked before it that is not a setting and can buy nothing by itself.
+  it("finds a write's last question before a commit that pays with no order, a commit whose hold came only before it, a step between them that changes the order, or a step marked before it that is not a setting and can buy nothing by itself", () => {
     const rule =
-      "The last declared choice or confirm a write asks before a commit that buys or pays, once the page shows the items and total that commit pays, passes them as `order` to `ask`. One that passes none is a confirmation finding at that `ask`, in a repair too, even in code the repair did not change.";
+      "The last declared choice or confirm a write asks before a commit that buys or pays, once the page shows the items and total that commit pays, passes them, with any delivery method and date it shows, as `order` to `ask`. One that passes none is a confirmation finding at that `ask`, in a repair too, even in code the repair did not change. A time-limited hold that commit uses, taken only before that choice or confirm, is a confirmation finding at that commit. Apart from taking that hold again and setting again what that reset, a step named in write.settings after a choice or confirm that passes `order`, or any other step between that choice or confirm and that commit that can change the items or total that commit pays, is a confirmation finding at that step, in a repair too, even in code the repair did not change. A commit step entered before the choice or confirm that passes `order`, not named in write.settings, whose click cannot place, buy, book, send or charge anything by itself, is a confirmation finding at that step, wherever it runs: a click that only opens a checkout or review page is no commit, and one that only changes a choice that spends nothing until the final commit is named in write.settings.";
     expect(publicationPurchaseOrderPolicy).toBe(rule);
     expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
     expect(guardianPublicationPolicy).toContain(
-      `before that step's next enteringCommit. ${rule} A write that hands its browser to a person`,
+      `before that step's next enteringCommit. ${rule} A re-check before a commit`,
+    );
+    expect(publicationFindingCategories).toContain("confirmation");
+  });
+
+  // A choice the caller approved can show a time that moves with the clock, such as an
+  // as-soon-as-possible delivery window or a ride's pickup time, and a re-check before the commit that matched its exact text
+  // refused it once the time moved, though the site still offered it. The review sends that check
+  // back, beside the rule on the last question before a commit.
+  it("finds a re-check before a commit that refuses an approved choice on a moved time alone", () => {
+    const rule =
+      "A re-check before a commit, the marked call's re-read included, that stops the write or asks the caller again when the choice the caller approved changed only in a time it shows that moves with the clock, instead of matching it by its kind or name and any time it shows that stays fixed, is a confirmation finding at that check.";
+    expect(publicationApprovedChoicePolicy).toBe(rule);
+    expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
+    expect(guardianPublicationPolicy).toContain(
+      `${publicationPurchaseOrderPolicy} ${rule} A write that hands its browser to a person`,
     );
     expect(publicationFindingCategories).toContain("confirmation");
   });
@@ -1235,6 +1304,21 @@ describe("the publication policy", () => {
     );
   });
 
+  // A check that needs the page to show something a correct run may not show, or that stops on
+  // what neither the caller asked for nor the tool changes for anything but a problem the page
+  // shows, stops correct runs in every kind of tool; so does a write's check on page state its
+  // action does not depend on. The rule sits in the output rules, which every
+  // host's review and the minter both read.
+  it("finds a check that can stop a run where the task went right", () => {
+    const wrongFailure = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+      publicationOutputPolicy.indexOf("Strict name check:"),
+    );
+    expect(wrongFailure).toContain(
+      "So is a check that can stop a run whose page shows the task went right, one that stops for anything other than a problem the page shows while guarding what neither the caller asked for nor the tool itself changes, or a write's check that stops on page state the caller did not ask for and its action does not depend on, which never includes whether the site refuses it, what a purchase buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment or the final confirm with the items and total it showed. A fix to a check on those keeps the check and reads and matches the page right.",
+    );
+  });
+
   // A site that quietly stops answering a data call can still show its no-results message while
   // another part of the same page shows results for the same inputs. Returning that as an honest
   // empty list hides the site's failure. The rule sits in the output rules, which the review and
@@ -1249,6 +1333,18 @@ describe("the publication policy", () => {
     );
   });
 
+  // One result lacking a detail its schema lets be null, such as a delivery line, must not fail
+  // the whole read.
+  it("finds a throw over one record's missing optional value", () => {
+    const wrongFailure = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+      publicationOutputPolicy.indexOf("Strict name check:"),
+    );
+    expect(wrongFailure).toContain(
+      "a missing optional value (one a record lacks, in a field the output schema lets be null or omitted, other than a needed value the page shows), or a placeholder",
+    );
+  });
+
   // A search tool's own matching of the site's result rows drops the site's real matches, a
   // refusal listing choices its field refuses offers nothing a caller could send back, and a money
   // field the site shows meaning something else misleads a caller who acts on it.
@@ -1258,7 +1354,7 @@ describe("the publication policy", () => {
         publicationOutputPolicy.indexOf(name),
         publicationOutputPolicy.indexOf(next),
       );
-    expect(rule("Own picker:", "Unapplied supplied input:")).toContain(
+    expect(rule("Own picker:", "Own address match:")).toContain(
       "It is also this finding when source drops rows of a search's results from the list it returns because they fail matching of its own against the caller's text, instead of ranking them with `rankChoices` with `spellingsOf`, or returns an empty list when none matches cleanly instead of the site's rows, in the site's order, as candidates.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
@@ -1269,16 +1365,37 @@ describe("the publication policy", () => {
     );
   });
 
+  // The general picker needs every word of a typed address, a ZIP included, to pair with a
+  // suggestion, so it refuses the site's own suggestion for that address when it leaves one out;
+  // the address resolver takes it and still refuses another address. A choice among the account's
+  // saved addresses is not a typed address. An address typeahead the tool drives itself is also an
+  // own picker, whose fix names the address resolver too, so the two rules ask for the same fix.
+  it("finds a typed address, pickup or drop-off value matched without the address resolver", () => {
+    expect(publicationOutputPolicy).toContain(
+      "Own address match: source that matches an address, pickup or drop-off value the caller typed against the site's suggestions with pickValue, rankChoices, taking the first or matching of its own, instead of matchAddressRows over the rows pickerAddressRows read, or resolveAddress over the site's own suggestion request. A choice among the account's saved addresses is not this finding.",
+    );
+    expect(
+      publicationOutputPolicy.slice(
+        publicationOutputPolicy.indexOf("Own picker:"),
+        publicationOutputPolicy.indexOf("Own address match:"),
+      ),
+    ).toContain(
+      "The fix is pickValue or pickValues, with their options for the site's quirks, such as query, answered, committed, commit or blur; for an address, pickup or drop-off value the caller typed, it is pickerTypeAddress and pickerAddressRows in one call, matchAddressRows in the script, then pickerMatchAddress in the next call, clicking the row it returns.",
+    );
+    expect(guardianPublicationPolicy).toContain(publicationOutputPolicy);
+  });
+
   // Matching a record by today's date, or turning the site's "Tomorrow" into a date, picks the
-  // wrong day as surely as refusing a past date does when today is UTC's. A time with no offset
-  // names no moment, but a repair or change is judged only on the times it adds or changes, so
-  // the many tools that return one today still repair.
-  it("finds a comparison with today in UTC, and an output time with no offset that a build adds", () => {
+  // wrong day as surely as refusing a past date does when today is UTC's. A time's zone is best
+  // effort: a site may show local times and name no zone, so a time without one never blocks a
+  // build, repair or change.
+  it("finds a comparison with today in UTC, and never an output time with no offset on its own", () => {
     expect(publicationOutputPolicy).toContain(
       "Date in UTC: source that compares a site's date or time with today's date or the time in UTC, such as new Date().toISOString().slice(0, 10), rather than with today in the site's time zone or in that of the place the date is at,",
     );
+    expect(publicationOutputPolicy).not.toContain("Zone-less time:");
     expect(publicationOutputPolicy).toContain(
-      "Zone-less time: an output time with no UTC offset, unless the output also returns that time with one. In a repair or change, only for an output time it adds or changes.",
+      "An output time with no UTC offset or time zone is never a finding on its own; the rationale may note it.",
     );
     expect(guardianPublicationPolicy).not.toContain("Past date in UTC");
     expect(guardianPublicationPolicy).toContain(publicationOutputPolicy);
@@ -1573,6 +1690,34 @@ describe("the OpenAI publication reviewer", () => {
       .split("\n")
       .find((line) => line.startsWith("Review the public input schema"));
     expect(inputReview).toContain(publicationPaidChoiceLimit);
+  });
+
+  // With no caller choice, a write takes the tier of speed, class or service level the site
+  // presents as standard whenever the action must take one, pre-selected or not, so such a
+  // choice's input may default to it. Every rule that judges a costly choice's default reads
+  // that one text.
+  it("lets a costly choice among tiers default to the site's standard tier", () => {
+    expect(publicationCostlyChoiceDefault).toContain(
+      "when the action must take one of a service's tiers of speed, class or service level, the tier the site presents as standard",
+    );
+    const inputReview = guardianPublicationPolicy
+      .split("\n")
+      .find((line) => line.startsWith("Review the public input schema"));
+    for (const rule of [inputReview, publicationOutputPolicy, publicationPaidChoiceLimit])
+      expect(rule).toContain(publicationCostlyChoiceDefault);
+  });
+
+  // A run that leaves such a choice's optional input unset takes its allowed default, such as
+  // the standard tier over a pre-selected faster one, so the live review counts that default as
+  // the caller's input instead of denying it as made up or escalating it as unsettled.
+  it("counts a costly choice's allowed default as the caller's input in the live review", () => {
+    const policy = guardianExecutionPolicy(nativeExecutionEnvironment);
+    expect(policy).toContain(
+      `including an optional input's default that settles a choice changing what the caller buys or pays as ${publicationCostlyChoiceDefault})`,
+    );
+    expect(policy).toContain(
+      `the caller's input includes an optional input's default that settles such an option as ${publicationCostlyChoiceDefault}.`,
+    );
   });
 
   it("gives an execution review no publication policy or index", async () => {

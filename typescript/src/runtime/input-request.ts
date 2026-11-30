@@ -1,4 +1,5 @@
 import { Data, Either, Schema, type Effect } from "effect";
+import { FileInput } from "./files.js";
 
 /**
  * One way for a running mint, maintenance or run to ask its caller. A
@@ -23,19 +24,28 @@ const maximumQuestions = 8;
 export const maximumAnswerLength = 16_384;
 const Length = Schema.Int.pipe(Schema.between(1, maximumAnswerLength));
 
-export const InputOption = Schema.Struct({
+/** An option as the minting agent proposes it. */
+const ProposedOption = Schema.Struct({
   id: OptionId,
   label: Label,
   /**
-   * A detail of the caller's own account, such as a saved card or a passenger. Its full label
-   * appears only on the protected page; the API and MCP show `maskedLabel`.
+   * A detail of the caller's own account, such as a saved card or a passenger. A host that masks
+   * shows `maskedLabel` in place of its full label.
    */
   accountSpecific: Schema.optional(Schema.Boolean),
   maskedLabel: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(64))),
 });
+export const InputOption = Schema.Struct({
+  ...ProposedOption.fields,
+  /**
+   * Picking it is the caller's no to the write that asks, as a confirm's no is. Only a script
+   * marks it, never the minting agent's own question.
+   */
+  declines: Schema.optional(Schema.Boolean),
+});
 export type InputOption = typeof InputOption.Type;
 
-/** An option's label off the owner's protected page: an account-specific one shows masked. */
+/** An option's label where a host masks: an account-specific one shows masked. */
 export const publicOptionLabel = (option: InputOption) =>
   option.accountSpecific === true ? (option.maskedLabel ?? "••••") : option.label;
 
@@ -70,12 +80,18 @@ export const optionsRepeatedBy = (options: readonly InputOption[], text: string)
   );
 };
 
+const distinctIds = (options: ReadonlyArray<{ readonly id: string }>) =>
+  new Set(options.map((option) => option.id)).size === options.length;
+const distinctIdsMessage = { message: () => "option ids must be unique" };
 const Options = Schema.Array(InputOption).pipe(
   Schema.minItems(1),
   Schema.maxItems(maximumOptions),
-  Schema.filter((options) => new Set(options.map((option) => option.id)).size === options.length, {
-    message: () => "option ids must be unique",
-  }),
+  Schema.filter(distinctIds, distinctIdsMessage),
+);
+const ProposedOptions = Schema.Array(ProposedOption).pipe(
+  Schema.minItems(1),
+  Schema.maxItems(maximumOptions),
+  Schema.filter(distinctIds, distinctIdsMessage),
 );
 
 const base = { id: QuestionId, prompt: Prompt };
@@ -153,12 +169,12 @@ export const MultiChoiceQuestion = MultiChoiceFields.pipe(
  * A choice as the minting agent proposes it: whether the caller may answer in their own words is
  * the host's to say, never the agent's.
  */
-const ProposedChoiceFields = Schema.Struct(choiceFields);
+const ProposedChoiceFields = Schema.Struct({ ...choiceFields, options: ProposedOptions });
 export const ProposedChoiceQuestion = ProposedChoiceFields.pipe(
   Schema.filter((question) => recommendationOffered(question), recommendationMessage),
 );
 /** A multiple choice as the minting agent proposes it (see `ProposedChoiceQuestion`). */
-const ProposedMultiChoiceFields = Schema.Struct(multiChoiceFields);
+const ProposedMultiChoiceFields = Schema.Struct({ ...multiChoiceFields, options: ProposedOptions });
 export const ProposedMultiChoiceQuestion = ProposedMultiChoiceFields.pipe(
   Schema.filter(selectionsFitOptions, selectionsMessage),
   Schema.filter((question) => recommendationOffered(question), recommendationMessage),
@@ -280,6 +296,12 @@ export const BrowserHandoffQuestion = Schema.Struct({
   show_inputs: ShownInputs,
 });
 
+/**
+ * A file the person attaches, which only a build asks for, on a host that takes file answers. The
+ * answer is a reference the host resolves, such as an upload's id; the host keeps the bytes.
+ */
+export const FileQuestion = Schema.Struct({ ...base, type: Schema.Literal("file") });
+
 export const Question = Schema.Union(
   ChoiceQuestion,
   MultiChoiceQuestion,
@@ -288,6 +310,7 @@ export const Question = Schema.Union(
   SecretQuestion,
   CredentialQuestion,
   BrowserHandoffQuestion,
+  FileQuestion,
 );
 export type Question = typeof Question.Type;
 
@@ -338,6 +361,15 @@ export const OrderItem = Schema.Struct({
 });
 /** A fee the checkout charges, by its name there. */
 export const OrderFee = Schema.Struct({ name: ItemName, amount: Amount });
+/** How and when the order arrives, as the checkout shows them: a method, a date or both. */
+export const OrderDelivery = Schema.Struct({
+  method: Schema.optional(ItemName),
+  date: Schema.optional(ItemName),
+}).pipe(
+  Schema.filter((delivery) => delivery.method !== undefined || delivery.date !== undefined, {
+    message: () => "a delivery has a method, a date or both",
+  }),
+);
 /**
  * The facts of the order a purchase confirm asks about. Everyone who sees the request sees them,
  * so they hold nothing from the caller's own account, such as an address or a card. Fees, a
@@ -361,6 +393,7 @@ export const OrderFacts = Schema.Struct({
   discount: Schema.optional(Amount),
   fees: Schema.optional(Schema.Array(OrderFee).pipe(Schema.maxItems(10))),
   shipping: Schema.optional(Amount),
+  delivery: Schema.optional(OrderDelivery),
   tax: Schema.optional(Amount),
   tip: Schema.optional(Amount),
   total: Amount,
@@ -369,10 +402,17 @@ export type OrderFacts = typeof OrderFacts.Type;
 
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
- * name is quoted, so no name reads as the host's words. An order with none of the later fields
- * (`unit`, `lineTotal`, `discount`, `fees`, `tip`) reads exactly as it did before them.
+ * name, and a delivery's method and date, is quoted, so none reads as the host's words. A line's
+ * total is labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order
+ * with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`, `delivery`) reads
+ * exactly as it did before them.
+ * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
+ * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
  */
-export const orderNotice = (order: OrderFacts) => {
+export const orderNotice = (
+  order: OrderFacts,
+  options: { readonly unlabeledTotals?: boolean } = {},
+) => {
   const money = (amount: string) => `${amount} ${order.currency}`;
   const items = order.items.map((item) =>
     [
@@ -380,7 +420,9 @@ export const orderNotice = (order: OrderFacts) => {
       ...(item.price === undefined
         ? []
         : [`at ${money(item.price)} ${item.unit === undefined ? "each" : `per ${item.unit}`}`]),
-      ...(item.lineTotal === undefined ? [] : [`(${money(item.lineTotal)})`]),
+      ...(item.lineTotal === undefined
+        ? []
+        : [`(${options.unlabeledTotals === true ? "" : "line total "}${money(item.lineTotal)})`]),
     ].join(" "),
   );
   const fees = (order.fees ?? []).map((fee) => `${JSON.stringify(fee.name)} ${money(fee.amount)}`);
@@ -389,6 +431,13 @@ export const orderNotice = (order: OrderFacts) => {
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),
+    ...(order.delivery === undefined
+      ? []
+      : [
+          `Delivery: ${[order.delivery.method, order.delivery.date]
+            .flatMap((part) => (part === undefined ? [] : [JSON.stringify(part)]))
+            .join(", ")}.`,
+        ]),
     ...(order.tax === undefined ? [] : [`Tax: ${money(order.tax)}.`]),
     ...(order.tip === undefined ? [] : [`Tip: ${money(order.tip)}.`]),
     `Total: ${money(order.total)}.`,
@@ -551,7 +600,8 @@ export type ValidAnswer =
   | { readonly type: "confirm"; readonly value: typeof ConfirmAnswer.Type }
   | { readonly type: "secret"; readonly value: string }
   | { readonly type: "credential"; readonly value: CredentialAnswer }
-  | { readonly type: "browser_handoff"; readonly value: BrowserHandoffAnswer };
+  | { readonly type: "browser_handoff"; readonly value: BrowserHandoffAnswer }
+  | { readonly type: "file"; readonly value: string };
 export type ValidAnswers = Readonly<Record<string, ValidAnswer>>;
 
 export class InvalidAnswer extends Data.TaggedError("InvalidAnswer")<{
@@ -692,6 +742,11 @@ const validateOne = (
       if (Either.isLeft(decoded)) return invalid("malformed");
       return Either.right({ type: "browser_handoff", value: decoded.right });
     }
+    case "file": {
+      const decoded = decodeAs(FileInput, value);
+      if (Either.isLeft(decoded)) return invalid("malformed");
+      return Either.right({ type: "file", value: decoded.right });
+    }
   }
 };
 
@@ -806,6 +861,12 @@ export interface AskBounds {
     readonly expiresAt: string;
     readonly rejoined: boolean;
   }) => Effect.Effect<void>;
+  /**
+   * A script's step had, by its journal when it asked, made no browser call or left every commit
+   * step it declares unsent, so it can't have placed an order yet. Absent when it may have, or the
+   * source can't tell; an owner's yes to an order then answers no purchase confirm it asks.
+   */
+  readonly commitsUnsent?: true;
 }
 
 export class InputSuperseded extends Data.TaggedError("InputSuperseded")<{}> {}

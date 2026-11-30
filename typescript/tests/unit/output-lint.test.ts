@@ -432,6 +432,12 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
     expect(checksOf(page, { alsoTested: [fieldFill(page)] })).toEqual([]);
   });
 
+  // A read lists what it could not return in `missing`, which stays empty when it read everything.
+  it("leaves a read's missing list alone", () => {
+    const page = { results: [{ title: "Mug" }], missing: [] };
+    expect(checksOf(page, { alsoTested: [fieldFill(page)] })).toEqual([]);
+  });
+
   it("keeps a field fill to paths and counts, never values", () => {
     expect(fieldFill({ ...detail(null, 4.5), results: [{ title: "Mug" }, { title: "" }] })).toEqual({
       name: { records: 1, filled: 1 },
@@ -664,7 +670,7 @@ describe("advisory checks of the declared schemas", () => {
     const output = contractJsonSchema(
       Schema.Struct({
         searched: Schema.Struct({
-          cabin: Schema.NonEmptyTrimmedString,
+          cabin: Schema.optional(Schema.NonEmptyTrimmedString),
           departDate: Schema.NonEmptyTrimmedString,
           origin: Schema.Trimmed.pipe(Schema.pattern(/\S/u)),
           passengers: Schema.optional(Schema.Number),
@@ -677,11 +683,12 @@ describe("advisory checks of the declared schemas", () => {
       }),
     );
     expect(schemaChecks(input, output).sort()).toEqual([
-      "results[].departDate looser_than_input",
+      "results[].departDate optional_where_input_required",
       "searched.cabin looser_than_input",
+      "searched.cabin optional_where_input_required",
       "searched.departDate looser_than_input",
       "searched.origin looser_than_input",
-      "searched.passengers looser_than_input",
+      "searched.passengers optional_where_input_required",
       "searched.seat looser_than_input",
     ]);
   });
@@ -865,6 +872,132 @@ describe("output notation checks", () => {
     };
     expect(checksOf({ flights: [flight] }, { outputSchema: described })).toEqual([
       "flights[].departs_at format_mismatch",
+    ]);
+  });
+
+  // A bare clock time names no moment either: its zone is the browser's or the site's, not the
+  // caller's. The site's own text may stay beside a timestamp when the record names its zone.
+  it("flags a bare clock time in a record that names no zone", () => {
+    expect(
+      checksOf({
+        eta_label: "12:38-12:59 AM",
+        delivered: "7:45 PM",
+        window: "7-9 pm",
+        pickup_time: "19:45",
+        track_length: "3:45",
+        status_label: "Arriving at 7:45 PM",
+        quantity_range: "12-15",
+        cook_time: "1:30",
+        flightTime: "5:40",
+      }),
+    ).toEqual(["eta_label format_mismatch", "delivered format_mismatch", "window format_mismatch", "pickup_time format_mismatch"]);
+    const order = {
+      eta_start: "2026-11-16T00:38:00-05:00",
+      eta_end: "2026-11-16T00:59:00-05:00",
+      eta_label: "12:38-12:59 AM",
+    };
+    expect(checksOf({ order })).toEqual(["order.eta_label format_mismatch"]);
+    expect(checksOf({ order: { ...order, time_zone: "America/New_York" } })).toEqual([]);
+    expect(checksOf({ order: { ...order, time_zone: "" } })).toEqual(["order.eta_label format_mismatch"]);
+    // A zone the output names for its whole list keeps each row's clock time.
+    expect(
+      checksOf({ timeZone: "Europe/Paris", slots: [{ start_label: "7:00 PM" }, { start_label: "7:30 PM" }] }),
+    ).toEqual([]);
+  });
+
+  // A clock time within the text of a field about a time names no moment either, such as an ETA
+  // the site writes as a sentence. Prose fields, such as a review's or a policy's, are left.
+  it("flags a clock time within the text of a field about a time, and leaves prose fields", () => {
+    expect(
+      checksOf({
+        eta: "Arrives 8:11-8:26 PM",
+        pickupWindow: "Ready between 7 and 7:15 pm",
+        store_hours: "Mon-Fri 9 AM - 9 PM",
+        review_text: "Came at 7 pm and the food was great",
+        return_policy: "Order by 2 PM for same-day dispatch",
+        description: "Open until 9 PM daily",
+        status_label: "Arriving at 7:45 PM",
+        cook_time: "Ready in 1:30",
+        delivery_policy: "Orders placed by 2 PM ship the same day",
+        delivery_instructions: "Leave at the door after 6 pm",
+      }),
+    ).toEqual(["eta format_mismatch", "pickupWindow format_mismatch", "store_hours format_mismatch"]);
+    const delivery = contractJsonSchema(
+      Schema.Struct({
+        eta: Schema.String.annotations({
+          description: "Delivery arrival range exactly as displayed in local time",
+        }),
+        status: Schema.String.annotations({ description: "Delivery status as shown" }),
+        comment: Schema.String.annotations({ description: "The customer's comment about the delivery" }),
+        body: Schema.String.annotations({ description: "Review text as shown at the time of reading" }),
+      }),
+    );
+    expect(
+      checksOf(
+        { eta: "Arrives 8:11-8:26 PM", status: "Arriving at 7:45 PM", comment: "Came at 7 pm", body: "Came at 7 pm" },
+        { outputSchema: delivery },
+      ),
+    ).toEqual(["eta format_mismatch", "status format_mismatch"]);
+    // A label beside a timestamp is the site's wording of that time.
+    const event = {
+      starts_at: "2026-11-16T19:00:00-05:00",
+      start_label: "Starts at 7 PM",
+      review_text: "Came at 7 pm",
+    };
+    expect(checksOf({ event })).toEqual(["event.start_label format_mismatch"]);
+    expect(checksOf({ event: { ...event, time_zone: "America/New_York" } })).toEqual([]);
+    expect(checksOf({ order: { eta: "Arrives 8:11-8:26 PM", time_zone: "America/New_York" } })).toEqual([]);
+    expect(lintOutput({ eta: "Arrives 8:11-8:26 PM" }).map(({ blocking }) => blocking)).toEqual([false]);
+  });
+
+  // A zone is best effort, yet a time that names none is flagged even in a field that says it is
+  // local time: the tool gives its reason in an override. A zone-less time never blocks.
+  it("flags a zone-less time in a field that says it is local time too, and never blocks on one", () => {
+    expect(
+      checksOf({
+        departure_local: "2026-12-15T07:15:00",
+        departureLocal: "7:45 PM",
+        arrival_local_time: "19:45",
+      }),
+    ).toEqual([
+      "departure_local format_mismatch",
+      "departureLocal format_mismatch",
+      "arrival_local_time format_mismatch",
+    ]);
+    const local = contractJsonSchema(
+      Schema.Struct({
+        arrives: Schema.String.annotations({
+          description: "Arrival time in the arrival airport's local time, ISO 8601",
+        }),
+        departs_at: Schema.String.annotations({ description: "Departure time, ISO 8601 with the local UTC offset" }),
+        departure_date: Schema.String.annotations({
+          description: "Departure date in the departure airport's local time, YYYY-MM-DD",
+        }),
+        pickup: Schema.String.annotations({ description: "When to pick up at the local branch" }),
+      }),
+    );
+    expect(
+      checksOf(
+        { arrives: "2026-12-15T13:40", departs_at: "2026-12-15T07:15:00-08:00", departure_date: "2026-12-15" },
+        { outputSchema: local },
+      ),
+    ).toEqual(["arrives format_mismatch"]);
+    expect(
+      checksOf(
+        { arrives: "13:40", departs_at: "2026-12-15T07:15:00", departure_date: "2026-12-15T07:15", pickup: "7:45 PM" },
+        { outputSchema: local },
+      ),
+    ).toEqual([
+      "arrives format_mismatch",
+      "departs_at format_mismatch",
+      "departure_date format_mismatch",
+      "pickup format_mismatch",
+    ]);
+    expect(
+      lintOutput({ departs: "2026-12-15T07:15:00", delivered: "7:45 PM" }).map(({ check, blocking }) => [check, blocking]),
+    ).toEqual([
+      ["format_mismatch", false],
+      ["format_mismatch", false],
     ]);
   });
 

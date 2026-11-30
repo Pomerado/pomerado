@@ -23,7 +23,7 @@ const codePrompt = async (notice?: string, instruction?: string, channel?: CodeC
       requests.push(request);
       return { code: { type: "secret", value: "123456" } };
     });
-  await Effect.runPromise(ask(asker, "code", notice, false, 0, undefined, instruction, channel));
+  await Effect.runPromise(ask(asker, "code", notice, false, 0, undefined, instruction, false, channel));
   const [question] = requests[0]?.questions ?? [];
   return question?.prompt ?? "";
 };

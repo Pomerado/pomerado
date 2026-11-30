@@ -234,6 +234,50 @@ describe("rankChoices", () => {
     expect(rankForms([choice("Level 12, Gate 3")], "Gate 3 Level 12")).toEqual({ status: "missing" });
   });
 
+  test("a name written with other spacing, hyphens or dashes between its letters and numbers is the same name", () => {
+    const models = [choice("Zorb-150"), choice("Zorb-250"), choice("AB-C"), choice("AB")];
+    expect(rank(models, "Zorb150")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    expect(rank(models, "ABC")).toEqual({ status: "picked", index: 2, rank: "alike" });
+    expect(rank([choice("Zorb150"), choice("Zorb250")], "ZORB–150")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    expect(rank([choice("Zorb 2.5L"), choice("Zorb 3.5L")], "zorb 2.5 l")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    expect(rank([choice("Zorb 90's Edition")], "Zorb 90s Edition")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    // A match through the value's other written forms, found as before, still wins.
+    expect(rankForms([choice("Fifth Zorb Malls"), choice("5thZorb Mall")], "5th Zorb Mall")).toEqual({ status: "picked", index: 0, rank: "alike" });
+  });
+
+  test("a name holding the value written with other spacing, hyphens or dashes, word edge to word edge, matches as whole words", () => {
+    const styles = [choice("AB-C Sport 4D"), choice("AB Sport 4D"), choice("BC Sport 4D")];
+    expect(rank(styles, "ABC")).toEqual({ status: "picked", index: 0, rank: "words" });
+    const cabs = [choice("Zorb-150 Lux Crew Cab"), choice("Zorb-150 Base Crew Cab")];
+    expect(rank(cabs, "Zorb150 Lux")).toEqual({ status: "picked", index: 0, rank: "words" });
+    expect(rank([choice("Zorb 2.5 S Sedan"), choice("Zorb 2.5 SV Sedan")], "2.5S")).toEqual({ status: "picked", index: 0, rank: "words" });
+  });
+
+  test("names read without their spacing still tie, keep numbers and symbols apart, and join only whole words", () => {
+    // Several names that hold the value tie, so none is picked.
+    expect(rank([choice("AB-C Sedan"), choice("AB C Coupe")], "ABC")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "words" });
+    expect(rank([choice("Zorb-150"), choice("Zorb 150 ")], "Zorb150")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "alike" });
+    // Two digits stay apart, a decimal point and a minus sign stay, and other symbols stay.
+    expect(rank([choice("11/2")], "1/12")).toEqual({ status: "missing" });
+    expect(rank([choice("29-59")], "2959")).toEqual({ status: "missing" });
+    expect(rank([choice("15 L")], "1.5 L")).toEqual({ status: "missing" });
+    expect(rank([choice(".5mm Lead")], "5 mm")).toEqual({ status: "missing" });
+    expect(rank([choice("Level -2")], "Level2")).toEqual({ status: "missing" });
+    expect(rank([choice("A&B Sedan"), choice("A/B Coupe"), choice("A+B")], "AB")).toEqual({ status: "missing" });
+    // Only whole words join, in any script.
+    expect(rank([choice("Pencil Case")], "Pen")).toEqual({ status: "missing" });
+    expect(rank([choice("Pen\u{20000}cil")], "Pen")).toEqual({ status: "missing" });
+    expect(rank([choice("Sportback 4D")], "Sport")).toEqual({ status: "missing" });
+    expect(rank([choice("XAB-C Sedan")], "ABC")).toEqual({ status: "missing" });
+    // A match found as before stays the only one at its rank.
+    expect(rank([choice("Zorb-150"), choice("Zorb150")], "Zorb 150")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    expect(rank([choice("AB C Sedan"), choice("ABC Coupe")], "AB C")).toEqual({ status: "picked", index: 0, rank: "words" });
+    // A typeahead's earlier option naming the value read so ties with a later match, as written.
+    const listed = [place("Zorb 150 Hotel", "Exampleton, CA"), place("Zorb 150", "Sampleton, TX")];
+    expect(rankListed(listed, "Zorb 150")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "words" });
+    expect(rankListed(listed, "Zorb150")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "words" });
+  });
+
   test("an empty or blank value matches nothing", () => {
     expect(rank([choice("Anything"), choice("")], "")).toEqual({ status: "missing" });
     expect(rank([choice("Anything")], "   ")).toEqual({ status: "missing" });
@@ -544,7 +588,7 @@ describe("rankChoices same name written another way", () => {
     expect(rankAll([choice("Example Boulevard")], "Example Blvd")).toEqual({ status: "picked", index: 0, rank: "alike" });
   });
 
-  test("a word with a vowel is never a short form, and a name that pairs only through short forms never matches", () => {
+  test("a word with a vowel is no short form away from a unit's number, and a name that pairs only through short forms never matches", () => {
     for (const [name, value] of [
       ["Ukraine", "UK"],
       ["UK", "Ukraine"],
@@ -566,6 +610,49 @@ describe("rankChoices same name written another way", () => {
       index: 1,
       rank: "leading",
     });
+  });
+
+  test("an address keeps its name when the site writes a unit's word short or adds the ZIP+4", () => {
+    // As a typeahead lists its results: the address written short with its ZIP+4 first.
+    const listed = [
+      "1 Harbor Bldg Exampleton, CA 94110-1234, US",
+      "Exampleton Harbor Terminal (Harbor Building Gate E) 1 Example Quay, Exampleton, CA, US",
+      "Harbor Building 301 Trade Ctr, Exampleton, CA, US",
+    ];
+    expect(rankListed(listed.map((name) => choice(name)), "1 Harbor Building, Exampleton, CA 94110")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    expect(rankListed([place("1 Harbor Bldg", "Exampleton, CA 94110-1234, US")], "1 Harbor Building, Exampleton, CA 94110")).toEqual({ status: "picked", index: 0, rank: "alike" });
+    for (const [name, value] of [
+      ["151 Example St Exampleton, CA 94103-1234, US", "151 Example St, Exampleton, CA 94103"],
+      ["151 Example St, Exampleton, CA 94103, US", "151 Example St, Exampleton, CA 94103-1234"],
+      ["100 Example St Suite 200, Exampleton, IL 62701", "100 Example St Ste 200, Exampleton, IL 62701"],
+      ["100 Example St Ste 200, Exampleton, IL 62701-1234", "100 Example St Suite 200, Exampleton, IL 62701"],
+      ["100 Example St Floor 3, Exampleton, IL 62701", "100 Example St Fl 3, Exampleton, IL 62701"],
+      ["100 Example St Fl 3, Exampleton, IL 62701", "100 Example St Floor 3, Exampleton, IL 62701"],
+      ["100 Example St Apartment 4B, Exampleton, IL 62701", "100 Example St Apt 4B, Exampleton, IL 62701"],
+      ["100 Example St Apt 4B, Exampleton, IL 62701", "100 Example St Apartment 4B, Exampleton, IL 62701"],
+    ] as const)
+      expect(rankAll([choice(name)], value), `${name} | ${value}`).toEqual({ status: "picked", index: 0, rank: "alike" });
+  });
+
+  test("a short word with a vowel pairs only before a unit's number, with its vowels first or last, never as the other's start, and two ZIP+4s never pair", () => {
+    for (const [name, value] of [
+      ["151 Example St, Exampleton, CA 94103-9999", "151 Example St, Exampleton, CA 94103-1234"],
+      ["100 Example State Park", "100 Example Ste Park"],
+      ["100 Example St Aptos 4", "100 Example St Apt 4"],
+      ["Exampleton, Floor 33101", "Exampleton, FL 33101"],
+    ] as const)
+      expect(rankAll([choice(name)], value), `${name} | ${value}`).toEqual({ status: "missing" });
+    // A vowel inside the short word, or in a two-letter one, keeps it a looser match, even before a number.
+    for (const [name, value] of [
+      ["100 NE 3rd Ave", "100 Northwest 3rd Ave"],
+      ["Room 5", "Restroom 5"],
+      ["Main 3", "Mountain 3"],
+      ["Sat 10", "Saint 10"],
+      ["Via 3", "Vista 3"],
+      ["Rue 3", "Route 3"],
+    ] as const)
+      expect(rankAll([choice(name)], value), `${name} | ${value}`).toEqual({ status: "picked", index: 0, rank: "anyOrder" });
+    expect(rankAll([choice("100 NE 3rd Ave"), choice("100 NW 3rd Ave")], "100 Northwest 3rd Ave")).toEqual({ status: "picked", index: 1, rank: "alike" });
   });
 });
 

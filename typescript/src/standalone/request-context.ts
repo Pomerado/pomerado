@@ -198,10 +198,10 @@ const captureMarker = "\n…[truncated at 256 KiB]";
 const captureElements = 10_000;
 /**
  * Reads the page in the browser worker: its URL, and its accessibility snapshot with hidden
- * separators marked (`markedAriaSnapshotCode`), cut to 256 KiB there, so no more crosses to the
- * host. A page over the element limit is not snapshotted. The script ends on its own within 8
- * seconds: it waits at most 3 for the element count and 5 for the snapshot, and a page that does
- * not answer in time, as when its scripts keep it busy, is reported unanswered.
+ * separators, unnamed forms and text held out of view marked (`markedAriaSnapshotCode`), cut to
+ * 256 KiB there, so no more crosses to the host. A page over the element limit is not snapshotted. The script ends on its
+ * own within 8 seconds: it waits at most 3 for the element count and 5 for the snapshot, and a
+ * page that does not answer in time, as when its scripts keep it busy, is reported unanswered.
  */
 const pageSnapshotCode = `const url = page.url();
 const late = Symbol("late");
@@ -315,10 +315,13 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
     let liveTests: Effect.Effect<readonly ReviewedLiveTestBatch[]> | undefined;
     /** The build's recorded write path, once the mint state binds it. */
     let writePath: (() => WritePath | undefined) | undefined;
+    /** Whether the caller's own example came back with no results, once the mint state binds it. */
+    let callerExampleEmpty: (() => boolean) | undefined;
     const host: MintReviewHost = {
       writes: () => writes?.() ?? [],
       liveTests: () => liveTests,
       writePath: () => writePath?.(),
+      callerExampleEmpty: () => callerExampleEmpty?.() === true,
       repeatableRead: () => repeatableReadFor(buildEffect, claimed),
       browser: () => (navigated ? "active" : "not_opened"),
       // The page's place is redacted again on each read, as its capture is.
@@ -672,6 +675,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       get taskUpdates(): readonly ReviewedTaskUpdate[] {
         return taskUpdates;
       },
+      /** The owner's answers every later review trusts, the latest to each prompt. */
+      get answeredQuestions(): readonly AnsweredQuestion[] {
+        return [...answeredQuestions.values()];
+      },
       observations,
       review,
       reviewTaskUpdate,
@@ -770,6 +777,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       /** Gives every review the write session's recorded write path. */
       bindWritePath: (read: () => WritePath | undefined) => {
         writePath = read;
+      },
+      /** Gives execution reviews whether the caller's own example came back with no results. */
+      bindCallerExampleEmpty: (read: () => boolean) => {
+        callerExampleEmpty = read;
       },
     };
   });
