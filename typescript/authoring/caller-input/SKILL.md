@@ -97,7 +97,8 @@ separately are both applied as given, even when they're far apart.
    - An input that tailors the answer, such as a location, store or vehicle, that the site still
      won't apply, or a location it says it does not serve, on a read: not an error (core skill,
      the input schema, "Inputs that tailor the answer").
-   - An option the page lists but greys out, such as a booked date or a sold-out size: not an
+   - An option the page still shows as unavailable once every other input is set, such as a
+     booked date or a sold-out size: not an
      error on a read, the site's no to a valid request on a write (core skill, "Configure, then
      read"); a write follows the site's preselected substitute only when the caller's own task
      asks for whatever the site ends up with (writes skill).
