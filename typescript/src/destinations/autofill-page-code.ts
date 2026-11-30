@@ -1494,8 +1494,9 @@ const submitSelector = ${JSON.stringify(step.submit ?? null)};
 const submitKey = ${JSON.stringify(step.codeKey ?? step.submitKey ?? null)};
 const submitVia = ${JSON.stringify(step.submitVia ?? null)};
 const submitOption = ${JSON.stringify(step.option ?? null)};
-const dismissSelector = ${JSON.stringify(step.dismiss === undefined || frameCrossing(step.dismiss) ? null : step.dismiss)};
+const dismissSelector = ${JSON.stringify(step.dismiss === undefined || frameCrossing(step.dismiss) || (fill !== undefined && fill.call.kind !== "dismiss") ? null : step.dismiss)};
 // Whether the step's dismiss shows now, read once, only for a control not found (\`locate\`).
+// Only inspection and the dismiss call itself look under it: typing and the submit never do.
 let dismissShows;
 const covered =
   dismissSelector === null ? undefined : async () => (dismissShows ??= !("error" in (await locate(dismissSelector))));

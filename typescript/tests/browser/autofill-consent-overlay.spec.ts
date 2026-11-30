@@ -263,6 +263,33 @@ test("a role submit a pop-up hides with aria-hidden is found while the step's di
   );
 });
 
+test("a field found under a pop-up that stays up after its dismiss is never typed into", async ({
+  page,
+}) => {
+  await serve(
+    page,
+    `<div aria-hidden="true" style="position:absolute;left:-9999px"><label>Email<input id="hp" tabindex="-1"></label></div>
+<div role="dialog" aria-modal="true" style="position:fixed;inset:0;z-index:10"><button type="button" aria-label="Close">x</button></div>`,
+  );
+  const hosted = await host(page);
+  const step: AutofillStep = {
+    fields: [{ selector: 'role=textbox[name="Email"]', slot: "username" }],
+    dismiss: 'role=button[name="Close"]',
+  };
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values: [username],
+      inspection: await inspect(hosted, step),
+      page: hosted.page,
+      keyboard: hosted.keyboard,
+      settleMs: 1_000,
+    }),
+  );
+  expect(report).not.toMatchObject({ outcome: "filled" });
+  expect([hosted.typed, await page.inputValue("#hp")]).toEqual([[], ""]);
+});
+
 for (const [named, dismiss] of [
   ["the sign-in submit", "#sign-in"],
   ["a control of the sign-in form", "#forgot"],
