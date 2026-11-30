@@ -646,9 +646,8 @@ const waitForReady = async (target, options = {}) => {
         // Close what opened on its own only while the control is missing, hidden, ambiguous or
         // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
         // at once never reads for one. After a click, the panel gets a moment to close before it is
-        // clicked again, and the control is read again.
-        const before = dismissed;
-        if (["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker)))
+        // clicked again. After the loop, whose reads may have waited, the control is read again.
+        if (dismiss.length > 0 && ["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker))) {
           for (const close of dismiss) {
             if (dismissed >= dismissLimit) break;
             const shown = close.filter({ visible: true }).first();
@@ -657,7 +656,8 @@ const waitForReady = async (target, options = {}) => {
             await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
             await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
           }
-        if (dismissed !== before) state = await target.evaluateAll(readyWaitInPage, spec);
+          state = await target.evaluateAll(readyWaitInPage, spec);
+        }
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
         if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&
