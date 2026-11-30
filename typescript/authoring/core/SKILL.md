@@ -1219,7 +1219,7 @@ itself, accepting it is the write.
 
 An app-download, open-in-app or location-permission prompt is an obstacle, not a reason to stop.
 Dismiss it with its skip, close, "not now", "continue on the web" or "type address instead"
-control, in the tool's code only when it shows. When a path ends at an app-only wall, try the
+control, in the tool's code with `waitForReady`'s `dismiss`. When a path ends at an app-only wall, try the
 page's other routes, such as a web or delivery storefront on the site's own linked domain, before
 you decide the site has no web data.
 
