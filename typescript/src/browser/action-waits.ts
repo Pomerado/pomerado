@@ -642,11 +642,11 @@ const waitForReady = async (target, options = {}) => {
       // all of them past it: a page held up by a pending navigation reads as absent until then.
       const left = () => Math.max(1, until + readyWaitLateMs - Date.now());
       const read = async () => {
-        const state = await target.evaluateAll(readyWaitInPage, spec);
+        let state = await target.evaluateAll(readyWaitInPage, spec);
         // Close what opened on its own only while the control is missing, hidden, ambiguous or
         // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
         // at once never reads for one. After a click, the panel gets a moment to close before it is
-        // clicked again.
+        // clicked again, and the control is read again.
         const before = dismissed;
         if (["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker)))
           for (const close of dismiss) {
@@ -657,10 +657,10 @@ const waitForReady = async (target, options = {}) => {
             await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
             await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
           }
+        if (dismissed !== before) state = await target.evaluateAll(readyWaitInPage, spec);
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
-        // A look that closed a panel leaves it to the next look, which reads the page again.
-        if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" && dismissed === before &&
+        if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&
             (await options.expand.filter({ visible: true }).count()) > 0) {
           const toggle = options.expand.filter({ visible: true }).first();
           if ((await readyWaitCollapsed(toggle)) === true) {
