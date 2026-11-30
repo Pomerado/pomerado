@@ -68,7 +68,11 @@ it("matches the value's words in any order, with & read as and and symbols dropp
 });
 
 it("lists a label whose words the value all holds beside a label that holds the value's words, never alone", () => {
-  const labels = ["Example®", "Example Market Express"];
+  const labels = ["Example™", "Example Market Express"];
   expect(matchOption("example market", labels)).toEqual({ status: "ambiguous", candidates: labels });
+  expect(matchOption("cola zero 12 oz", ["Cola Zero", "Cola Zero 12 oz Can", "Cola Zero 20 oz Bottle"])).toEqual({
+    status: "matched",
+    label: "Cola Zero 12 oz Can",
+  });
   expect(matchOption("no onions", ["Onions", "Pickles"])).toEqual({ status: "missing", candidates: ["Onions", "Pickles"] });
 });

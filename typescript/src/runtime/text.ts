@@ -77,9 +77,10 @@ export const unitAmount = (text: unknown): string | undefined => {
  * the value's other words; writes each of the value's amounts, a number with its unit, and holds it
  * at least as often as the value gives it; and has each number the value gives with no unit exactly
  * once, where the value holds it only once, with or without a unit. Beside such a label, a label
- * whose words and amounts the value all holds, at least as often, matches too, but never alone, so
- * example market finds both Example Market Express and Example®, while no onions never names
- * Onions. With none, labels equal to the
+ * whose words and amounts the value all holds, at least as often, with symbols such as ™ dropped,
+ * and that holds each amount the value gives, matches too, but never alone, so example market finds
+ * both Example Market Express and Example™, while no onions never names Onions, and cola zero 12 oz
+ * never names Cola Zero. With none, labels equal to the
  * value but for the units of the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are
  * ambiguous when there are two or more. A length written once, after its number, for numbers an x
  * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
@@ -204,11 +205,16 @@ export const matchOption = (
       wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.keys, number) === 1) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
-  // Beside them, never alone, a label whose words and amounts the value all holds, such as a shorter name.
+  // Beside them, never alone, a label whose words and amounts the value all holds, read with symbols
+  // such as ™ dropped, and that fits the value's amounts, such as a shorter name.
   const matches =
     holding.length === 0
       ? holding
-      : options.filter((option) => holding.includes(option) || within(option.terms, wanted.terms));
+      : options.filter(
+          (option) =>
+            holding.includes(option) ||
+            (fits(option) && within(read(option.text.replace(/\p{So}/gu, " ")).terms, wanted.terms)),
+        );
   // With none, labels equal to the value but for the units of the numbers it gives none fit equally,
   // so two or more are ambiguous, and one alone is never a match.
   const loose = alike(true);

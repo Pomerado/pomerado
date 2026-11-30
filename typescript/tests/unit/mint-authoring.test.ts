@@ -1931,7 +1931,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["ba871bcbb54620b3ab33bd6dadf312e70bc60e3f86a43971be677ef0dc7b0dc9", "writes"],
-    ["c72922a7bac6a5de5dd2f5cf7520a76a746315457c44bf9b57d9b429c48d1f82", "cart"],
+    ["2faf2bd7b540cbe73d0898a65dd820964f5f4d121c9659e0d0a72dd10c802fc6", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],

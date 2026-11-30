@@ -61,10 +61,10 @@ card with the requested name in turn and keep the one whose own details prove th
 when each card's details show another ID, refuse with `InvalidInput` before the add's commit
 mark, naming those IDs. When the caller gives the product's name rather than its ID, match it
 against the listings' names with `matchOption` from `pomerado/runtime`, and any size or count
-the caller gives against each listing's own size field, not its title, and add the one listing
-that fits both. Otherwise refuse with `InvalidInput` before the add's commit mark, with each
-candidate in `available` by its name and size from its own fields, without page decoration
-such as ratings or badges.
+the caller gives against each listing's own size field where the listing shows one, not its
+title, and add the one listing that fits both. Otherwise refuse with `InvalidInput` before the
+add's commit mark, with each candidate in `available` by its name and size from its own fields,
+without page decoration such as ratings or badges.
 
 A product identifier the site has no page for opens its not-found page or a search: name that
 page among the answers of every wait on the product page, and refuse with `InvalidInput` and the
