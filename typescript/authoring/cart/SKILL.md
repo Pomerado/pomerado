@@ -59,7 +59,12 @@ the item's row or card by the site's own item ID where the page carries one, ove
 position, since a site's pages can differ in layout. Where the page carries no item ID, open each
 card with the requested name in turn and keep the one whose own details prove the requested ID;
 when each card's details show another ID, refuse with `InvalidInput` before the add's commit
-mark, naming those IDs.
+mark, naming those IDs. When the caller gives the product's name rather than its ID, match it
+against the listings' names with `matchOption` from `pomerado/runtime`, and any size or count
+the caller gives against each listing's own size field where the listing shows one, not its
+title, and add the one listing that fits both. Otherwise refuse with `InvalidInput` before the
+add's commit mark, with each candidate in `available` by its name and size from its own fields,
+without page decoration such as ratings or badges.
 
 A product identifier the site has no page for opens its not-found page or a search: name that
 page among the answers of every wait on the product page, and refuse with `InvalidInput` and the
@@ -69,7 +74,9 @@ An item's options often come in groups whose option labels repeat, such as "None
 under both a sweetness group and an ice group. Find each option inside its own group, by the
 group's heading or fieldset, never by its label across the whole item dialog. Prefer reading
 each group's minimum and maximum picks from what the page states for the group, not by counting
-its controls, and count every pick of a choice taken more than once toward them. Prefer reading
+its controls. They are the store's limits on the group's total picks, counting each choice's
+quantity, never the number of choices the group offers; check a limit on one choice apart from
+them. Prefer reading
 choices that each carry a quantity control as their group's options, and setting each pick
 through that control. A pick can open groups nested under it, so prefer reading the dialog again
 after each pick. A list of saved

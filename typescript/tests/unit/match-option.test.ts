@@ -59,3 +59,20 @@ it("takes a label that differs only in spacing when nothing else matches, and li
   });
   expect(matchOption("29 59", ["2959"])).toEqual({ status: "missing", candidates: ["2959"] });
 });
+
+it("matches the value's words in any order, with & read as and and symbols dropped, when nothing else matches", () => {
+  const labels = ["Original Macaroni & Cheese™", "Spicy Macaroni & Cheese", "Macaroni Salad"];
+  expect(matchOption("cheese and macaroni, original", labels)).toEqual({ status: "matched", label: labels[0] });
+  expect(matchOption("macaroni and cheese", labels)).toEqual({ status: "ambiguous", candidates: labels.slice(0, 2) });
+  expect(matchOption("macaroni and peas", labels)).toEqual({ status: "missing", candidates: labels });
+});
+
+it("lists a label whose words the value all holds beside a label that holds the value's words, never alone", () => {
+  const labels = ["Example™", "Example Market Express"];
+  expect(matchOption("example market", labels)).toEqual({ status: "ambiguous", candidates: labels });
+  expect(matchOption("cola zero 12 oz", ["Cola Zero", "Cola Zero 12 oz Can", "Cola Zero 20 oz Bottle"])).toEqual({
+    status: "matched",
+    label: "Cola Zero 12 oz Can",
+  });
+  expect(matchOption("no onions", ["Onions", "Pickles"])).toEqual({ status: "missing", candidates: ["Onions", "Pickles"] });
+});

@@ -370,7 +370,8 @@ exception: it is optional unless the task can't run without it (below).
   among words the value lacks is a looser match, which a read picks and a write asks about, as
   above: with no match, throw
   `InvalidInput` with `field` and `available`, the closest names first. `pickValue` finds
-  such names with `extraWords: true`.
+  such names with `extraWords: true`. A cart tool that adds a product it finds by name follows
+  the cart skill instead.
 - Look up anything the caller names that the site can search, such as a place, business,
   product, provider or record, through the site's own search, typeahead or picker, rather than
   matching only the options the page already shows, such as a menu of popular choices or the

@@ -1872,13 +1872,13 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     "Prefer reading the choices the page preselects in each of an item's option groups as that group's default, so a caller sends only the options it changes; the writes skill says when an option the input leaves out keeps them. A read of the item's options prefers reporting a required group with a minimum of at least one, or with the preselected choices that meet it.",
   );
   expect(text("cart")).toContain(
-    "never by its label across the whole item dialog. Prefer reading each group's minimum and maximum picks from what the page states for the group, not by counting its controls, and count every pick of a choice taken more than once toward them.",
+    "never by its label across the whole item dialog. Prefer reading each group's minimum and maximum picks from what the page states for the group, not by counting its controls. They are the store's limits on the group's total picks, counting each choice's quantity, never the number of choices the group offers; check a limit on one choice apart from them.",
   );
   expect(text("cart")).toContain(
     'When the tool refuses for missing required choices rather than asking for them (the core skill, "Configure, then read"), prefer naming in the message each group that is short, with the picks it has and the picks it needs, over passing on the site\'s generic words.',
   );
   expect(text("cart")).toContain(
-    "count every pick of a choice taken more than once toward them. Prefer reading choices that each carry a quantity control as their group's options, and setting each pick through that control. A pick can open groups nested under it, so prefer reading the dialog again after each pick.",
+    "check a limit on one choice apart from them. Prefer reading choices that each carry a quantity control as their group's options, and setting each pick through that control. A pick can open groups nested under it, so prefer reading the dialog again after each pick.",
   );
   expect(text("cart")).toContain(
     'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them, a line with no quantity control or price included, rather than as an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
@@ -1924,14 +1924,14 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["c3a4fdd66a89515ba41a2a6178a12d0ba1173dd4b7172e4b88a0be9e6c675e08", "core"],
+    ["8f235da8df47d44626a55a4959a3f1f62f0d0e4b8220b571dcaf45fccfbeaee8", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["0070fec999bbbabe28dfdf53d50de3fcb0cdd15456366e27e1e7653e5dcd08cc", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["ba871bcbb54620b3ab33bd6dadf312e70bc60e3f86a43971be677ef0dc7b0dc9", "writes"],
-    ["05c8a17b9d5db2f873d63739e6ea5f0379abf78ece22f58ae7bbbed6c95c8a0a", "cart"],
+    ["2faf2bd7b540cbe73d0898a65dd820964f5f4d121c9659e0d0a72dd10c802fc6", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
