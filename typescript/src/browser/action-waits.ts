@@ -615,7 +615,7 @@ const waitForReady = async (target, options = {}) => {
   // A panel that opens on its own, such as a tour or a what's-new dialog, may open after the wait
   // returns: from then on Playwright closes it before each action on its own page, such as a
   // second tab, up to dismissLimit times, until release(). During the wait the wait closes it itself
-  // while the control is missing, hidden or covered.
+  // while the control is missing, hidden, ambiguous or covered.
   const handlers = [];
   const watch = async () => {
     if (options.watch === false || typeof page.addLocatorHandler !== "function") return;
@@ -643,10 +643,12 @@ const waitForReady = async (target, options = {}) => {
       const left = () => Math.max(1, until + readyWaitLateMs - Date.now());
       const read = async () => {
         const state = await target.evaluateAll(readyWaitInPage, spec);
-        // Close what opened on its own only while the control is missing, hidden or covered, as a
-        // gate or panel may keep it, so a control ready at once never reads for one. After a click,
-        // the panel gets a moment to close before it is clicked again.
-        if (["absent", "hidden", "covered"].some((blocker) => state.blockers.includes(blocker)))
+        // Close what opened on its own only while the control is missing, hidden, ambiguous or
+        // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
+        // at once never reads for one. After a click, the panel gets a moment to close before it is
+        // clicked again.
+        const before = dismissed;
+        if (["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker)))
           for (const close of dismiss) {
             if (dismissed >= dismissLimit) break;
             const shown = close.filter({ visible: true }).first();
@@ -657,7 +659,8 @@ const waitForReady = async (target, options = {}) => {
           }
         // Expand only a section that holds the control hidden, and only once, through a toggle
         // that says it is collapsed: a control already showing or not yet there is never clicked.
-        if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" &&
+        // A look that closed a panel leaves it to the next look, which reads the page again.
+        if (options.expand !== undefined && !expandTried && state.blockers[0] === "hidden" && dismissed === before &&
             (await options.expand.filter({ visible: true }).count()) > 0) {
           const toggle = options.expand.filter({ visible: true }).first();
           if ((await readyWaitCollapsed(toggle)) === true) {

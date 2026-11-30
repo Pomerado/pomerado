@@ -953,13 +953,14 @@ test.describe("readiness before acting", () => {
 
   test("an Intro.js-style tour covering the page is closed with its skip button", async ({ page }) => {
     await page.setContent(`
-      <button id="target">Save</button>
+      <button id="target">Next</button>
       <div class="introjs-overlay" style="position:fixed;inset:0;opacity:0.8;background:#000"></div>
       <div class="introjs-tooltipReferenceLayer" style="position:fixed;top:40px;left:40px">
         <div class="introjs-tooltip" role="dialog">
           <div class="introjs-tooltip-header"><h1 class="introjs-tooltip-title">Welcome</h1>
           <a class="introjs-skipbutton" role="button" tabindex="0">×</a></div>
           <div class="introjs-tooltiptext">Here is your dashboard.</div>
+          <a class="introjs-nextbutton" role="button" tabindex="0">Next</a>
         </div>
       </div>
       <script>
@@ -968,7 +969,7 @@ test.describe("readiness before acting", () => {
           document.querySelector(".introjs-tooltipReferenceLayer").remove();
         }, 100);
       </script>`);
-    const answer = await ready(page, `page.locator("#target")`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
+    const answer = await ready(page, `page.getByRole("button", { name: "Next" })`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
     expect(answer).toMatchObject({ dismissed: 1 });
   });
 
