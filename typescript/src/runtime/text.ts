@@ -77,8 +77,9 @@ export const unitAmount = (text: unknown): string | undefined => {
  * the value's other words; writes each of the value's amounts, a number with its unit, and holds it
  * at least as often as the value gives it; and has each number the value gives with no unit exactly
  * once, where the value holds it only once, with or without a unit. Beside such a label, a label
- * whose words and amounts the value all holds, at least as often, matches too, so example market
- * finds both Example Market Express and Example®. With none, labels equal to the
+ * whose words and amounts the value all holds, at least as often, matches too, but never alone, so
+ * example market finds both Example Market Express and Example®, while no onions never names
+ * Onions. With none, labels equal to the
  * value but for the units of the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are
  * ambiguous when there are two or more. A length written once, after its number, for numbers an x
  * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
@@ -88,8 +89,7 @@ export const unitAmount = (text: unknown): string | undefined => {
  * cold brew names 16oz ColdBrew but 29 59 never names 2959, and two or more such labels are
  * ambiguous. When none match that way either, labels match as above once "&" reads as "and" and
  * symbols such as ™ and stars are dropped, so cheese and macaroni names Macaroni & Cheese™, its
- * words in any order, and else each label whose words and amounts the value all holds matches.
- * One match is `matched`, with
+ * words in any order. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
  * label.
  */
@@ -151,16 +151,12 @@ export const matchOption = (
     inner.length > 0 && inner.every((term) => count(outer, term) >= count(inner, term));
   const unspaced = (text: string) => fold(text).replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
   const plain = (text: string) => text.replace(/&/gu, " and ").replace(/\p{So}/gu, " ");
-  // Last, the labels that match as above once "&" reads as "and" and symbols such as ™ are dropped,
-  // else each label whose words and amounts the value all holds.
-  const worded = (): readonly string[] => {
-    if (wanted.tokens.length === 0) return [];
-    if ([value, ...labels].some((text) => plain(text) !== text)) {
-      const inner = matchOption(plain(value), labels.map(plain));
-      const found = inner.status === "matched" ? [inner.label] : inner.status === "ambiguous" ? inner.candidates : [];
-      return labels.filter((label) => found.includes(plain(label)));
-    }
-    return options.filter((option) => within(option.terms, wanted.terms)).map((option) => option.text);
+  // Last, the labels that match as above once "&" reads as "and" and symbols such as ™ are dropped.
+  const worded = () => {
+    if (wanted.tokens.length === 0 || [value, ...labels].every((text) => plain(text) === text)) return [];
+    const inner = matchOption(plain(value), labels.map(plain));
+    const found = inner.status === "matched" ? [inner.label] : inner.status === "ambiguous" ? inner.candidates : [];
+    return labels.filter((label) => found.includes(plain(label)));
   };
   const result = (matched: readonly string[]) => {
     // With none, the labels equal to the value once every space not between two digits is removed.
@@ -208,7 +204,7 @@ export const matchOption = (
       wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.keys, number) === 1) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
-  // Beside them, a label whose words and amounts the value all holds, such as a shorter name.
+  // Beside them, never alone, a label whose words and amounts the value all holds, such as a shorter name.
   const matches =
     holding.length === 0
       ? holding
