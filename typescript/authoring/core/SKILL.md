@@ -173,7 +173,9 @@ pomerado:section core.execute-calls:end -->
   refusal is obvious (caller-input skill). When the value is not among choices the page lists, throw
   `new errors.InvalidInput(message, { field, available })` instead, as "Configure, then read"
   below says. Add `kind`, the reason as a stable lowercase token, when a caller needs to tell
-  refusals apart (caller-input skill). `errors` exists only in the script, never in a call's
+  refusals apart (caller-input skill). A refusal's message names the reason in plain words,
+  never a page label alone, and the refusal lists the choices the page offers where it offers
+  some. `errors` exists only in the script, never in a call's
   `code`, so when the page
   shows the refusal, return a marker such as `{ refused: "why", field, available }` from the
   call and throw once it returns. The run then fails as the caller's input; with `available`,
@@ -743,8 +745,9 @@ that depends on them:
    other view where the page lists more options. On a run, open
    and read only the groups the caller's inputs use. A group with one option, or a disabled
    control showing one value, is a fixed value: read it, never click it.
-2. Set. Apply each input's value through the page's own control, in the order the page
-   presents the groups, since one choice can change the options of the next. An input whose
+2. Set. Apply each input's value through the page's own control, in the order the page's
+   groups depend on each other, and read a later group's choices only after the groups before it
+   are set, since one choice can change the options of the next. An input whose
    options depend on another goes after it, such as times after their date, slots after the
    party size, models after the make or regions after the country, even when the page shows it
    first. Read each group's required number of picks as the page states it, and confirm the page
