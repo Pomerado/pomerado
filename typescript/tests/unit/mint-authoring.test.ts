@@ -1930,10 +1930,10 @@ it("renders the pinned standalone authoring", async () => {
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["249b6c2fbee9a7ecc2ea98d2c46197a0268f051ff5be4a232ceaf8b25e07b070", "writes"],
-    ["4b5237f7f6b7edfc6d52c7c8ce563a8fd02ca27e687b5814f25ae505a074d5e3", "cart"],
+    ["1d6265c7bedb0106858da855e57e843292fd3d85963acbb90d5aa301e731743a", "writes"],
+    ["e52a96b6e28d65da80293a0cb261cfd01869643fed92fb88850f8383b3960f27", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
-    ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],
+    ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
