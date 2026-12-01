@@ -239,8 +239,8 @@ question.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
-the caller's, such as a maximum total, reads the final total, or the goods price below when the
-page shows none, and compares it before the order's commit mark, and
+the caller's, such as a maximum total, reads the final total, or the amount below when the page
+shows none, and compares it before the order's commit mark, and
 refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
 and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
 page shows what it needs, before any check of the page's state that fails the run. Check only the
@@ -249,10 +249,12 @@ membership, subscription, trial or safety default the tool turns off, as page st
 the confirm, rather than failing. Check the caller's limit against the amount the order charges
 after credits, as the page shows it, before the purchase click. When the page shows each item's
 price but no final total before it, check the limit against the goods price, each item's price
-times its quantity, before taxes, fees and delivery, and refuse for the limit only when that is
-over it; never require a full pricing summary for the limit. The confirm's `order` then gives the
-goods price as its `total`, with no tax, fee or shipping amount. Say plainly in the confirm, and in
-a refusal or output that reports it, that it is the goods price, without taxes, fees and delivery.
+times its quantity, plus every shipping or other charge the page shows for the purchase, leaving
+out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is
+over it; never require a full pricing summary for the limit. The confirm's `order` then gives that
+amount as its `total`, each shown charge on its own line, such as `shipping` or `fees`, and no
+`tax`. Say plainly in the confirm, and in a refusal or output that reports the amount, that it is
+not the full total and that tax isn't included, never calling it the order total.
 When the caller set a limit and the page shows no final total and not every item's price, refuse
 with `InvalidInput`, `field` the limit, before the purchase click.
 Never add items, raise a quantity or change the
