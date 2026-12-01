@@ -259,7 +259,8 @@ export const matchOption = (
  * 8,20 matches 8.2, while 1,5 never matches 15, 1,25 never matches 1.2 and 10.0 never matches 100.
  * Three digits after a lone mark may be thousands, so 1,250 and 1.250 stay as written and never
  * match 1.25, and a number right after a letter is a code, so v2.10 never matches v2.1. Compare
- * dates and amounts with `readBackMatches`, which reads them as values.
+ * dates and amounts with `readBackMatches`, which reads them as values. & reads as and, except
+ * with `{ rewrite: true }`.
  *
  * With `{ rewrite: true }`, `shown` is the site's own version of a value the tool typed, `wanted`,
  * such as an address the site standardized as it was entered, and the answer is whether it kept
@@ -297,9 +298,9 @@ export const matchOption = (
  * too.
  *
  * With `{ query: true }`, `shown` is a site's echo of a search query, `wanted`, such as its results
- * heading or search box: double quotation marks leave both texts and & reads as and, so a query
- * the site echoes only in its own format matches. Use it only for a query's echo, since a name
- * or value a tool checks before acting stays exact on these marks.
+ * heading or search box: double quotation marks leave both texts, so a query the site echoes only
+ * in its own format matches. Use it only for a query's echo, since a name or value a tool checks
+ * before acting stays exact on these marks.
  *
  * It is pure and self-contained, so page code can embed it.
  */
@@ -336,13 +337,13 @@ export const sameText = (
         ? raw
             .normalize("NFKD")
             .replace(/["\u00AB\u00BB\u2039\u203A\u201C-\u201F\u301D-\u301F]/gu, " ")
-            .replace(/&/gu, " and ")
         : raw;
     const folded = read
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/gu, "")
       .normalize("NFC")
       .toLowerCase()
+      .replace(/&/gu, options?.rewrite === true ? "&" : " and ")
       .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
       .replace(/(?<!\p{N})[.,\-\u2010\u2011\u2012\u2013\u2014](?!\p{N})/gu, " ")
       .replace(/(?<![\p{L}\p{N}.,])(\p{N}+)[.,](\p{N}+)(?!\p{N}|[.,]\p{N})/gu, decimal)
@@ -531,7 +532,8 @@ export const sameText = (
  * written. An email, domain or file name, a word whose digits are joined by a slash, period or
  * hyphen, such as 1.5 or ACCT-0042, and a number with a sign before or after it, such as -5 or 5+,
  * each stay one word, so 12 never matches 123 or 1.2, 1234567.8 never matches 12345678, and 5
- * never matches -5. A run of single letters is one word, so U.S.A. matches USA.
+ * never matches -5. A run of single letters is one word, so U.S.A. matches USA. A standalone &
+ * reads as and.
  *
  * Numbers must match exactly: a text whose words holding a digit, read as above, are not the
  * query's, the same ones in the same order, scores 0 whatever else it shares. So 125 Main St never
@@ -628,7 +630,8 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const spaced = raw
       .replace(/(?<![\p{L}\p{N},])(\d{1,3}(?:,\d{3})+)(?!\p{N})/gu, (number) => number.replace(/,/gu, ""))
       .replace(/(?<![\p{L}\p{N}.,])(\p{N}+)[.,](\p{N}+)(?!\p{N}|[.,]\p{N})/gu, decimal)
-      .replace(/[$\u20AC\u00A3\u00A5\u20B9]/gu, " ");
+      .replace(/[$\u20AC\u00A3\u00A5\u20B9]/gu, " ")
+      .replace(/(?<![\p{L}\p{N}])[&\uFE60\uFF06](?![\p{L}\p{N}])/gu, " and ");
     const words: string[] = [];
     for (const piece of spaced.split(" ")) {
       const word = piece.replace(/^[("'\u2018\u201C[]+|[)"'\u2019\u201D\].,;:!?\u2026]+$/gu, "");
