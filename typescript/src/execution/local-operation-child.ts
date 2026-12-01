@@ -520,6 +520,12 @@ await Effect.runPromise(
           "A *-http.mjs file must export an HTTP version: defineHttpOperation({ ...contract, run: (input, http) => Effect.gen(...) }), or defineOperation's object form with run returning an Effect. The two-argument defineOperation(contract, async (context) => ...) is a Kernel script, which has no SiteHttp; keep it in src/tool.mjs.",
         ),
       );
+    if (!Schema.isSchema(operation.output))
+      return yield* Effect.fail(
+        new Error(
+          "This operation declares no output schema, so nothing ran. Add output to its defineOperation contract, such as output: Schema.Struct({ ... }), and run it again.",
+        ),
+      );
     const schemas = {
       inputSchema: contractJsonSchema(operation.input),
       outputSchema: contractJsonSchema(operation.output),
