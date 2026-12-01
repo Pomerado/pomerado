@@ -1724,6 +1724,8 @@
 
 ### Fixes
 
+- A local run of a script that declares no output schema now fails before it runs with a message that asks for one. Before, the local child crashed reading the missing schema, and the run failed as unreported with no reason.
+
 - A sign-in step that names a `dismiss` now finds its fields and submit while the pop-up that control closes is showing, when that pop-up hides the page beneath it from assistive technology with `aria-hidden`, as a site's announcement dialog may. A `role=` selector of the step that finds no visible match is then looked for once more with hidden elements included (`include-hidden`), and its match must still show; the fill clicks the dismiss first, as before. Before, inspection refused such a step as `not_found`, so its dismiss never ran. A step with no dismiss, or whose dismiss does not show, never includes hidden elements. Guardian also allows a sign-in step's dismiss that closes any other pop-up over the step's controls through that pop-up's own close or dismiss control, and no longer counts a dismiss the observed screen does not show as a mismatch.
 
 - A `host_refused` blocked report can now stand on the host's refusal to fill a card again once a purchase of the job may already have charged, through the new optional `MintDependencies.cardRefillRefused`. Before, once no other host refusal stood, such as after a later step ran past a source rule's refusal, the minter's report was refused as `host_not_refused`, so a paying build that could not pay again had no way to end. The ending's record names the new basis `card_refill` (`HostRefusalBasis`). A host that leaves the dependency out behaves as before, and `pomerado.hostProtocol` stays 1.
