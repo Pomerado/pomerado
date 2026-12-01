@@ -143,6 +143,19 @@ export default defineOperation({ input: Schema.Struct({}), output: Schema.Struct
   expect(site.sent).toHaveLength(0);
 }, 30_000);
 
+it("refuses a script with no output schema before it runs", async () => {
+  const result = await run({
+    entrypoint: "src/tool.mjs",
+    source: `import { Schema } from "effect";
+import { defineOperation } from "pomerado/runtime";
+export default defineOperation({ input: Schema.Struct({}) }, async () => ({}));`,
+  });
+  expect(result).toMatchObject({
+    _tag: "Left",
+    left: { message: expect.stringContaining("output schema"), reported: true },
+  });
+}, 30_000);
+
 it("refuses an import of the package's internal modules", async () => {
   const result = await run({
     entrypoint: "src/tool.mjs",
