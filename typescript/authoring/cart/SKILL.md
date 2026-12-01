@@ -137,6 +137,14 @@ call is about by the store or section its input or item names, open it through t
 control for that cart, and read its lines, count and subtotal inside that cart's own container.
 Lines in another cart stay out of that read and out of the comparison of other lines.
 
+A tool that removes or changes a cart line chosen by its item and options takes a line as a match
+when it holds every option the caller names, each compared with `matchOption` from
+`pomerado/runtime`, even when the line holds more options. It acts on the one matching line. When
+several lines match, it refuses with `InvalidInput` as ambiguous, with each matching line in
+`available` by its line id, item name, options and quantity. When none matches, or a line id the
+caller gives isn't in that cart, it refuses with `InvalidInput` as not found, with every line in
+that cart in `available` the same way.
+
 In a tool that places the order, when the page shows no cart control and no empty-cart label,
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
