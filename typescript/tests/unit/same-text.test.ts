@@ -481,7 +481,7 @@ it("leaves out times that move with the clock only when asked", () => {
   expect(sameText("7 amps", "8 amps", { ignoreClockTimes: true })).toBe(false);
 });
 
-it("reads a search query's echo with its quotation marks dropped and & as and, only with { query: true }", () => {
+it("reads a search query's echo with its quotation marks dropped, only with { query: true }", () => {
   const pairs = [
     ['"Acme Select" Pens & Pencils', "Acme Select pens and pencils"],
     ["“Acme Select” pens", '"acme select" pens'],
