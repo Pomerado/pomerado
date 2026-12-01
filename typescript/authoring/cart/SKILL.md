@@ -284,10 +284,11 @@ An example item that is out of stock doesn't end the build. The tool returns tha
 refusal for the item, and the build publishes on it as the writes skill says.
 
 An item or store that can't be ordered right now, such as a store that is closed or takes only
-scheduled orders, or an item marked unavailable, often hides or relabels the add control rather
-than showing an error. Read the store's and the item's state before waiting for the add control,
-and return the state the site shows, in its own words, as the refusal for the item, as for one
-out of stock, before any commit mark, setting the address included. Never wait out a timeout for
+scheduled orders, or an item marked unavailable, often hides or relabels the add control, or
+shows a dialog saying so, rather than showing an error. Read the store's and the item's state
+before waiting for the add control, and return the state the site shows, in its own words, as the
+refusal for the item, as for one out of stock, before any commit mark, setting the address
+included, never pressing past such a dialog or retrying. Never wait out a timeout for
 a control the page replaced. An item the store lists only on a menu it serves at other hours can't
 be ordered now: return that as the item's refusal, naming that menu and its hours.
 

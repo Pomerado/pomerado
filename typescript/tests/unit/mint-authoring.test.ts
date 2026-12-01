@@ -1924,14 +1924,14 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["ff01f272a8f534d9b200b2a3aa9bb40ea4b0c55763e16b0f13796d2fc1e071de", "core"],
+    ["c2413a7dd16b95b69d326347d3d61fa031ae958580b3e7e83d3951de1520e1b0", "core"],
     ["ca84e7ec790e05ad0c7d368e689313a01e58e5acc90e9ab4e0015dbbf0b54927", "search"],
     ["0070fec999bbbabe28dfdf53d50de3fcb0cdd15456366e27e1e7653e5dcd08cc", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["267f3b3a81c168d527daf091afe16f165485266bce01694bdb917cbd88604b1a", "writes"],
-    ["a8e38bf7afee4ab642c0808a2b919f0827c4effab41723cc42b19806733b5aa8", "cart"],
+    ["769281522706416d130dddba64d8db8390661ec89b308af2b3fe01c2926a5873", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
