@@ -744,8 +744,10 @@ that depends on them:
    exactly as shown, including which are unavailable and which the page preselects, which a read
    returns as that group's default, opening collapsed groups and menus as above, and any link or
    other view where the page lists more options. On a run, open
-   and read only the groups the caller's inputs use. A group with one option, or a disabled
-   control showing one value, is a fixed value: read it, never click it.
+   and read only the groups the caller's inputs use. A group with one selectable option, or a
+   disabled control showing one value, is a fixed value and that group's default: read it, pick it
+   only when the page requires a pick and shows it unselected, and never ask for it or refuse for
+   want of an input.
 2. Set. Apply each input's value through the page's own control, in the order the page's
    groups depend on each other, and read a later group's choices only after the groups before it
    are set, since one choice can change the options of the next. An input whose
