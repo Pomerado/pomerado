@@ -1144,7 +1144,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     "When the site has other cart tools (the core skill, `reference/site-tools.json`), prefer carrying over their handling of the page states this tool shares with them.",
     "Run each refusal of the caller's own input as soon as the page shows what it needs, before any check of the page's state that fails the run.",
     "Check only the options the tool sets or the caller asked for; read any other preselected option, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in the confirm, rather than failing.",
-    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the checkout shows each item's price but no final total before it, the limit is a best-effort cap: check it against an estimate, the sum of each item's price times its quantity, plus 12% of that sum or the tax the page shows for the purchase when more, plus every other charge the page shows for it, and never less than any total the page shows for it. Refuse for the limit only when the estimate is over it. The confirm's `order` then gives the estimate as its `total` and the tax in it as `tax`. Say plainly in the confirm, and in a refusal or output that reports the estimate, that it is an estimate, and name in the confirm what the page says isn't included yet. When the caller set a limit and the checkout shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
+    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows each item's price but no final total before it, check the limit against the goods price, each item's price times its quantity, before taxes, fees and delivery, and refuse for the limit only when that is over it; never require a full pricing summary for the limit. The confirm's `order` then gives the goods price as its `total`, with no tax, fee or shipping amount. Say plainly in the confirm, and in a refusal or output that reports it, that it is the goods price, without taxes, fees and delivery. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
     "Where the build runs test cases (testing skill), prefer including an item already in the cart, an item the site shows as unavailable, an item shown at a discounted price and an item the site's search shows twice, and, for a checkout, a cart under the store's minimum and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on without it.",
     "and return the state the site shows, in its own words, as the refusal for the item,",
     'A delivery speed left unset, or asked for as "standard", takes the free option the page offers that arrives soonest, for each shipment, in place of the tier the site presents as standard; with no free option, ask the caller to choose among the offered options, each with its fee where the page shows it, and an option to stop that orders nothing, rather than refusing.',
@@ -1560,7 +1560,7 @@ it("has every tool's checks guard only what the caller asked for or the tool cha
     "An add-on toggle, a pre-selected paid option or a lone saved payment method or address is still a choice to ask about.",
   );
   expect(text("writes")).toContain(
-    "check the total against any limit the input sets, stop when the page shows a paid option selected that neither the input nor an answer settles, and check the items, address and payment.",
+    'check the total, or the goods price when the page shows no final total (the cart skill\'s "Minimums and refusals", for any purchase), against any limit the input sets, stop when the page shows a paid option selected that neither the input nor an answer settles, and check the items, address and payment.',
   );
   expect(text("publication")).toContain(
     "- a tool's checks reject no run whose page shows the task went right, and one guarding what neither the caller asked for nor the tool itself changes stops only for a problem the page shows; a write never stops on page state the caller did not ask for and its action does not depend on;",
@@ -1804,7 +1804,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
     "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins. When the tool's",
   );
   expect(text("cart")).toContain(
-    "isn't included yet. When the caller set a limit and the checkout shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
+    "without taxes, fees and delivery. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
   );
   expect(text("writes")).toContain(
     "`total` is what the commit will charge the caller, and the lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
@@ -1930,8 +1930,8 @@ it("renders the pinned standalone authoring", async () => {
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["1d6265c7bedb0106858da855e57e843292fd3d85963acbb90d5aa301e731743a", "writes"],
-    ["264d8f94b72be9f279fef9480412ae5bb30128e8478db8d39687f2d4908bc65d", "cart"],
+    ["a60fda1812e26ce55f045c312e096fda495d2736c84c12cdd3c43cfdfe9c5521", "writes"],
+    ["24d3a2e09776145fe113998fa43cc1915c824e24af0bcf6a4c618b9d9466b4e1", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],

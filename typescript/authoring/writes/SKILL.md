@@ -154,9 +154,11 @@ During the session:
 - Finish everything that can still refuse the task or change what it commits before the
   mark of the commit it guards: choose each option that changes the price, decide each add-on
   from the input or an answer and decline an out-of-scope upsell, read the selected options
-  and total from the current page or an available read-only summary, check the total against
-  any limit the input sets, stop when the page shows a paid option selected that neither the
-  input nor an answer settles, and check the items, address and payment. Use a review page when
+  and total from the current page or an available read-only summary, check the total, or the
+  goods price when the page shows no final total (the cart skill's "Minimums and refusals", for
+  any purchase), against any limit the input sets, stop when the page shows a paid option
+  selected that neither the input nor an answer settles, and check the items, address and
+  payment. Use a review page when
   the site has one; a separate review page is not required, and submitting a form is never a way
   to discover whether one exists. A check that can only run after an earlier
   marked step, such as a total that shows only once a saved address step has run, runs before
