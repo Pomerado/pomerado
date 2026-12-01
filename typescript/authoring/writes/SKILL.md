@@ -154,9 +154,11 @@ During the session:
 - Finish everything that can still refuse the task or change what it commits before the
   mark of the commit it guards: choose each option that changes the price, decide each add-on
   from the input or an answer and decline an out-of-scope upsell, read the selected options
-  and total from the current page or an available read-only summary, check the total against
-  any limit the input sets, stop when the page shows a paid option selected that neither the
-  input nor an answer settles, and check the items, address and payment. Use a review page when
+  and total from the current page or an available read-only summary, check the total, or, with
+  no final total, the goods price and shown charges (the cart skill's "Minimums and refusals",
+  for any purchase), against any limit the input sets, stop when the page shows a paid option
+  selected that neither the input nor an answer settles, and check the items, address and
+  payment. Use a review page when
   the site has one; a separate review page is not required, and submitting a form is never a way
   to discover whether one exists. A check that can only run after an earlier
   marked step, such as a total that shows only once a saved address step has run, runs before
@@ -733,7 +735,8 @@ An out-of-scope paid upsell is declined, as above. A safety default
 account-specific value, such as a passenger, loyalty number, saved card, address or
 account ID, is a free-form input, never an enum member, example or default in the
 public schema (core's input schema rules). Only the last choice or confirm asked before a commit
-that buys or pays, once the page shows that commit's items and total, passes `order` (the caller-input
+that buys or pays, once the page shows that commit's items and total, or its items and their
+prices when it shows no final total before the buying click, passes `order` (the caller-input
 skill). When you change a script whose last such question passes none, add it, whatever the change
 is for. Ask it right before that commit, once every step in `write.settings` and every other step
 that can change the items or total has run.
@@ -742,7 +745,9 @@ quantity, its `unit` when sold by weight or measure, and its price each, its lin
 fees and a tip go in their own fields, and every discount, credit and promotion, summed, in
 `discount`. When an item's measure is in a unit `unit` does not list, give
 it quantity 1 and its line total, with the measure as the checkout shows it in its name.
-`total` is what the commit will charge the caller, and the lines add up to it. A fee is only what
+`total` is what the commit will charge the caller or, with no final total shown before the buying
+click, the goods price plus the charges the page shows, with no tax; the question then says plainly
+that it is not the final total and what it leaves out. The lines add up to it. A fee is only what
 the chosen options charge, not the price of an upgrade the page offers.
 
 The composed script publishes without ever running end to end, so it ends with a check that
