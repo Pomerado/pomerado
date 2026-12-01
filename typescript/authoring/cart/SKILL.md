@@ -107,12 +107,15 @@ or its text; read it there, and change it with its own buttons.
 
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
-confirm from the cart itself that the line reached
-the expected quantity (the earlier quantity plus the input, or the input), then call
-`verified()`, compare every other line with the before read and return the lines as read.
-When the add's click or its wait fails or shows no outcome, a fresh load of the cart can still
-settle it the same way; when it shows the line as it was before, throw `OperationFailure` saying
-the cart shows it not added.
+confirm from the site's reply to the request that adds the line or changes its quantity, as the
+writes skill confirms a commit from its response, that the cart line it returns holds the
+product id and reached the expected quantity (the earlier quantity plus the input, or the
+input), then call `verified()`, compare every other line with the before read when that reply
+carries the whole cart, and return the lines as read; read the cart again only when no reply
+carries a cart line.
+When the add's click or its wait fails or shows no outcome, that reply, or a fresh load of the
+cart when no reply carries a cart line, can still settle it the same way; when either shows the
+line as it was before, throw `OperationFailure` saying the cart shows it not added.
 Prefer needing identity, chosen options and quantity only for the lines the run changes or
 buys, with every other value optional, so a price the page doesn't show clearly can't fail the
 read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page
