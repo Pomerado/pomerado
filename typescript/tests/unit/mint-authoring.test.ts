@@ -1930,7 +1930,7 @@ it("renders the pinned standalone authoring", async () => {
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["ba871bcbb54620b3ab33bd6dadf312e70bc60e3f86a43971be677ef0dc7b0dc9", "writes"],
+    ["249b6c2fbee9a7ecc2ea98d2c46197a0268f051ff5be4a232ceaf8b25e07b070", "writes"],
     ["4b5237f7f6b7edfc6d52c7c8ce563a8fd02ca27e687b5814f25ae505a074d5e3", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["630e8a9a7924bac5211e36286b28e432d24575be34eb05506e63aec4f4ae0ed8", "publication"],

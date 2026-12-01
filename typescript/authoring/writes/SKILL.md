@@ -279,8 +279,9 @@ During the session:
   `requested` and `applied`. Prefer keeping a free-text value the site saved differently: later read-backs
   compare against it, and the output lists it in `saved_differences` ("Check the read-back").<!-- pomerado:section writes.several-saves -->
 - When the write changes state that already exists, such as a saved record or a cart
-  (.agents/cart/SKILL.md), read that state before the committing step and again after it,
-  in the session and in the composed script. Once the commit is confirmed (below), a field the
+  (.agents/cart/SKILL.md), read that state before the committing step, and confirm it after
+  from the commit's reply where that reply carries the changed state, or by reading it again
+  where it doesn't, in the session and in the composed script. Once the commit is confirmed (below), a field the
   input sets that did not change as asked goes in `saved_differences`, and any other
   difference follows "Check the read-back" below: the script still calls `verified()` and
   reports the difference in its output. Read both through the same query or view, selecting
