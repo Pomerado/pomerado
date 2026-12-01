@@ -90,7 +90,11 @@ export const unitAmount = (text: unknown): string | undefined => {
  * cold brew names 16oz ColdBrew but 29 59 never names 2959, and two or more such labels are
  * ambiguous. When none match that way either, labels match as above once "&" reads as "and" and
  * symbols such as ™ and stars are dropped, so cheese and macaroni names Macaroni & Cheese™, its
- * words in any order. One match is `matched`, with
+ * words in any order, and with none again, once "w/" reads as "with" and "w/o" or "w/out" as
+ * "without", so burger with cheese names Burger w/ Cheese. When all this names no one label and
+ * the value names no price, labels match as above with each price they show, a currency sign and
+ * its amount such as +$0.50 or (+$0.75), dropped, so cheese names Cheese +$0.50 over Extra Cheese
+ * +$0.75, and the labels as given come back. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
  * label.
  */
@@ -152,17 +156,29 @@ export const matchOption = (
     inner.length > 0 && inner.every((term) => count(outer, term) >= count(inner, term));
   const unspaced = (text: string) => fold(text).replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
   const plain = (text: string) => text.replace(/&/gu, " and ").replace(/\p{So}/gu, " ");
-  // Last, the labels that match as above once "&" reads as "and" and symbols such as ™ are dropped.
-  const worded = () => {
-    if (wanted.tokens.length === 0 || [value, ...labels].every((text) => plain(text) === text)) return [];
-    const inner = matchOption(plain(value), labels.map(plain));
+  const spelled = (text: string) =>
+    text
+      .replace(/(?<![\p{L}\p{N}])w\/o(?:ut)?(?![\p{L}\p{N}])/giu, " without ")
+      .replace(/(?<![\p{L}\p{N}])w\//giu, " with ");
+  const price = String.raw`[-+]?\s?\p{Sc}\s?\p{N}+(?:[.,]\p{N}+)*`;
+  const unpriced = (text: string) => text.replace(new RegExp(String.raw`\(\s*${price}\s*\)|${price}`, "gu"), " ");
+  // The labels that match as above once `change` rewrites the value and each label.
+  const rewritten = (change: (text: string) => string) => {
+    if (wanted.tokens.length === 0 || [value, ...labels].every((text) => change(text) === text)) return [];
+    const inner = matchOption(change(value), labels.map(change));
     const found = inner.status === "matched" ? [inner.label] : inner.status === "ambiguous" ? inner.candidates : [];
-    return labels.filter((label) => found.includes(plain(label)));
+    return labels.filter((label) => found.includes(change(label)));
   };
   const result = (matched: readonly string[]) => {
     // With none, the labels equal to the value once every space not between two digits is removed.
     const spaced = matched.length > 0 ? matched : labels.filter((label) => unspaced(label) === unspaced(value));
-    const found = spaced.length > 0 ? spaced : worded();
+    // With none, the labels that match once "&" reads as "and" and symbols such as ™ are dropped.
+    const anded = spaced.length > 0 ? spaced : rewritten(plain);
+    // With none, the labels that match once "w/" reads as "with" and "w/o" or "w/out" as "without".
+    const worded = anded.length > 0 ? anded : rewritten(spelled);
+    // With no one match and no price in the value, the labels that match with each price they show dropped.
+    const priced = worded.length === 1 || unpriced(value) !== value ? [] : rewritten(unpriced);
+    const found = priced.length > 0 ? priced : worded;
     return found.length === 1 && found[0] !== undefined
       ? ({ status: "matched", label: found[0] } as const)
       : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
