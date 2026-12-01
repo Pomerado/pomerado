@@ -73,6 +73,7 @@ it("matches the value's words in any order, with & read as and, w/ as with and s
     status: "matched",
     label: "Burger without Cheese",
   });
+  expect(matchOption("with ice", ["w/out ice"])).toEqual({ status: "missing", candidates: ["w/out ice"] });
 });
 
 it("reads a label without the price it shows when no one label matches and the value names no price", () => {
