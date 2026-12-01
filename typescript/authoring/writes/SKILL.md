@@ -279,12 +279,14 @@ During the session:
   `requested` and `applied`. Prefer keeping a free-text value the site saved differently: later read-backs
   compare against it, and the output lists it in `saved_differences` ("Check the read-back").<!-- pomerado:section writes.several-saves -->
 - When the write changes state that already exists, such as a saved record or a cart
-  (.agents/cart/SKILL.md), read that state before the committing step and again after it,
-  in the session and in the composed script. Once the commit is confirmed (below), a field the
-  input sets that did not change as asked goes in `saved_differences`, and any other
-  difference follows "Check the read-back" below: the script still calls `verified()` and
-  reports the difference in its output. Read both through the same query or view, selecting
-  the same fields: two read paths, such as a list's row and the record's own detail view, can
+  (.agents/cart/SKILL.md), read that state before the committing step, and confirm it after the
+  commit from the commit's reply where that reply carries the changed state, or by reading it
+  again where it doesn't, in the session and in the composed script. Once the commit is confirmed
+  (below), a field the input sets that did not change as asked goes in `saved_differences`, and
+  any other difference follows "Check the read-back" below: the script still calls `verified()`
+  and reports the difference in its output. Read it again, where you do, through the before
+  read's query or view, selecting the same fields, and bring a reply and the before read to one
+  shape before comparing them: two read paths, such as a list's row and the record's own detail view, can
   return the same unchanged field in different shapes, and a comparison across them then
   reports a change that never happened.
 - When a write creates something, such as an application, claim or draft, outside a cart (cart
@@ -495,8 +497,8 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   control (core skill), or going to the address in the site's own link, before clicking anything
   behind it.
 - When one run repeats a commit for several items, such as adding items to a cart, prefer
-  confirming each item from its own commit response and reading the saved state once after the
-  last item, over reloading the page after every item. When a commit answers a 429, a bot
+  confirming each item from its own commit response, reading the saved state once after the last
+  item only where no response carries it, over reloading the page after every item. When a commit answers a 429, a bot
   challenge or another block of that kind, such as the site's bot protection answering 403 or an
   access-denied page, prefer stopping before the next commit and returning each item's outcome:
   added, refused by the site, or not tried. An item is refused only when the site answered its
@@ -654,8 +656,9 @@ note.
   fuller per-field list of what the site kept lists them there instead. A read-back that is the
   write's only proof, and can't find the record or finds it only as it was before the write,
   calls no `verified()`, so the run reports a possible change. When the script confirms from the
-  commit response, take the comparison's after read through the before read's query in the same
-  call, before `verified()`, so that `verified()` stays the last call to the site.
+  commit response, take the comparison's after read from that response where it carries the
+  changed state, and otherwise through the before read's query in the same call, before
+  `verified()`, so that `verified()` stays the last call to the site.
 - A write with branches, such as create when nothing matches and update when one does, runs
   one branch in the session. Each branch may make its own commit call, such as a create call
   and an update call; keep their confirmation and comparison in shared code that reads back
