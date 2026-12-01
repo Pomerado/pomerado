@@ -46,8 +46,9 @@ import { withListHost, type ListHost } from "./list-host.js";
  * every step as a commit.
  *
  * `optional` names commit steps of `commits` that only some runs reach, such as a notice the site
- * shows for some inputs. When the last of `commits` is one, a run that confirmed an earlier step
- * and never entered it finished its write (`confirmedBeforeLastStep`).
+ * shows for some inputs. When the last of `commits` is one of them, a run whose confirmation came
+ * after any earlier step finished its write, whichever later steps it never entered
+ * (`confirmedBeforeLastStep`).
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";

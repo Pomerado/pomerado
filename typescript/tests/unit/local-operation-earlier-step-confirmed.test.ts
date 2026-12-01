@@ -6,22 +6,23 @@ import { returnedRun } from "../../src/standalone/run-report.js";
 
 // A synthetic order write in two commit steps, a saved preview and the placed order, run in the
 // local operation child. Its confirmation counts only for the step that ran last: a run that
-// confirmed the preview and never placed the order did not finish its write, unless the order step
-// is declared optional.
+// confirmed the preview and never placed the order did not finish its write. A booking whose last
+// step answers a notice the site shows only for some inputs declares that step optional, so a run
+// the notice never came to finishes on the booking.
 
 const entrypoint = "operation/src/tool.mjs";
-const ordering = (places: boolean, optional = false) => `import { Schema } from "effect";
+const ordering = (places: boolean, [first, last]: readonly string[], optional: boolean) => `import { Schema } from "effect";
 import { defineOperation } from "../../runtime/index.js";
 export default defineOperation(
   {
     input: Schema.Struct({}),
     output: Schema.Struct({ order: Schema.String }),
-    write: { confirmation: "message", commits: ["save-preview", "place-order"]${optional ? ', optional: ["place-order"]' : ""} },
+    write: { confirmation: "message", commits: ["${first}", "${last}"]${optional ? `, optional: ["${last}"]` : ""} },
   },
   async ({ kernel, sessionId, enteringCommit, verified }) => {
-    enteringCommit("save-preview");
+    enteringCommit("${first}");
     await kernel.browsers.playwright.execute(sessionId, { code: "return preview();" });
-    ${places ? 'enteringCommit("place-order"); await kernel.browsers.playwright.execute(sessionId, { code: "return place();" });' : ""}
+    ${places ? `enteringCommit("${last}"); await kernel.browsers.playwright.execute(sessionId, { code: "return place();" });` : ""}
     verified({ confirmation: "message" });
     return { order: "1001" };
   },
@@ -30,7 +31,7 @@ const browser = {
   sessionId: "local",
   executeResponse: () => Effect.succeed({ success: true, result: {} }),
 };
-const run = (places: boolean, optional = false) =>
+const run = (places: boolean, steps = ["save-preview", "place-order"], optional = false) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -38,7 +39,7 @@ const run = (places: boolean, optional = false) =>
         return yield* runLocalOperation({
           workspace,
           entrypoint,
-          sources: [[entrypoint, ordering(places, optional)]],
+          sources: [[entrypoint, ordering(places, steps, optional)]],
           input: {},
           browser,
         });
@@ -60,8 +61,8 @@ describe("a write's confirmation", { timeout: 30_000 }, () => {
     });
   });
 
-  it("counts an earlier step's confirmation done when the last step is optional", async () => {
-    const result = await run(false, true);
+  it("counts a booking done when its optional notice step never showed", async () => {
+    const result = await run(false, ["book", "notice"], true);
     expect(Effect.runSync(Effect.either(returnedRun("write", result)))).toEqual(
       Either.right({ order: "1001" }),
     );

@@ -113,8 +113,8 @@ export interface OutcomeRevision {
  * Whether the run recorded its confirmation while its last declared commit step stayed
  * `not_sent`: the confirmation came after an earlier step, so it is that step's done marker,
  * never the write's. A write is done only by its last declared step's own confirmation, so such
- * a run's write may still be unfinished, though its runner's journal reads `verified`. A last step
- * the operation declares `optional` only some runs reach, so a run may finish before it.
+ * a run's write may still be unfinished, though its runner's journal reads `verified`. When the
+ * operation declares its last step `optional`, any earlier step's confirmation finishes the run.
  */
 export const confirmedBeforeLastStep = (
   marks: readonly CommitMark[] | undefined,
