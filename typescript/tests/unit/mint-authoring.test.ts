@@ -1872,13 +1872,13 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     "Prefer reading the choices the page preselects in each of an item's option groups as that group's default, so a caller sends only the options it changes; the writes skill says when an option the input leaves out keeps them. A read of the item's options prefers reporting a required group with a minimum of at least one, or with the preselected choices that meet it.",
   );
   expect(text("cart")).toContain(
-    "never by its label across the whole item dialog. Prefer reading each group's minimum and maximum picks from what the page states for the group, not by counting its controls. They are the store's limits on the group's total picks, counting each choice's quantity, never the number of choices the group offers; check a limit on one choice apart from them.",
+    'never by its label across the whole item dialog. Before the first pick, on every run, read every group in the dialog as the core skill\'s "Configure, then read" says, with its section, whether it is required, its minimum and maximum picks, and each choice\'s own limit, quantity control and price, and check every requested option and every required group against that read, so a refusal leaves the item as it was. Prefer reading each group\'s minimum and maximum picks from what the page states for the group, not by counting its controls. They are the store\'s limits on the group\'s total picks, counting each choice\'s quantity, never the number of choices the group offers; check a limit on one choice apart from them.',
   );
   expect(text("cart")).toContain(
-    'When the tool refuses for missing required choices rather than asking for them (the core skill, "Configure, then read"), prefer naming in the message each group that is short, with the picks it has and the picks it needs, over passing on the site\'s generic words.',
+    'When the tool refuses an item\'s choices rather than asking for them (the core skill, "Configure, then read"), refuse once with `InvalidInput` for every problem the read before the first pick found, with each problem group\'s choices in `available`, each starting with its group\'s name, and prefer naming in the message each group with its reason, such as a short group with the picks it has and the picks it needs, or a group that takes one pick, over passing on the site\'s generic words; a tool that asks instead asks for every short required group in one question.',
   );
   expect(text("cart")).toContain(
-    "check a limit on one choice apart from them. Prefer reading choices that each carry a quantity control as their group's options, and setting each pick through that control. A pick can open groups nested under it, so prefer reading the dialog again after each pick.",
+    'check a limit on one choice apart from them. Prefer reading choices that each carry a quantity control as their group\'s options, and setting each pick through that control, after scrolling the choice into view and opening its group when collapsed. A pick can open groups nested under it, so prefer reading the dialog again after each pick. After a group\'s picks, read what the page shows selected in it, and when that differs from the request, throw as the core skill\'s "Configure, then read" step 3 says, naming the group and what the page shows, before the add\'s commit mark.',
   );
   expect(text("cart")).toContain(
     'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them, a line with no quantity control or price included, rather than as an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
@@ -1931,7 +1931,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["1d6265c7bedb0106858da855e57e843292fd3d85963acbb90d5aa301e731743a", "writes"],
-    ["e52a96b6e28d65da80293a0cb261cfd01869643fed92fb88850f8383b3960f27", "cart"],
+    ["b12840e10276e018705641e1161ecc409e8788c4f87c9bdcab38b03295aaf78f", "cart"],
     ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
