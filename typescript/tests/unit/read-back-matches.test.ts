@@ -233,6 +233,6 @@ it("refuses text that drops a wanted word or names another value", () => {
 it("reads & as and on both of its steps", () => {
   expect(sameText("Salt & Pepper Grill", "Salt and Pepper Grill")).toBe(true);
   expect(sameText("Salt and Pepper Grill", "Salt ＆ Pepper Grill")).toBe(true);
-  expect(readBackMatches("Salt & Pepper Grill Austin", "Salt and Pepper Grill")).toBe(true);
+  expect(readBackMatches("Salt ＆ Pepper Grill Austin", "Salt and Pepper Grill")).toBe(true);
   expect(readBackMatches("Pepper Grill", "Salt and Pepper Grill")).toBe(false);
 });
