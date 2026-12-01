@@ -368,7 +368,8 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   than a hold that expires on its own, including an autosave, a saved form step and a
   payment submission whose next screen is unknown. Call `enteringCommit("place-order")` right before the
   execute call that can send that change, and declare the names in order as
-  `write.commits`. Use the same marked helper in the session and the composed
+  `write.commits`. List again in `write.optional` each step a finished write skips when the site
+  doesn't show it. Use the same marked helper in the session and the composed
   script. The marked call does the commit and nothing that can still refuse: it re-reads
   only what a change since the checks would make wrong and its page shows, such as the total
   and items they read, and when one moved it returns before clicking and the script throws

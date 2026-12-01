@@ -44,12 +44,17 @@ import { withListHost, type ListHost } from "./list-host.js";
  * that entered only these steps changed only those choices, so its refusal or its own failure
  * settles as not applied, naming them (`settingsOnlyWrite`). A host or tool from before it treats
  * every step as a commit.
+ *
+ * `optional` names commit steps of `commits` that only some runs reach, such as a notice the site
+ * shows for some inputs. When the last of `commits` is one, a run that confirmed an earlier step
+ * and never entered it finished its write (`confirmedBeforeLastStep`).
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";
   readonly commits?: readonly string[];
   readonly commitsUnproven?: readonly string[];
   readonly settings?: readonly string[];
+  readonly optional?: readonly string[];
 }
 
 /**
