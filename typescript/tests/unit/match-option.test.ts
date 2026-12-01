@@ -60,11 +60,26 @@ it("takes a label that differs only in spacing when nothing else matches, and li
   expect(matchOption("29 59", ["2959"])).toEqual({ status: "missing", candidates: ["2959"] });
 });
 
-it("matches the value's words in any order, with & read as and and symbols dropped, when nothing else matches", () => {
+it("matches the value's words in any order, with & read as and, w/ as with and symbols dropped, when nothing else matches", () => {
   const labels = ["Original Macaroni & Cheese™", "Spicy Macaroni & Cheese", "Macaroni Salad"];
   expect(matchOption("cheese and macaroni, original", labels)).toEqual({ status: "matched", label: labels[0] });
   expect(matchOption("macaroni and cheese", labels)).toEqual({ status: "ambiguous", candidates: labels.slice(0, 2) });
   expect(matchOption("macaroni and peas", labels)).toEqual({ status: "missing", candidates: labels });
+  expect(matchOption("burger with cheese", ["Burger w/ Cheese", "Burger w/o Cheese"])).toEqual({
+    status: "matched",
+    label: "Burger w/ Cheese",
+  });
+  expect(matchOption("burger w/o cheese", ["Burger with Cheese", "Burger without Cheese"])).toEqual({
+    status: "matched",
+    label: "Burger without Cheese",
+  });
+});
+
+it("reads a label without the price it shows when no one label matches and the value names no price", () => {
+  const labels = ["Cheese +$0.50", "Extra Cheese (+$0.75)", "Cheese Sauce + $1", "Vegan Cheese $1.00"];
+  expect(matchOption("cheese", labels)).toEqual({ status: "matched", label: "Cheese +$0.50" });
+  expect(matchOption("cheese", ["Cheese", "Cheese +$0.50"])).toEqual({ status: "matched", label: "Cheese" });
+  expect(matchOption("cheese + $1", labels)).toEqual({ status: "matched", label: "Cheese Sauce + $1" });
 });
 
 it("lists a label whose words the value all holds beside a label that holds the value's words, never alone", () => {
