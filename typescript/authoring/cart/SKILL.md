@@ -72,14 +72,21 @@ site's words, `field` that input, before any commit mark (the core skill).
 
 An item's options often come in groups whose option labels repeat, such as "None" or "Less"
 under both a sweetness group and an ice group. Find each option inside its own group, by the
-group's heading or fieldset, never by its label across the whole item dialog. Prefer reading
+group's heading or fieldset, never by its label across the whole item dialog. Before the first
+pick, on every run, read every group the dialog shows, not only those the inputs use, and check
+every requested option and every required group against that read, so a refusal leaves the item
+as it was. Check a group a pick opens or changes once that pick is set, and never refuse an option
+in it before then (the core skill, "Configure, then read", step 2). Prefer reading
 each group's minimum and maximum picks from what the page states for the group, not by counting
 its controls. They are the store's limits on the group's total picks, counting each choice's
 quantity, never the number of choices the group offers; check a limit on one choice apart from
 them. Prefer reading
 choices that each carry a quantity control as their group's options, and setting each pick
-through that control. A pick can open groups nested under it, so prefer reading the dialog again
-after each pick. A list of saved
+through that control. Scroll each choice into view, opening its group when collapsed, before
+picking it. A pick can open groups nested under it, so prefer reading the dialog again after each
+pick. After a group's picks, read what the page shows selected in it; when that differs from the
+request, throw `InputNotApplied` as the core skill's "Configure, then read" step 3 says, naming
+the group and what the page shows, before the add's commit mark. A list of saved
 addresses or stores can show the same name twice: choose by every part the input gives, such as
 the unit, and ask the caller or refuse when more than one entry still matches (a checkout asks,
 below), never take the first. Choose a saved address with the core skill's address helpers, such
@@ -219,10 +226,15 @@ and handle its pop-up as conditional (the forms skill), since it shows only to s
 
 When the site refuses the order as asked, such as an order under its minimum or an empty cart
 at checkout, the tool returns the writes skill's refusal for a site's no, with the site's reason,
-before its commit mark whenever the page shows the limit first. When the tool refuses for missing
-required choices rather than asking for them (the core skill, "Configure, then read"), prefer
-naming in the message each group that is short, with the picks it has and the picks it needs,
-over passing on the site's generic words.
+before its commit mark whenever the page shows the limit first. When the read before the first
+pick finds problems with the caller's choices, such as an option its group does not list, more
+picks than a group takes, or a short required group the tool does not ask about, refuse once with
+`InvalidInput` for all of them, naming each group in the message with its reason, such as a short
+group with the picks it has and the picks it needs, over passing on the site's generic words. When
+one input holds the item's options, make it `field`, with each problem group's choices in
+`available` as that input takes them, each starting with its group's name. A tool that asks for
+missing picks instead (the core skill, "Configure, then read") asks for every short group in one
+question.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A checkout that takes a limit of the caller's, such as
