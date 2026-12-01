@@ -237,7 +237,9 @@ group with the picks it has and the picks it needs, over passing on the site's g
 one input holds the item's options, make it `field`, with each problem group's choices in
 `available` as that input takes them, each starting with its group's name. A tool that asks for
 missing picks instead (the core skill, "Configure, then read") asks for every short group in one
-question.
+question, and for each short group a pick opens, in that question or right after the pick. A
+repair never chooses an option the caller didn't give in an item's required group, other than the
+group's default.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
