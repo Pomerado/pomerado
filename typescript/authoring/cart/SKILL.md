@@ -115,10 +115,12 @@ or its text; read it there, and change it with its own buttons.
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
 confirm the add or quantity change from the site's reply to the request that made it, as the
-writes skill confirms a commit from its response: check that the cart line in that reply is the
-requested product or line, by the id the reply gives, at the expected quantity (the earlier
-quantity plus the input, or the input). Only when no reply carries a cart line, read the cart
-again and check the line there the same way. Then call `verified()`. When the reply carries the
+writes skill confirms a commit from its response: check that the changed cart line in that reply
+is the requested product or line, by the id the reply gives, at the expected quantity (that line's
+earlier quantity plus the input, or the input); when the before read already holds a line of the
+same item and options, the changed line is the one whose id the before read lacks, or whose
+quantity rose, never the first line that matches. Only when no reply carries a cart line, read the
+cart again and check the changed line there the same way. Then call `verified()`. When the reply carries the
 whole cart, or the cart was read again, compare every other line it shows with the before read
 and return the lines as it shows them; when the reply carries only the changed line, return that
 line and compare no other line. Take a field the reply leaves out that names the item, such as
