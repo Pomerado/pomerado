@@ -121,7 +121,8 @@ quantity plus the input, or the input). Only when no reply carries a cart line, 
 again and check the line there the same way. Then call `verified()`. When the reply carries the
 whole cart, or the cart was read again, compare every other line it shows with the before read
 and return the lines as it shows them; when the reply carries only the changed line, return that
-line and compare no other line.
+line and compare no other line. Take a field the reply leaves out, such as the item's name, size
+or price, from the read that chose the item, never by matching the caller's words again.
 When the add's click or its wait fails or shows no outcome, that reply, or a fresh load of the
 cart when no reply carries a cart line, can still settle it the same way; when either shows the
 line as it was before, throw `OperationFailure` saying the cart shows it not added.
