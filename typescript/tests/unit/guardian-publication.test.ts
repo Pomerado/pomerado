@@ -1355,7 +1355,7 @@ describe("the publication policy", () => {
         publicationOutputPolicy.indexOf(next),
       );
     expect(rule("Own picker:", "Own address match:")).toContain(
-      "It is also this finding when source picks or refuses one of the rows the site lists, or drops rows of a search's results from the list it returns, because of matching of its own between their names and the caller's text, instead of ranking them with `rankChoices` with `spellingsOf`, or returns an empty list when none matches cleanly instead of the site's rows, in the site's order, as candidates. Comparing a row's id, date or time is not such matching.",
+      "It is also this finding when source picks one of the rows the site lists, or refuses the caller's value when none passes, or drops rows of a search's results from the list it returns, because of matching of its own between their names and the caller's text, instead of ranking them with `rankChoices` with `spellingsOf`, or returns an empty list when none matches cleanly instead of the site's rows, in the site's order, as candidates. Comparing a row's id, date or time is not such matching, nor is a match `matchOption` makes or a choice among the account's saved entries, and an address, pickup or drop-off value keeps Own address match.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
       "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses.",
