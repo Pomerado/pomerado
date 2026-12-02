@@ -256,9 +256,9 @@ price but no final total before it, check the limit against the goods price, eac
 times its quantity, plus every shipping or other charge the page shows for the purchase, leaving
 out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is
 over it; never require a full pricing summary for the limit. The confirm's `order` then gives that
-amount as its `total`, each shown charge on its own line, such as `shipping` or `fees`, and no
-`tax`. Say plainly in the confirm, and in a refusal or output that reports the amount, that it is
-not the full total and that tax isn't included, never calling it the order total.
+amount as its `total`, with `noFinalTotal: true`, each shown charge on its own line, such as
+`shipping` or `fees`, and no `tax`. Say plainly in a refusal or output that reports the amount that
+it is not the full total and that tax isn't included, never calling it the order total.
 When the caller set a limit and the page shows no final total and not every item's price, refuse
 with `InvalidInput`, `field` the limit, before the purchase click.
 Never add items, raise a quantity or change the

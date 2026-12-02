@@ -1051,7 +1051,7 @@ it("has a purchase confirm's order and a checkout's output give lines, fees and 
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("writes")).toContain(
-    "Fill `order` as the checkout shows it, every charge and credit line included: each item's real quantity, its `unit` when sold by weight or measure, and its price each, its line total or both; fees and a tip go in their own fields, and every discount, credit and promotion, summed, in `discount`. When an item's measure is in a unit `unit` does not list, give it quantity 1 and its line total, with the measure as the checkout shows it in its name. `total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax; the question then says plainly that it is not the final total and what it leaves out. The lines add up to it.",
+    "Fill `order` as the checkout shows it, every charge and credit line included: each item's real quantity, its `unit` when sold by weight or measure, and its price each, its line total or both; fees and a tip go in their own fields, and every discount, credit and promotion, summed, in `discount`. When an item's measure is in a unit `unit` does not list, give it quantity 1 and its line total, with the measure as the checkout shows it in its name. `total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it.",
   );
   expect(text("caller-input")).toContain(
     "its `items` (each `name`, `quantity`, `unit` for an item sold by weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and `amount`), `discount`, `shipping`, `tax`, `tip` and `total`",
@@ -1144,7 +1144,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     "When the site has other cart tools (the core skill, `reference/site-tools.json`), prefer carrying over their handling of the page states this tool shares with them.",
     "Run each refusal of the caller's own input as soon as the page shows what it needs, before any check of the page's state that fails the run.",
     "Check only the options the tool sets or the caller asked for; read any other preselected option, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in the confirm, rather than failing.",
-    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows each item's price but no final total before it, check the limit against the goods price, each item's price times its quantity, plus every shipping or other charge the page shows for the purchase, leaving out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is over it; never require a full pricing summary for the limit. The confirm's `order` then gives that amount as its `total`, each shown charge on its own line, such as `shipping` or `fees`, and no `tax`. Say plainly in the confirm, and in a refusal or output that reports the amount, that it is not the full total and that tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
+    "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows each item's price but no final total before it, check the limit against the goods price, each item's price times its quantity, plus every shipping or other charge the page shows for the purchase, leaving out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is over it; never require a full pricing summary for the limit. The confirm's `order` then gives that amount as its `total`, with `noFinalTotal: true`, each shown charge on its own line, such as `shipping` or `fees`, and no `tax`. Say plainly in a refusal or output that reports the amount that it is not the full total and that tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
     "Where the build runs test cases (testing skill), prefer including an item already in the cart, an item the site shows as unavailable, an item shown at a discounted price and an item the site's search shows twice, and, for a checkout, a cart under the store's minimum and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on without it.",
     "and return the state the site shows, in its own words, as the refusal for the item,",
     'A delivery speed left unset, or asked for as "standard", takes the free option the page offers that arrives soonest, for each shipment, in place of the tier the site presents as standard; with no free option, ask the caller to choose among the offered options, each with its fee where the page shows it, and an option to stop that orders nothing, rather than refusing.',
@@ -1807,7 +1807,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
     "tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
   );
   expect(text("writes")).toContain(
-    "`total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax; the question then says plainly that it is not the final total and what it leaves out. The lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
+    "`total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
   );
   expect(text("core")).toContain(
     "(`case_variant`). Return a site label the tool doesn't recognise as the site shows it, not under a catch-all value.",
@@ -1930,9 +1930,9 @@ it("renders the pinned standalone authoring", async () => {
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["c9950868e33951da61cc8dfe835b53334036ebb1d44ca99763dd7d9099c267d3", "writes"],
-    ["c11e3eb2206521998c69704548191270f101642f28670e286dfe02ed2344c302", "cart"],
-    ["34b4b0fbbcbaeabad1ff93954b4aeb067dea9f29b71be0355ddd06483802fde0", "caller-input"],
+    ["d4f283415f1bdc4bf2bf85403eb21ac473903b0e2e2a19f75963071dcc9efe86", "writes"],
+    ["8a276501ae320cf6c86e8479faf2a579ae3448034b669e5e21d6299bbb935850", "cart"],
+    ["c6e784f5ebdca7213b38762f07bbb6fe0e1e2835fce60d72937207b1d5fd2bd6", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
