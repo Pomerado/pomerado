@@ -397,6 +397,11 @@ export const OrderFacts = Schema.Struct({
   tax: Schema.optional(Amount),
   tip: Schema.optional(Amount),
   total: Amount,
+  /**
+   * The page shows no final total before the purchase click, so `total` is the goods price plus
+   * the charges the page shows.
+   */
+  noFinalTotal: Schema.optional(Schema.Literal(true)),
 });
 export type OrderFacts = typeof OrderFacts.Type;
 
@@ -404,8 +409,9 @@ export type OrderFacts = typeof OrderFacts.Type;
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
  * name, and a delivery's method and date, is quoted, so none reads as the host's words. A line's
  * total is labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order
- * with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`, `delivery`) reads
- * exactly as it did before them.
+ * with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`, `delivery`,
+ * `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * called the total.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
  */
@@ -440,7 +446,9 @@ export const orderNotice = (
         ]),
     ...(order.tax === undefined ? [] : [`Tax: ${money(order.tax)}.`]),
     ...(order.tip === undefined ? [] : [`Tip: ${money(order.tip)}.`]),
-    `Total: ${money(order.total)}.`,
+    order.noFinalTotal === true
+      ? `No final total is shown before this purchase; the amount below is the goods price plus the charges the site shows. Amount: ${money(order.total)}.`
+      : `Total: ${money(order.total)}.`,
   ].join(" ");
 };
 

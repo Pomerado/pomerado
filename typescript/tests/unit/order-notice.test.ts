@@ -273,6 +273,24 @@ describe("a script's purchase confirm", () => {
     expect(request.notice).toBe('Order: 3 × "Synthetic shake" at 4.99 USD each. Total: 14.97 USD.');
   });
 
+  // A page that shows each item's price but no final total before the purchase click still asks
+  // its confirm, with the goods price plus the charges it shows, never called the total.
+  it("asks with the goods price and shown charges when the page shows no final total", () => {
+    const { result, request } = asked({
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 2, price: "12.00" }],
+      shipping: "5.00",
+      total: "29.00",
+      noFinalTotal: true,
+    });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(request.notice).toBe(
+      'Order: 2 × "Synthetic lamp" at 12.00 USD each. Shipping: 5.00 USD. No final total is shown before this purchase; the amount below is the goods price plus the charges the site shows. Amount: 29.00 USD.',
+    );
+    expect(asksAsDeclared(request, declared)).toBe(true);
+  });
+
   it("refuses a measured quantity without its unit", () => {
     const { result, request } = asked({
       currency: "USD",

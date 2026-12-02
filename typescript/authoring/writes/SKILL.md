@@ -747,8 +747,8 @@ fees and a tip go in their own fields, and every discount, credit and promotion,
 `discount`. When an item's measure is in a unit `unit` does not list, give
 it quantity 1 and its line total, with the measure as the checkout shows it in its name.
 `total` is what the commit will charge the caller or, with no final total shown before the buying
-click, the goods price plus the charges the page shows, with no tax; the question then says plainly
-that it is not the final total and what it leaves out. The lines add up to it. A fee is only what
+click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so
+the caller reads that it is not the final total. The lines add up to it. A fee is only what
 the chosen options charge, not the price of an upgrade the page offers.
 
 The composed script publishes without ever running end to end, so it ends with a check that
