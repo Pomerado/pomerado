@@ -260,7 +260,8 @@ describe("a script's purchase confirm", () => {
     expect(asksAsDeclared({ ...request, notice: mixed }, declared)).toBe(false);
   });
 
-  // A host that predates fees refuses the key, so an order with none leaves it out.
+  // A host that predates fees refuses the key, so an order with none leaves it out, as one with
+  // `noFinalTotal: false` leaves that out.
   it("leaves out an empty list of fees, so the order keeps the earlier shape", () => {
     const { request } = asked({
       currency: "USD",
@@ -270,6 +271,7 @@ describe("a script's purchase confirm", () => {
     });
     if (request?.order === undefined) throw new Error("the order was not asked");
     expect(Object.keys(request.order)).toEqual(["currency", "items", "total"]);
+    expect(asked({ ...request.order, noFinalTotal: false }).request?.order).toEqual(request.order);
     expect(request.notice).toBe('Order: 3 × "Synthetic shake" at 4.99 USD each. Total: 14.97 USD.');
   });
 
