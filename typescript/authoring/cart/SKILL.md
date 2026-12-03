@@ -49,9 +49,10 @@ delivery address, an add-to-cart tool takes it as an optional input, one of the 
 addresses, and keeps the address the account has selected when it is left out: an add places no
 order, and a checkout still chooses its address as below. Set the options as "Configure, then
 read" in the core skill says before adding the product: a value the product does not offer
-throws `InvalidInput` with `field` and `available`. Prefer reading the choices the page
-preselects in each of an item's option groups as that group's default, so a caller sends only
-the options it changes; the writes skill says when an option the input leaves out keeps them. A
+throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
+the choices the site's item data marks as default, or the page preselects when the item's options
+open, not ones it shows selected in a group a pick opens. A caller then sends only the options it
+changes; the writes skill says when an option the input leaves out keeps them. A
 read of the item's options prefers reporting a required group with a minimum of at least one, or
 with the preselected choices that meet it. Opening an item's details or options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
@@ -238,8 +239,8 @@ one input holds the item's options, make it `field`, with each problem group's c
 `available` as that input takes them, each starting with its group's name. A tool that asks for
 missing picks instead (the core skill, "Configure, then read") asks for every short group in one
 question, and for each short group a pick opens, in that question or right after the pick. A
-repair never chooses an option the caller didn't give in an item's required group, other than the
-group's default.
+tool or its repair never chooses or keeps an option the caller didn't give in an item's required
+group, other than the group's default.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
