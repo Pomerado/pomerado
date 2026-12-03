@@ -782,6 +782,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       if (committing) {
         const before = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000);
         if (before !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(before);
+        // A session note shown before the click says nothing of it.
+        state.endedBefore = before?.some((message) => outcomeWaitSite.endsSession(message.text)) === true;
         // A request that may write, to any host, sent from here on may still save the commit while
         // it has no answer, unless it went to another site's beacon host (writeOpen), and a server
         // error to any one may have come after the commit saved: as confirmCommit reads one, the
@@ -907,9 +909,11 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     const siteRefusal = async () => {
       if (state.messagesBefore === undefined || writeOpen()) return undefined;
       const shown = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), Math.min(1000, beforeStop()));
-      // A form's own check of a field is the step's input, not the site's refusal.
+      // A form's own check of a field is the step's input, not the site's refusal, nor is a session
+      // note once one showed before the click.
       const errors = shown === undefined ? []
-        : outcomeWaitSite.judgeMessages(shown, state.messagesBefore).errors.filter((text) => !outcomeWaitSite.fieldCheckOnly(text));
+        : outcomeWaitSite.judgeMessages(shown, state.messagesBefore).errors.filter((text) =>
+          !outcomeWaitSite.fieldCheckOnly(text) && !(state.endedBefore && outcomeWaitSite.endsSession(text)));
       return errors.length === 0 ? undefined : [...new Set(errors)].map((text) => outcomeWaitClean(text, 500));
     };
     const result = (candidate, observations, evidence) => {
@@ -1603,7 +1607,8 @@ const waitForChange = async (fields, options = {}) => {
  * - `outcome_refused`, in place of `outcome_unknown`, when the wait's `action` is a commit's click
  *   (the call's first wait, with an `action`, in the call the script sends right after its
  *   `enteringCommit`, which the runtime declares as `__pomeradoCommitting`) and the page shows a
- *   message new since the click that `confirmCommit` judges not done from, or, with a dialog
+ *   message, or dialog saying the site ended its session, new since the click that `confirmCommit`
+ *   judges not done from, or, with a dialog
  *   outcome named, a native dialog no outcome names says the write failed, as `confirmCommit` reads
  *   one. A message that refuses only as a form's own check of a field does, such as "required" or
  *   "please select", is not the site's refusal. A request that may write sent since the click
