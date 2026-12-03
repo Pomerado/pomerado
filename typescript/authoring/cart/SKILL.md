@@ -51,9 +51,8 @@ order, and a checkout still chooses its address as below. Set the options as "Co
 read" in the core skill says before adding the product: a value the product does not offer
 throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
 the choices the site's item data marks as default, or the page preselects when the item's options
-open; a choice that shows selected only after the tool's own pick opens a nested group is not a
-default. A caller then sends only the options it changes; the writes skill says when an option
-the input leaves out keeps them. A
+open, not ones it shows selected in a group a pick opens. A caller then sends only the options it
+changes; the writes skill says when an option the input leaves out keeps them. A
 read of the item's options prefers reporting a required group with a minimum of at least one, or
 with the preselected choices that meet it. Opening an item's details or options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding

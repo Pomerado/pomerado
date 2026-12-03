@@ -1869,7 +1869,7 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("cart")).toContain(
-    "Prefer reading as an option group's default the choices the site's item data marks as default, or the page preselects when the item's options open; a choice that shows selected only after the tool's own pick opens a nested group is not a default. A caller then sends only the options it changes; the writes skill says when an option the input leaves out keeps them. A read of the item's options prefers reporting a required group with a minimum of at least one, or with the preselected choices that meet it.",
+    "Prefer reading as an option group's default the choices the site's item data marks as default, or the page preselects when the item's options open, not ones it shows selected in a group a pick opens. A caller then sends only the options it changes; the writes skill says when an option the input leaves out keeps them. A read of the item's options prefers reporting a required group with a minimum of at least one, or with the preselected choices that meet it.",
   );
   expect(text("cart")).toContain(
     'never by its label across the whole item dialog. Before the first pick, on every run, read every group the dialog shows, not only those the inputs use, and check every requested option and every required group against that read, so a refusal leaves the item as it was. Check a group a pick opens or changes once that pick is set, and never refuse an option in it before then (the core skill, "Configure, then read", step 2). Prefer reading each group\'s minimum and maximum picks from what the page states for the group, not by counting its controls. They are the store\'s limits on the group\'s total picks, counting each choice\'s quantity, never the number of choices the group offers; check a limit on one choice apart from them.',
@@ -1931,7 +1931,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d4f283415f1bdc4bf2bf85403eb21ac473903b0e2e2a19f75963071dcc9efe86", "writes"],
-    ["468234156879f9909c4447b54c4e2b8aaa07b41537ac6548741402e83c1802e8", "cart"],
+    ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
     ["c6e784f5ebdca7213b38762f07bbb6fe0e1e2835fce60d72937207b1d5fd2bd6", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
