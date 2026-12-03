@@ -3021,6 +3021,36 @@ it("tells the minter to ask a reworded question again unless Guardian found none
   expect(responses[3]).not.toHaveProperty("questionNeeded");
 });
 
+// Guardian found one of two questions already settled and kept the other in its rationale, but
+// its no-question label dropped both, so the owner never answered the one still needed.
+it("asks a batch again as the rationale says when a no-question label may cover only some of it", async () => {
+  let response: Record<string, unknown> = {};
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        response = JSON.parse(
+          yield* turn.actions.requestInput({
+            questions: [
+              { id: "extra", type: "text", prompt: "Add the extra?" },
+              { id: "kind", type: "text", prompt: "Which kind?" },
+            ],
+          }),
+        );
+      }),
+    {
+      reviewQuestion: () =>
+        Effect.succeed({
+          outcome: "reword" as const,
+          label: "already_authorized" as const,
+          rationale: "Drop the extra; ask only which kind.",
+        }),
+    },
+  );
+  await f.run();
+  expect(response).toMatchObject({ status: "question_rejected" });
+  expect(response).not.toHaveProperty("questionNeeded");
+});
+
 // Guardian reworded a needed question under a no-question label, then reworded the minter's new
 // wording as unclear. The host had stopped the question for good after one rewording, so the
 // owner was never asked and the build ended without a tool.

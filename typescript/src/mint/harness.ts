@@ -8259,13 +8259,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   const rewordedBefore = ids.some((id) => rewordedQuestions.has(id));
                   if (!effectQuestion) for (const id of ids) rewordedQuestions.add(id);
                   const unlabelled = review.label === undefined || review.label === "other";
+                  // One label can't drop a whole batch: its rationale says which questions stay.
                   const questionNeeded = effectQuestion
                     ? undefined
                     : unlabelled
                       ? rewordedBefore
                         ? false
                         : undefined
-                      : !questionNotNeededLabels.includes(review.label);
+                      : !questionNotNeededLabels.includes(review.label) ||
+                        (ids.length > 1 ? undefined : false);
                   return JSON.stringify({
                     status: "question_rejected",
                     rationale,
