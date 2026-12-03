@@ -49,11 +49,11 @@ delivery address, an add-to-cart tool takes it as an optional input, one of the 
 addresses, and keeps the address the account has selected when it is left out: an add places no
 order, and a checkout still chooses its address as below. Set the options as "Configure, then
 read" in the core skill says before adding the product: a value the product does not offer
-throws `InvalidInput` with `field` and `available`. In each of an item's option groups, prefer
-reading as that group's default the choices the site's own item data marks as default, or the
-page preselects before a click of the tool's in the item's options opens the group, not a choice
-the page shows selected only after that click, so a caller sends only the options it changes;
-the writes skill says when an option the input leaves out keeps them. A
+throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
+the choices the site's item data marks as default, or the page preselects when the item's options
+open; a choice that shows selected only after the tool's own pick opens a nested group is not a
+default. A caller then sends only the options it changes; the writes skill says when an option
+the input leaves out keeps them. A
 read of the item's options prefers reporting a required group with a minimum of at least one, or
 with the preselected choices that meet it. Opening an item's details or options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
