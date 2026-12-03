@@ -46,7 +46,10 @@ export const questionReviewLabels = [
 ] as const;
 export type QuestionReviewLabel = (typeof questionReviewLabels)[number];
 
-/** The reword labels that say no question is needed: the minter goes on without asking. */
+/**
+ * The reword labels that say no question is needed: the minter goes on without asking. On a request
+ * of more than one question, the rationale says which to keep.
+ */
 export const questionNotNeededLabels: readonly QuestionReviewLabel[] = [
   "readable",
   "repeat",
