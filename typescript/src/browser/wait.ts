@@ -512,8 +512,11 @@ const siteMessageCode = String.raw`
   const refusalWords = /\b(?:required|must|cannot|can't|could not|couldn't|unable|not valid|please (?:enter|select|choose|provide|fill|complete|correct|try again))\b/i;
   const openWords = /\b(?:declined|rejected|denied)\b/i;
   const successWords = /\b(?:success(?:ful|fully)?|saved|created|updated|submitted|completed|confirmed|thank you)\b/i;
+  // Words that say the site ended its session, so a write it meets was not done.
+  const endedSession = /\bsession (?:(?:has|had|was|is) )?(?:expired|timed out|ended)\b/i;
   const words = (value) => String(value).replace(/[_-]+/g, " ");
-  const saysError = (value) => typeof value === "string" && errorWords.test(words(value)) && !noErrors.test(words(value));
+  const saysError = (value) =>
+    typeof value === "string" && ((errorWords.test(words(value)) && !noErrors.test(words(value))) || endedSession.test(words(value)));
   const saysRefusal = (value) => typeof value === "string" && refusalWords.test(words(value));
   // Elements that may hold the site's message: alerts, assertive live regions, and anything styled
   // as an error.
@@ -679,7 +682,14 @@ ${siteMessageCode}
   const fieldCheckOnly = (text) =>
     !saysError(text) && !openWords.test(text) && !/\b(?:another|different|later)\b/i.test(text) &&
     !saysRefusal(words(text).replace(fieldCheckWords, " "));
-  return { saysError, succeeds, fieldCheckOnly, messages, messagesInPage, read: (page) => page.locator(messages).evaluateAll(messagesInPage), messageCounts, judgeMessages };
+  // Whether a message says the site ended its session.
+  const endsSession = (text) => endedSession.test(words(text));
+  // The site's messages, and its dialogs that say it ended the session.
+  const read = async (page) => [
+    ...(await page.locator(messages).evaluateAll(messagesInPage)),
+    ...(await page.locator('[role="dialog"], dialog, [aria-modal="true"]').evaluateAll(messagesInPage)).filter((message) => endsSession(message.text)),
+  ];
+  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, messageCounts, judgeMessages };
 })();
 // Other sites' hosts whose requests are a bot vendor's, a captcha's or an analytics service's
 // beacons, never a site's write: each host and those below it, * one label, and with a path, only
@@ -1094,7 +1104,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         if (refused !== undefined) {
           const failure = outcomeWaitFailure(
             "outcome_refused",
-            " after " + (Date.now() - begun) + " ms, no outcome showing, the page shows the site's refusal " +
+            " after " + (Date.now() - begun) + " ms, no outcome showing, the page shows " +
+              (refused.some(outcomeWaitSite.endsSession) ? "the site ended its session, " : "the site's refusal ") +
               refused.slice(0, 3).map((text) => '"' + outcomeWaitClean(text, 160) + '"').join(", ") + ": " +
               outcomeWaitSeen(seen) + "; " + progress.describe(),
             seen,

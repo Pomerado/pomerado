@@ -142,6 +142,7 @@ describe("executeKernelOperation", () => {
   it.each([
     { error: "outcome_refused after 900 ms, no outcome showing, the page shows the site's refusal", state: "not_sent", said: [{ siteRefused: true, outcomeRefused: true }] },
     { error: "OutcomeWaitFailure: outcome_refused after 900 ms: a native alert dialog opened", state: "not_sent", said: [{ siteRefused: true, outcomeRefused: true }] },
+    { error: "outcome_refused after 900 ms, no outcome showing, the page shows the site ended its session, \"Your session timed out\"", state: "not_sent", said: [{ siteRefused: true, outcomeRefused: true, sessionEnded: true }] },
     { error: "outcome_unknown after 900 ms, 8000 ms without progress, no outcome showing", state: "sent", said: [] },
   ])("declares the call after enteringCommit and puts its step back on $error", async (expected) => {
     const codes: string[] = [];
