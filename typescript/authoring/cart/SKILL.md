@@ -267,6 +267,10 @@ caller to revise or stop, as `AGENTS.md` says. When they stop, or their answer c
 either, end with `report_blocked` and explain the site's limit: a build that only reached the
 limit never completed the write, so it never publishes.
 
+On the caller's no to a purchase's final confirm, prefer returning a refusal the output schema
+declares (the writes skill) before the order's commit mark, with nothing ordered, over throwing: a
+no is the caller's choice, not a failure.
+
 An account's state can change the add or buy flow, so that its controls would change an open
 order or a line already in the cart instead. A product already in the cart can show that line's
 quantity control in place of its add control, so wait for either with `waitForOutcome` (the core
