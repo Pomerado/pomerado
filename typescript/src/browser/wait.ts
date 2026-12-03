@@ -782,8 +782,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       if (committing) {
         const before = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000);
         if (before !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(before);
-        // A session note shown before the click says nothing of it.
-        state.endedBefore = before?.some((message) => outcomeWaitSite.endsSession(message.text)) === true;
+        // A session note anywhere on the page before the click, whole, says nothing of it; a page
+        // that can't tell counts as one.
+        state.endedBefore = await waitBounded(page.evaluate(() => document.body?.innerText ?? "").then(outcomeWaitSite.endsSession, () => true), 1000, true);
         // A request that may write, to any host, sent from here on may still save the commit while
         // it has no answer, unless it went to another site's beacon host (writeOpen), and a server
         // error to any one may have come after the commit saved: as confirmCommit reads one, the
