@@ -513,7 +513,7 @@ const siteMessageCode = String.raw`
   const openWords = /\b(?:declined|rejected|denied)\b/i;
   const successWords = /\b(?:success(?:ful|fully)?|saved|created|updated|submitted|completed|confirmed|thank you)\b/i;
   // Words that say the site ended its session, so a write it meets was not done.
-  const endedSession = /\bsession (?:(?:has|had|was|is) )?(?:expired|timed out|ended)\b/i;
+  const endedSession = /\bsession\s+(?:(?:has|had|was|is)\s+)?(?:expired|timed\s+out|ended)\b/i;
   const words = (value) => String(value).replace(/[_-]+/g, " ");
   const saysError = (value) =>
     typeof value === "string" && ((errorWords.test(words(value)) && !noErrors.test(words(value))) || endedSession.test(words(value)));
@@ -523,9 +523,9 @@ const siteMessageCode = String.raw`
   const messages =
     '[role="alert"], [role="alertdialog"], [aria-live="assertive"], [class*="error" i], [class*="danger" i], [class*="invalid" i]';
   // Runs in the page: each visible message with letters, outside links, buttons and labels and
-  // wider than a pixel, its text (500 characters at most), what its styling says (its own or up
-  // to two elements around it), and whether it is an alert.
-  const messagesInPage = (elements) => {
+  // wider than a pixel, its text (500 characters at most, unless whole), what its styling says (its
+  // own or up to two elements around it), and whether it is an alert.
+  const messagesInPage = (elements, whole) => {
     const shows = (element) =>
       typeof element.checkVisibility === "function"
         ? element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
@@ -541,7 +541,7 @@ const siteMessageCode = String.raw`
         return [];
       const box = element.getBoundingClientRect();
       if (box.width <= 1 || box.height <= 1) return [];
-      const text = String(element.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+      const text = String(element.innerText ?? "").replace(/\s+/g, " ").trim().slice(0, whole ? undefined : 500);
       if (!/\p{L}/u.test(text)) return [];
       const style = styling(element);
       return [{
@@ -684,12 +684,20 @@ ${siteMessageCode}
     !saysRefusal(words(text).replace(fieldCheckWords, " "));
   // Whether a message says the site ended its session.
   const endsSession = (text) => endedSession.test(words(text));
+  const dialogs = '[role="dialog"], dialog, [aria-modal="true"]';
   // The site's messages, and its dialogs that say it ended the session.
   const read = async (page) => [
     ...(await page.locator(messages).evaluateAll(messagesInPage)),
-    ...(await page.locator('[role="dialog"], dialog, [aria-modal="true"]').evaluateAll(messagesInPage)).filter((message) => endsSession(message.text)),
+    ...(await page.locator(dialogs).evaluateAll(messagesInPage)).filter((message) => endsSession(message.text)),
   ];
-  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, messageCounts, judgeMessages };
+  // Whether the page's text, or the whole text of any message or dialog read the way read reads
+  // one, says the site ended its session.
+  const showsEnded = async (page) =>
+    [
+      await page.evaluate(() => document.body?.innerText ?? ""),
+      ...(await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, true)).map((message) => message.text),
+    ].some(endsSession);
+  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, showsEnded, messageCounts, judgeMessages };
 })();
 // Other sites' hosts whose requests are a bot vendor's, a captcha's or an analytics service's
 // beacons, never a site's write: each host and those below it, * one label, and with a path, only
@@ -782,9 +790,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       if (committing) {
         const before = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000);
         if (before !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(before);
-        // A session note anywhere on the page before the click, whole, says nothing of it; a page
-        // that can't tell counts as one.
-        state.endedBefore = await waitBounded(page.evaluate(() => document.body?.innerText ?? "").then(outcomeWaitSite.endsSession, () => true), 1000, true);
+        // A session note before the click, in the page's text or whole in any message or dialog the
+        // wait reads, says nothing of it; a page that can't tell counts as one.
+        state.endedBefore = await waitBounded(outcomeWaitSite.showsEnded(page).catch(() => true), 1000, true);
         // A request that may write, to any host, sent from here on may still save the commit while
         // it has no answer, unless it went to another site's beacon host (writeOpen), and a server
         // error to any one may have come after the commit saved: as confirmCommit reads one, the
@@ -1608,13 +1616,14 @@ const waitForChange = async (fields, options = {}) => {
  * - `outcome_refused`, in place of `outcome_unknown`, when the wait's `action` is a commit's click
  *   (the call's first wait, with an `action`, in the call the script sends right after its
  *   `enteringCommit`, which the runtime declares as `__pomeradoCommitting`) and the page shows a
- *   message, or dialog saying the site ended its session, new since the click that `confirmCommit`
- *   judges not done from, or, with a dialog
- *   outcome named, a native dialog no outcome names says the write failed, as `confirmCommit` reads
- *   one. A message that refuses only as a form's own check of a field does, such as "required" or
- *   "please select", is not the site's refusal. A request that may write sent since the click
- *   keeps it `outcome_unknown` while it has no answer, unless it went to another site's beacon
- *   host, and once it got a server error, whatever its host. Its `evidence` has the site's words:
+ *   message new since the click that `confirmCommit` judges not done from, or an open dialog new
+ *   since then whose words say the site ended its session, or, with a dialog outcome named, a
+ *   native dialog no outcome names says the write failed, as `confirmCommit` reads one. A message
+ *   that refuses only as a form's own check of a field does, such as "required" or "please
+ *   select", is not the site's refusal, nor are words saying the session ended once the page's
+ *   text, or the whole text of a message or dialog it reads, said so before the click. A request
+ *   that may write sent since the click keeps it `outcome_unknown` while it has no answer, unless
+ *   it went to another site's beacon host, and once it got a server error, whatever its host. Its `evidence` has the site's words:
  *   `messages`, or the dialog's `type` and `message`. The runtime then puts the step back unsent,
  *   as `notCommitted(name, { siteRefused: true })` does. The wait takes its `action` for the commit's
  *   click, so pass the commit's click as the `action`: after a commit clicked outside a wait, the
