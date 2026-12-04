@@ -872,7 +872,9 @@ the requested operation.
 On a hosted browser each Playwright call is a remote round trip, and each awaited call waits for
 its own, so a read costs its number of calls, not its navigations. Read every field a page needs in
 one `evaluate`, `readRows` or snapshot per page, never one locator call per field or a probe per
-element. Prefer values the list page already holds, in its rows or its embedded data, or the
+element; run independent checks together, and read each value once, reusing it at later steps
+unless a change would make it wrong. Prefer values the list page already holds, in its rows or
+its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
 the request is better served as two tools, a search and a details read by identifier; say so in
