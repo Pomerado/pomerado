@@ -214,11 +214,22 @@ export const listInputFields = {
 
 /** The list outputs every list tool returns; spread them into its output schema's fields. */
 export const listOutputFields = {
-  next_cursor: Schema.NullOr(Schema.String).annotations({
+  // The cursor and its expiry declare, in their JSON Schema only, the form `sealListOutput` gives
+  // the caller. A run's own output check takes any string there, as it always has, so a published
+  // tool whose script writes its own value keeps running.
+  next_cursor: Schema.NullOr(
+    Schema.String.annotations({
+      jsonSchema: { maxLength: listCursorMaxLength, pattern: "^\\S+$" },
+    }),
+  ).annotations({
     description:
       "Pass as cursor, with the same inputs, to get the results that follow. Null when no more can be fetched.",
   }),
-  next_cursor_expires_at: Schema.NullOr(Schema.String).annotations({
+  next_cursor_expires_at: Schema.NullOr(
+    Schema.String.annotations({
+      jsonSchema: { pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" },
+    }),
+  ).annotations({
     description:
       "When next_cursor stops working, as an ISO 8601 UTC time; null when next_cursor is null.",
   }),
