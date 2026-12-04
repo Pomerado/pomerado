@@ -79,6 +79,8 @@ export interface JournalNotCommittedOptions extends NotCommittedOptions {
    * its outcome wait read the site's refusal on the page after the click (`outcome_refused`).
    */
   readonly outcomeRefused?: true;
+  /** With `outcomeRefused`: the refusal its outcome wait read said the site ended its session. */
+  readonly sessionEnded?: true;
 }
 
 export interface EffectJournal {

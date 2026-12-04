@@ -1043,6 +1043,12 @@ const siteRefusedCall = (answer: { readonly success: boolean; readonly error?: s
   typeof answer.error === "string" &&
   /^(?:OutcomeWaitFailure:\s*)?outcome_refused after \d+ ms\b/u.test(answer.error);
 
+/** Such a call whose wait read that the site ended its session. */
+const sessionEndedCall = (answer: { readonly error?: string }) =>
+  /^(?:OutcomeWaitFailure:\s*)?outcome_refused after \d+ ms, no outcome showing, the page shows the site ended its session\b/u.test(
+    answer.error ?? "",
+  );
+
 /**
  * A call's code inside `clickNavigationWait`, which ends a second before its `timeout_sec`, with
  * that end declared as `__pomeradoCallEnds`, where a pending `waitForOutcome` ends its hold.
@@ -1124,7 +1130,13 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
                 const revert = browser.journal?.notCommitted;
                 if (commit !== undefined && revert !== undefined && siteRefusedCall(answer)) {
                   const reverted = Effect.runSync(
-                    Effect.either(revert(commit, { siteRefused: true, outcomeRefused: true })),
+                    Effect.either(
+                      revert(commit, {
+                        siteRefused: true,
+                        outcomeRefused: true,
+                        ...(sessionEndedCall(answer) ? { sessionEnded: true as const } : {}),
+                      }),
+                    ),
                   );
                   if (Either.isRight(reverted)) putBack.add(commit);
                 }
