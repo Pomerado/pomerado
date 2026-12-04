@@ -229,6 +229,24 @@ test.describe("outcome race after an action", () => {
     });
   });
 
+  test("a check already true on the page a click opened counts only once that page has loaded", async ({ page }) => {
+    await site(
+      page,
+      {
+        "/": recordForm(`location.href = "/records/42";`),
+        "/records/42": `<h1>Record 42</h1><img src="/records/42/photo.png" alt="">`,
+      },
+      (_request, path) => (path.endsWith(".png") ? { contentType: "image/png", delayMs: 1000 } : undefined),
+    );
+    const answer = await race(
+      page,
+      `opened: { check: () => page.url().endsWith("/records/42") },`,
+      "",
+      `await page.evaluate(() => document.readyState)`,
+    );
+    expect(answer).toMatchObject({ outcome: "opened", kind: "check", extra: "complete" });
+  });
+
   test("an SPA route change with no document load is a url outcome", async ({ page }) => {
     await site(page, {
       "/": recordForm(`setTimeout(() => {

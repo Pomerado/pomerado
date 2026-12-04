@@ -990,12 +990,15 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // announced as events decide, in the listed order: a dialog outcome wins unless a response
       // or popup outcome listed before it already matched, and that one wins with the dialog held.
       const blocked = events.dialogOpen() || (observations === undefined && events.anyHit());
-      // While a navigation the action set off is on its way, the elements shown are the old
-      // document's, about to be replaced: a locator or invalid fields count only on the new one.
-      const replacing = key !== undefined && events.navigating(state.actedAt);
+      // While a navigation the action set off is on its way, what the page shows is the old
+      // document's, about to be replaced, and until the new one has loaded, the page may still move
+      // on, such as an in-between page that sends itself on: only a response, dialog or popup counts
+      // until then, and once the new document shows, only until the deadline.
+      const navigating = key === undefined ? undefined : events.navigating(state.actedAt);
+      const replacing = navigating === "replacing" || (navigating === "loading" && now < until);
       const shows = (candidate, staleNow = stale) =>
         blocked ? ["response", "dialog", "popup"].includes(candidate.kind) && events.hit(candidate.name) !== undefined
-          : !(replacing && (candidate.kind === "locator" || candidate.kind === "invalid")) &&
+          : !(replacing && !["response", "dialog", "popup"].includes(candidate.kind)) &&
             outcomeWaitShows(candidate, observations?.[candidate.name], state, staleNow, now);
       // An in-between answer the code named in pending never decides while it shows: it holds the
       // wait for a final one, up to waitLimits.pending from the first look that shows it, never past
@@ -1588,6 +1591,10 @@ const waitForChange = async (fields, options = {}) => {
  * counts before the timeout.
  * `timeout`, `noProgressMs` and `unchangedMs` start once the action returns; `deadline`, a
  * `Date.now()` time such as the call's own, ends the wait by then however long the action took.
+ * While a page load the action set off is on its way, only a response, dialog or popup outcome
+ * counts until the new page has loaded, so a page that sends itself on before then holds the wait
+ * too; once the new page shows, the hold ends at the wait's end. A route change within the page,
+ * with no new page, holds nothing.
  * `pending` names the outcomes, one key or a list, that are the site's in-between answers to the
  * action, such as a save it is still processing, each one the page shows (never a response, dialog
  * or popup), and counting only once new or changed since the action. One never decides while it

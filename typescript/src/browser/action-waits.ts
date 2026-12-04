@@ -208,13 +208,16 @@ const outcomeWaitEvents = (candidates) => {
         },
       );
   // The main frame's document request still on its way, a reload's included, from when it started
-  // until its new document commits, it fails, or it answers with no document to show.
+  // until its new document has loaded, it fails, or it answers with no document to show.
   let navigation;
-  if (of("url").length > 0 || of("locator").length > 0 || of("invalid").length > 0) {
+  if (candidates.some((candidate) => !["response", "dialog", "popup"].includes(candidate.kind))) {
     on("framenavigated", (frame) => {
       if (frame !== page.mainFrame()) return;
       navigatedAt = Date.now();
-      navigation = undefined;
+      if (navigation !== undefined) navigation.committed = true;
+    });
+    on("load", () => {
+      if (navigation?.committed) navigation = undefined;
     });
     on("request", (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation = { request, at: Date.now() };
@@ -261,9 +264,9 @@ const outcomeWaitEvents = (candidates) => {
     hit: (name) => hits.get(name),
     seen: (kind) => seen[kind],
     navigatedSince: (at) => navigatedAt >= at,
-    // A navigation of the main frame that started at or after at is on its way: its old document
-    // still shows.
-    navigating: (at) => navigation !== undefined && navigation.at >= at,
+    // A navigation of the main frame that started at or after at is on its way: "replacing" while
+    // its old document still shows, then "loading" until its new one has loaded.
+    navigating: (at) => (navigation === undefined || navigation.at < at ? undefined : navigation.committed ? "loading" : "replacing"),
     dialogOpen: () => dialog !== undefined,
     dialog: () => dialog,
     unnamedDialog: () => unnamedDialog,
@@ -448,11 +451,10 @@ const outcomeWaitShows = (candidate, observation, state, stale, now) => {
     return observation.matched && now - state.goneSince.get(candidate.name) >= (candidate.stableMs ?? 300);
   return observation.matched;
 };
-// Whether an outcome shows anything at all, even an answer from before the action: a page showing
-// one is not quiet.
+// Whether an outcome shows anything at all, even an answer from before the action or one a
+// navigation's load holds back: a page showing one is not quiet.
 const outcomeWaitShowsAny = (candidate, observation) =>
-  observation !== undefined &&
-  (candidate.kind === "locator" ? observation.visible > 0 : candidate.kind !== "url" && candidate.kind !== "check" && observation.matched);
+  observation !== undefined && (candidate.kind === "locator" ? observation.visible > 0 : observation.matched);
 // Whether a locator's visible matches, two to 20, all read the same text, spacing aside. A form
 // control has no text here, and matches with no text never read the same.
 const outcomeWaitSameText = (locator) =>
