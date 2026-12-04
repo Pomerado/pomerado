@@ -57,8 +57,8 @@ separately are both applied as given, even when they're far apart.
      the value isn't there. Pass `field`, and `available`, every option the page offers
      as selectable, exactly as shown, whenever the page lists them, and `available: []` when it
      lists none, the refusal has no `kind` and its message doesn't start "Caller input error:".
-     `available` lists only values
-     the caller could send back in that field, and a range goes in the message. When a refusal
+     `available` lists only values the caller could send back unchanged in that field, each on
+     its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
      or picker. When those choices are ids, prefer giving each one's name in the message, plus
      whatever tells near-duplicates apart. In any list of choices a result returns, prefer

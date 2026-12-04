@@ -1152,7 +1152,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     expect(text("cart")).toContain(line);
   }
   expect(text("caller-input")).toContain(
-    "`available` lists only values the caller could send back in that field, and a range goes in the message. When a refusal lists choices, list the site's standalone named options before entries from a broader list or picker.",
+    "`available` lists only values the caller could send back unchanged in that field, each on its own, and a range goes in the message. When a refusal lists choices, list the site's standalone named options before entries from a broader list or picker.",
   );
   expect(text("core")).toContain(
     "paste it once at the top of the call's code, and each other shared code block once too, even in code joined from several parts,",
@@ -1932,7 +1932,7 @@ it("renders the pinned standalone authoring", async () => {
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["168a76a1eb4315127d08d77887fbbe61949129da6c3d802757ae09d6a5c02cd4", "writes"],
     ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
-    ["c6e784f5ebdca7213b38762f07bbb6fe0e1e2835fce60d72937207b1d5fd2bd6", "caller-input"],
+    ["10f62f79e921049f56117db06b521a10be31ba5544836319de8cd3719d3ae59d", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
