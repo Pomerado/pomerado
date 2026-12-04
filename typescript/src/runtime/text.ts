@@ -76,7 +76,11 @@ export const unitAmount = (text: unknown): string | undefined => {
  * (Pack of 2), and 3x3 in over 3x3 in (Pack of 2). Otherwise a label matches when it has each of
  * the value's other words; writes each of the value's amounts, a number with its unit, and holds it
  * at least as often as the value gives it; and has each number the value gives with no unit exactly
- * once, where the value holds it only once, with or without a unit. With none, labels equal to the
+ * once, where the value holds it only once, with or without a unit. Beside such a label, a label
+ * whose words and amounts the value all holds, at least as often, with symbols such as ™ dropped,
+ * and that holds each amount the value gives, matches too, but never alone, so example market finds
+ * both Example Market Express and Example™, while no onions never names Onions, and cola zero 12 oz
+ * never names Cola Zero. With none, labels equal to the
  * value but for the units of the numbers it gives none, such as 3"x3" and 3'x3' for 3x3, are
  * ambiguous when there are two or more. A length written once, after its number, for numbers an x
  * joins, as in 3x3 in or 3 in x 3, is carried to each of them, in the value and in each label, but
@@ -84,7 +88,13 @@ export const unitAmount = (text: unknown): string | undefined => {
  * often, and a carried unit never narrows several matches down to one. When none of these match, a
  * label equal to the value once every space not between two digits is removed matches, so 16 oz
  * cold brew names 16oz ColdBrew but 29 59 never names 2959, and two or more such labels are
- * ambiguous. One match is `matched`, with
+ * ambiguous. When none match that way either, labels match as above once "&" reads as "and" and
+ * symbols such as ™ and stars are dropped, so cheese and macaroni names Macaroni & Cheese™, its
+ * words in any order, and with none again, once "w/" reads as "with" and "w/o" or "w/out" as
+ * "without", so burger with cheese names Burger w/ Cheese. When all this names no one label and
+ * the value names no price, labels match as above with each price they show, a currency sign and
+ * its amount such as +$0.50 or (+$0.75), dropped, so cheese names Cheese +$0.50 over Extra Cheese
+ * +$0.75, and the labels as given come back. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
  * label.
  */
@@ -137,12 +147,38 @@ export const matchOption = (
       parts.flatMap((part) => (part[field] === undefined ? [] : [`${part.key} ${part[field]}`]));
     const bare = parts.flatMap((part) => (part.unit === undefined && isNumber(part.key) ? [part.key] : []));
     const words = keys.filter((key, index) => !isNumber(key) && !bound.has(index));
-    return { text, tokens, keys, parts, stated: amounts("unit"), carried: amounts("carried"), bare, words };
+    // Each word, and each number with its unit, if any.
+    const terms = parts.map((part) => (part.unit === undefined ? part.key : `${part.key} ${part.unit}`));
+    return { text, tokens, keys, parts, stated: amounts("unit"), carried: amounts("carried"), bare, words, terms };
   };
+  // Whether `outer` holds each of the words and amounts in `inner`, at least as often.
+  const within = (inner: readonly string[], outer: readonly string[]) =>
+    inner.length > 0 && inner.every((term) => count(outer, term) >= count(inner, term));
   const unspaced = (text: string) => fold(text).replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
+  const plain = (text: string) => text.replace(/&/gu, " and ").replace(/\p{So}/gu, " ");
+  const spelled = (text: string) =>
+    text
+      .replace(/(?<![\p{L}\p{N}])w\/o(?:ut)?(?![\p{L}\p{N}])/giu, " without ")
+      .replace(/(?<![\p{L}\p{N}])w\//giu, " with ");
+  const price = String.raw`[-+]?\s?\p{Sc}\s?\p{N}+(?:[.,]\p{N}+)*`;
+  const unpriced = (text: string) => text.replace(new RegExp(String.raw`\(\s*${price}\s*\)|${price}`, "gu"), " ");
+  // The labels that match as above once `change` rewrites the value and each label.
+  const rewritten = (change: (text: string) => string) => {
+    if (wanted.tokens.length === 0 || [value, ...labels].every((text) => change(text) === text)) return [];
+    const inner = matchOption(change(value), labels.map(change));
+    const found = inner.status === "matched" ? [inner.label] : inner.status === "ambiguous" ? inner.candidates : [];
+    return labels.filter((label) => found.includes(change(label)));
+  };
   const result = (matched: readonly string[]) => {
     // With none, the labels equal to the value once every space not between two digits is removed.
-    const found = matched.length > 0 ? matched : labels.filter((label) => unspaced(label) === unspaced(value));
+    const spaced = matched.length > 0 ? matched : labels.filter((label) => unspaced(label) === unspaced(value));
+    // With none, the labels that match once "&" reads as "and" and symbols such as ™ are dropped.
+    const anded = spaced.length > 0 ? spaced : rewritten(plain);
+    // With none, the labels that match once "w/" reads as "with" and "w/o" or "w/out" as "without".
+    const worded = anded.length > 0 ? anded : rewritten(spelled);
+    // With no one match and no price in the value, the labels that match with each price they show dropped.
+    const priced = worded.length === 1 || unpriced(value) !== value ? [] : rewritten(unpriced);
+    const found = priced.length > 0 ? priced : worded;
     return found.length === 1 && found[0] !== undefined
       ? ({ status: "matched", label: found[0] } as const)
       : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
@@ -177,7 +213,7 @@ export const matchOption = (
     );
   const strict = alike(false);
   if (strict.length > 0) return result(strict.map((option) => option.text));
-  const matches = options.filter(
+  const holding = options.filter(
     (option) =>
       wanted.stated.every(
         (amount) => count(option.stated, amount) > 0 && count(option.carried, amount) >= count(wanted.stated, amount),
@@ -185,6 +221,16 @@ export const matchOption = (
       wanted.bare.every((number) => count(option.tokens, number) === 1 && count(wanted.keys, number) === 1) &&
       wanted.words.every((word) => option.keys.includes(word)),
   );
+  // Beside them, never alone, a label whose words and amounts the value all holds, read with symbols
+  // such as ™ dropped, and that fits the value's amounts, such as a shorter name.
+  const matches =
+    holding.length === 0
+      ? holding
+      : options.filter(
+          (option) =>
+            holding.includes(option) ||
+            (fits(option) && within(read(option.text.replace(/\p{So}/gu, " ")).terms, wanted.terms)),
+        );
   // With none, labels equal to the value but for the units of the numbers it gives none fit equally,
   // so two or more are ambiguous, and one alone is never a match.
   const loose = alike(true);
@@ -213,7 +259,8 @@ export const matchOption = (
  * 8,20 matches 8.2, while 1,5 never matches 15, 1,25 never matches 1.2 and 10.0 never matches 100.
  * Three digits after a lone mark may be thousands, so 1,250 and 1.250 stay as written and never
  * match 1.25, and a number right after a letter is a code, so v2.10 never matches v2.1. Compare
- * dates and amounts with `readBackMatches`, which reads them as values.
+ * dates and amounts with `readBackMatches`, which reads them as values. & reads as and, except
+ * with `{ rewrite: true }`.
  *
  * With `{ rewrite: true }`, `shown` is the site's own version of a value the tool typed, `wanted`,
  * such as an address the site standardized as it was entered, and the answer is whether it kept
@@ -251,9 +298,9 @@ export const matchOption = (
  * too.
  *
  * With `{ query: true }`, `shown` is a site's echo of a search query, `wanted`, such as its results
- * heading or search box: double quotation marks leave both texts and & reads as and, so a query
- * the site echoes only in its own format matches. Use it only for a query's echo, since a name
- * or value a tool checks before acting stays exact on these marks.
+ * heading or search box: double quotation marks leave both texts, so a query the site echoes only
+ * in its own format matches. Use it only for a query's echo, since a name or value a tool checks
+ * before acting stays exact on these marks.
  *
  * It is pure and self-contained, so page code can embed it.
  */
@@ -290,13 +337,13 @@ export const sameText = (
         ? raw
             .normalize("NFKD")
             .replace(/["\u00AB\u00BB\u2039\u203A\u201C-\u201F\u301D-\u301F]/gu, " ")
-            .replace(/&/gu, " and ")
         : raw;
     const folded = read
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/gu, "")
       .normalize("NFC")
       .toLowerCase()
+      .replace(/&/gu, options?.rewrite === true ? "&" : " and ")
       .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
       .replace(/(?<!\p{N})[.,\-\u2010\u2011\u2012\u2013\u2014](?!\p{N})/gu, " ")
       .replace(/(?<![\p{L}\p{N}.,])(\p{N}+)[.,](\p{N}+)(?!\p{N}|[.,]\p{N})/gu, decimal)
@@ -485,7 +532,8 @@ export const sameText = (
  * written. An email, domain or file name, a word whose digits are joined by a slash, period or
  * hyphen, such as 1.5 or ACCT-0042, and a number with a sign before or after it, such as -5 or 5+,
  * each stay one word, so 12 never matches 123 or 1.2, 1234567.8 never matches 12345678, and 5
- * never matches -5. A run of single letters is one word, so U.S.A. matches USA.
+ * never matches -5. A run of single letters is one word, so U.S.A. matches USA. A standalone &
+ * reads as and.
  *
  * Numbers must match exactly: a text whose words holding a digit, read as above, are not the
  * query's, the same ones in the same order, scores 0 whatever else it shares. So 125 Main St never
@@ -582,7 +630,8 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const spaced = raw
       .replace(/(?<![\p{L}\p{N},])(\d{1,3}(?:,\d{3})+)(?!\p{N})/gu, (number) => number.replace(/,/gu, ""))
       .replace(/(?<![\p{L}\p{N}.,])(\p{N}+)[.,](\p{N}+)(?!\p{N}|[.,]\p{N})/gu, decimal)
-      .replace(/[$\u20AC\u00A3\u00A5\u20B9]/gu, " ");
+      .replace(/[$\u20AC\u00A3\u00A5\u20B9]/gu, " ")
+      .replace(/(?<![\p{L}\p{N}])[&\uFE60\uFF06](?![\p{L}\p{N}])/gu, " and ");
     const words: string[] = [];
     for (const piece of spaced.split(" ")) {
       const word = piece.replace(/^[("'\u2018\u201C[]+|[)"'\u2019\u201D\].,;:!?\u2026]+$/gu, "");

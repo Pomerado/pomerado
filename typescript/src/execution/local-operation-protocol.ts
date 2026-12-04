@@ -135,6 +135,7 @@ const WriteDeclaration = Schema.Struct({
   commits: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   commitsUnproven: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   settings: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
+  optional: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
 });
 export const LocalOperationMessage = Schema.Union(
   Schema.Struct({

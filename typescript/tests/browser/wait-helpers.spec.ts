@@ -447,6 +447,10 @@ test("after a commit's click, only a new message confirmCommit judges not done e
     { name: "an error banner shown before the click", before: '<div role="alert">Payment failed</div>', after: "", reason: "outcome_unknown" },
     { name: "a form's own check of a field", before: "", after: '<p class="error">Please select a tip. This field is required.</p>', reason: "outcome_unknown" },
     { name: "a decline that asks for another choice", before: "", after: '<p class="error">Your payment was declined. Please choose another payment method.</p>', reason: "outcome_refused" },
+    { name: "a dialog that says the session timed out", before: "", after: '<div role="dialog" aria-modal="true"><h2>Your session timed out</h2><button type="button">Continue</button></div>', reason: "outcome_refused" },
+    { name: "a dialog's session note shown before the click, beside text the click changed", before: '<div role="dialog"><h2 id="answer">Review your booking</h2><p>If your session expired, sign in again.</p></div>', after: "Your table is booked", reason: "outcome_unknown" },
+    { name: "a long dialog's hidden session note past its first 500 characters before the click", before: '<div role="dialog"><div id="answer"><h2>Review your booking</h2><p>' + "Pick a time and a table for your party. ".repeat(15) + '</p></div><p style="opacity: 0">Your session has expired. Start over.</p></div>', after: "Your table is booked", reason: "outcome_unknown" },
+    { name: "that dialog in an open shadow root", before: `<div id="answer"></div><script>document.querySelector("#answer").attachShadow({ mode: "open" }).innerHTML = '<div role="dialog"><slot><h2>Review your booking</h2><p>${"Pick a time and a table for your party. ".repeat(15)}</p></slot><p style="opacity: 0">Your session has expired. Start over.</p></div>';</script>`, after: "Your table is booked", reason: "outcome_unknown" },
   ];
   for (const each of cases) {
     await page.setContent(`

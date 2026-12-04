@@ -141,6 +141,7 @@ const ScriptOrder = Schema.Struct({
   delivery: Schema.optional(
     Schema.Struct({ method: Schema.optional(NameLine), date: Schema.optional(NameLine) }),
   ),
+  noFinalTotal: Schema.optional(Schema.Boolean),
 });
 export type ScriptOrder = typeof ScriptOrder.Encoded;
 
@@ -687,14 +688,15 @@ export const makeScriptInput = (
           ...line,
           name: oneLine(line.name),
         });
-        const { fees, delivery, ...facts } = decoded.right;
+        const { fees, delivery, noFinalTotal, ...facts } = decoded.right;
         orderedBy = id;
         order = {
           ...facts,
           items: facts.items.map(named),
-          // An empty list is left out, so an order of the earlier shape still decodes on a host
-          // that predates fees.
+          // An empty list, or `noFinalTotal` unless true, is left out, so an order of the earlier
+          // shape still decodes on a host that predates it.
           ...(fees === undefined || fees.length === 0 ? {} : { fees: fees.map(named) }),
+          ...(noFinalTotal === true ? { noFinalTotal } : {}),
           ...(delivery === undefined
             ? {}
             : {

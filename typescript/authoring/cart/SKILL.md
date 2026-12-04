@@ -49,9 +49,10 @@ delivery address, an add-to-cart tool takes it as an optional input, one of the 
 addresses, and keeps the address the account has selected when it is left out: an add places no
 order, and a checkout still chooses its address as below. Set the options as "Configure, then
 read" in the core skill says before adding the product: a value the product does not offer
-throws `InvalidInput` with `field` and `available`. Prefer reading the choices the page
-preselects in each of an item's option groups as that group's default, so a caller sends only
-the options it changes; the writes skill says when an option the input leaves out keeps them. A
+throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
+the choices the site's item data marks as default, or the page preselects when the item's options
+open, not ones it shows selected in a group a pick opens. A caller then sends only the options it
+changes; the writes skill says when an option the input leaves out keeps them. A
 read of the item's options prefers reporting a required group with a minimum of at least one, or
 with the preselected choices that meet it. Opening an item's details or options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
@@ -59,7 +60,12 @@ the item's row or card by the site's own item ID where the page carries one, ove
 position, since a site's pages can differ in layout. Where the page carries no item ID, open each
 card with the requested name in turn and keep the one whose own details prove the requested ID;
 when each card's details show another ID, refuse with `InvalidInput` before the add's commit
-mark, naming those IDs.
+mark, naming those IDs. When the caller gives the product's name rather than its ID, match it
+against the listings' names with `matchOption` from `pomerado/runtime`, and any size or count
+the caller gives against each listing's own size field where the listing shows one, not its
+title, and add the one listing that fits both. Otherwise refuse with `InvalidInput` before the
+add's commit mark, with each candidate in `available` by its name and size from its own fields,
+without page decoration such as ratings or badges.
 
 A product identifier the site has no page for opens its not-found page or a search: name that
 page among the answers of every wait on the product page, and refuse with `InvalidInput` and the
@@ -67,12 +73,21 @@ site's words, `field` that input, before any commit mark (the core skill).
 
 An item's options often come in groups whose option labels repeat, such as "None" or "Less"
 under both a sweetness group and an ice group. Find each option inside its own group, by the
-group's heading or fieldset, never by its label across the whole item dialog. Prefer reading
+group's heading or fieldset, never by its label across the whole item dialog. Before the first
+pick, on every run, read every group the dialog shows, not only those the inputs use, and check
+every requested option and every required group against that read, so a refusal leaves the item
+as it was. Check a group a pick opens or changes once that pick is set, and never refuse an option
+in it before then (the core skill, "Configure, then read", step 2). Prefer reading
 each group's minimum and maximum picks from what the page states for the group, not by counting
-its controls, and count every pick of a choice taken more than once toward them. Prefer reading
+its controls. They are the store's limits on the group's total picks, counting each choice's
+quantity, never the number of choices the group offers; check a limit on one choice apart from
+them. Prefer reading
 choices that each carry a quantity control as their group's options, and setting each pick
-through that control. A pick can open groups nested under it, so prefer reading the dialog again
-after each pick. A list of saved
+through that control. Scroll each choice into view, opening its group when collapsed, before
+picking it. A pick can open groups nested under it, so prefer reading the dialog again after each
+pick. After a group's picks, read what the page shows selected in it; when that differs from the
+request, throw `InputNotApplied` as the core skill's "Configure, then read" step 3 says, naming
+the group and what the page shows, before the add's commit mark. A list of saved
 addresses or stores can show the same name twice: choose by every part the input gives, such as
 the unit, and ask the caller or refuse when more than one entry still matches (a checkout asks,
 below), never take the first. Choose a saved address with the core skill's address helpers, such
@@ -100,12 +115,20 @@ or its text; read it there, and change it with its own buttons.
 
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
-confirm from the cart itself that the line reached
-the expected quantity (the earlier quantity plus the input, or the input), then call
-`verified()`, compare every other line with the before read and return the lines as read.
-When the add's click or its wait fails or shows no outcome, a fresh load of the cart can still
-settle it the same way; when it shows the line as it was before, throw `OperationFailure` saying
-the cart shows it not added.
+confirm the add or quantity change from the site's reply to the request that made it, as the
+writes skill confirms a commit from its response: check that the changed cart line in that reply
+is the requested product or line, by the id the reply gives, at the expected quantity (that line's
+earlier quantity plus the input, or the input); when the before read already holds a line of the
+same item and options, the changed line is the one whose id the before read lacks, or whose
+quantity rose, never the first line that matches. Only when no reply carries a cart line, read the
+cart again and check the changed line there the same way. Then call `verified()`. When the reply carries the
+whole cart, or the cart was read again, compare every other line it shows with the before read
+and return the lines as it shows them; when the reply carries only the changed line, return that
+line and compare no other line. Take a field the reply leaves out that names the item, such as
+its name or size, from the read that chose the item, never by matching the caller's words again.
+When the add's click or its wait fails or shows no outcome, that reply, or a fresh load of the
+cart when no reply carries a cart line, can still settle it the same way; when either shows the
+line as it was before, throw `OperationFailure` saying the cart shows it not added.
 Prefer needing identity, chosen options and quantity only for the lines the run changes or
 buys, with every other value optional, so a price the page doesn't show clearly can't fail the
 read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page
@@ -129,6 +152,14 @@ items, each with its own lines and totals, and a page may show one at a time. Fi
 call is about by the store or section its input or item names, open it through the site's own
 control for that cart, and read its lines, count and subtotal inside that cart's own container.
 Lines in another cart stay out of that read and out of the comparison of other lines.
+
+A tool that removes or changes a cart line chosen by its item and options takes a line as a match
+when it holds every option the caller names, each compared with `matchOption` from
+`pomerado/runtime`, even when the line holds more options. It acts on the one matching line. When
+several lines match, it refuses with `InvalidInput` as ambiguous, with each matching line in
+`available` by its line id, item name, options and quantity. When none matches, or a line id the
+caller gives isn't in that cart, it refuses with `InvalidInput` as not found, with every line in
+that cart in `available` the same way.
 
 In a tool that places the order, when the page shows no cart control and no empty-cart label,
 take the cart as empty. Then read back every line of the checkout's order summary with the other
@@ -199,36 +230,47 @@ and handle its pop-up as conditional (the forms skill), since it shows only to s
 
 When the site refuses the order as asked, such as an order under its minimum or an empty cart
 at checkout, the tool returns the writes skill's refusal for a site's no, with the site's reason,
-before its commit mark whenever the page shows the limit first. When the tool refuses for missing
-required choices rather than asking for them (the core skill, "Configure, then read"), prefer
-naming in the message each group that is short, with the picks it has and the picks it needs,
-over passing on the site's generic words.
+before its commit mark whenever the page shows the limit first. When the read before the first
+pick finds problems with the caller's choices, such as an option its group does not list, more
+picks than a group takes, or a short required group the tool does not ask about, refuse once with
+`InvalidInput` for all of them, naming each group in the message with its reason, such as a short
+group with the picks it has and the picks it needs, over passing on the site's generic words. When
+one input holds the item's options, make it `field`, with each problem group's choices in
+`available` as that input takes them, each starting with its group's name. A tool that asks for
+missing picks instead (the core skill, "Configure, then read") asks for every short group in one
+question, and for each short group a pick opens, in that question or right after the pick. A
+tool or its repair never chooses or keeps an option the caller didn't give in an item's required
+group, other than the group's default.
 When the page shows a per-item limit and the cart already holds that many of the
 item, prefer refusing the same way before the add's commit mark.
-A checkout that takes a limit of the caller's, such as
-a maximum total, reads the final total, or the estimate below when the page shows none, and
-compares it before the order's commit mark, and
+A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
+the caller's, such as a maximum total, reads the final total, or the amount below when the page
+shows none, and compares it before the order's commit mark, and
 refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
 and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
 page shows what it needs, before any check of the page's state that fails the run. Check only the
 options the tool sets or the caller asked for; read any other preselected option, except a
 membership, subscription, trial or safety default the tool turns off, as page state and name it in
 the confirm, rather than failing. Check the caller's limit against the amount the order charges
-after credits, as the page shows it, before the purchase click. When the checkout shows each
-item's price but no final total before it, the limit is a best-effort cap: check it against an
-estimate, the sum of each item's price times its quantity, plus 12% of that sum or the tax the page
-shows for the purchase when more, plus every other charge the page shows for it, and never less
-than any total the page shows for it. Refuse for the limit only when the estimate is over it. The
-confirm's `order` then gives the estimate as its `total` and the tax in it as `tax`. Say plainly in
-the confirm, and in a refusal or output that reports the estimate, that it is an estimate, and name
-in the confirm what the page says isn't included yet. When the caller set a limit and the checkout
-shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit,
-before the purchase click.
+after credits, as the page shows it, before the purchase click. When the page shows each item's
+price but no final total before it, check the limit against the goods price, each item's price
+times its quantity, plus every shipping or other charge the page shows for the purchase, leaving
+out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is
+over it; never require a full pricing summary for the limit. The confirm's `order` then gives that
+amount as its `total`, with `noFinalTotal: true`, each shown charge on its own line, such as
+`shipping` or `fees`, and no `tax`. Say plainly in a refusal or output that reports the amount that
+it is not the full total and that tax isn't included, never calling it the order total.
+When the caller set a limit and the page shows no final total and not every item's price, refuse
+with `InvalidInput`, `field` the limit, before the purchase click.
 Never add items, raise a quantity or change the
 delivery method to meet a limit. While building, ask the
 caller to revise or stop, as `AGENTS.md` says. When they stop, or their answer cannot be met
 either, end with `report_blocked` and explain the site's limit: a build that only reached the
 limit never completed the write, so it never publishes.
+
+On the caller's no to a purchase's final confirm, prefer returning a refusal the output schema
+declares (the writes skill) before the order's commit mark, with nothing ordered, over throwing: a
+no is the caller's choice, not a failure.
 
 An account's state can change the add or buy flow, so that its controls would change an open
 order or a line already in the cart instead. A product already in the cart can show that line's
@@ -251,10 +293,11 @@ An example item that is out of stock doesn't end the build. The tool returns tha
 refusal for the item, and the build publishes on it as the writes skill says.
 
 An item or store that can't be ordered right now, such as a store that is closed or takes only
-scheduled orders, or an item marked unavailable, often hides or relabels the add control rather
-than showing an error. Read the store's and the item's state before waiting for the add control,
-and return the state the site shows, in its own words, as the refusal for the item, as for one
-out of stock, before any commit mark, setting the address included. Never wait out a timeout for
+scheduled orders, or an item marked unavailable, often hides or relabels the add control, or
+shows a dialog saying so, rather than showing an error. Read the store's and the item's state
+before waiting for the add control, and return the state the site shows, in its own words, as the
+refusal for the item, as for one out of stock, before any commit mark, setting the address
+included, never pressing past such a dialog or retrying. Never wait out a timeout for
 a control the page replaced. An item the store lists only on a menu it serves at other hours can't
 be ordered now: return that as the item's refusal, naming that menu and its hours.
 

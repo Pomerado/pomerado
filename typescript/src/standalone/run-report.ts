@@ -57,12 +57,16 @@ const revisionOf = (
 const journalOf = ({ effect, commits, confirmation }: LocalOperationJournal): LocalOperationJournal =>
   confirmation === undefined ? { effect, commits } : { effect, commits, confirmation };
 
-/** The website effect a write's journal shows. */
-const journalEffect = (journal: LocalOperationJournal, revision: OutcomeRevision | undefined) =>
+/** The website effect a write's journal shows, given its declared optional steps. */
+const journalEffect = (
+  journal: LocalOperationJournal,
+  revision: OutcomeRevision | undefined,
+  optional?: readonly string[],
+) =>
   journal.effect === "not_sent"
     ? "not_started"
     : journal.effect === "possible" ||
-        confirmedBeforeLastStep(journal.commits) ||
+        confirmedBeforeLastStep(journal.commits, optional) ||
         !runnerVerified(revision, "verified", journal.confirmation)
       ? "may_have_dispatched"
       : "verified";
@@ -101,7 +105,7 @@ export const returnedRun = (
       ),
     );
   const commits = commitReportOf(result);
-  const journaled = journalEffect(result, revision);
+  const journaled = journalEffect(result, revision, result.write?.optional);
   // A declared refusal returned before any commit step, or after only setting steps, changed
   // nothing more, so the write did not apply. Only a validated output declares one.
   const refusal =

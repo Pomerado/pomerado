@@ -404,13 +404,12 @@ describe("GitHub pull request check", () => {
 
   // Exit 0 means GitHub confirmed the number, 1 a finding for it, and 2 that the scan stopped.
   it.each<[string, (sha: string) => Record<string, string>, number]>([
-    ["a match", (sha) => body([pull(sha)]), 0],
-    ["several pull requests, one of which matches", (sha) => body([pull(sha, { number: 6 }), pull(sha), pull(sha, { merged_at: null })]), 0],
-    ["a wrong number", (sha) => body([pull(sha, { number: 6 })]), 1],
-    ["an unmerged pull request", (sha) => body([pull(sha, { merged_at: null })]), 1],
-    ["a different merge commit", (sha) => body([pull(sha, { merge_commit_sha: "f".repeat(40) })]), 1],
-    ["a different base repository", (sha) => body([pull(sha, { base: { repo: { full_name: "acme/fork" } } })]), 1],
-    ["no pull requests", () => body([]), 1],
+    ["a match", (sha) => body(pull(sha)), 0],
+    ["a wrong number", (sha) => body(pull(sha, { number: 6 })), 1],
+    ["an unmerged pull request", (sha) => body(pull(sha, { merged_at: null })), 1],
+    ["a different merge commit", (sha) => body(pull(sha, { merge_commit_sha: "f".repeat(40) })), 1],
+    ["a different base repository", (sha) => body(pull(sha, { base: { repo: { full_name: "acme/fork" } } })), 1],
+    ["a list", (sha) => body([pull(sha)]), 2],
     ["a null body", () => body(null), 2],
     ["empty output", () => ({ GH_STDOUT: "" }), 2],
     ["null output", () => ({ GH_STDOUT: "null" }), 2],
@@ -419,7 +418,7 @@ describe("GitHub pull request check", () => {
   ])("handles %s", (_label, response, status) => {
     const { squash, ask } = setup();
     const result = ask(response(squash));
-    expect(result.calls).toEqual([expect.stringMatching(new RegExp(`^api repos/${repository}/commits/${squash}/pulls --jq `, "u"))]);
+    expect(result.calls).toEqual([expect.stringMatching(new RegExp(`^api repos/${repository}/pulls/5 --jq `, "u"))]);
     expect(result.status).toBe(status);
     if (status === 1) expect(result.stdout).toContain(`commit ${squash.slice(0, 12)}:1:`);
     if (status === 2) expect(result.stderr).toContain("could not run");

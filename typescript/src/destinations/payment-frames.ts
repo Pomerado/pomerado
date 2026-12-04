@@ -5,7 +5,8 @@
  * never touches the site's own page. The host types a card answer only into a field on the site
  * itself or into a field whose own frame is on one of `paymentFrameOrigins`, on a page whose top
  * document is on the site. Each entry is an exact origin a processor documents for its card
- * fields; nothing else counts, not another subdomain and not another scheme or port.
+ * fields, a `*` in one standing for exactly one DNS label; nothing else counts, not another
+ * subdomain and not another scheme or port.
  */
 
 /** The parts of a payment card a checkout asks for, each a secret question's kind. */
@@ -43,19 +44,31 @@ export const paymentFrameOrigins: readonly string[] = [
   "https://payments.toasttab.com",
   // Shopify: the origin Shopify Checkout loads its card-field frames from; no Shopify doc names it.
   "https://checkout.pci.shopifyinc.com",
+  // Gr4vy: Secure Fields, its production host per Gr4vy ID (docs.gr4vy.com, Secure Fields CSP).
+  "https://secure-fields.*.gr4vy.app",
 ];
 
-/** Whether a URL's own origin is exactly one of `origins`; a URL with credentials never is. */
+/**
+ * Whether a URL's own origin is exactly one of `origins`, a `*` in one matching any one DNS label;
+ * a URL with credentials never is.
+ */
 export const onPaymentFrameOrigin = (
   url: string,
   origins: readonly string[] = paymentFrameOrigins,
 ) => {
   const parsed = URL.parse(url);
+  const labels = parsed?.origin.split(".") ?? [];
   return (
     parsed !== null &&
     parsed.username === "" &&
     parsed.password === "" &&
-    origins.includes(parsed.origin)
+    origins.some((origin) => {
+      const wanted = origin.split(".");
+      return (
+        wanted.length === labels.length &&
+        wanted.every((label, index) => label === "*" || label === labels[index])
+      );
+    })
   );
 };
 

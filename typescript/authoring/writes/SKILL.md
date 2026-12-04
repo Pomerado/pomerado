@@ -154,9 +154,11 @@ During the session:
 - Finish everything that can still refuse the task or change what it commits before the
   mark of the commit it guards: choose each option that changes the price, decide each add-on
   from the input or an answer and decline an out-of-scope upsell, read the selected options
-  and total from the current page or an available read-only summary, check the total against
-  any limit the input sets, stop when the page shows a paid option selected that neither the
-  input nor an answer settles, and check the items, address and payment. Use a review page when
+  and total from the current page or an available read-only summary, check the total, or, with
+  no final total, the goods price and shown charges (the cart skill's "Minimums and refusals",
+  for any purchase), against any limit the input sets, stop when the page shows a paid option
+  selected that neither the input nor an answer settles, and check the items, address and
+  payment. Use a review page when
   the site has one; a separate review page is not required, and submitting a form is never a way
   to discover whether one exists. A check that can only run after an earlier
   marked step, such as a total that shows only once a saved address step has run, runs before
@@ -279,12 +281,14 @@ During the session:
   `requested` and `applied`. Prefer keeping a free-text value the site saved differently: later read-backs
   compare against it, and the output lists it in `saved_differences` ("Check the read-back").<!-- pomerado:section writes.several-saves -->
 - When the write changes state that already exists, such as a saved record or a cart
-  (.agents/cart/SKILL.md), read that state before the committing step and again after it,
-  in the session and in the composed script. Once the commit is confirmed (below), a field the
-  input sets that did not change as asked goes in `saved_differences`, and any other
-  difference follows "Check the read-back" below: the script still calls `verified()` and
-  reports the difference in its output. Read both through the same query or view, selecting
-  the same fields: two read paths, such as a list's row and the record's own detail view, can
+  (.agents/cart/SKILL.md), read that state before the committing step, and confirm it after the
+  commit from the commit's reply where that reply carries the changed state, or by reading it
+  again where it doesn't, in the session and in the composed script. Once the commit is confirmed
+  (below), a field the input sets that did not change as asked goes in `saved_differences`, and
+  any other difference follows "Check the read-back" below: the script still calls `verified()`
+  and reports the difference in its output. Read it again, where you do, through the before
+  read's query or view, selecting the same fields, and bring a reply and the before read to one
+  shape before comparing them: two read paths, such as a list's row and the record's own detail view, can
   return the same unchanged field in different shapes, and a comparison across them then
   reports a change that never happened.
 - When a write creates something, such as an application, claim or draft, outside a cart (cart
@@ -364,7 +368,8 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   than a hold that expires on its own, including an autosave, a saved form step and a
   payment submission whose next screen is unknown. Call `enteringCommit("place-order")` right before the
   execute call that can send that change, and declare the names in order as
-  `write.commits`. Use the same marked helper in the session and the composed
+  `write.commits`. List again in `write.optional` each step a finished write skips when the site
+  doesn't show it. Use the same marked helper in the session and the composed
   script. The marked call does the commit and nothing that can still refuse: it re-reads
   only what a change since the checks would make wrong and its page shows, such as the total
   and items they read, and when one moved it returns before clicking and the script throws
@@ -436,8 +441,9 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   read, or can't tie to the written record (core skill), so the run fails as applied.
 - Prefer confirming the write from its commit request. Keep the click on the final commit
   control, such as Save, Send, Submit, Book or Pay, in its own step, except a pay press after
-  the host's card fill, which goes in the fill's step (caller-input skill). In the same call as
-  that click, wait for the site's response to the request it sends, matched by the method
+  the host's card fill, which goes in the fill's step (caller-input skill). Make that click only
+  as the `action` of its call's `waitForOutcomeResult`. In the same call as that click, wait
+  for the site's response to the request it sends, matched by the method
   and path the session saw carry the commit on the site, and by its body where the body
   shows the caller's values, as `references/write-readback.ts` does: a `{ response }` answer of
   `waitForOutcomeResult`, beside every way the page can answer, listing the site's error or
@@ -495,8 +501,8 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   control (core skill), or going to the address in the site's own link, before clicking anything
   behind it.
 - When one run repeats a commit for several items, such as adding items to a cart, prefer
-  confirming each item from its own commit response and reading the saved state once after the
-  last item, over reloading the page after every item. When a commit answers a 429, a bot
+  confirming each item from its own commit response, reading the saved state once after the last
+  item only where no response carries it, over reloading the page after every item. When a commit answers a 429, a bot
   challenge or another block of that kind, such as the site's bot protection answering 403 or an
   access-denied page, prefer stopping before the next commit and returning each item's outcome:
   added, refused by the site, or not tried. An item is refused only when the site answered its
@@ -654,8 +660,9 @@ note.
   fuller per-field list of what the site kept lists them there instead. A read-back that is the
   write's only proof, and can't find the record or finds it only as it was before the write,
   calls no `verified()`, so the run reports a possible change. When the script confirms from the
-  commit response, take the comparison's after read through the before read's query in the same
-  call, before `verified()`, so that `verified()` stays the last call to the site.
+  commit response, take the comparison's after read from that response where it carries the
+  changed state, and otherwise through the before read's query in the same call, before
+  `verified()`, so that `verified()` stays the last call to the site.
 - A write with branches, such as create when nothing matches and update when one does, runs
   one branch in the session. Each branch may make its own commit call, such as a create call
   and an update call; keep their confirmation and comparison in shared code that reads back
@@ -730,7 +737,8 @@ An out-of-scope paid upsell is declined, as above. A safety default
 account-specific value, such as a passenger, loyalty number, saved card, address or
 account ID, is a free-form input, never an enum member, example or default in the
 public schema (core's input schema rules). Only the last choice or confirm asked before a commit
-that buys or pays, once the page shows that commit's items and total, passes `order` (the caller-input
+that buys or pays, once the page shows that commit's items and total, or its items and their
+prices when it shows no final total before the buying click, passes `order` (the caller-input
 skill). When you change a script whose last such question passes none, add it, whatever the change
 is for. Ask it right before that commit, once every step in `write.settings` and every other step
 that can change the items or total has run.
@@ -739,7 +747,9 @@ quantity, its `unit` when sold by weight or measure, and its price each, its lin
 fees and a tip go in their own fields, and every discount, credit and promotion, summed, in
 `discount`. When an item's measure is in a unit `unit` does not list, give
 it quantity 1 and its line total, with the measure as the checkout shows it in its name.
-`total` is what the commit will charge the caller, and the lines add up to it. A fee is only what
+`total` is what the commit will charge the caller or, with no final total shown before the buying
+click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so
+the caller reads that it is not the final total. The lines add up to it. A fee is only what
 the chosen options charge, not the price of an upgrade the page offers.
 
 The composed script publishes without ever running end to end, so it ends with a check that

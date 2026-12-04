@@ -352,8 +352,8 @@ exception: it is optional unless the task can't run without it (below).
   accents (Abaca for Abacá), or a city alone or with its state and country after a comma.
   Never require an exact match. A name with words added or dropped is a looser match, which a
   read picks and a write asks about, as above. `sameText` from `pomerado/runtime`
-  matches a name that differs only in case, accents, spacing, apostrophes, periods, commas or
-  hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one
+  matches a name that differs only in case, accents, spacing, apostrophes, & for and, periods,
+  commas or hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one
   with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with
   the choice, but not for choosing from a list, where a short label can match a longer name it
   isn't, such as UK for Ukraine.
@@ -370,7 +370,8 @@ exception: it is optional unless the task can't run without it (below).
   among words the value lacks is a looser match, which a read picks and a write asks about, as
   above: with no match, throw
   `InvalidInput` with `field` and `available`, the closest names first. `pickValue` finds
-  such names with `extraWords: true`.
+  such names with `extraWords: true`. A cart tool that adds a product it finds by name follows
+  the cart skill instead.
 - Look up anything the caller names that the site can search, such as a place, business,
   product, provider or record, through the site's own search, typeahead or picker, rather than
   matching only the options the page already shows, such as a menu of popular choices or the
@@ -743,8 +744,10 @@ that depends on them:
    exactly as shown, including which are unavailable and which the page preselects, which a read
    returns as that group's default, opening collapsed groups and menus as above, and any link or
    other view where the page lists more options. On a run, open
-   and read only the groups the caller's inputs use. A group with one option, or a disabled
-   control showing one value, is a fixed value: read it, never click it.
+   and read only the groups the caller's inputs use. A group with one selectable option, or a
+   disabled control showing one value, is a fixed value and that group's default: read it, pick it
+   only when the page requires a pick and shows it unselected, and never ask for it or refuse for
+   want of an input.
 2. Set. Apply each input's value through the page's own control, in the order the page's
    groups depend on each other, and read a later group's choices only after the groups before it
    are set, since one choice can change the options of the next. An input whose

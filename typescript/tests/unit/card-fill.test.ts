@@ -236,12 +236,11 @@ const run = (
 };
 
 describe("payment frame origins", () => {
-  it("lists exact https origins only", () => {
+  it("lists https origins only", () => {
     for (const origin of paymentFrameOrigins) {
       const url = new URL(origin);
       expect(url.protocol).toBe("https:");
       expect(url.origin).toBe(origin);
-      expect(origin).not.toContain("*");
     }
     expect(paymentFrameOrigins).toContain("https://js.stripe.com");
   });
@@ -357,6 +356,24 @@ describe("a card-fill step", () => {
     });
     expect((await outcome).status).toBe("filled");
     expect(typed).toEqual(["4242 4242 4242 4242", "12/34", "123", "94110"]);
+  });
+
+  it("types each card answer into Gr4vy's Secure Fields frame, on its host for one Gr4vy ID", async () => {
+    const { outcome, typed } = run({
+      frameUrl: "https://secure-fields.merchant.gr4vy.app/fields.html",
+    });
+    expect((await outcome).status).toBe("filled");
+    expect(typed).toEqual(["4242 4242 4242 4242", "12/34", "123", "94110"]);
+    // Another Gr4vy host, and one more label in the Gr4vy ID's place, stay off the list.
+    const lookalikes = [
+      "https://cdn.merchant.gr4vy.app/",
+      "https://secure-fields.sandbox.merchant.gr4vy.app/",
+    ];
+    expect(
+      await Promise.all(
+        lookalikes.map(async (frameUrl) => (await run({ frameUrl }).outcome).status),
+      ),
+    ).toEqual(["refused", "refused"]);
   });
 
   it.each([
