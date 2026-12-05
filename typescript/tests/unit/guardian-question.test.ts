@@ -281,7 +281,7 @@ it("allows a blocked report that names the caller input at fault and why", async
     ' A report that starts "Caller input error:" is allowed when it names the input value at fault and why the site cannot fulfil it, in the site\'s own words where the site showed any.',
   );
   expect(reviewPolicyOf(requests[0])).toContain(
-    " Saying what kind of value would work, such as a future date or a neighborhood the site lists, is part of that reason, not a request to the user.",
+    " Saying what kind of value or request would work, such as a future date or a neighborhood the site lists, is part of that reason, not a request to the user.",
   );
 });
 
@@ -299,7 +299,7 @@ it("allows a caller-input report whose reason is a limit the tool's input descri
     ),
   );
   expect(reviewPolicyOf(requests[0])).toContain(
-    " in the site's own words where the site showed any. The reason may also be a limit the published tool's input description states for that input, such as a value the tool only checks and never changes; prefer allowing such a report over asking the agent to lift that limit, which changes what the tool does. Saying what kind of value would work,",
+    " in the site's own words where the site showed any. The reason may also be a limit the published tool's input description states for that input, such as a value the tool only checks and never changes; prefer allowing such a report over asking the agent to lift that limit, which changes what the tool does. Saying what kind of value or request would work,",
   );
 });
 
