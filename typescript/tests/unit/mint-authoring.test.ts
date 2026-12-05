@@ -1336,7 +1336,7 @@ it("reads an unclear write back from the page first, and the account only when t
 /*
  * A write's own status and body checks for its commit response missed a case each time, such as
  * a 3xx it rejected or a success field holding an error word, and each fix opened another. The
- * writes skill and its reference confirm the final commit through the runtime's one check.
+ * writes skill and its reference confirm each commit through the runtime's one check.
  */
 it("points a write's commit confirmation at confirmCommit", async () => {
   const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
@@ -1344,7 +1344,7 @@ it("points a write's commit confirmation at confirmCommit", async () => {
     " ",
   );
   expect(writes).toContain(
-    "- Prefer confirming the final commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in the commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks, and call `verified()` only when it reports done.",
+    "- Check every commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in each commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks. Count a commit done, and call `verified()`, only when it reports done; when it reports unclear, read back as below and never click that commit again.",
   );
   const reference = await readFile("typescript/authoring/examples/write-readback.ts", "utf8");
   expect(reference).toContain("${confirmCommitCode}");
