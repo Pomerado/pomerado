@@ -1344,7 +1344,7 @@ it("points a write's commit confirmation at confirmCommit", async () => {
     " ",
   );
   expect(writes).toContain(
-    "- Check every commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in each commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks. Count a commit done, and call `verified()`, only when it reports done; when it reports unclear, read back as below and never click that commit again.",
+    "- Check every commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in each commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks. Count a commit done only when it reports done, or, when it reports unclear, once a read-back as below finds the written record, and call `verified()` once the last commit is done. On unclear, never click that commit again unless a `notCommitted` rule above allows it, and when the read-back can't find the record, throw `OperationFailure` with its reason instead of returning. On not_done, end as the site-refusal rules above say.",
   );
   const reference = await readFile("typescript/authoring/examples/write-readback.ts", "utf8");
   expect(reference).toContain("${confirmCommitCode}");

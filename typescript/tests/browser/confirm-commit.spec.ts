@@ -5,7 +5,7 @@ import type { Page } from "playwright";
 import { confirmCommitCode, waitCode } from "../../src/browser/wait.js";
 import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 
-// `confirmCommit` judges a write's final commit from the `{ response }` answer of the click's
+// `confirmCommit` judges a write's commit from the `{ response }` answer of the click's
 // `waitForOutcomeResult` and the page, as a Kernel call body runs it (`page` in scope), pasted
 // after `waitCode`. Each case is a synthetic record form whose Save posts to the site and then
 // draws what the site drew. The page must render: visibility and the field marks are what the
