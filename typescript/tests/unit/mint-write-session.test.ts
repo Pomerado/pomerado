@@ -209,14 +209,20 @@ describe("a write session's publication check", () => {
     expect(extractions).toBe(1);
   });
 
-  it("refuses setting steps outside its commit steps or with no other commit step after them", () => {
+  it("refuses setting steps outside its commit steps or naming every one of them", () => {
     const settings = (commits: readonly string[], named: readonly string[]) =>
       reason(
         check([confirmed], contract({ confirmation: "readback", commits, settings: named })).result,
       );
-    expect(settings(["save-tip", "place-order"], ["place-order"])).toBe("commit_settings_invalid");
+    expect(settings(["place-order"], ["place-order"])).toBe("commit_settings_invalid");
     expect(settings(["place-order"], ["save-tip"])).toBe("commit_settings_invalid");
     expect(settings(["place-order"], [])).toBeUndefined();
+    expect(
+      settings(
+        ["open-checkout", "place-order", "cleanup-basket"],
+        ["open-checkout", "cleanup-basket"],
+      ),
+    ).not.toBe("commit_settings_invalid");
   });
 
   it("then refuses a contract that does not match the session", () => {
