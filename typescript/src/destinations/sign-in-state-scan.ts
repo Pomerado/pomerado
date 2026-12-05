@@ -163,6 +163,10 @@ const scanFrame = `({ deep, dismissed }) => {
     // Before a code by its name, as a postal_code or zipcode box is named for a code too.
     if (auto.includes("postal-code") || named(element, ["zip", "postal"])) return "zip";
     if (named(element, ["code", "verification"]) && numeric && element.maxLength >= 4 && element.maxLength <= 8) return "code";
+    // One whose name, id or label asks for a one-time, verification or authenticator code, whatever
+    // its type or length, as Guardian reads a code field, though its name holds an identifier's word.
+    const asks = (attribute(element, "name") + " " + attribute(element, "id") + " " + labelOf(element)).toLowerCase();
+    if (asks.includes("code") && /one.?time|verification|authenticator/.test(asks)) return "code";
     if (type === "email" || type === "tel" || auto.some((token) => /^(username|email|tel)/.test(token)) ||
       named(element, ["email", "user", "login", "phone", "mobile"])) return "identifier";
     return undefined;

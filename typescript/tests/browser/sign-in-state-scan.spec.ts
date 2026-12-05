@@ -101,6 +101,16 @@ test("the scan counts each kind of box, a row of one-character boxes as one code
   );
 });
 
+test("a box whose label asks for a verification code reads as a code box, though its id names an email and it sets no length", async ({
+  page,
+}) => {
+  const scan = await open(page, {
+    [site]: `<form><input id="emailVerificationCode" name="emailVerificationCode" type="text" placeholder="Enter verification code"
+      aria-label="Enter verification code" autocomplete="off" inputmode="numeric"><button>Continue</button></form>`,
+  });
+  expect((await scan()).fingerprint.boxes).toEqual([{ frame: site, kind: "code", role: "textbox", label: "~ verification code" }]);
+});
+
 test("the scan reads a frame on a listed sign-in origin by its origin, and no other site's frame", async ({
   page,
 }) => {
