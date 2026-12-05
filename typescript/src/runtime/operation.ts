@@ -40,15 +40,16 @@ import { withListHost, type ListHost } from "./list-host.js";
  *
  * `settings` names commit steps of `commits` whose click only changes a choice on the way to a
  * later commit, such as a tip or a delivery slot saved at checkout, and cannot place, buy, book,
- * send or charge anything by itself. A step that is not one comes after the last of them. A run
- * that entered only these steps changed only those choices, so its refusal or its own failure
- * settles as not applied, naming them (`settingsOnlyWrite`). A host or tool from before it treats
- * every step as a commit.
+ * send or charge anything by itself. At least one step is not one. A setting after the last step
+ * that is not one only puts back what earlier settings changed, such as a cart line the run added,
+ * and a finished write skips it. A run that entered only these steps changed only those choices,
+ * so its refusal or its own failure settles as not applied, naming them (`settingsOnlyWrite`). A
+ * host or tool from before it treats every step as a commit.
  *
  * `optional` names commit steps of `commits` that only some runs reach, such as a notice the site
- * shows for some inputs. When the last of `commits` is one of them, a run whose confirmation came
- * after any earlier step finished its write, whichever later steps it never entered
- * (`confirmedBeforeLastStep`).
+ * shows for some inputs. When the last step of `commits` that is not a setting is one of them, a
+ * run whose confirmation came after any earlier step finished its write, whichever later steps it
+ * never entered (`confirmedBeforeLastStep`).
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";
