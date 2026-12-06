@@ -1336,7 +1336,7 @@ it("reads an unclear write back from the page first, and the account only when t
 /*
  * A write's own status and body checks for its commit response missed a case each time, such as
  * a 3xx it rejected or a success field holding an error word, and each fix opened another. The
- * writes skill and its reference confirm the final commit through the runtime's one check.
+ * writes skill and its reference confirm each commit through the runtime's one check.
  */
 it("points a write's commit confirmation at confirmCommit", async () => {
   const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
@@ -1344,7 +1344,7 @@ it("points a write's commit confirmation at confirmCommit", async () => {
     " ",
   );
   expect(writes).toContain(
-    "- Prefer confirming the final commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in the commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks, and call `verified()` only when it reports done.",
+    "- Check every commit with `confirmCommit(answer, page)`: import `confirmCommitCode` from `pomerado/runtime`, paste it after `waitCode` in each commit call, once the form is filled and just before the click's wait, and pass it the `{ response }` answer of that click's `waitForOutcomeResult` and the page. It applies the commit-response and page-error rules above in one place, so prefer it over writing your own status and body checks. Count a commit done only when it reports done, or, when it reports unclear, once a read-back as below finds the written record, and call `verified()` once the last commit is done. On unclear, never click that commit again unless a `notCommitted` rule above allows it, and when the read-back can't find the record, throw `OperationFailure` with its reason instead of returning. On not_done, end as the site-refusal rules above say.",
   );
   const reference = await readFile("typescript/authoring/examples/write-readback.ts", "utf8");
   expect(reference).toContain("${confirmCommitCode}");
@@ -1930,7 +1930,7 @@ it("renders the pinned standalone authoring", async () => {
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["0b544e657baa8a75aa3b0d3daac0b95392eb517b23c2732e0e7669cf50ac8969", "writes"],
+    ["1747e25b4d59b86e38c5fdd55131c6782fb79b3fede0840401680ab038ef4dd2", "writes"],
     ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
     ["10f62f79e921049f56117db06b521a10be31ba5544836319de8cd3719d3ae59d", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],

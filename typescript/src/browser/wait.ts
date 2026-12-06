@@ -41,7 +41,7 @@ export interface WaitRecord {
 }
 
 /**
- * `confirmCommit`'s answer (`confirmCommitCode`): whether the write's final commit went through
+ * `confirmCommit`'s answer (`confirmCommitCode`): whether a write's commit went through
  * (`done`), did not (`not_done`) or can't be told from the response and the page (`unclear`); its
  * status in the core notation, `queued` with the site's own word in `status_label` when the site
  * took the work to finish later, or `pending` with the site's text in `status_label` when the

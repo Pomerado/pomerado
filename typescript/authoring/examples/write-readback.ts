@@ -6,7 +6,7 @@ const SavedTask = Schema.Struct({
 });
 const Outcome = Schema.Union(
   Schema.Struct({ id: Schema.NonEmptyTrimmedString }),
-  Schema.Struct({ failure: Schema.Literal("form_changed", "not_submitted", "not_saved") }),
+  Schema.Struct({ failure: Schema.Literal("form_changed", "not_submitted", "not_saved", "unconfirmed") }),
 );
 
 // Observed contract: this authenticated account's form stages edits without autosave;
@@ -104,7 +104,10 @@ export default defineOperation(
         });
         // A field the form marked invalid stopped the save, or answered it: never resubmit.
         if (answer.outcome === "invalid") return { failure: "not_saved" };
-        if ((await confirmCommit(answer, page)).state !== "done") return { failure: "not_saved" };
+        const confirmed = await confirmCommit(answer, page);
+        // Unclear: title and assignee alone can't prove a new task without the list read before the write.
+        if (confirmed.state === "unclear") return { failure: "unconfirmed" };
+        if (confirmed.state !== "done") return { failure: "not_saved" };
         const response = answer.response;
         const posted = new URL(response.url());
         const location = new URL(response.headers()["location"] ?? "", posted);
