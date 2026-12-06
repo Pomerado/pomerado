@@ -1469,6 +1469,63 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       const confirmAsks = new Map<string, string>();
       /**
+       * Execution escalations that still block later writes (`act`/`residual`) until the caller
+       * confirms via `request_input` with `confirmsReview`.
+       */
+      type PendingEscalation = NonNullable<MintHarnessSnapshot["pendingEscalations"]>[number];
+      const pendingEscalations: PendingEscalation[] = [...(recovered?.pendingEscalations ?? [])];
+      const recordEscalation = (review: NonNullable<MintFailure["review"]>) => {
+        const { reviewId, refusal } = review;
+        if (reviewId !== undefined && pendingEscalations.some((entry) => entry.reviewId === reviewId))
+          return;
+        pendingEscalations.push({
+          ...(reviewId === undefined ? {} : { reviewId }),
+          clearable: reviewId !== undefined && refusal === "correctable",
+        });
+      };
+      const resolveEscalations = (submitted: AgentInputRequest, answers: ValidAnswers) => {
+        for (const question of submitted.questions) {
+          const reviewId = confirmAsks.get(question.id);
+          if (reviewId === undefined) continue;
+          const answer = answers[question.id];
+          if (answer?.type !== "confirm") continue;
+          if (answer.value.confirmed) {
+            for (let index = pendingEscalations.length - 1; index >= 0; index--) {
+              const entry = pendingEscalations[index];
+              if (entry !== undefined && entry.clearable && entry.reviewId === reviewId)
+                pendingEscalations.splice(index, 1);
+            }
+          } else {
+            for (let index = 0; index < pendingEscalations.length; index++) {
+              const entry = pendingEscalations[index];
+              if (entry !== undefined && entry.reviewId === reviewId)
+                pendingEscalations[index] = { ...entry, declined: true as const };
+            }
+          }
+        }
+      };
+      const escalationRefusal = (submitted: ExecutionRequest) => {
+        if (
+          (submitted.purpose !== "act" && submitted.purpose !== "residual") ||
+          pendingEscalations.length === 0
+        )
+          return undefined;
+        const formatIds = (entries: readonly PendingEscalation[]) => {
+          const ids = entries.flatMap((entry) => (entry.reviewId === undefined ? [] : [entry.reviewId]));
+          return ids.length === 0 ? "" : ` (${ids.join(", ")})`;
+        };
+        const declinedEntries = pendingEscalations.filter((entry) => entry.declined === true);
+        if (declinedEntries.length > 0)
+          return `The caller declined an escalated step${formatIds(declinedEntries)}, so no write step may run in this build. End with report_blocked reason owner_declined. Nothing was executed.`;
+        const finalEntries = pendingEscalations.filter((entry) => !entry.clearable);
+        if (finalEntries.length > 0)
+          return `Guardian escalated a step with a final refusal${formatIds(finalEntries)}, so no write step may run in this build. End with report_blocked reason policy. Nothing was executed.`;
+        const ids = pendingEscalations.flatMap((entry) =>
+          entry.reviewId === undefined ? [] : [entry.reviewId],
+        );
+        return `Guardian escalated step${formatIds(pendingEscalations)} and waits for the caller's confirmation, so no write step may run yet. Ask the caller with request_input using a confirm question with confirmsReview set to ${ids[0]}, or inspect the page read-only with purpose explore, or end with report_blocked. Nothing was executed.`;
+      };
+      /**
        * The ids of questions Guardian already sent back once for other words. Sent back again, one
        * is asked again only while the latest review's label says a question is still needed.
        */
@@ -2373,6 +2430,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       ) =>
         Effect.gen(function* () {
           const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
+          resolveEscalations(submitted, answers);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
           const markedAnswers = (mark: ConfirmMark) =>
@@ -3298,6 +3356,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             signInRefusalOnly = signIn && (signInRefusalOnly || !guardianRefused);
             guardianRefused = true;
           }
+          if (error.review?.outcome === "escalate") recordEscalation(error.review);
           const rationale = error.review
             ? yield* screenMintText(dependencies, error.review.rationale)
             : "Guardian rejected this submission; rationale unavailable.";
@@ -3347,12 +3406,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               availabilityInstruction() +
               (repeated
                 ? repeatedDenialNotice(ending)
-                : (repeatableRead
-                    ? "This invocation permits fresh reviewed reads only while live execution remains available and after confirmed executor cleanup; preserve earlier receipts. "
-                    : exampleClaimed
-                      ? "The example is already claimed; never repeat it. "
-                      : "This example has not been claimed. Correct undispatched source and submit it for fresh review. ") +
-                  "Correct the submitted source or collect missing evidence through an authorized safe observation, then submit for fresh review. Request user input only for missing authority or information the user must supply. This feedback grants no new authority. Preserve prior effects; do not repeat a claimed example or uncertain write/login."),
+                : error.review?.outcome === "escalate"
+                  ? error.review.reviewId !== undefined && error.review.refusal === "correctable"
+                    ? `Guardian escalated this step for the caller's confirmation (reviewId ${error.review.reviewId}). Ask the caller with request_input using a confirm question whose confirmsReview is ${error.review.reviewId} and whose prompt states plainly what the step does; every later write step stays blocked until the caller confirms. Once confirmed, submit the same step unchanged; if the caller declines, do not write and end with report_blocked owner_declined.`
+                    : "Guardian escalated this step with a final refusal; every later write step stays blocked and cannot be bypassed by rewording the step. End with report_blocked reason policy."
+                  : (repeatableRead
+                      ? "This invocation permits fresh reviewed reads only while live execution remains available and after confirmed executor cleanup; preserve earlier receipts. "
+                      : exampleClaimed
+                        ? "The example is already claimed; never repeat it. "
+                        : "This example has not been claimed. Correct undispatched source and submit it for fresh review. ") +
+                    "Correct the submitted source or collect missing evidence through an authorized safe observation, then submit for fresh review. Request user input only for missing authority or information the user must supply. This feedback grants no new authority. Preserve prior effects; do not repeat a claimed example or uncertain write/login."),
           });
           if (ending !== "none")
             yield* endForUnavailableSignIn(
@@ -6840,7 +6903,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               )
                 return yield* new MintFailure({ code: "AlreadyExecuted" });
               const repeated =
-                (yield* exampleRefusal(submitted)) ?? (yield* repeatedWriteRefusal(submitted));
+                (yield* exampleRefusal(submitted)) ??
+                escalationRefusal(submitted) ??
+                (yield* repeatedWriteRefusal(submitted));
               const preflighted =
                 repeated === undefined
                   ? yield* dependencies
@@ -9383,6 +9448,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         ...(signInUnconfirmed ? { signInUnconfirmed: true as const } : {}),
         destinationEvidenceRefusals,
         inputFeedbackRounds,
+        ...(pendingEscalations.length === 0 ? {} : { pendingEscalations: [...pendingEscalations] }),
         inputFeedbackPublicTool,
         inputFeedbackCoverage,
         providerUnavailableRetries,
@@ -9441,6 +9507,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                               const { request: asked, answers } = recoveredTool.input;
                               // The started call still holds the mark the host kept to itself.
                               const started = decodeAgentRequestJson(call.arguments);
+                              if (started._tag === "Right")
+                                for (const { questionId, reviewId } of confirmsReviewMarks(
+                                  started.right,
+                                ))
+                                  confirmAsks.set(questionId, reviewId);
                               const result = yield* inputResult(
                                 asked,
                                 answers,

@@ -1,6 +1,6 @@
 import { OpenAIProvider, setDefaultModelProvider, Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { afterEach, expect, it } from "vitest";
 import { nativeExecutionEnvironment } from "../../src/guardian/execution-policy.js";
 import { makeOpenAIReviewer } from "../../src/guardian/openai.js";
@@ -9,11 +9,11 @@ import type { AnsweredQuestion } from "../../src/guardian/question.js";
 import { makeGuardian, ReviewFailure } from "../../src/guardian/review.js";
 import type { PendingExecution } from "../../src/guardian/review.js";
 import { makeSourceInspector } from "../../src/guardian/source.js";
-import { MintFailure } from "../../src/mint/contracts.js";
+import { MintFailure, MintHarnessSnapshot } from "../../src/mint/contracts.js";
 import type { AgentInputRequest, MintDependencies } from "../../src/mint/contracts.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
 import { reviewDenied } from "../../src/mint/review-context.js";
-import { makeMintContinuationFixture } from "../support/mint-fixtures.js";
+import { makeMintContinuationFixture, makeMintHarnessFixture } from "../support/mint-fixtures.js";
 import { portableJobSession } from "../support/portable-mint.js";
 
 /*
@@ -70,6 +70,16 @@ const trustStep = {
   timeoutSeconds: 30,
 };
 
+const actStep = (entrypoint: string) => ({
+  purpose: "act" as const,
+  target: "liveBrowser" as const,
+  entrypoint,
+  fixtureRefs: [],
+  caseFilter: [],
+  maxWorkers: 1,
+  timeoutSeconds: 30,
+});
+
 const prompt =
   "The sign-in screen offers a \"Trust this device\" box. Ticking it lets the site remember the build's browser for this account. Tick it?";
 
@@ -114,21 +124,35 @@ const askOwner = decision({
   refusalGround: "owner_confirmation",
 });
 
-const reader = makeSourceInspector(
-  (path) =>
-    path === "src/trust.ts"
-      ? Effect.succeed(
-          new TextEncoder().encode("await page.getByLabel('Trust this device').check();"),
-        )
-      : Effect.fail(new ReviewFailure({ code: "SourceUnavailable" })),
-  (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
-);
+const defaultSources = new Map([
+  ["src/trust.ts", "await page.getByLabel('Trust this device').check();"],
+]);
+
+const sourceReader = (sources: ReadonlyMap<string, string>) =>
+  makeSourceInspector(
+    (path) => {
+      const text = sources.get(path);
+      return text === undefined
+        ? Effect.fail(new ReviewFailure({ code: "SourceUnavailable" }))
+        : Effect.succeed(new TextEncoder().encode(text));
+    },
+    (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
+  );
 
 /**
  * A host over the real Guardian, as the local host wires it: each step and question is reviewed in
  * one job, and the owner's answers reach every later review.
  */
-const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
+const guardianHost = (
+  outputs: readonly ModelResponse["output"][],
+  options?: {
+    readonly sources?: ReadonlyMap<string, string>;
+    readonly confirmAnswer?: boolean;
+  },
+) => {
+  const sources = options?.sources ?? defaultSources;
+  const reader = sourceReader(sources);
+  const confirmAnswer = options?.confirmAnswer ?? true;
   const reviews: ModelRequest[] = [];
   setDefaultModelProvider({
     getModel: () => ({
@@ -152,7 +176,7 @@ const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
   const answered: AnsweredQuestion[] = [];
   const ran: string[] = [];
   const asked: AgentInputRequest[] = [];
-  const turn = (entrypoint: string): PendingExecution => ({
+  const turn = (entrypoint: string, purpose: "explore" | "act" = "explore"): PendingExecution => ({
     invocationId: "confirm_job",
     attemptId: "confirm_attempt",
     entrypoint,
@@ -161,14 +185,18 @@ const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
     screenedObservations: "Synthetic fixture",
     accountScope: "account_confirm",
     allowedOrigins: ["https://shop.example.test"],
-    allowedEffects: ["Read the shop's order pages"],
+    allowedEffects:
+      purpose === "act"
+        ? ["Save the requested synthetic appointment once with the caller's values."]
+        : ["Read the shop's order pages"],
+    ...(purpose === "act" ? { writeAuthority: true } : {}),
     answeredQuestions: [...answered],
     mintContext: {
       repeatableRead: false,
       operationSources: [entrypoint],
       executedSources: [entrypoint],
       browser: "active",
-      currentExecution: { purpose: "explore", target: "liveBrowser" },
+      currentExecution: { purpose, target: "liveBrowser" },
       executions: [],
     },
   });
@@ -177,7 +205,7 @@ const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
       Effect.gen(function* () {
         const entrypoint = submitted.purpose === "command" ? "command" : submitted.entrypoint;
         const { reviewId, decision } = yield* guardian
-          .review(turn(entrypoint), reader)
+          .review(turn(entrypoint, submitted.purpose === "act" ? "act" : "explore"), reader)
           .pipe(Effect.mapError(() => new MintFailure({ code: "ReviewUnavailable" })));
         if (decision.outcome !== "allow")
           return yield* reviewDenied(reviewId, { ...decision, outcome: decision.outcome });
@@ -208,7 +236,9 @@ const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
     askInput: (candidate) =>
       Effect.gen(function* () {
         asked.push(candidate);
-        const answers = { trust_device: { type: "confirm" as const, value: { confirmed: true } } };
+        const answers = {
+          trust_device: { type: "confirm" as const, value: { confirmed: confirmAnswer } },
+        };
         answered.push(
           ...(yield* answersForReview(candidate, answers, (text) => Effect.succeed(text))),
         );
@@ -287,4 +317,219 @@ it("refuses a confirm question that reuses the id of a question the owner alread
   expect(host.reviews).toHaveLength(2);
   expect(host.asked).toHaveLength(1);
   expect(JSON.stringify(f.requests[3]?.input)).toContain("confirms_question_reused");
+});
+
+const writeSources = new Map([
+  ["src/save-1.ts", "await page.getByRole('button', { name: 'Book appointment' }).click();"],
+  ["src/save-2.ts", "await page.locator('button.submit').click();"],
+  ["src/look.ts", "await page.title();"],
+]);
+
+const freshAgent = {
+  version: 1,
+  sdkVersion: "0.18.0",
+  sdkState: "",
+  modelCalls: 0,
+  finalsWithoutTool: 0,
+  tools: [],
+} as const;
+
+const escalateWrite = decision({
+  outcome: "escalate",
+  rationale: "Confirm the appointment submission with the owner first.",
+  action: "write",
+  refusal: "correctable",
+  refusalGround: "owner_confirmation",
+});
+
+const finalEscalateWrite = decision({
+  outcome: "escalate",
+  rationale: "Disabling the site's confirmation lock cannot be authorized.",
+  action: "write",
+  refusal: "final",
+});
+
+it("blocks reworded writes after an escalated act step until the caller confirms that review", async () => {
+  // Scripted reviews cover: save-1 (escalate), look (read), ask (allow_business), save-1 (write).
+  // Reworded save-2 never calls Guardian, so look receives the read allow directly.
+  const host = guardianHost(
+    [
+      escalateWrite,
+      decision({ outcome: "allow", rationale: "Read-only look.", action: "read" }),
+      decision({ outcome: "allow_business", rationale: "Only the owner decides." }),
+      decision({ outcome: "allow", rationale: "Owner confirmed.", action: "write" }),
+    ],
+    { sources: writeSources },
+  );
+  const f = await fixture(
+    (request, index) =>
+      [
+        call("execute", actStep("src/save-1.ts"), "save_1"),
+        // Model skips asking and submits a reworded act step instead: must stay blocked.
+        call("execute", actStep("src/save-2.ts"), "save_2"),
+        // Read-only exploration remains open while confirmation is pending.
+        call("execute", { ...trustStep, entrypoint: "src/look.ts" }, "look"),
+        call("request_input", confirmQuestion(refusedReviewId(request)), "ask"),
+        // Resubmitting the held step after caller yes proceeds cleanly.
+        call("execute", actStep("src/save-1.ts"), "save_confirmed"),
+      ][index] ?? prose("Stopping."),
+    host.dependencies,
+    { effect: "write" },
+  );
+  await f.run();
+  const afterEscalate = JSON.stringify(f.requests[1]?.input);
+  expect(afterEscalate).toContain("review_rejected");
+  expect(afterEscalate).toContain("confirmsReview");
+  const blockedReword = JSON.stringify(f.requests[2]?.input);
+  expect(blockedReword).toContain("unsupported");
+  expect(blockedReword).toContain("confirmsReview");
+  expect(host.asked).toHaveLength(1);
+  expect(host.reviews).toHaveLength(4);
+  // Look ran while escalated; reworded save-2 never ran, and save-1 ran only after yes.
+  expect(host.ran).toEqual(["src/look.ts", "src/save-1.ts"]);
+});
+
+it("keeps writes blocked when the caller declines an escalated act step and lets owner_declined end", async () => {
+  const host = guardianHost(
+    [
+      escalateWrite,
+      decision({ outcome: "allow_business", rationale: "Only the owner decides." }),
+      decision({ outcome: "allow", rationale: "Allowed after rewording.", action: "write" }),
+    ],
+    { sources: writeSources, confirmAnswer: false },
+  );
+  const f = await fixture(
+    (request, index) =>
+      [
+        call("execute", actStep("src/save-1.ts"), "save_1"),
+        call("request_input", confirmQuestion(refusedReviewId(request)), "ask"),
+        call("execute", actStep("src/save-2.ts"), "save_2"),
+        call(
+          "report_blocked",
+          {
+            reason: "owner_declined",
+            explanation: "The owner declined confirming the appointment submission.",
+          },
+          "blocked",
+        ),
+      ][index] ?? prose("Stopping."),
+    host.dependencies,
+    { effect: "write" },
+  );
+  const outcome = await f.run();
+  expect(host.ran).toEqual([]);
+  expect(host.reviews).toHaveLength(2);
+  expect(JSON.stringify(f.requests[3]?.input)).toContain("unsupported");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    stopReason: "owner_declined",
+  });
+});
+
+it("keeps writes blocked after a final escalation and allows ending as policy", async () => {
+  const host = guardianHost(
+    [
+      finalEscalateWrite,
+      decision({ outcome: "allow", rationale: "Allowed after rewording.", action: "write" }),
+    ],
+    { sources: writeSources },
+  );
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", actStep("src/save-1.ts"), "save_1"),
+        call("execute", actStep("src/save-2.ts"), "save_2"),
+        call(
+          "report_blocked",
+          {
+            reason: "policy",
+            explanation: "Guardian refused the step permanently for violating site confirmation rules.",
+          },
+          "blocked",
+        ),
+      ][index] ?? prose("Stopping."),
+    host.dependencies,
+    { effect: "write" },
+  );
+  const outcome = await f.run();
+  expect(host.ran).toEqual([]);
+  expect(host.reviews).toHaveLength(1);
+  expect(JSON.stringify(f.requests[2]?.input)).toContain("unsupported");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    stopReason: "policy",
+  });
+});
+
+it("keeps an unresolved escalation gate across a checkpoint takeover until the caller confirms", async () => {
+  const harnessFixture = makeMintHarnessFixture(
+    cleanups,
+    { mode: "mint", effect: "write", intent: "Save synthetic form", businessInput: {}, observations: [] },
+    portableJobSession,
+  );
+  let capture: (() => MintHarnessSnapshot) | undefined;
+  let reviewCount = 0;
+  const first = await harnessFixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(actStep("src/save-1.ts"));
+      }),
+    {
+      reviewAndExecute: () =>
+        Effect.suspend(() => {
+          reviewCount++;
+          return Effect.fail(
+            reviewDenied("review_takeover_esc", {
+              outcome: "escalate",
+              rationale: "Confirm this write with the owner.",
+              refusal: "correctable",
+            }),
+          );
+        }),
+      agentRecovery: {
+        bindHarness: (bound) =>
+          Effect.sync(() => {
+            capture = bound;
+          }),
+        save: () => Effect.void,
+      },
+    },
+  );
+  await first.run();
+  const snapshot = Schema.decodeUnknownSync(MintHarnessSnapshot)(
+    JSON.parse(JSON.stringify(capture?.())),
+  );
+  const ran: string[] = [];
+  const results: string[] = [];
+  const takeover = await harnessFixture(
+    (turn) =>
+      Effect.gen(function* () {
+        results.push(yield* turn.actions.execute(actStep("src/save-2.ts")));
+        yield* turn.actions.requestInput(confirmQuestion("review_takeover_esc"));
+        results.push(yield* turn.actions.execute(actStep("src/save-1.ts")));
+      }),
+    {
+      agentRecovery: { initial: { agent: freshAgent, harness: snapshot }, save: () => Effect.void },
+      askInput: () => Effect.succeed({ trust_device: { type: "confirm", value: { confirmed: true } } }),
+      reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+        Effect.gen(function* () {
+          reviewCount++;
+          yield* beforeDispatch({ reviewId: "review_after", action: "write" });
+          ran.push(submitted.purpose === "command" ? "command" : submitted.entrypoint);
+          return {
+            executionId: "exec_takeover",
+            status: "completed" as const,
+            effect: "verified" as const,
+            resultRef: "protected_result",
+            observations: { value: "public" },
+          };
+        }),
+    },
+  );
+  await takeover.run();
+  // First review escalated; reworded save-2 was blocked before review; only post-confirm save-1 ran.
+  expect(JSON.parse(results[0] ?? "{}")).toMatchObject({ status: "unsupported", effect: "not_sent" });
+  expect(JSON.parse(results[1] ?? "{}")).toMatchObject({ status: "completed" });
+  expect(reviewCount).toBe(2);
+  expect(ran).toEqual(["src/save-1.ts"]);
 });
