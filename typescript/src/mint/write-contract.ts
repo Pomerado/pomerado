@@ -13,14 +13,15 @@ const declaresCommitMarks = (commits: readonly unknown[] | undefined) =>
   );
 
 /**
- * Setting steps (`settings`) that name distinct steps of `commits`, with a step that is not one
- * after the last of them.
+ * Setting steps (`settings`) that name distinct steps of `commits`, leaving at least one step that
+ * is not one. A setting may come after the last step that is not one.
  */
 const settingsFollowed = (commits: readonly unknown[], settings: readonly unknown[] | undefined) =>
   settings === undefined ||
+  settings.length === 0 ||
   (new Set(settings).size === settings.length &&
     settings.every((name) => commits.includes(name)) &&
-    !settings.includes(commits.at(-1)));
+    commits.some((name) => !settings.includes(name)));
 
 /**
  * The marks `commitsUnproven` may excuse from having been entered: distinct marks of `commits`
@@ -59,8 +60,8 @@ const unprovenMarks = (
  * Why a composed write script cannot publish against its session: it declares no confirmation,
  * names none of its commit steps (so no run of it could show it sent nothing), declares a
  * commit step the session never entered (so its marks do not follow its real commit), rejects
- * the caller's own input, declares setting steps outside `commits` or with no other step after
- * them, declares one the named step did not record, or declares
+ * the caller's own input, declares setting steps outside `commits` or naming every one of them,
+ * declares one the named step did not record, or declares
  * `unverifiable` although a step of the session did confirm the write. A commit step after the
  * last one the session entered may stay unentered when `commitsUnproven` names it: the session
  * stopped before it, as when the caller's facts ran out, and publication reports it unproven. So
