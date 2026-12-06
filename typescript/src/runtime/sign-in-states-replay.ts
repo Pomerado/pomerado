@@ -945,10 +945,10 @@ const learnedAlike = <E extends YieldableError, V extends string, L extends Auto
   });
 
 /**
- * Whether a state that types nothing may be told by its control and address alone (`byControl`):
- * it presses one recorded control, with no method, choice, approval or pop-up, and its press has
- * the site send nothing the library knows of (`sendsOnPress`), so taking it never has anything
- * sent twice.
+ * Whether a state that types nothing may be told by its control and address alone (`byControl`)
+ * where neither it nor the page shows a box: it presses one recorded control, with no method,
+ * choice, approval or pop-up, and its press has the site send nothing the library knows of
+ * (`sendsOnPress`), so taking it never has anything sent twice.
  */
 const pressesOnly = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1028,16 +1028,17 @@ const hashless = (url: string) => URL.parse(url)?.hash === "";
  * Where no known state has the page's whole look, the known state the page is by the controls its
  * step types and presses, as the recipe replay finds a recorded screen, as one page shows other
  * labels, boxes or another main message in another browser or place, while nothing this sign-in
- * typed may have reached the site: a state that types, or one that presses only (`pressesOnly`),
- * whose identifier boxes take what the page's do (`takesAgree`), with the page's top origin, at its
- * recorded page (`at`) as the last marker check read the address (`page`), neither address with a
- * hash, and, on the page of the state just acted in, one that state led to; never the state just
- * acted in nor one acted in that came back (`returnedTo`), nor at the start one a first state that
- * types nothing leads to on its page (`firstChoice`). Why each other such state was not taken is
- * noted (`checks`). They are taken in the order this login takes states of one look (`ranked`), so
- * a route that holds one there besides the state last acted in takes only its own: the first whose
- * controls show, one match each on its recorded origin, on a page at its recorded page whose live
- * address, as the inspection read it, has no hash either. With no address read, none.
+ * typed may have reached the site: a state that types, or one with no box that presses only
+ * (`pressesOnly`) on a page with none, whose identifier boxes take what the page's do
+ * (`takesAgree`), with the page's top origin, at its recorded page (`at`) as the last marker check
+ * read the address (`page`), neither address with a hash, and, on the page of the state just acted
+ * in, one that state led to; never the state just acted in nor one acted in that came back
+ * (`returnedTo`), nor at the start one a first state that types nothing leads to on its page
+ * (`firstChoice`). Why each other such state was not taken is noted (`checks`). They are taken in
+ * the order this login takes states of one look (`ranked`), so a route that holds one there besides
+ * the state last acted in takes only its own: the first whose controls show, one match each on its
+ * recorded origin, on a page at its recorded page whose live address, as the inspection read it,
+ * has no hash either. With no address read, none.
  */
 const byControl = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1062,7 +1063,8 @@ const byControl = <E extends YieldableError, V extends string, L extends Autofil
           : undefined;
     const pressable = (state: StateEntry) =>
       state.fingerprint.top === fingerprint.top &&
-      (state.step.fields.length > 0 || pressesOnly(run, state)) &&
+      (state.step.fields.length > 0 ||
+        (fingerprint.boxes.length === 0 && state.fingerprint.boxes.length === 0 && pressesOnly(run, state))) &&
       takesAgree(state, fingerprint, true);
     const here = (state: StateEntry) => pressable(state) && offPlace(state) === undefined;
     const pressing: StateEntry[] = [];
