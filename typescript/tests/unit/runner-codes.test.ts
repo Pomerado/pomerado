@@ -20,3 +20,7 @@ it("keeps an unapplied input's code, and an older runtime's name for it", () => 
 it("keeps the code of a site that said it is limiting requests", () => {
   expect(failed("SiteRateLimited")).toBe("SiteRateLimited");
 });
+
+it("keeps the code of an HTTP version that said the input needs the browser", () => {
+  expect(failed("BrowserNeeded")).toBe("BrowserNeeded");
+});

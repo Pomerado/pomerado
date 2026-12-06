@@ -304,6 +304,19 @@ export class SiteRateLimited extends Error {
   }
 }
 
+/**
+ * An HTTP version's stop when the site won't do this input over HTTP, so only the browser version
+ * can, with a short reason why. HTTP versions throw it as `operationErrors.BrowserNeeded`. A host
+ * runs its browser version instead, as a fallback, and counts no failure of the HTTP version.
+ */
+export class BrowserNeeded extends Error {
+  override readonly name = "BrowserNeeded";
+  readonly _tag = "BrowserNeeded";
+  constructor(reason: string) {
+    super(reason.slice(0, 4096));
+  }
+}
+
 /** A site refused a sign-in value; its field kind contains no credential or page text. */
 export class CredentialsRejected extends Error {
   override readonly name = "CredentialsRejected";
@@ -412,4 +425,5 @@ export const operationErrors = {
   CredentialsRejected,
   HandoffStateChanged,
   SiteRateLimited,
+  BrowserNeeded,
 } as const;

@@ -9,6 +9,7 @@ const runnerErrorCodes = [
   "LocationNotApplied",
   "HandoffStateChanged",
   "SiteRateLimited",
+  "BrowserNeeded",
   "InvalidOutput",
   "BrowserFailure",
   "DeadlineExceeded",
