@@ -1363,19 +1363,21 @@ test("write example takes its id from an absolute Location on its own origin", a
 });
 
 // A create that did not answer 201 with a Location naming the new task on the response's own
-// origin confirms nothing: the run fails as sent, without recording the write as landed.
-for (const [label, answer] of [
-  ["a 200", { status: 200, location: "/tasks/task-123" }],
-  ["a 4xx", { status: 422, location: "/tasks/task-123" }],
-  ["no Location", { status: 201 }],
-  ["a Location naming no task", { status: 201, location: "/tasks/" }],
-  ["a Location with a trailing slash", { status: 201, location: "/tasks/123/" }],
+// origin confirms nothing: the run fails as sent, without recording the write as landed, and as
+// unconfirmed where confirmCommit can't tell from the response and the page.
+for (const [label, answer, message] of [
+  ["a 200", { status: 200, location: "/tasks/task-123" }, "unconfirmed"],
+  ["a 4xx", { status: 422, location: "/tasks/task-123" }, "not_saved"],
+  ["no Location", { status: 201 }, "unconfirmed"],
+  ["a Location naming no task", { status: 201, location: "/tasks/" }, "not_saved"],
+  ["a Location with a trailing slash", { status: 201, location: "/tasks/123/" }, "not_saved"],
   [
     "a Location on another origin",
     { status: 201, location: "https://other.example.invalid/tasks/task-123" },
+    "not_saved",
   ],
 ] as const)
-  test(`write example fails as not_saved on ${label}`, async ({ page }) => {
+  test(`write example fails as ${message} on ${label}`, async ({ page }) => {
     const origin = "https://tasks.example.invalid";
     const site = await taskSite(page, origin, answer, (route) =>
       route.fulfill({ contentType: "text/html", body: "<p>Tasks</p>" }),
@@ -1390,7 +1392,7 @@ for (const [label, answer] of [
     expect(calls).toHaveLength(1);
     expect(failure(result)).toMatchObject({
       _tag: "OperationFailure",
-      message: "not_saved",
+      message,
       dispatch: "sent",
     });
     expect(effect).not.toBe("verified");
