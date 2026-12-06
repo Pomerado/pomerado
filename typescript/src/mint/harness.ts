@@ -6266,7 +6266,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const judgedRuns = result.cases.flatMap((run) => {
             const testCase = selected.find((entry) => entry.id === run.id);
             if (testCase === undefined) return [];
-            const judged = judgeCase(testCase, run, "list" in shape ? shape.list : undefined);
+            const played =
+              liveTestVersion(request.entrypoint) === "http"
+                ? liveTestRecords.playwright.get(run.id)
+                : undefined;
+            const judged = judgeCase(
+              testCase,
+              run,
+              "list" in shape ? shape.list : undefined,
+              played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+            );
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
             // the tool, so a failure it follows on the same source and case keeps counting, with

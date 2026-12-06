@@ -1841,6 +1841,35 @@ it("runs the cases as a batch on each version, and each version keeps its own re
   );
 });
 
+// An HTTP version's BrowserNeeded passes only on a case the Playwright version passed in this
+// attempt, which a host then runs for it; on any other case it is the tool's failure.
+it("passes an HTTP version's BrowserNeeded only on a case the Playwright version passed", async () => {
+  const handedOver = { status: "failed", errorClass: "BrowserNeeded", message: "Sorted only on the page" } as const;
+  const { host } = liveTestHost((batch) =>
+    batch === 0
+      ? { "sort-price": { status: "failed", errorClass: "TimeoutError", message: "Timed out" } }
+      : { "repeat-1": handedOver, "sort-price": handedOver },
+  );
+  const f = await fixture(
+    (_request, index) =>
+      [call("live_tests", runAll, "run_playwright"), call("live_tests", runHttp, "run_http")][index] ??
+      prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/tool-http.mjs": httpSource,
+    "test/cases.json": JSON.stringify(cases),
+  });
+  await f.run();
+  expect(statuses(resultOf(f.requests[2], "run_http"))).toMatchObject({
+    "repeat-1": "pass",
+    "sort-price": "fail",
+  });
+});
+
 /** A scripted minter that checkpoints before each model call, as a host's recovery store does. */
 const checkpointingMinter = (respondTo: (index: number) => ModelResponse) => {
   const requests: ModelRequest[] = [];
