@@ -926,7 +926,11 @@ every other Playwright call in the code an explicit `timeout`, at least 30 s on 
 to draw or load, and keep `timeout_sec` within `remainingMs()`.
 Child waits cannot extend the outer deadline. Explicitly name observation conditions.
 `domcontentloaded` is document readiness, not readiness of the requested page or
-control. Initial navigation can land on a temporary verification page before the
+control. Prefer opening a page by passing `() => page.goto(url, { waitUntil: "commit", timeout: waitLimits.navigation })`
+as the `action` of the `waitForOutcome` for its answers, with the context's `siteDomain`, over a
+goto that waits for `domcontentloaded` or an element wait with a fixed timeout: a slow page can
+outlast those caps, while the wait counts the document still loading as progress.
+Initial navigation can land on a temporary verification page before the
 site redirects or renders its controls. JavaScript challenges, redirects and
 delayed rendering can be intermittent: a fast exploration load does not establish
 that later executions will be immediately ready. Include a bounded wait for the
