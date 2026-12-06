@@ -3880,7 +3880,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             error.code,
             error.reason,
             {},
-            "Not published: write.settings names each setting step of write.commits once, and a step of write.commits that is not a setting comes after the last of them. Correct write.settings, then call finish_build again with the same executionId. The host reads the contract offline, so the write need not run again.",
+            "Not published: write.settings names each setting step of write.commits once, and at least one step of write.commits is not a setting. Correct write.settings, then call finish_build again with the same executionId. The host reads the contract offline, so the write need not run again.",
           );
         if (error.reason === "refusal_unreadable")
           return reply(

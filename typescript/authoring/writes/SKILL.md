@@ -165,7 +165,10 @@ During the session:
   the later step's mark; its refusal then reports a possible change, because the earlier step
   may have saved something, and that is honest. Still mark that earlier step. Mark a commit
   step as a setting in `write.settings` when its click only changes a choice that spends nothing
-  until the final commit and cannot place, buy, book, send or charge anything by itself. An
+  until the final commit and cannot place, buy, book, send or charge anything by itself. A
+  clean-up step declared after the final commit in `write.commits` that only puts back what the
+  run's own setting steps changed, and runs only before any choice or confirm that passes
+  `order`, is a setting too; prefer naming it in `write.settings`. An
   `InvalidInput` or a declared refusal after only such steps, the caller's no included, ends with
   nothing applied. On the caller's no to the tool's own confirm, return a declared refusal
   where one completes the run (below).
