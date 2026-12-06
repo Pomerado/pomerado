@@ -21,7 +21,9 @@ never started just for such a code.
 
 On a one-time-code screen, prefer one read that finds the code fields, the submit and any
 remember-this-device box with its checked state. Then send the code step at once. Codes expire in
-minutes, so send that step before any other probing.
+minutes, so send that step before any other probing. A box there the page preselected to trust this
+device or not ask again is the site's own Remember me choice: prefer leaving it as the page set it,
+with no `choice`.
 
 Sign in only when the task needs it, as `AGENTS.md` says; try a public task signed out first.
 When the task turns out to need a sign-in after steps you ran signed out, decide which case it is,
