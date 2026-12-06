@@ -811,7 +811,6 @@ it("presses once more a state told by its control when the page kept its look", 
 
 it("never takes a page with no box at another address for a state, though its control shows, and says why no state was the page", async () => {
   const elsewhere = { ...storefront, path: "/deals", labels: ["~ in", "~ ~", "~ up", "~"] };
-  const [opener, ...rest] = viaStorefront.states.map((state) => state.key);
   // Reads of the page that come back empty, as a scan that failed: the first two, or every one
   // once the page held still long enough to be looked for by its control, until the step wait.
   let started = 0;
@@ -830,7 +829,7 @@ it("never takes a page with no box at another address for a state, though its co
     expect(unmatched).toEqual({
       stage: "states_unmatched",
       unread: expect.any(Number),
-      checks: [{ state: opener, check: "address" }, ...rest.map((state) => ({ state, check: "look" }))],
+      checks: viaStorefront.states.map((state) => ({ state: state.key, check: "address" })),
     });
     expect(unmatched?.["unread"]).toBeGreaterThan(0);
   }
@@ -844,15 +843,11 @@ it("never takes a page with no box at another address for a state, though its co
   );
 });
 
-it("still needs the whole look of a state with boxes, though the control it presses shows", async () => {
-  const library = libraryOf([
-    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [], "#continue") },
-    typedPassword,
-  ]);
+it("takes a state with boxes by the controls it types and presses at its address, where the page's whole look differs", async () => {
   const grown: Screen = { ...emailScreen, boxes: [...emailScreen.boxes, { selector: "#code", kind: "code" }] };
   const site = scriptedSite({ start: grown, password: passwordScreen }, (_at, clicked) => storefrontNext[clicked]);
-  expect(await replay(site, library)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
-  expect(site.clicks).toEqual([]);
+  expect(await replay(site, libraryOf([typedEmail, typedPassword]))).toMatchObject({ outcome: "signed_in" });
+  expect(site.fills).toEqual(["email", "password"]);
 });
 
 it("never takes a page with no box by its control alone where its press may have a code sent", async () => {

@@ -376,7 +376,7 @@ const fieldTakes = (step: AutofillRecipeStep) =>
  * the one takes a phone alone and every identifier field of the step accepts an email alone, or
  * the reverse.
  */
-const takesAgree = (inner: Look, outer: Look, within = false) => {
+export const takesAgree = (inner: Look, outer: Look, within = false) => {
   const [left, right] = [lookOf(inner), lookOf(outer)];
   const [leftSays, rightSays] = [kinded(left.fingerprint), kinded(right.fingerprint)];
   if (leftSays && rightSays)
