@@ -579,12 +579,15 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 
 /**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
- * (`primaryListOf`); undefined judges a details read by its values.
+ * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
+ * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
+ * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
+  browserPassed = false,
 ): JudgedCase => {
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
@@ -679,14 +682,19 @@ export const judgeCase = (
       };
       if (testCase.expect === "error" && declaredRefusals.has(outcome.errorClass))
         return { ...base, verdict: "pass" };
+      const handedOver = outcome.errorClass === "BrowserNeeded";
+      if (handedOver && browserPassed) return { ...base, verdict: "pass" };
       const threw = `The tool threw ${outcome.errorClass}${outcome.frame === undefined ? "" : ` at ${outcome.frame}`}.`;
+      const fix = handedOver
+        ? "BrowserNeeded passes only on a case the Playwright version passed in this attempt: run the case there, then here again, or fix the code at that line."
+        : "Fix the code at that line.";
       return {
         ...base,
         verdict: "fail",
         detail:
           testCase.expect === "error"
-            ? `${page}${threw} A case that expects error passes only on a declared refusal (${[...declaredRefusals].join(", ")}); any other throw is a bug in the tool. Fix the code at that line.`
-            : `${page}${threw} Fix the code at that line.`,
+            ? `${page}${threw} A case that expects error passes only on a declared refusal (${[...declaredRefusals].join(", ")}); any other throw is a bug in the tool. ${fix}`
+            : `${page}${threw} ${fix}`,
       };
     }
   }
