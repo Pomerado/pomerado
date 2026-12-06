@@ -2621,6 +2621,16 @@ export interface MintHarnessSnapshot {
    * same reason.
    */
   readonly inputFeedbackReview?: InputFeedbackReview;
+  /**
+   * Execution escalations awaiting the caller's confirmation (`confirmsReview`) or blocking later
+   * writes after a decline or final escalation. Optional, so a rollout's old and new workers
+   * each restore the other's checkpoint.
+   */
+  readonly pendingEscalations?: readonly {
+    readonly reviewId?: string;
+    readonly clearable: boolean;
+    readonly declined?: true;
+  }[];
 }
 
 /** The effective task as a harness checkpoint keeps it. */
@@ -2767,6 +2777,16 @@ export const MintHarnessSnapshot: Schema.Schema<MintHarnessSnapshot> = Schema.St
       categories: Schema.Array(PublicationFinding.fields.category),
       rationale: Schema.String,
     }),
+    { exact: true },
+  ),
+  pendingEscalations: Schema.optionalWith(
+    Schema.Array(
+      Schema.Struct({
+        reviewId: Schema.optionalWith(Schema.String, { exact: true }),
+        clearable: Schema.Boolean,
+        declined: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+      }),
+    ),
     { exact: true },
   ),
 });

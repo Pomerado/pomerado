@@ -1740,6 +1740,8 @@
 
 ### Fixes
 
+- The build harness now holds later write steps (`act` and `residual`) after an execution step receives a Guardian `escalate` decision until the caller confirms a `confirm` question tied to that review's `reviewId` via `confirmsReview`, instead of letting a reworded write proceed unconfirmed through a fresh review. A declined confirmation or a final escalation keeps later write steps blocked, and `MintHarnessSnapshot` adds the optional `pendingEscalations` field so the gate persists across checkpoints. `pomerado.hostProtocol` stays 1.
+
 - A sign-in state reads a box whose name, id or label asks for a one-time, verification or authenticator code as a code box, whatever its type or length, as Guardian's execution policy reads a code field. Before, such a box was a code box by its name only when it was numeric with a `maxlength` of 4 to 8, so a code box with no `maxlength` whose id also named an email, as some sites name the box for a code they email, read as an email box. Its code page then looked like the email page before it, and the replay ended `credential_screen_returned` without asking for the code. Such a page is now a state of its own: a library that stored it as an email page no longer matches it, so the replay meets it as a page no state knows. No exported type or signature changes, and `pomerado.hostProtocol` stays 1.
 
 - A local run of a script that declares no output schema now fails before it runs with a message that asks for one. Before, the local child crashed reading the missing schema, and the run failed as unreported with no reason.
