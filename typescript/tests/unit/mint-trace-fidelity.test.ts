@@ -162,7 +162,7 @@ it("continues past the former 80-call cutoff across SDK segment ceilings", async
               `read_${index}`,
             ),
           )
-        : respond(reportBlocked()),
+        : respond(reportBlocked(`blocked_${index}`)),
     host.overrides,
     {},
     { segmentTurns: 32 },
