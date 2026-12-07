@@ -643,12 +643,12 @@ it.each([
   expect(lastResult(f.requests[2])).toContain("own_rule_refused");
 });
 
-// A write build that asked its owner nothing has its first site gap sent back once, and the next
-// report ends it. A write build that asked, and a read build, end at once.
+// A build that asked its owner nothing has its first site gap sent back once, and the next report
+// ends it. A build that asked ends at once.
 it.each([
   { effect: "write", asked: false, refused: true },
   { effect: "write", asked: true, refused: false },
-  { effect: "read", asked: false, refused: false },
+  { effect: "read", asked: false, refused: true },
 ] as const)(
   "refuses a $effect build's first site gap once only when it asked nobody (asked: $asked)",
   async ({ effect, asked, refused }) => {
