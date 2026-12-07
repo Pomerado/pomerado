@@ -14,15 +14,15 @@ import type { AutofillLogin } from "./autofill-values.js";
 // A method choice whose methods are options the page selects, with one control that then sends
 // the code, as a site may show where the recording's screen sent it on the method's own click.
 
-/** A selectable control's markup while it is selected: a ticked radio or checkbox, or ARIA's. */
+/** An option's markup while it is selected: a ticked radio, or ARIA's checked or selected one. */
 const selected = [
-  ':is(input[type="radio" i], input[type="checkbox" i]):checked',
-  ':is([role="radio" i], [role="checkbox" i], [role="menuitemradio" i])[aria-checked="true" i]',
+  'input[type="radio" i]:checked',
+  ':is([role="radio" i], [role="menuitemradio" i])[aria-checked="true" i]',
   ':is([role="option" i], [role="tab" i])[aria-selected="true" i]',
 ].join(", ");
 
 /** The roles whose selected state the role engine reads as `checked`, then as `selected`. */
-const checkedRoles: ReadonlySet<string> = new Set(["radio", "checkbox", "menuitemradio"]);
+const checkedRoles: ReadonlySet<string> = new Set(["radio", "menuitemradio"]);
 const selectedRoles: ReadonlySet<string> = new Set(["option", "tab"]);
 
 /**
@@ -45,12 +45,15 @@ const selectedOnly = (selector: string) => {
 };
 
 /**
- * The controls that send a selected option's choice, in order: the submit of the form a selected
- * option sits in, else a button named for requesting the code, else one named for going on.
+ * The controls that send the picked option's choice, in order: a button named for requesting the
+ * code, else, for an option a CSS selector picks (`only`), the submit of the form it sits in, else
+ * a button named for going on.
  */
-const confirms = [
-  `form:has(${selected}) :is(button[type="submit" i], input[type="submit" i], button:not([type]))`,
+const confirms = (only: string, role: boolean) => [
   "role=button[name=/^(request|send|get)\\b.{0,30}\\bcodes?$/i]",
+  ...(role
+    ? []
+    : [`form:has(${only}) :is(button[type="submit" i], input[type="submit" i], button:not([type]))`]),
   "role=button[name=/^(continue|next|submit|verify)$/i]",
 ];
 
@@ -68,7 +71,9 @@ const absent = (found: AutofillRefusal | AutofillInspection) =>
  * method controls, once, with no value, judged and clicked as a recorded submit is, and says
  * whether it was clicked, after which the code screen gets a wait of its own. Anything else
  * presses nothing, so the replay ends as before: a native select's option, a control that shows
- * unselected, gone or ambiguous, or no such press found.
+ * unselected, gone or ambiguous, or no such press found. An option whose own click sends the code
+ * but whose code screen never shows in the wait, with the option still shown selected and such a
+ * button on its page, gets that one press too.
  */
 export const confirmPickedMethod = <
   E extends YieldableError,
@@ -101,7 +106,7 @@ export const confirmPickedMethod = <
     const controls = yield* Effect.forEach(methods, (method) =>
       input.hooks.inspect(press(method.selector)),
     );
-    for (const selector of confirms) {
+    for (const selector of confirms(only, /^\s*role=/iu.test(picked ?? ""))) {
       const found = yield* input.hooks.inspect(press(selector));
       if (
         "outcome" in found ||
@@ -114,8 +119,9 @@ export const confirmPickedMethod = <
         )
       )
         continue;
+      if ((yield* replay.runStep(press(selector), found)) !== undefined) return false;
       yield* input.emit({ stage: "retried", reason: "method_confirm" });
-      return (yield* replay.runStep(press(selector), found)) === undefined;
+      return true;
     }
     return false;
   });
