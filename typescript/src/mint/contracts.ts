@@ -3427,9 +3427,19 @@ export interface MintDependencies {
    * this attempt or in the run the build repairs: a solver or wait that failed, so no step left in
    * the attempt can run on the site, and a minter that tries again on a new browser meets the same
    * check. A `host_refused` block stands on it, named as the source `challenge`. The harness reads
-   * it when the minter reports `host_refused`. Absent, the harness knows only its own refusals.
+   * it when the minter reports `host_refused`, and before a new build's site gap or caller stop
+   * goes back to ask the owner (`owner_not_asked`), which it then skips. Absent, the harness knows
+   * only its own refusals.
    */
   readonly hostChallengeRefused?: () => boolean;
+  /**
+   * Whether the host saw the site block this build in this attempt, on evidence it records itself,
+   * such as the site's own block page, a wait the site asks for longer than the host waits, or an
+   * edge's refusal of a sign-in: a stop no answer from the owner gets past. The harness reads it
+   * before a new build's site gap or caller stop goes back to ask the owner (`owner_not_asked`),
+   * which it then skips. Absent, the harness knows only its own records.
+   */
+  readonly hostSiteBlocked?: () => boolean;
   /**
    * Whether the host refused the sign-in's latest `signedIn` although the page showed the
    * signed-in marker, because no screen of that sign-in submitted the login's identifier with a
