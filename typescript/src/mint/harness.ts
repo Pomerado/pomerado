@@ -6293,7 +6293,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             else
               liveTestFills.set(outputKey(request.entrypoint, run.id), {
                 sourceDigest,
-                fill: fieldFill(judged.output),
+                fill: fieldFill(
+                  judged.output,
+                  "outputSchema" in shape ? shape.outputSchema : undefined,
+                ),
               });
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
             verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;
@@ -6334,7 +6337,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               judged.output === undefined
                 ? []
                 : lintOutput(judged.output, {
-                    ...("outputSchema" in shape ? { outputSchema: shape.outputSchema } : {}),
+                    ...("outputSchema" in shape
+                      ? { outputSchema: shape.outputSchema, inputSchema: shape.inputSchema }
+                      : {}),
                     alsoTested: fillsOnSource(request.entrypoint, sourceDigest, outputAt),
                     samples: true,
                   });

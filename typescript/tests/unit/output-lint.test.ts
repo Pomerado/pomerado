@@ -451,6 +451,37 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
   });
 });
 
+describe("listed values no tested run returned", () => {
+  const outputSchema = contractJsonSchema(
+    Schema.Struct({
+      venue: Schema.String,
+      status: Schema.Literal("available", "no_slots", "closed"),
+      sort: Schema.Literal("time", "price"),
+      results: Schema.Array(Schema.Struct({ seating: Schema.Literal("bar", "table") })),
+    }),
+  );
+  const inputSchema = contractJsonSchema(Schema.Struct({ sort: Schema.Literal("time", "price") }));
+  const run = (status: string, seating: string) => ({ venue: "Cafe", status, sort: "time", results: [{ seating }] });
+  const fill = (status: string, seating: string) => fieldFill(run(status, seating), outputSchema);
+
+  it("flags a value a field lists that neither the run nor the other tested runs returned", () => {
+    const options = { outputSchema, inputSchema };
+    // One run alone is no evidence, and a field named like an input field echoes the caller.
+    expect(checksOf(run("available", "bar"), options)).toEqual([]);
+    expect(checksOf(run("available", "bar"), { ...options, alsoTested: [fill("no_slots", "table")] })).toEqual([
+      "status unreturned_value",
+    ]);
+    expect(
+      checksOf(run("available", "bar"), { ...options, alsoTested: [fill("closed", "table"), fill("no_slots", "bar")] }),
+    ).toEqual([]);
+    // A fill taken without the schema says nothing of the values its run returned.
+    expect(
+      checksOf(run("available", "bar"), { ...options, alsoTested: [fieldFill(run("no_slots", "table"))] }),
+    ).toEqual([]);
+    expect(fill("closed", "bar")["status"]).toEqual({ records: 1, filled: 1, values: ["closed"] });
+  });
+});
+
 describe("overrides", () => {
   it("keeps an overridden finding with its reason and stops it blocking", () => {
     const findings = lintOutput({ code: "const total = 1;", note: "Fish &amp; chips" });
@@ -759,6 +790,29 @@ describe("advisory checks of the declared schemas", () => {
       Schema.Struct({ query: Schema.NonEmptyTrimmedString, code: Schema.NonEmptyTrimmedString }),
     );
     expect(schemaChecks(input, output)).toEqual(["code looser_than_input"]);
+  });
+
+  it("flags a field whose schema allows one value, but not a flag, a branch's own field or an input's", () => {
+    const input = contractJsonSchema(Schema.Struct({ country: Schema.Literal("US") }));
+    const output = contractJsonSchema(
+      Schema.Struct({
+        fee: Schema.Literal("not_shown"),
+        tier: Schema.optional(Schema.Literal("standard")),
+        waived: Schema.NullOr(Schema.Literal("yes")),
+        kind: Schema.Literal("hotel", "rental"),
+        confirmed: Schema.Literal(true),
+        country: Schema.Literal("US"),
+        result: Schema.Union(
+          Schema.Struct({ status: Schema.Literal("open"), seats: Schema.Number }),
+          Schema.Struct({ status: Schema.Literal("closed"), reason: Schema.Literal("holiday") }),
+        ),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("fixed_field"))
+        .sort(),
+    ).toEqual(["fee fixed_field", "tier fixed_field"]);
   });
 
   it("never blocks, and reaches the publication notes beside the value checks", () => {
