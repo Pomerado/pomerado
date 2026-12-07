@@ -13,7 +13,7 @@ import { sourceSyntax } from "../runtime/source-syntax.js";
  * The check is a static scan of the authored files under src/, explore/, test/ and scratch/: of
  * every one Node could run, code strings and comments included, read with `\u`, `\x` and octal
  * escapes decoded, line continuations joined and a member named by a string literal
- * (`page["pdf"]`) read as a dotted one. It refuses reading a field's value or the page's markup, running code in
+ * (`page["pdf"]`) read as a dotted one. It refuses reading a field's value, a select's chosen option included, or the page's markup, running code in
  * the page or planting it there, a DevTools session, an accessibility snapshot, a screenshot or
  * PDF of the page, recording the page, and reading a request body. It does not see a name built
  * at run time. Guardian's card rule is the backstop.
@@ -31,6 +31,8 @@ const valueAttribute = /\bgetAttribute\b(?![ \t]*\([ \t]*(["'`])(?!value\1)[\w:.
 const refused: readonly (readonly [RegExp, string])[] = [
   [/\b(?:inputValue|getProperty|jsonValue)\b/u, "reads a field's value"],
   [valueAttribute, "reads a field's value"],
+  // A select's chosen option, as a `:checked` selector or a role's `selected: true`, is its value.
+  [/:checked\b|\bselected[ \t]*:[ \t]*true\b/u, "reads a field's value"],
   [/\.content[ \t]*\(|\b(?:innerHTML|outerHTML)\b/u, "reads the page's markup"],
   [/\$\$?eval\b/u, "runs code in the page"],
   [/\b(?:evaluate(?:Handle|All)?|waitForFunction)\b/u, "runs code in the page"],

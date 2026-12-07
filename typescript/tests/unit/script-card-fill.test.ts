@@ -245,6 +245,7 @@ describe("a script's card questions and fillCard", () => {
     ["names slots without the total", { fields: slots.fields }],
     ["names a slot twice", { ...slots, fields: [slots.fields[0], slots.fields[0]] }],
     ["names an expiry month without its year", { ...slots, fields: [...slots.fields, { selector: "#month", slot: "card_expiry_month" }] }],
+    ["names an expiry year without its month", { ...slots, fields: [...slots.fields, { selector: "#year", slot: "card_expiry_year" }] }],
     [
       "names a whole expiry with its month and year",
       {
@@ -316,6 +317,7 @@ describe("source that could read a typed card back", () => {
     ["jsonValue", `return await field.jsonValue();`, "reads a field's value"],
     ["getAttribute(\"value\")", `return await page.locator("#number").getAttribute("value");`, "reads a field's value"],
     ["getAttribute of a name built at run time", `return await page.locator("#number").getAttribute(name);`, "reads a field's value"],
+    ["a chosen option", `return await page.locator("#month option:checked").textContent();`, "reads a field's value"],
     ["page.content()", `return await page.content();`, "reads the page's markup"],
     ["innerHTML", `return await page.locator("form").innerHTML();`, "reads the page's markup"],
     ["outerHTML", `return await field.evaluate((e) => e.outerHTML);`, "reads the page's markup"],
