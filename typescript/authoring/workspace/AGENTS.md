@@ -696,7 +696,10 @@ never with final text, which the host treats as unfinished work:
   maintenance or outage page, or fail with a 5xx answer from its own service, while the tool's
   code and the caller's input are unchanged. A 5xx answer only to the request your tool made is
   not that evidence, since that request can be wrong. Prefer it over changing the code or over
-  `site_lacks_capability`. Never use it for a bot check or an access-denied page. A site-wide
+  `site_lacks_capability`, but when only the page, panel or request the task names fails while the
+  site shows the same data, or offers the same action, another way, ask the user with
+  `request_input` whether to use that way before you report it. Never use it for a bot check or an
+  access-denied page. A site-wide
   outage, maintenance, error or empty page that appears only after the site already served its
   pages in this attempt, or after a bot check you got past earlier, is reported the same way:
   report the outage page you see now, not the earlier check. Sites sometimes throttle a browser's
