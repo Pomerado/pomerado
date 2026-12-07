@@ -674,14 +674,16 @@ it.each([
 });
 
 // A build that asked its owner nothing has its first site gap sent back once, and the next report
-// ends it. A build that asked ends at once.
+// ends it. A build that asked, or that the site blocked, ends at once.
 it.each([
-  { effect: "write", asked: false, refused: true },
-  { effect: "write", asked: true, refused: false },
-  { effect: "read", asked: false, refused: true },
+  { effect: "write", asked: false, blocked: "none", refused: true },
+  { effect: "write", asked: true, blocked: "none", refused: false },
+  { effect: "read", asked: false, blocked: "none", refused: true },
+  { effect: "read", asked: false, blocked: "challenge", refused: false },
+  { effect: "read", asked: false, blocked: "site", refused: false },
 ] as const)(
-  "refuses a $effect build's first site gap once only when it asked nobody (asked: $asked)",
-  async ({ effect, asked, refused }) => {
+  "refuses a $effect build's first site gap once only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
+  async ({ effect, asked, blocked, refused }) => {
     const explanation = "The offer adds items the request rules out.";
     const report = (id: string) =>
       call(
@@ -700,9 +702,13 @@ it.each([
     ];
     const f = await fixture(
       (_request, index) => calls[index] ?? prose("Stopping."),
-      asked
-        ? { askInput: () => Effect.succeed({ report: { type: "text", value: "The first." } }) }
-        : {},
+      {
+        hostChallengeRefused: () => blocked === "challenge",
+        hostSiteBlocked: () => blocked === "site",
+        ...(asked
+          ? { askInput: () => Effect.succeed({ report: { type: "text", value: "The first." } }) }
+          : {}),
+      },
       { effect, siteOrigin: "https://shop.example.test" },
     );
     expect(await f.run()).toMatchObject({
