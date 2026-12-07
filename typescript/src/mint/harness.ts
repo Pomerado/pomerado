@@ -185,7 +185,7 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, type FieldFill } from "../runtime/output-lint.js";
+import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -5753,7 +5753,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const outputKey = (entrypoint: string, id: string) => `${liveTestVersion(entrypoint)}\n${id}`;
       /**
        * Each case's latest output fields, by version and case id, as paths and counts with no
-       * value, and the source it ran: this attempt's runs only. A field no case on the same source
+       * value but the listed ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
        * filled is flagged on each, and on the example at publication.
        */
       const liveTestFills = new Map<
@@ -5975,12 +5975,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 .map((record) => record.id),
             ),
           ];
+          // Values an output field lists that no case on this source returned, a recommendation only.
+          const fills = fillsOnSource(entrypoint, digest);
+          const shape = fills.length === 0 ? undefined : yield* liveTestShape(entrypoint);
+          const untestedValues =
+            shape === undefined || !("outputSchema" in shape)
+              ? []
+              : unreturnedValues(fills, shape.outputSchema, shape.inputSchema);
           return {
             kind: "host_live_tests",
             entrypoint,
             ...(Either.isLeft(read) ? { casesFileProblem: read.left } : {}),
             cases: shown,
             ...(options.ran === undefined ? {} : { otherCases: file.cases.length - options.ran.length }),
+            ...(untestedValues.length === 0
+              ? {}
+              : {
+                  untestedValues,
+                  untestedValuesNote:
+                    "No case returned these listed values. A case for one helps when the site readily shows it, but none is required, and a value the site can return stays.",
+                }),
             ...(shown.some((testCase) => "outputChecks" in testCase)
               ? {
                   outputChecksInstruction:
@@ -6293,7 +6307,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             else
               liveTestFills.set(outputKey(request.entrypoint, run.id), {
                 sourceDigest,
-                fill: fieldFill(judged.output),
+                fill: fieldFill(
+                  judged.output,
+                  "outputSchema" in shape ? shape.outputSchema : undefined,
+                ),
               });
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
             verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;

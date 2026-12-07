@@ -15,8 +15,9 @@
  * the reason as an override, and the reviewer sees both.
  *
  * `lintSchemas` adds advisory checks of the declared schemas rather than the values
- * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`).
- * `lintOutput` never reports them, so a run's checks and telemetry stay as they were.
+ * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`,
+ * `fixed_field`). `lintOutput` never reports them, so a run's checks and telemetry stay as they
+ * were.
  */
 
 export const outputChecks = [
@@ -40,6 +41,7 @@ export const outputChecks = [
   "looser_than_input",
   "optional_where_input_required",
   "unheld_format",
+  "fixed_field",
 ] as const;
 export type OutputCheck = (typeof outputChecks)[number];
 
@@ -100,11 +102,15 @@ export interface OutputLintOptions {
 
 /**
  * For each field of an output, by the path `lintOutput` names it, how many records held its key
- * and how many of those held a value that is not empty. It carries no value, so a host can keep
- * one for each tested run.
+ * and how many of those held a value that is not empty, and, for a field whose schema lists its
+ * values, which of them it returned. It carries no other value, so a host can keep one for each
+ * tested run.
  */
 export type FieldFill = Readonly<
-  Record<string, { readonly records: number; readonly filled: number }>
+  Record<
+    string,
+    { readonly records: number; readonly filled: number; readonly values?: readonly unknown[] }
+  >
 >;
 
 type Json = Readonly<Record<string, unknown>>;
@@ -119,24 +125,39 @@ const isEmpty = (value: unknown) =>
 /** A path for a record's field, `$` being the whole output. */
 const fieldPath = (path: string, key: string) => (path === "$" ? key : `${path}.${key}`);
 
-/** An output's `FieldFill`: its records' fields at any depth, array positions as `[]`. */
-export const fieldFill = (output: unknown): FieldFill => {
-  const fill = new Map<string, { records: number; filled: number }>();
+/**
+ * An output's `FieldFill`: its records' fields at any depth, array positions as `[]`, with the
+ * listed values each returned when `outputSchema` is given.
+ */
+export const fieldFill = (output: unknown, outputSchema?: unknown): FieldFill => {
+  const listed = listedValues(outputSchema);
+  type Entry = { records: number; filled: number; values?: Set<unknown> };
+  const fill = new Map<string, Entry>();
   const visit = (value: unknown, path: string, depth: number) => {
     if (depth > 32) return;
     if (Array.isArray(value)) for (const item of value) visit(item, `${path}[]`, depth + 1);
     else if (isRecord(value))
       for (const [key, child] of Object.entries(value)) {
         const at = fieldPath(path, key);
-        const entry = fill.get(at) ?? { records: 0, filled: 0 };
+        const entry: Entry = fill.get(at) ?? { records: 0, filled: 0 };
         entry.records++;
         if (!isEmpty(child)) entry.filled++;
+        const values = listed.get(at);
+        if (values !== undefined) {
+          entry.values ??= new Set();
+          if (values.has(child)) entry.values.add(child);
+        }
         fill.set(at, entry);
         visit(child, at, depth + 1);
       }
   };
   visit(output, "$", 0);
-  return Object.fromEntries(fill);
+  return Object.fromEntries(
+    [...fill].map(([path, { values, ...counts }]) => [
+      path,
+      values === undefined ? counts : { ...counts, values: [...values] },
+    ]),
+  );
 };
 
 /**
@@ -565,6 +586,8 @@ const schemaResolver = (root: unknown) => {
   };
   return {
     root: resolve(root),
+    resolve,
+    branches,
     /** The node a local `$ref` names, resolved; undefined when there is none. */
     reference: (node: Json): Json | undefined =>
       typeof node["$ref"] === "string" ? resolve({ $ref: node["$ref"] }) : undefined,
@@ -582,6 +605,108 @@ const schemaResolver = (root: unknown) => {
         .map((branch) => branch[key])
         .find((value) => value !== undefined),
   };
+};
+
+/** The local `$ref` names a node or its unions and intersections use, not its properties'. */
+const referencesOf = (node: unknown, depth = 0): string[] =>
+  !isRecord(node) || depth > 16
+    ? []
+    : [
+        ...(typeof node["$ref"] === "string" ? [node["$ref"]] : []),
+        ...[node["allOf"], node["anyOf"], node["oneOf"]]
+          .filter(Array.isArray)
+          .flatMap((branches: unknown[]) =>
+            branches.flatMap((branch) => referencesOf(branch, depth + 1)),
+          ),
+      ];
+
+/**
+ * The values each field's declared schema allows other than null, by the path `lintOutput` names
+ * it, for a field whose every alternative but null is an enum or a const: its listed `values`,
+ * and `tag`, whether only some of its record's alternatives declare it, as a field that tells a
+ * union's branches apart. A schema that refers to itself is walked once; past `fieldLimit` nodes,
+ * none is returned.
+ */
+const declaredValues = (outputSchema: unknown) => {
+  const schema = schemaResolver(outputSchema);
+  const fields = new Map<string, { values: Set<unknown>; tag: boolean; open: boolean }>();
+  let budget = fieldLimit;
+  const visit = (
+    node: unknown,
+    path: string,
+    tag: boolean,
+    depth: number,
+    references: ReadonlySet<string>,
+  ) => {
+    const own = referencesOf(node);
+    if (depth > 32 || --budget < 0 || own.some((reference) => references.has(reference))) return;
+    const inner = new Set([...references, ...own]);
+    const field = fields.get(path) ?? { values: new Set<unknown>(), tag: false, open: false };
+    fields.set(path, field);
+    field.tag ||= tag;
+    const alternatives = schema.branches(schema.resolve(node));
+    const records = alternatives.flatMap((branch) =>
+      isRecord(branch["properties"]) ? [branch["properties"]] : [],
+    );
+    for (const branch of alternatives) {
+      const listed = Array.isArray(branch["enum"])
+        ? branch["enum"]
+        : "const" in branch
+          ? [branch["const"]]
+          : undefined;
+      if (listed !== undefined) {
+        for (const value of listed) if (value !== null) field.values.add(value);
+      } else if (branch["type"] !== "null") field.open = true;
+      if (isRecord(branch["properties"]))
+        for (const [key, child] of Object.entries(branch["properties"]))
+          visit(
+            child,
+            fieldPath(path, key),
+            records.some((properties) => !(key in properties)),
+            depth + 1,
+            inner,
+          );
+      if ("items" in branch) visit(branch["items"], `${path}[]`, false, depth + 1, inner);
+    }
+  };
+  visit(outputSchema, "$", false, 0, new Set());
+  return budget < 0 ? new Map() : new Map([...fields].filter(([, field]) => !field.open));
+};
+
+/** The fields of records whose schema lists two or more values, with those values. */
+const listedValues = (outputSchema: unknown): ReadonlyMap<string, ReadonlySet<unknown>> =>
+  new Map(
+    [...declaredValues(outputSchema)].flatMap(([path, field]) =>
+      field.values.size > 1 && !path.endsWith("[]") ? [[path, field.values] as const] : [],
+    ),
+  );
+
+/**
+ * The values each record field's schema lists that none of a tool's tested runs returned, by
+ * their `fieldFill`s: a recommendation for another test case, never a finding. A field named like
+ * an input field echoes the caller's choice, the paging fields are core's own, and a fill that
+ * holds the field without its values, taken without the schema, tells nothing.
+ */
+export const unreturnedValues = (
+  fills: readonly FieldFill[],
+  outputSchema: unknown,
+  inputSchema?: unknown,
+) => {
+  if (fills.length === 0) return [];
+  const inputKeys = new Set(declaredFields(inputSchema).map((field) => field.key));
+  return [...listedValues(outputSchema)].flatMap(([path, values]) => {
+    const key = keyOfPath(path) ?? path;
+    const held = fills.flatMap((fill) => (Object.hasOwn(fill, path) ? [fill[path]] : []));
+    if (
+      listPagingFields.has(key) ||
+      inputKeys.has(key) ||
+      held.some((entry) => entry?.values === undefined)
+    )
+      return [];
+    const returned = new Set(held.flatMap((entry) => entry?.values ?? []));
+    const unreturned = [...values].filter((value) => !returned.has(value));
+    return unreturned.length === 0 ? [] : [{ path, values: unreturned }];
+  });
 };
 
 /** `json` says whether the whole value, not only the part read here, is JSON. */
@@ -1111,18 +1236,6 @@ interface DeclaredField {
  */
 const declaredFields = (root: unknown): DeclaredField[] => {
   const schema = schemaResolver(root);
-  /** The local `$ref` names a node or its unions and intersections use, not its properties'. */
-  const referencesOf = (node: unknown, depth = 0): string[] =>
-    !isRecord(node) || depth > 16
-      ? []
-      : [
-          ...(typeof node["$ref"] === "string" ? [node["$ref"]] : []),
-          ...[node["allOf"], node["anyOf"], node["oneOf"]]
-            .filter(Array.isArray)
-            .flatMap((branches: unknown[]) =>
-              branches.flatMap((branch) => referencesOf(branch, depth + 1)),
-            ),
-        ];
   /** `seen` holds the references being expanded, so a definition that refers to itself stops. */
   const expand = (node: unknown, seen: ReadonlySet<string>): SchemaShape[] => {
     if (!isRecord(node) || seen.size > 16) return [ownShape({})];
@@ -1277,8 +1390,10 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
  * way, optional or nullable where the input is required. `unheld_format`: a text field whose
  * description names a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a
  * currency's, that no format, enum or pattern refusing plain words holds, so a value in another
- * notation still decodes. None blocks: whether a field holds a needed value is the publication
- * review's judgment.
+ * notation still decodes. `fixed_field`: a field whose schema allows only one value besides null,
+ * other than a true or false flag, a field only some of its record's alternatives declare, or one
+ * named like an input field. None blocks: whether a field holds a needed value is the publication review's
+ * judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
   const inputs = new Map<string, DeclaredField | undefined>();
@@ -1301,6 +1416,18 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
       flag(field.path, "optional_where_input_required");
     if (input !== undefined && looserThan(field, input)) flag(field.path, "looser_than_input");
     if (unheldFormat(field)) flag(field.path, "unheld_format");
+  }
+  // A true or false flag, a field that tells a union's branches apart and one named like an input
+  // field, which holds the caller's choice, may hold one value on purpose.
+  for (const [path, field] of declaredValues(outputSchema)) {
+    const [value] = field.values;
+    if (
+      field.values.size === 1 &&
+      !field.tag &&
+      typeof value !== "boolean" &&
+      !inputs.has(keyOfPath(path) ?? path)
+    )
+      flag(path, "fixed_field");
   }
   return [...findings.values()];
 };
@@ -1361,6 +1488,7 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
     "is optional or nullable where the input field of the same name is required",
   unheld_format:
     "promises a notation, in its description (YYYY-MM-DD, ISO 8601 or ISO 4217) or as a currency field, that its declared schema does not hold with a pattern, format or enum, so a value in another notation still passes",
+  fixed_field: "is declared to hold only one value",
 };
 
 /**
@@ -1376,5 +1504,5 @@ export const outputChecksNotice = (findings: readonly OutputFinding[]) =>
           meaning: outputCheckMeaning[finding.check],
         })),
         instruction:
-          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format and empty_field until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
+          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format, empty_field and fixed_field until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
       };
