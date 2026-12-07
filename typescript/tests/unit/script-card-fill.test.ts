@@ -195,7 +195,7 @@ describe("a script's card questions and fillCard", () => {
     );
     expect(called).toBe(false);
     expect(Either.isLeft(result) && result.left.message).toBe(
-      "fillCard takes one to four fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
+      "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
     );
     const plain = booking.replace(`handle: answer.cvc`, `handle: answer.code`);
     const second = await run(plain, () =>
@@ -244,6 +244,19 @@ describe("a script's card questions and fillCard", () => {
     ["mixes a handle with a slot", { ...slots, fields: [slots.fields[0], { selector: "#cvc", handle: "{{card.c1}}" }] }],
     ["names slots without the total", { fields: slots.fields }],
     ["names a slot twice", { ...slots, fields: [slots.fields[0], slots.fields[0]] }],
+    ["names an expiry month without its year", { ...slots, fields: [...slots.fields, { selector: "#month", slot: "card_expiry_month" }] }],
+    ["names an expiry year without its month", { ...slots, fields: [...slots.fields, { selector: "#year", slot: "card_expiry_year" }] }],
+    [
+      "names a whole expiry with its month and year",
+      {
+        ...slots,
+        fields: [
+          { selector: "#expiry", slot: "card_expiry" },
+          { selector: "#month", slot: "card_expiry_month" },
+          { selector: "#year", slot: "card_expiry_year" },
+        ],
+      },
+    ],
     ["gives a total with a thousands separator", { ...slots, total: { amount: "1,234.56", currency: "USD" } }],
   ])("refuses a request that %s, before the host", async (_, request) => {
     let called = false;
@@ -304,6 +317,8 @@ describe("source that could read a typed card back", () => {
     ["jsonValue", `return await field.jsonValue();`, "reads a field's value"],
     ["getAttribute(\"value\")", `return await page.locator("#number").getAttribute("value");`, "reads a field's value"],
     ["getAttribute of a name built at run time", `return await page.locator("#number").getAttribute(name);`, "reads a field's value"],
+    ["a chosen option", `return await page.locator("#month option:checked").textContent();`, "reads a field's value"],
+    ["a bare :checked", `return await page.locator("#month :checked").textContent();`, "reads a field's value"],
     ["page.content()", `return await page.content();`, "reads the page's markup"],
     ["innerHTML", `return await page.locator("form").innerHTML();`, "reads the page's markup"],
     ["outerHTML", `return await field.evaluate((e) => e.outerHTML);`, "reads the page's markup"],
@@ -391,7 +406,7 @@ describe("source that could read a typed card back", () => {
         new Map([
           [
             "src/tool.mjs",
-            `${fills}\nawait page.getByRole("button", { name: "Pay" }).click();\nconst label = await page.locator("#n").getAttribute("aria-label");\nconst receipt = "invoice.pdf";`,
+            `${fills}\nawait page.getByRole("button", { name: "Pay" }).click();\nconst label = await page.locator("#n").getAttribute("aria-label");\nconst receipt = "invoice.pdf";\nconst pickup = await page.locator("input[name=pickup]:checked").isChecked();`,
           ],
         ]),
         false,

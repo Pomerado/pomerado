@@ -21,11 +21,11 @@ const CardFillTotal = Schema.Struct({
 });
 export type CardFillTotal = typeof CardFillTotal.Type;
 
-/** One to four card fields, each its own selector, none naming the same card part twice. */
+/** One to five card fields, each its own selector, none naming the same card part twice. */
 const cardFields = <A, I>(field: Schema.Schema<A, I>, part: (field: A) => string, message: string) =>
   Schema.Array(field).pipe(
     Schema.minItems(1),
-    Schema.maxItems(4),
+    Schema.maxItems(5),
     Schema.filter((fields) => new Set(fields.map(part)).size === fields.length, {
       message: () => message,
     }),
@@ -34,7 +34,8 @@ const cardFields = <A, I>(field: Schema.Schema<A, I>, part: (field: A) => string
 /**
  * A card-fill step's fields: each the handle of a card answer (`handleField`), each handle once,
  * or each the card slot a host fills from a payment method, each slot once, with the checkout's
- * total. On a checkout the site opened in a pop-up, either names that pop-up as a sign-in step
+ * total. A checkout that splits the expiry into a month and a year field names both, and no whole
+ * expiry. On a checkout the site opened in a pop-up, either names that pop-up as a sign-in step
  * does.
  */
 export const cardFillFields = <Handled extends { readonly handle: string }, I>(
@@ -50,7 +51,14 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
       fields: cardFields(
         Schema.Struct({
           selector: Selector,
-          slot: Schema.Literal("card_number", "card_expiry", "card_cvc", "billing_postal_code"),
+          slot: Schema.Literal(
+            "card_number",
+            "card_expiry",
+            "card_expiry_month",
+            "card_expiry_year",
+            "card_cvc",
+            "billing_postal_code",
+          ),
         }),
         (field) => field.slot,
         "name each card slot once",
@@ -60,10 +68,19 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
       Schema.filter((step) => step.fields.some((field) => field.slot !== "billing_postal_code"), {
         message: () => "name a card slot besides the billing postal code",
       }),
+      Schema.filter(
+        (step) => {
+          const named = (slot: string) => step.fields.some((field) => field.slot === slot);
+          return named("card_expiry_month")
+            ? named("card_expiry_year") && !named("card_expiry")
+            : !named("card_expiry_year");
+        },
+        { message: () => "name the expiry's month and year fields together, and no whole expiry" },
+      ),
     ),
   );
 
-/** What a script sends: one to four card fields with a card handle each, or a slot each and the total. */
+/** What a script sends: one to five card fields with a card handle each, or a slot each and the total. */
 export const ScriptCardFillRequest = cardFillFields(
   Schema.Struct({ selector: Selector, handle: Schema.String.pipe(Schema.pattern(runCardHandlePattern)) }),
 );
@@ -82,7 +99,7 @@ const FieldReport = Schema.Struct({
 export const ScriptCardFillAnswer = Schema.Union(
   Schema.Struct({
     outcome: Schema.Literal("filled"),
-    fields: Schema.Array(FieldReport).pipe(Schema.maxItems(4)),
+    fields: Schema.Array(FieldReport).pipe(Schema.maxItems(5)),
   }),
   Schema.Struct({
     outcome: Schema.Literal("refused", "failed", "uncertain"),
