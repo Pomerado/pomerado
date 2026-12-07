@@ -44,17 +44,20 @@ const selectedOnly = (selector: string) => {
     : `:is(${css}):is(${selected})`;
 };
 
+/** A button named for going on, which the replay presses only where it sits in no form. */
+const goOn = "role=button[name=/^(continue|next|submit|verify)$/i]";
+
 /**
  * The controls that send the picked option's choice, in order: a button named for requesting the
  * code, else, for an option a CSS selector picks (`only`), the submit of the form it sits in, else
- * a button named for going on.
+ * `goOn`.
  */
 const confirms = (only: string, role: boolean) => [
   "role=button[name=/^(request|send|get)\\b.{0,30}\\bcodes?$/i]",
   ...(role
     ? []
     : [`form:has(${only}) :is(button[type="submit" i], input[type="submit" i], button:not([type]))`]),
-  "role=button[name=/^(continue|next|submit|verify)$/i]",
+  goOn,
 ];
 
 /** Whether a look found none of the step's controls: they are absent, or their pop-up closed. */
@@ -68,12 +71,13 @@ const absent = (found: AutofillRefusal | AutofillInspection) =>
  * waits for the screen's own control that sends the choice, such as a Request code button, which
  * the recording never needed where the method's own click sent the code. The replay presses the
  * first of `confirms` with one visible match on the option's page that is none of the screen's
- * method controls, once, with no value, judged and clicked as a recorded submit is, and says
- * whether it was clicked, after which the code screen gets a wait of its own. Anything else
- * presses nothing, so the replay ends as before: a native select's option, a control that shows
- * unselected, gone or ambiguous, or no such press found. An option whose own click sends the code
- * but whose code screen never shows in the wait, with the option still shown selected and such a
- * button on its page, gets that one press too.
+ * method controls, `goOn` only outside every form (its `submitMethod` null), once, with no value,
+ * judged and clicked as a recorded submit is, and says whether it was clicked, after which the
+ * code screen gets a wait of its own. Anything else presses nothing, so the replay ends as
+ * before: a native select's option, a control that shows unselected, gone or ambiguous, or no
+ * such press found. An option whose own click sends the code but whose code screen never shows in
+ * the wait, with the option still shown selected and such a button on its page, gets that one
+ * press too.
  */
 export const confirmPickedMethod = <
   E extends YieldableError,
@@ -112,6 +116,7 @@ export const confirmPickedMethod = <
         "outcome" in found ||
         found.page !== option.page ||
         found.screen.origin !== option.screen.origin ||
+        (selector === goOn && found.targets.submit?.submitMethod !== null) ||
         controls.some(
           (control) =>
             !("outcome" in control) &&
