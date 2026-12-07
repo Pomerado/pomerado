@@ -930,10 +930,12 @@ export const untrustedTarget = (
       return refusedAt(index, target, cardCheck, evidence);
     }
     // A date also goes into an enabled select or dropdown, which takes a choice, not typing, and a
-    // code into the named choices it is picked from (`choices`).
+    // code into the named choices it is picked from (`choices`). A split card expiry's month or year
+    // goes into an enabled select too, which a host's card fill picks by its option's value.
+    const slot = step.fields[index]?.slot;
     const choosable =
-      step.fields[index]?.slot === "date_of_birth" &&
-      (target.control === "select" || target.control === "combobox");
+      (slot === "date_of_birth" && (target.control === "select" || target.control === "combobox")) ||
+      ((slot === "card_expiry_month" || slot === "card_expiry_year") && target.control === "select");
     const toType = splitCode ? index === from : index >= from;
     const later =
       trust.postalCodeAfterCard === true && step.fields[index]?.slot === "billing_postal_code";

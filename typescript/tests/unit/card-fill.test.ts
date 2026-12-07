@@ -280,6 +280,14 @@ describe("the card branch of the typing guard", () => {
     ).toMatchObject({ outcome: "refused", reason: "credential_target_refused" });
   });
 
+  it("takes a select only for a split expiry's month or year", () => {
+    const select = { ...target(stripeFrame), editable: false, control: "select" as const };
+    const judged = (slot: FillSlot) => untrustedTarget({ fields: [select], submit: null }, step(slot), trust, 0);
+    expect(judged("card_expiry_month")).toBeUndefined();
+    expect(judged("card_expiry_year")).toBeUndefined();
+    expect(judged("card_expiry")).toMatchObject({ outcome: "refused", reason: "not_editable" });
+  });
+
   it("refuses a card step whose page's top document is off the site", async () => {
     const { page } = scriptedPage({ topUrl: "https://checkout.stripe.com/c/pay/cs_test" });
     const inspected = await Effect.runPromise(
