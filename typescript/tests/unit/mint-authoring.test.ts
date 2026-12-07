@@ -1926,7 +1926,7 @@ it("renders the pinned standalone authoring", async () => {
   ]).toStrictEqual([
     ["930e36a21588abad4bc215ac66802b1fe281bfaff73bb0c7cf7309d636a64d48", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
-    ["62d56faa29ea73c20696d827a2c1b2228f719b06c8f876f06939bdb6635aabd5", "auth"],
+    ["9ea92581d8fabd34b4d87c15eef704182d3c747592b9aec72fbfe391d5e07e89", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
@@ -1934,7 +1934,7 @@ it("renders the pinned standalone authoring", async () => {
     ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
     ["10f62f79e921049f56117db06b521a10be31ba5544836319de8cd3719d3ae59d", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
-    ["3d0e5448cd78af30b6d757dade0e0493f187f0c12160f68785423cc0bf1ba9a1", "workspace/AGENTS.md"],
+    ["91ccc3667a4d0d46efbebfd10fb1521a9d4ada88643d732465fe4cd3dce723db", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
 });
@@ -2055,7 +2055,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
     ["d2a7b236292b47e9e29a652672956cb6304a12feb71e07f0fa27b8f6da64f76a", "search"],
-    ["814ae519c3ef257f5780376c98f048bedcb9f20746cb95d465f88785d8eeb440", "workspace/AGENTS.md"],
+    ["ce54b6013d29ad577f965c719b5011d85764cc572a8324b82a99ec7b2ecf8e29", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),

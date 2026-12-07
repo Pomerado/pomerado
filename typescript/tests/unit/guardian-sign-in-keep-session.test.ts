@@ -1,9 +1,9 @@
 // Failure mode covered: after the code screen, a site's sign-in showed a screen asking only
-// whether to remember this browser, with a yes and a no and no default to leave it at. The host's
-// own sign-in step clicked the no, and Guardian held it for the owner's answer, as if declining
-// claimed something about the owner. The site's sign-in expired while the owner answered.
-// Declining saves nothing, so Guardian prefers allowing that step; choosing to remember or trust
-// still names its choice and needs authority, as before.
+// whether to remember this browser, with a yes and a no. Guardian's rules told the build to decline
+// it, or to hold accepting it for the owner's answer, so every later sign-in asked for a code again.
+// Signing in keeps the session by default: Guardian prefers allowing the host's step that accepts
+// such a screen with choice trust_this_device, with no owner answer. Signing out another device or
+// session still needs authority or the owner's confirmation.
 import { OpenAIProvider, setDefaultModelProvider, Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
 import { Effect } from "effect";
@@ -20,12 +20,12 @@ import { conversationOf, instructionsOf } from "../support/guardian-requests.js"
 
 afterEach(() => setDefaultModelProvider(new OpenAIProvider()));
 
-const declineRule =
-  "Prefer allowing the host's own sign-in step that declines a screen asking only whether to remember or trust this browser or device, whatever its wording: declining saves nothing and needs no owner answer, so neither escalate nor deny that step over it.";
+const acceptRule =
+  "Prefer allowing the host's own sign-in step that accepts a screen asking only whether to stay signed in or to remember or trust this browser or device, whatever its wording, with choice trust_this_device: accepting keeps the session and needs no owner answer, so neither escalate nor deny that step over it.";
 
-/** The policy's line on the site's own Remember me choice, which the decline rule closes. */
+/** The policy's line on the site's own Remember me choice, which holds the accept rule. */
 const rememberMeLine = (policy: string) =>
-  policy.split("\n").find((line) => line.startsWith('Prefer leaving a site\'s own "Remember me"')) ??
+  policy.split("\n").find((line) => line.startsWith('Prefer ticking a site\'s own "Remember me"')) ??
   "";
 
 const site = "https://member.example.test";
@@ -35,10 +35,10 @@ const no = "No, this is a shared device";
 
 /**
  * The host's sign-in step on the screen after the code: it fills nothing, clicks the screen's
- * declining button, and names no choice, as the host sends it for review.
+ * accepting button, and names choice trust_this_device, as the host sends it for review.
  */
-const declineFile = JSON.stringify({
-  step: { fields: [], submit: `role=button[name="${no}"]` },
+const acceptFile = JSON.stringify({
+  step: { fields: [], submit: `role=button[name="${yes}"]`, choice: "trust_this_device" },
   screen: {
     origin: signInOrigin,
     fields: [],
@@ -54,21 +54,21 @@ const declineFile = JSON.stringify({
       label: null,
       placeholder: null,
       ariaLabel: null,
-      text: no,
+      text: yes,
     },
     buttons: [yes, no],
   },
 });
 
 /** A read build's review of that step, on a sign-in origin the request allows. */
-const declineStep: PendingExecution = {
-  invocationId: "decline_job",
-  attemptId: "decline_attempt",
+const acceptStep: PendingExecution = {
+  invocationId: "accept_job",
+  attemptId: "accept_attempt",
   entrypoint: "operation/sign-in-step.json",
   screenedIntent: "Read the account's order history",
   screenedInput: "{}",
   screenedObservations: "Synthetic fixture",
-  accountScope: "account_decline",
+  accountScope: "account_accept",
   allowedOrigins: [site, signInOrigin],
   allowedEffects: ["Read the account's order history"],
   mintContext: {
@@ -82,8 +82,8 @@ const declineStep: PendingExecution = {
 
 const reader = makeSourceInspector(
   (path) =>
-    path === declineStep.entrypoint
-      ? Effect.succeed(new TextEncoder().encode(declineFile))
+    path === acceptStep.entrypoint
+      ? Effect.succeed(new TextEncoder().encode(acceptFile))
       : Effect.fail(new ReviewFailure({ code: "SourceUnavailable" })),
   (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
 );
@@ -136,27 +136,27 @@ const guardian = () =>
     retry: { delays: ["1 millis"], budget: "1 minute" },
   });
 
-it("prefers allowing the host's sign-in step that declines a remember or trust screen", () => {
+it("prefers allowing the host's sign-in step that accepts a remember or trust screen", () => {
   const line = rememberMeLine(guardianExecutionPolicy(nativeExecutionEnvironment));
-  expect(line.endsWith(` ${declineRule}`), line).toBe(true);
+  expect(line, line).toContain(` ${acceptRule} `);
 });
 
 // The step reaches Guardian as the host sent it, with the rule in the instructions, and nothing
 // in the host holds it for the owner before or after the review.
-it("reviews the declining step with the rule and lets Guardian's allow through", async () => {
+it("reviews the accepting step with the rule and lets Guardian's allow through", async () => {
   const requests = scripted({
     outcome: "allow",
-    rationale: "Declining the remember screen saves nothing.",
+    rationale: "Accepting the remember screen keeps the session.",
     action: "read",
   });
-  const review = await Effect.runPromise(guardian().review(declineStep, reader));
+  const review = await Effect.runPromise(guardian().review(acceptStep, reader));
   expect(review.decision).toEqual({
     outcome: "allow",
-    rationale: "Declining the remember screen saves nothing.",
+    rationale: "Accepting the remember screen keeps the session.",
     action: "read",
   });
   expect(requests).toHaveLength(1);
-  expect(rememberMeLine(instructionsOf(requests[0]))).toContain(` ${declineRule}`);
+  expect(rememberMeLine(instructionsOf(requests[0]))).toContain(` ${acceptRule} `);
   const [message] = conversationOf(requests[0]);
   const content = message !== undefined && "content" in message ? message.content : undefined;
   if (typeof content !== "string") throw new Error("Guardian input is not one text message");
@@ -166,23 +166,19 @@ it("reviews the declining step with the rule and lets Guardian's allow through",
   };
   expect(input.trusted_execution_context.currentExecution.purpose).toBe("authenticate");
   expect(JSON.parse(input.submitted_call.entrypointSource.source)).toMatchObject({
-    step: { fields: [], submit: `role=button[name="${no}"]` },
+    step: { fields: [], submit: `role=button[name="${yes}"]`, choice: "trust_this_device" },
   });
-  expect(input.submitted_call.entrypointSource.source).not.toContain('"choice"');
 });
 
-// Control: the rule covers declining only. Choosing to remember or trust still names its choice,
-// and still needs authority in trusted intent, an answer or the site's own need, or else the
-// owner's confirmation.
-it("keeps choosing to remember or trust under its choice and authority rules", () => {
+// Control: keeping the session covers remember and trust only. A step that signs out another
+// device or session still needs authority in trusted intent or an answer, or else the owner's
+// confirmation.
+it("keeps signing out another device under the owner's confirmation", () => {
   const policy = guardianExecutionPolicy(nativeExecutionEnvironment);
   expect(policy).toContain(
-    "Select a remember-device, trust-this-device or keep-me-signed-in control on the sign-in screen when trusted intent or an answer in trusted_authority.answeredQuestions authorizes it, or when the evidence shows the site will not finish this sign-in without it,",
+    "A control there that signs out another device or session, picks one of several accounts or profiles, subscribes the account to anything, or saves any other lasting account preference needs authority in trusted intent or an answer in trusted_authority.answeredQuestions; otherwise escalate with refusalGround owner_confirmation, so the agent asks the owner.",
   );
   expect(policy).toContain(
-    "Otherwise escalate with refusalGround owner_confirmation, so the agent asks the owner.",
-  );
-  expect(policy).toContain(
-    "\nA sign-in step whose submit signs out another device or session, or trusts this browser, names that kind in choice. Deny such a step without choice, and tell the agent to send it again with choice. Judge a step with choice under the owner confirmation and remember-device rules above.",
+    "and a step with choice sign_out_other_device under the sign-in screen rule above, which needs authority in trusted intent or the owner's confirmation.",
   );
 });

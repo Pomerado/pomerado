@@ -60,10 +60,10 @@ const call = (name: string, input: object, callId = name): ModelResponse => ({
   ],
 });
 
-const trustStep = {
+const storeStep = {
   purpose: "explore",
   target: "liveBrowser",
-  entrypoint: "src/trust.ts",
+  entrypoint: "src/default-store.ts",
   fixtureRefs: [],
   caseFilter: [],
   maxWorkers: 1,
@@ -71,11 +71,11 @@ const trustStep = {
 };
 
 const prompt =
-  "The sign-in screen offers a \"Trust this device\" box. Ticking it lets the site remember the build's browser for this account. Tick it?";
+  "The account page offers a \"Save as my default store\" box. Ticking it changes the store the account opens with on every visit. Tick it?";
 
 /** The minter's confirm question, naming the refusal whose step it asks about. */
 const confirmQuestion = (reviewId: string) => ({
-  questions: [{ id: "trust_device", type: "confirm", prompt, confirmsReview: reviewId }],
+  questions: [{ id: "default_store", type: "confirm", prompt, confirmsReview: reviewId }],
 });
 
 /** The reviewId of the latest refusal the minter read, from its request's history. */
@@ -109,16 +109,16 @@ const decision = (value: Record<string, unknown>): ModelResponse["output"] => [
 
 const askOwner = decision({
   outcome: "escalate",
-  rationale: "Ticking the trust box saves a lasting choice; ask the owner first.",
+  rationale: "Ticking the default store box saves a lasting choice; ask the owner first.",
   refusal: "correctable",
   refusalGround: "owner_confirmation",
 });
 
 const reader = makeSourceInspector(
   (path) =>
-    path === "src/trust.ts"
+    path === "src/default-store.ts"
       ? Effect.succeed(
-          new TextEncoder().encode("await page.getByLabel('Trust this device').check();"),
+          new TextEncoder().encode("await page.getByLabel('Save as my default store').check();"),
         )
       : Effect.fail(new ReviewFailure({ code: "SourceUnavailable" })),
   (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
@@ -208,7 +208,7 @@ const guardianHost = (outputs: readonly ModelResponse["output"][]) => {
     askInput: (candidate) =>
       Effect.gen(function* () {
         asked.push(candidate);
-        const answers = { trust_device: { type: "confirm" as const, value: { confirmed: true } } };
+        const answers = { default_store: { type: "confirm" as const, value: { confirmed: true } } };
         answered.push(
           ...(yield* answersForReview(candidate, answers, (text) => Effect.succeed(text))),
         );
@@ -234,19 +234,19 @@ it("runs the step the owner confirmed after Guardian held it for that confirmati
   const f = await fixture(
     (request, index) =>
       [
-        call("execute", trustStep, "trust_1"),
+        call("execute", storeStep, "store_1"),
         call("request_input", confirmQuestion(refusedReviewId(request)), "ask"),
-        call("execute", trustStep, "trust_2"),
+        call("execute", storeStep, "store_2"),
       ][index] ?? prose("Stopping."),
     host.dependencies,
     { effect: "read" },
   );
   await f.run();
-  expect(host.ran).toEqual(["src/trust.ts"]);
+  expect(host.ran).toEqual(["src/default-store.ts"]);
   expect(host.reviews).toHaveLength(4);
   // The owner reads a plain confirm: the mark stays between the minter, the host and Guardian.
   expect(host.asked).toEqual([
-    { questions: [{ id: "trust_device", type: "confirm", prompt }] },
+    { questions: [{ id: "default_store", type: "confirm", prompt }] },
   ]);
 });
 
@@ -275,7 +275,7 @@ it("refuses a confirm question that reuses the id of a question the owner alread
   const f = await fixture(
     (request, index) =>
       [
-        call("execute", trustStep, "trust_1"),
+        call("execute", storeStep, "store_1"),
         call("request_input", confirmQuestion(refusedReviewId(request)), "ask_1"),
         call("request_input", confirmQuestion(refusedReviewId(request)), "ask_2"),
       ][index] ?? prose("Stopping."),

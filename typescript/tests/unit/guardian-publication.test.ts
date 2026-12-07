@@ -1188,25 +1188,25 @@ describe("the publication policy", () => {
     );
   });
 
-  // A site's own "Remember me" choice left at its default keeps the owner's session for later
-  // runs. It is not a safety default, so neither review denies the host's sign-in step over it.
-  it("leaves a site's own Remember me choice at its default in both reviews", () => {
+  // A site's own "Remember me" choice keeps the owner's session for later runs, so both reviews
+  // prefer it ticked. It is not a safety default, so neither denies the host's sign-in step over it.
+  it("prefers a site's own Remember me choice ticked in both reviews", () => {
     const rule =
-      "Prefer leaving a site's own \"Remember me\" or \"Keep me signed in\" choice at its default on the tool's own sign-in. It keeps the account owner's session, which later runs rely on, and it is not a safety default. Never deny the host's own sign-in step over that choice.";
+      "Prefer ticking a site's own \"Remember me\", \"Keep me signed in\" or \"Stay signed in\" choice on the tool's own sign-in, and leaving it ticked when the page ticked it. It keeps the account owner's session, which spares later runs a sign-in and a code, and it is not a safety default. Never deny the host's own sign-in step over that choice.";
     expect(publicationSafetyDefaultPolicy).toContain(` ${rule} `);
     expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(`\n${rule} `);
   });
 
-  // A screen that only asks whether to remember or trust this browser has no default to leave it
-  // at. Declining it saves nothing, so neither review holds the host's sign-in step that declines
-  // it, and the publication review reads the same step in the saved sign-in.
-  it("prefers allowing the host's sign-in step that declines a remember or trust screen in both reviews", () => {
+  // A screen that only asks whether to stay signed in or to remember or trust this browser keeps
+  // the session when accepted, so neither review holds the host's sign-in step that accepts it with
+  // its choice, and the publication review reads the same step in the saved sign-in.
+  it("prefers allowing the host's sign-in step that accepts a remember or trust screen in both reviews", () => {
     const rule =
-      "Prefer allowing the host's own sign-in step that declines a screen asking only whether to remember or trust this browser or device, whatever its wording: declining saves nothing and needs no owner answer, so neither escalate nor deny that step over it.";
-    expect(publicationSafetyDefaultPolicy.endsWith(` ${rule}`)).toBe(true);
+      "Prefer allowing the host's own sign-in step that accepts a screen asking only whether to stay signed in or to remember or trust this browser or device, whatever its wording, with choice trust_this_device: accepting keeps the session and needs no owner answer, so neither escalate nor deny that step over it.";
+    expect(publicationSafetyDefaultPolicy).toContain(` ${rule} `);
     expect(guardianPublicationPolicy).toContain(publicationSafetyDefaultPolicy);
     expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
-      ` names that box. An agent's own step that changes such a box still follows the sign-in screen rule above. ${rule}\n`,
+      ` An agent's own step that changes such a box follows the sign-in screen rule above. ${rule} `,
     );
   });
 
