@@ -3433,6 +3433,14 @@ export interface MintDependencies {
    */
   readonly hostChallengeRefused?: () => boolean;
   /**
+   * Whether the host saw the site block this build in this attempt, on evidence it records itself,
+   * such as the site's own block page, a wait the site asks for longer than the host waits, or an
+   * edge's refusal of a sign-in: a stop no answer from the owner gets past. The harness reads it
+   * before a new build's site gap or caller stop goes back to ask the owner (`owner_not_asked`),
+   * which it then skips. Absent, the harness knows only its own records.
+   */
+  readonly hostSiteBlocked?: () => boolean;
+  /**
    * Whether the host refused the sign-in's latest `signedIn` although the page showed the
    * signed-in marker, because no screen of that sign-in submitted the login's identifier with a
    * password or code (`credentials_not_submitted`), and that sign-in had sent at least one screen,

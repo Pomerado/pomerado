@@ -4837,7 +4837,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A question Guardian turned away reached nobody. A sign-in that never confirmed keeps its
         // own ending: the site never judged the task. So does a stop at the site's block, which no
         // answer gets past: a block or challenge on a live test's browser, a challenge the host
-        // could not get past, or the latest step failing at a bot check or rate limit.
+        // could not get past, a block the host saw, or the latest step failing at a bot check or
+        // rate limit.
         if (
           (reason === "site_lacks_capability" || reason === "caller_input") &&
           request.mode === "mint" &&
@@ -4849,6 +4850,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !ownerRefused &&
           !testBrowserBlocked &&
           dependencies.hostChallengeRefused?.() !== true &&
+          dependencies.hostSiteBlocked?.() !== true &&
           executions.at(-1)?.siteAccess === undefined
         ) {
           ownerAskOffered = true;

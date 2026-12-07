@@ -674,12 +674,13 @@ it.each([
 });
 
 // A build that asked its owner nothing has its first site gap sent back once, and the next report
-// ends it. A build that asked, or that the site's challenge stopped, ends at once.
+// ends it. A build that asked, or that the site blocked, ends at once.
 it.each([
-  { effect: "write", asked: false, blocked: false, refused: true },
-  { effect: "write", asked: true, blocked: false, refused: false },
-  { effect: "read", asked: false, blocked: false, refused: true },
-  { effect: "read", asked: false, blocked: true, refused: false },
+  { effect: "write", asked: false, blocked: "none", refused: true },
+  { effect: "write", asked: true, blocked: "none", refused: false },
+  { effect: "read", asked: false, blocked: "none", refused: true },
+  { effect: "read", asked: false, blocked: "challenge", refused: false },
+  { effect: "read", asked: false, blocked: "site", refused: false },
 ] as const)(
   "refuses a $effect build's first site gap once only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
   async ({ effect, asked, blocked, refused }) => {
@@ -702,7 +703,8 @@ it.each([
     const f = await fixture(
       (_request, index) => calls[index] ?? prose("Stopping."),
       {
-        hostChallengeRefused: () => blocked,
+        hostChallengeRefused: () => blocked === "challenge",
+        hostSiteBlocked: () => blocked === "site",
         ...(asked
           ? { askInput: () => Effect.succeed({ report: { type: "text", value: "The first." } }) }
           : {}),
