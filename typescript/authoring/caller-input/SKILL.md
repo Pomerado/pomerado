@@ -231,7 +231,9 @@ already asked for, or to solve a CAPTCHA.
      parts: call `fillCard({ fields: [{ selector, slot }], total })` in the act step that
      presses pay, never as a `card_fill` execution, with each card field's own CSS selector, matching one editable field across the page's frames,
      even inside the payment processor's frame, its slot
-     (`card_number`, `card_expiry`, `card_cvc`) and the order total the checkout shows as
+     (`card_number`, `card_expiry`, `card_cvc`; an expiry split into a month field and a year
+     field takes `card_expiry_month` and `card_expiry_year` instead of `card_expiry`, filled
+     as two digits and four) and the order total the checkout shows as
      `{ amount, currency }`. On a checkout the site opened in a pop-up, also pass
      `popup: { opener: "primary", origin }` as a sign-in step names it. The host fills
      the card and clicks nothing, so the step that calls `fillCard` goes straight on to

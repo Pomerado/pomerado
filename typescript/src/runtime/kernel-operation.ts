@@ -192,7 +192,9 @@ export interface KernelOperationContext<
    * that fills the card from a payment method. Pass each field's own selector, even inside a
    * payment processor's frame, with its slot (card_number, card_expiry, card_cvc or
    * billing_postal_code, which the host fills from the payer's billing address), each slot once,
-   * and the order total the checkout shows. The host fills only when the page's top document
+   * and the order total the checkout shows. An expiry split into a month and a year field takes
+   * card_expiry_month and card_expiry_year in place of card_expiry: the host fills the month as two
+   * digits and the year as four. The host fills only when the page's top document
    * is on this site and each field is on the site or in a frame on an allowlisted payment
    * processor's origin. It clicks nothing: submit the payment in the same step's calls right
    * after it, under the write's commit rules. It returns `outcome: "filled"` with each field's
@@ -839,7 +841,7 @@ const scriptFillCard =
     });
     if (Either.isLeft(request))
       throw new OperationFailure(
-        "fillCard takes one to four fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
+        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
         { dispatch: "not_sent" },
       );
     const resume = options.deadline.suspend();
