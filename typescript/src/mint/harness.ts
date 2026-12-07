@@ -2019,7 +2019,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * The latest judged live test batch held a case the site blocked, or challenged past the
        * host's gate, and no finish_build since: the attempt's latest stop on record is the site's,
        * on a browser the host opened, so a `caller_input` report is refused as
-       * `caller_input_site_block`. In memory: a takeover starts without it.
+       * `caller_input_site_block`, and no report goes back to ask the owner (`owner_not_asked`). In
+       * memory: a takeover starts without it.
        */
       let testBrowserBlocked = false;
       const destinationEvidenceInstruction = {
@@ -4834,7 +4835,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A new build that asked its owner nothing (no answer, no question left unanswered, no
         // no) has its first site gap or caller stop sent back once to ask, and the next is taken.
         // A question Guardian turned away reached nobody. A sign-in that never confirmed keeps its
-        // own ending: the site never judged the task.
+        // own ending: the site never judged the task. So does a stop at the site's block, which no
+        // answer gets past: a block or challenge on a live test's browser, a challenge the host
+        // could not get past, or the latest step failing at a bot check or rate limit.
         if (
           (reason === "site_lacks_capability" || reason === "caller_input") &&
           request.mode === "mint" &&
@@ -4843,7 +4846,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !ownerAskOffered &&
           answeredQuestions.size === 0 &&
           !unanswered &&
-          !ownerRefused
+          !ownerRefused &&
+          !testBrowserBlocked &&
+          dependencies.hostChallengeRefused?.() !== true &&
+          executions.at(-1)?.siteAccess === undefined
         ) {
           ownerAskOffered = true;
           return refused(

@@ -3427,7 +3427,9 @@ export interface MintDependencies {
    * this attempt or in the run the build repairs: a solver or wait that failed, so no step left in
    * the attempt can run on the site, and a minter that tries again on a new browser meets the same
    * check. A `host_refused` block stands on it, named as the source `challenge`. The harness reads
-   * it when the minter reports `host_refused`. Absent, the harness knows only its own refusals.
+   * it when the minter reports `host_refused`, and before a new build's site gap or caller stop
+   * goes back to ask the owner (`owner_not_asked`), which it then skips. Absent, the harness knows
+   * only its own refusals.
    */
   readonly hostChallengeRefused?: () => boolean;
   /**
