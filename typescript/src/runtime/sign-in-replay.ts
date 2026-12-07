@@ -1,5 +1,5 @@
 import { Data, Effect } from "effect";
-import type { AutofillPopup } from "../destinations/autofill-contracts.js";
+import type { AutofillPopup, SignInChoice } from "../destinations/autofill-contracts.js";
 import type { AutofillSignedInCheck } from "../destinations/autofill-step.js";
 import { type MarkerSettle, settledMarkerCheck } from "../destinations/marker-settle.js";
 import { handsOffSignIn } from "../destinations/autofill-recipe.js";
@@ -354,6 +354,13 @@ const afterRejection = (
     return yield* correctedLogin(paired, held, retryState, correct);
   });
 
+/**
+ * The choices a recorded sign-in screen names that a local run presses unless its caller says
+ * otherwise: trusting this browser, which keeps the session so later runs need no sign-in or code
+ * again. Signing out another device or session is never allowed by default.
+ */
+export const localSignInChoices: readonly SignInChoice[] = ["trust_this_device"];
+
 /** Why a value the sign-in needed was not given, as the run reports it. */
 const unanswered = (_cause: unknown, field?: string) =>
   new SignInRunFailed({ code: "NeedsInput", reason: field ?? "sign_in_value" });
@@ -400,6 +407,11 @@ export const signInForRun = <E>(input: SignInBy & {
   readonly allowCantTell?: boolean;
   /** Whether this host already signed in on this browser; false unless a caller says so. */
   readonly signedInBefore?: boolean;
+  /**
+   * The choices a recorded screen names whose control this run presses (`localSignInChoices` by
+   * default); the run stops before any other choice screen. An empty list allows none.
+   */
+  readonly allowedChoices?: readonly SignInChoice[];
   /**
    * The values the site rejected and the corrections asked, kept across the sign-ins of one run;
    * a new one by default. A verified sign-in clears it.
@@ -478,6 +490,7 @@ export const signInForRun = <E>(input: SignInBy & {
             }),
         },
         sent: { current: false },
+        hosted: { allowedChoices: input.allowedChoices ?? localSignInChoices },
         ...(workspace === undefined ? {} : { workspace }),
         ...(input.timing === undefined ? {} : { timing: input.timing }),
       };

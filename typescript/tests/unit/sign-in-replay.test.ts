@@ -6,6 +6,7 @@ import type {
   AutofillStep,
   AutofillStepReport,
 } from "../../src/destinations/autofill-step.js";
+import type { SignInChoice } from "../../src/destinations/autofill-contracts.js";
 import type { SignInRecipe } from "../../src/destinations/sign-in-recipe.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { makeRunSecrets } from "../../src/inputs/secrets.js";
@@ -357,6 +358,7 @@ const signIn = (
   ask: ReturnType<typeof owner>["ask"],
   entryUrl = `${origin}/login`,
   allowCantTell = true,
+  allowedChoices?: readonly SignInChoice[],
 ) => {
   const secrets = makeRunSecrets();
   return Effect.runPromise(
@@ -373,6 +375,7 @@ const signIn = (
         siteOrigin: origin,
         timing: { stepWaitMs: 60, pollMs: 2 },
         ...(allowCantTell ? { allowCantTell } : {}),
+        ...(allowedChoices === undefined ? {} : { allowedChoices }),
       }),
     ),
   );
@@ -553,6 +556,43 @@ it("stops before a version 13 choice screen's control when the run does not allo
   );
   // The login went out, and the screen's control was never clicked.
   expect(fake.fills).toEqual([{ page: "login", values: [account.username, account.password] }]);
+});
+
+/** A version 13 recipe whose screen after the login names `choice` and leads to a code screen. */
+const choiceRecipe = (choice: SignInChoice): SignInRecipe => ({
+  version: 13,
+  steps: [
+    loginStep,
+    { page: `${origin}/method`, fields: [], submit: "#by-text", submittedBy: "host", choice },
+    { page: `${origin}/code`, fields: [{ selector: "#code", slot: "code" }], submit: "#verify" },
+  ],
+  signedIn: { selector: "#account" },
+});
+
+// Signing in keeps the session by default: a local run presses a screen that trusts this browser,
+// so later runs need no sign-in or code again.
+it("presses a trust-this-browser screen by default and signs in", async () => {
+  const fake = fakeSite({ method: true, code: true });
+  const { ask, asked } = owner();
+  expect(await signIn(choiceRecipe("trust_this_device"), fake, ask)).toEqual(
+    Either.right({ alreadySignedIn: false }),
+  );
+  expect(kinds(asked)).toEqual(["credential:missing_credentials", "code"]);
+});
+
+// A caller that allows no choice still stops before that screen, and signing out another device
+// is never allowed by default.
+it("stops before a trust screen a caller opts out of, and before signing out another device", async () => {
+  const optedOut = fakeSite({ method: true, code: true });
+  expect(await signIn(choiceRecipe("trust_this_device"), optedOut, owner().ask, undefined, true, [])).toEqual(
+    Either.left(new SignInRunFailed({ code: "RecipeFailed", reason: "sign_in_choice_not_allowed" })),
+  );
+  const signOut = fakeSite({ method: true, code: true });
+  expect(await signIn(choiceRecipe("sign_out_other_device"), signOut, owner().ask)).toEqual(
+    Either.left(new SignInRunFailed({ code: "RecipeFailed", reason: "sign_in_choice_not_allowed" })),
+  );
+  for (const fake of [optedOut, signOut])
+    expect(fake.fills).toEqual([{ page: "login", values: [account.username, account.password] }]);
 });
 
 /** A code screen, on the site's own origin unless `at` says otherwise. */
