@@ -49,11 +49,11 @@ const goOn = "role=button[name=/^(continue|next|submit|verify)$/i]";
 
 /**
  * The controls that send the picked option's choice, in order: a button named for requesting the
- * code, else, for an option a CSS selector picks (`only`), the submit of the form it sits in, else
- * `goOn`.
+ * code, never for a new one, another one or one again, which would resend it, else, for an option
+ * a CSS selector picks (`only`), the submit of the form it sits in, else `goOn`.
  */
 const confirms = (only: string, role: boolean) => [
-  "role=button[name=/^(request|send|get)\\b.{0,30}\\bcodes?$/i]",
+  "role=button[name=/^(?!.*\\b(new|another|again)\\b)(request|send|get)\\b.{0,30}\\bcodes?$/i]",
   ...(role
     ? []
     : [`form:has(${only}) :is(button[type="submit" i], input[type="submit" i], button:not([type]))`]),
@@ -107,16 +107,21 @@ export const confirmPickedMethod = <
     const awaitedPopup = awaited.popup === undefined ? {} : { popup: awaited.popup };
     if (!absent(yield* input.hooks.inspect({ fields: code, ...awaitedPopup }))) return false;
     if (!absent(yield* input.hooks.inspect({ fields: unrecordedCodeStep.fields }))) return false;
-    const controls = yield* Effect.forEach(methods, (method) =>
-      input.hooks.inspect(press(method.selector)),
-    );
+    // The screen's method controls, read once a press is found.
+    let controls: readonly (AutofillRefusal | AutofillInspection)[] | undefined;
     for (const selector of confirms(only, /^\s*role=/iu.test(picked ?? ""))) {
       const found = yield* input.hooks.inspect(press(selector));
       if (
         "outcome" in found ||
         found.page !== option.page ||
         found.screen.origin !== option.screen.origin ||
-        (selector === goOn && found.targets.submit?.submitMethod !== null) ||
+        (selector === goOn && found.targets.submit?.submitMethod !== null)
+      )
+        continue;
+      controls ??= yield* Effect.forEach(methods, (method) =>
+        input.hooks.inspect(press(method.selector)),
+      );
+      if (
         controls.some(
           (control) =>
             !("outcome" in control) &&
