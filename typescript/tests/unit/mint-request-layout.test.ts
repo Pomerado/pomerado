@@ -154,7 +154,8 @@ const firstBody = async (
   const wire = wireMinter(() => [blocked]);
   const f = await fixture(() => Promise.reject(new Error("Unused")), { ...host, model: wire.model }, request);
   await f.run();
-  expect(wire.bodies).toHaveLength(1);
+  // A new build's first site gap goes back once to ask its owner, so it sends the report again.
+  expect(wire.bodies).toHaveLength(request.mode === "maintenance" ? 1 : 2);
   return wire.bodies[0] as Body;
 };
 
@@ -236,7 +237,7 @@ it("refuses a tool the build does not offer and a signInStep on a managed sign-i
   });
   await f.run();
 
-  expect(wire.bodies).toHaveLength(3);
+  expect(wire.bodies).toHaveLength(4);
   expect(JSON.parse(results(wire.bodies[1]).get("captcha") ?? "{}")).toMatchObject({
     status: "tool_failed",
     reason: "tool_not_offered",
@@ -432,7 +433,7 @@ it("sends a request a provider refuses for a prompt-cache setting once more with
   };
   // A provider that takes the settings gets one request per model call, settings and all.
   const taken = await run();
-  expect(taken).toHaveLength(2);
+  expect(taken).toHaveLength(3);
   expect(taken[0]?.["prompt_cache_options"]).toEqual({ mode: "implicit" });
   expect(JSON.stringify(taken[0]?.input[0])).toContain('"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"}');
   expect(taken[1]?.["prompt_cache_options"]).toEqual({ mode: "implicit", comparison_response_id: "resp_1" });
@@ -449,7 +450,7 @@ it("sends a request a provider refuses for a prompt-cache setting once more with
         }
       : undefined,
   );
-  expect(refused).toHaveLength(3);
+  expect(refused).toHaveLength(4);
   const [first, resent, second] = refused;
   // The refused request is the one the accepting provider got, sent once more without the settings.
   expect(first).toEqual(taken[0]);

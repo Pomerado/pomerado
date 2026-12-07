@@ -86,7 +86,7 @@ it("offers execute with signInStep to the model on an autofill site", async () =
       effect: "read",
     }).pipe(Effect.provideService(MintServices, dependencies)),
   );
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(2);
   const execute = requests[0]?.tools.find((tool) => tool.name === "execute");
   expect(JSON.stringify(execute ?? null)).toContain("signInStep");
   const signInStep = (execute as { readonly parameters?: JsonSchema } | undefined)?.parameters

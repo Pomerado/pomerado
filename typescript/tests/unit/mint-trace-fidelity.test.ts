@@ -168,7 +168,7 @@ it("continues past the former 80-call cutoff across SDK segment ceilings", async
     { segmentTurns: 32 },
   );
   expect(await f.run()).toMatchObject({ build: "incomplete" });
-  expect(f.requests).toHaveLength(91);
+  expect(f.requests).toHaveLength(92);
   expect(terminalTrace(host.emitted)).toBeUndefined();
 }, 60_000);
 
@@ -257,6 +257,16 @@ it("requests encrypted reasoning and carries it across minter turns through the 
         status: "completed",
       },
     ],
+    [
+      {
+        type: "function_call",
+        id: "fc_three",
+        call_id: "blocked_two",
+        name: "report_blocked",
+        arguments: JSON.stringify(blocked),
+        status: "completed",
+      },
+    ],
   ]);
   const f = await fixture(() => respond(reportBlocked()), {
     model: makeOpenAIMinter(provider, "medium"),
@@ -266,7 +276,7 @@ it("requests encrypted reasoning and carries it across minter turns through the 
   } finally {
     await provider.close();
   }
-  expect(bodies).toHaveLength(2);
+  expect(bodies).toHaveLength(3);
   for (const body of bodies) {
     expect(body["include"]).toEqual(["reasoning.encrypted_content"]);
     expect(body["store"]).toBe(false);

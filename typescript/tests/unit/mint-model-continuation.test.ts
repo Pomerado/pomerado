@@ -459,6 +459,7 @@ it("ends the build blocked with its reason and explanation when the minter repor
       [
         call("execute", { ...execution, purpose: "explore" }),
         call("report_blocked", { reason: "site_lacks_capability", explanation }),
+        call("report_blocked", { reason: "site_lacks_capability", explanation }, "again"),
       ][index] ?? prose("The site does not offer this."),
   );
   const outcome = await f.run();
@@ -468,7 +469,7 @@ it("ends the build blocked with its reason and explanation when the minter repor
   });
   expect(outcome.hostFailure).toBeUndefined();
   // The blocked ending stopped the model: no continuation prompt followed it.
-  expect(f.requests).toHaveLength(2);
+  expect(f.requests).toHaveLength(3);
   expect(f.counts()).toMatchObject({ published: 0 });
   expect(outcome.diagnostics.join("\n")).not.toContain("repeated_final_without_tool");
 });
@@ -1098,11 +1099,12 @@ it("ends a write build as question_unanswered once its confirmation went unanswe
 it("records a blocked ending without its explanation when the review stays unavailable", async () => {
   const f = await fixture(
     (_request, index) =>
-      index === 0
-        ? call("report_blocked", {
-            reason: "site_lacks_capability",
-            explanation: "Call 555-0100 to finish this.",
-          })
+      index <= 1
+        ? call(
+            "report_blocked",
+            { reason: "site_lacks_capability", explanation: "Call 555-0100 to finish this." },
+            `blocked_${index}`,
+          )
         : prose(),
     {
       reviewOutageBudgetMs: 0,
@@ -1115,7 +1117,7 @@ it("records a blocked ending without its explanation when the review stays unava
   // The unreviewed explanation reaches no caller through the summary either.
   expect(outcome.summary).not.toContain("555-0100");
   expect(outcome.stopReason).toBe("site_lacks_capability");
-  expect(f.requests).toHaveLength(1);
+  expect(f.requests).toHaveLength(2);
 });
 
 // An unavailable review of a blocked explanation is retried like any other review, so the caller
@@ -1126,6 +1128,7 @@ it("shows a blocked explanation whose review was unavailable once, then allowed"
   const f = await fixture(
     (_request, index) =>
       [
+        call("report_blocked", { reason: "site_lacks_capability", explanation }, "unasked"),
         call("report_blocked", { reason: "site_lacks_capability", explanation }, "first"),
         call("report_blocked", { reason: "site_lacks_capability", explanation }, "again"),
       ][index] ?? prose(),
@@ -1137,13 +1140,13 @@ it("shows a blocked explanation whose review was unavailable once, then allowed"
     },
   );
   const outcome = await f.run();
-  expect(toolResult(f.requests[1], "first")).toMatchObject({
+  expect(toolResult(f.requests[2], "first")).toMatchObject({
     status: "review_unavailable",
     retryable: true,
   });
   expect(outcome.blocked).toEqual({ reason: "site_lacks_capability", explanation });
   expect(reviews).toBe(2);
-  expect(f.requests).toHaveLength(2);
+  expect(f.requests).toHaveLength(3);
 });
 
 /** The parsed result of the tool call `callId`, as the model read it in `request`. */
@@ -1174,6 +1177,7 @@ it("returns a reworded blocked explanation to the minter, which revises it and e
   const f = await fixture(
     (_request, index) =>
       [
+        call("report_blocked", { reason: "site_lacks_capability", explanation: first }, "unasked"),
         call("report_blocked", { reason: "site_lacks_capability", explanation: first }, "first"),
         call("report_blocked", { reason: "site_lacks_capability", explanation: revised }, "revised"),
       ][index] ?? prose(),
@@ -1194,8 +1198,8 @@ it("returns a reworded blocked explanation to the minter, which revises it and e
   });
   expect(reviewed).toEqual([first, revised]);
   // The first report came back to the minter with Guardian's rationale, and nothing ended.
-  expect(toolResult(f.requests[1], "first")).toMatchObject({ rationale });
-  expect(f.requests).toHaveLength(2);
+  expect(toolResult(f.requests[2], "first")).toMatchObject({ rationale });
+  expect(f.requests).toHaveLength(3);
 });
 
 // Guardian judges a blocked report or a question about the inputs against the host's own record of
@@ -3165,6 +3169,14 @@ it("runs no call of a response after report_blocked ends the build", async () =>
   const f = await fixture(
     (_request, index) =>
       [
+        call(
+          "report_blocked",
+          {
+            reason: "site_lacks_capability",
+            explanation: "The site offers no online form for this request.",
+          },
+          "unasked",
+        ),
         together(
           call("execute", { ...execution, purpose: "explore" }, "explore_page"),
           call("report_blocked", {
@@ -3181,7 +3193,7 @@ it("runs no call of a response after report_blocked ends the build", async () =>
     blocked: { reason: "site_lacks_capability" },
   });
   expect(f.counts()).toEqual({ executed: 1, published: 0, asked: 0 });
-  expect(f.requests).toHaveLength(1);
+  expect(f.requests).toHaveLength(2);
 });
 
 it("runs no call of a response after finish_build publishes", async () => {
