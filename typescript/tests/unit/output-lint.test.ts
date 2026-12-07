@@ -811,7 +811,7 @@ describe("advisory checks of the declared schemas", () => {
       schemaChecks(input, output)
         .filter((finding) => finding.endsWith("fixed_field"))
         .sort(),
-    ).toEqual(["fee fixed_field", "tier fixed_field"]);
+    ).toEqual(["fee fixed_field", "tier fixed_field", "waived fixed_field"]);
   });
 
   it("never blocks, and reaches the publication notes beside the value checks", () => {

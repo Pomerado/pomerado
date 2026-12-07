@@ -5753,7 +5753,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const outputKey = (entrypoint: string, id: string) => `${liveTestVersion(entrypoint)}\n${id}`;
       /**
        * Each case's latest output fields, by version and case id, as paths and counts with no
-       * value, and the source it ran: this attempt's runs only. A field no case on the same source
+       * value but the listed ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
        * filled is flagged on each, and on the example at publication.
        */
       const liveTestFills = new Map<

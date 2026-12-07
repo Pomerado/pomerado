@@ -607,19 +607,29 @@ const schemaResolver = (root: unknown) => {
   };
 };
 
+/** The local `$ref` names a node or its unions and intersections use, not its properties'. */
+const referencesOf = (node: unknown, depth = 0): string[] =>
+  !isRecord(node) || depth > 16
+    ? []
+    : [
+        ...(typeof node["$ref"] === "string" ? [node["$ref"]] : []),
+        ...[node["allOf"], node["anyOf"], node["oneOf"]]
+          .filter(Array.isArray)
+          .flatMap((branches: unknown[]) =>
+            branches.flatMap((branch) => referencesOf(branch, depth + 1)),
+          ),
+      ];
+
 /**
- * The values each field's declared schema allows, by the path `lintOutput` names it, for a field
- * whose every alternative but null is an enum or a const: its listed `values`, whether null is one
- * too, and `tag`, whether only some of its record's alternatives declare it, as a field that tells
- * a union's branches apart. A schema that refers to itself is walked once; past `fieldLimit`
- * nodes, none is returned.
+ * The values each field's declared schema allows other than null, by the path `lintOutput` names
+ * it, for a field whose every alternative but null is an enum or a const: its listed `values`,
+ * and `tag`, whether only some of its record's alternatives declare it, as a field that tells a
+ * union's branches apart. A schema that refers to itself is walked once; past `fieldLimit` nodes,
+ * none is returned.
  */
 const declaredValues = (outputSchema: unknown) => {
   const schema = schemaResolver(outputSchema);
-  const fields = new Map<
-    string,
-    { values: Set<unknown>; nullable: boolean; tag: boolean; open: boolean }
-  >();
+  const fields = new Map<string, { values: Set<unknown>; tag: boolean; open: boolean }>();
   let budget = fieldLimit;
   const visit = (
     node: unknown,
@@ -628,16 +638,10 @@ const declaredValues = (outputSchema: unknown) => {
     depth: number,
     references: ReadonlySet<string>,
   ) => {
-    const reference = isRecord(node) && typeof node["$ref"] === "string" ? node["$ref"] : undefined;
-    if (depth > 32 || --budget < 0 || (reference !== undefined && references.has(reference)))
-      return;
-    const inner = reference === undefined ? references : new Set([...references, reference]);
-    const field = fields.get(path) ?? {
-      values: new Set<unknown>(),
-      nullable: false,
-      tag: false,
-      open: false,
-    };
+    const own = referencesOf(node);
+    if (depth > 32 || --budget < 0 || own.some((reference) => references.has(reference))) return;
+    const inner = new Set([...references, ...own]);
+    const field = fields.get(path) ?? { values: new Set<unknown>(), tag: false, open: false };
     fields.set(path, field);
     field.tag ||= tag;
     const alternatives = schema.branches(schema.resolve(node));
@@ -650,12 +654,9 @@ const declaredValues = (outputSchema: unknown) => {
         : "const" in branch
           ? [branch["const"]]
           : undefined;
-      if (listed !== undefined)
-        for (const value of listed)
-          if (value === null) field.nullable = true;
-          else field.values.add(value);
-      else if (branch["type"] === "null") field.nullable = true;
-      else field.open = true;
+      if (listed !== undefined) {
+        for (const value of listed) if (value !== null) field.values.add(value);
+      } else if (branch["type"] !== "null") field.open = true;
       if (isRecord(branch["properties"]))
         for (const [key, child] of Object.entries(branch["properties"]))
           visit(
@@ -1235,18 +1236,6 @@ interface DeclaredField {
  */
 const declaredFields = (root: unknown): DeclaredField[] => {
   const schema = schemaResolver(root);
-  /** The local `$ref` names a node or its unions and intersections use, not its properties'. */
-  const referencesOf = (node: unknown, depth = 0): string[] =>
-    !isRecord(node) || depth > 16
-      ? []
-      : [
-          ...(typeof node["$ref"] === "string" ? [node["$ref"]] : []),
-          ...[node["allOf"], node["anyOf"], node["oneOf"]]
-            .filter(Array.isArray)
-            .flatMap((branches: unknown[]) =>
-              branches.flatMap((branch) => referencesOf(branch, depth + 1)),
-            ),
-        ];
   /** `seen` holds the references being expanded, so a definition that refers to itself stops. */
   const expand = (node: unknown, seen: ReadonlySet<string>): SchemaShape[] => {
     if (!isRecord(node) || seen.size > 16) return [ownShape({})];
@@ -1401,9 +1390,9 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
  * way, optional or nullable where the input is required. `unheld_format`: a text field whose
  * description names a notation (`YYYY-MM-DD`, ISO 8601 or ISO 4217), or whose name is a
  * currency's, that no format, enum or pattern refusing plain words holds, so a value in another
- * notation still decodes. `fixed_field`: a field whose schema allows only one value, other than a
- * true or false flag, a field only some of its record's alternatives declare, or one named like an
- * input field. None blocks: whether a field holds a needed value is the publication review's
+ * notation still decodes. `fixed_field`: a field whose schema allows only one value besides null,
+ * other than a true or false flag, a field only some of its record's alternatives declare, or one
+ * named like an input field. None blocks: whether a field holds a needed value is the publication review's
  * judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
@@ -1434,7 +1423,6 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
     const [value] = field.values;
     if (
       field.values.size === 1 &&
-      !field.nullable &&
       !field.tag &&
       typeof value !== "boolean" &&
       !inputs.has(keyOfPath(path) ?? path)
