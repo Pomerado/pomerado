@@ -318,6 +318,7 @@ describe("source that could read a typed card back", () => {
     ["getAttribute(\"value\")", `return await page.locator("#number").getAttribute("value");`, "reads a field's value"],
     ["getAttribute of a name built at run time", `return await page.locator("#number").getAttribute(name);`, "reads a field's value"],
     ["a chosen option", `return await page.locator("#month option:checked").textContent();`, "reads a field's value"],
+    ["a bare :checked", `return await page.locator("#month :checked").textContent();`, "reads a field's value"],
     ["page.content()", `return await page.content();`, "reads the page's markup"],
     ["innerHTML", `return await page.locator("form").innerHTML();`, "reads the page's markup"],
     ["outerHTML", `return await field.evaluate((e) => e.outerHTML);`, "reads the page's markup"],

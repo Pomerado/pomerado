@@ -31,10 +31,11 @@ const valueAttribute = /\bgetAttribute\b(?![ \t]*\([ \t]*(["'`])(?!value\1)[\w:.
 const refused: readonly (readonly [RegExp, string])[] = [
   [/\b(?:inputValue|getProperty|jsonValue)\b/u, "reads a field's value"],
   [valueAttribute, "reads a field's value"],
-  // A select's chosen option is its value: `option:checked`, `option[selected]`, a role's
-  // `selected: true` or `selectedOptions`. A checked radio or checkbox stays readable.
+  // A select's chosen option is its value: `option:checked`, a `:checked` with no element before
+  // it (`#month :checked`), `option[selected]`, a role's `selected: true` or `selectedOptions`. A
+  // checked radio or checkbox (`input:checked`, `input[name=x]:checked`) stays readable.
   [
-    /\boption(?::checked\b|\[selected\b)|\bselectedOptions\b|\bselected[ \t]*:[ \t]*true\b/u,
+    /\boption(?::checked\b|\[selected\b)|(?<![\w\]-]):checked\b|\bselectedOptions\b|\bselected[ \t]*:[ \t]*true\b/u,
     "reads a field's value",
   ],
   [/\.content[ \t]*\(|\b(?:innerHTML|outerHTML)\b/u, "reads the page's markup"],
