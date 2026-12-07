@@ -46,7 +46,7 @@ import {
 import type { AutofillSignInState } from "./autofill-state.js";
 import { maySend } from "../destinations/autofill-refusal.js";
 import { recordedRejections } from "./autofill-rejection.js";
-import { approvalNumber, approvalScreen, openPastedLink, withApprovalNumber } from "./autofill-replay-approval.js";
+import { approvalNumber, approvalScreen, confirmApproval, openPastedLink } from "./autofill-replay-approval.js";
 import { settleCarried, type StepValues } from "./autofill-replay-fill.js";
 import { landingSettleMs, type OffScreens } from "./autofill-replay-pages.js";
 import { codeShownAgain, stillShows, unrecordedCode } from "./autofill-replay-code-screen.js";
@@ -2565,8 +2565,36 @@ const methodFor = <E extends YieldableError, V extends string, L extends Autofil
   });
 
 /**
+ * Whether an approval landed while its question is open (`confirmApproval`), read without opening
+ * anything: a marker that may sign the replay in shows (`markersNow`), or the page has, in place of
+ * the approval's look, the look of a state a sign-in learned right after it that this replay has not
+ * acted in. The approval's look, and any page nobody recorded, such as one saying the request
+ * expired, is not.
+ */
+const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  run: Run<E, V, L>,
+  state: StateEntry,
+) =>
+  Effect.gen(function* () {
+    const { input, replay } = run;
+    for (const marker of markersNow(run)) {
+      const onPage = { selector: marker.selector, urlPath: marker.urlPath };
+      if (onPage.selector === undefined && onPage.urlPath === undefined) continue;
+      if ((yield* input.hooks.check(onPage, run.as.recipe.steps, replay.state.steps)).signedIn) return true;
+    }
+    const observed = yield* input.observe;
+    if (observed === undefined || sameFingerprint(observed.fingerprint, state)) return false;
+    const { states, transitions } = input.library;
+    const next = new Set(transitions.filter((t) => t.from === state.key).map((t) => t.to));
+    return states.some(
+      (known) => next.has(known.key) && !run.visited.includes(known.key) && plainly(known, observed.fingerprint),
+    );
+  });
+
+/**
  * An approval off the page, as the recipe replay asks for one: the emailed link the caller pastes
- * where the recording says so (`delivery: "paste"`), else the link or a device's request, confirmed.
+ * where the recording says so (`delivery: "paste"`), else the link or a device's request, confirmed,
+ * which goes on by itself once the page shows it landed (`approvalLanded`).
  */
 const approve = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -2590,18 +2618,7 @@ const approve = <E extends YieldableError, V extends string, L extends AutofillL
       step.approval === "device"
         ? yield* approvalNumber(input.hooks, step.matchSelector, inspection.page, step.popup)
         : undefined;
-    const answer = yield* askOne(input, {
-      id: "approved",
-      type: "confirm",
-      prompt:
-        step.approval === "email_link"
-          ? `Open the sign-in link ${input.site} emailed you, then confirm here.`
-          : withApprovalNumber(
-              `Approve the sign-in request ${input.site} sent to your device, then confirm here.`,
-              number,
-            ),
-    });
-    if (answer?.type !== "confirm" || !answer.value.confirmed)
+    if (!(yield* confirmApproval(input, step.approval, number, approvalLanded(run, state))))
       return stopped(run, "approval_declined");
     replay.state.steps.push({
       page: inspection.page,
