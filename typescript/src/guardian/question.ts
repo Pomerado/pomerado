@@ -167,8 +167,6 @@ interface ReviewedQuestion {
   /** A multiple choice's most picks. */
   readonly maxSelections?: number;
   readonly followUp?: { readonly prompt: string; readonly defaultText?: string };
-  /** A confirm its asker closes itself once what it asks about happens. */
-  readonly closesOnItsOwn?: boolean;
   readonly secretKind?: SecretKind;
   readonly fields?: "username_password" | "password";
   /** A text question's recommended answer, which the caller sees. */
@@ -295,16 +293,13 @@ export const questionForReview = <E>(
               maxSelections: question.maxSelections,
             };
           case "confirm": {
-            const closes =
-              question.closesOnItsOwn === undefined ? {} : { closesOnItsOwn: question.closesOnItsOwn };
             const followUp = question.followUp;
-            if (followUp === undefined) return { ...base, ...closes };
+            if (followUp === undefined) return base;
             const followUpPrompt = yield* screen(followUp.prompt);
             const defaultText =
               followUp.defaultText === undefined ? undefined : yield* screen(followUp.defaultText);
             return {
               ...base,
-              ...closes,
               followUp: {
                 prompt: followUpPrompt,
                 ...(defaultText === undefined ? {} : { defaultText }),

@@ -82,9 +82,10 @@ export const confirmApproval = <E extends YieldableError>(
 
 /**
  * Whether a recorded approval landed while its question is open (`confirmApproval`), read without
- * navigating: the page shows the signed-in marker (`checkHere`), or has left the approval's page
- * (`approvalPage`) for the next recorded screen (`next`), on its page with its controls shown. The
- * approval's page, and any page nobody recorded, such as one saying the request expired, is not.
+ * navigating: the page has left the approval's page (`approvalPage`) and shows the signed-in marker
+ * (`checkHere`) or the next recorded screen (`next`), on its page with its controls shown. The
+ * approval's page, whatever it shows, and any page nobody recorded, such as one saying the request
+ * expired, is not.
  */
 export const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -94,14 +95,10 @@ export const approvalLanded = <E extends YieldableError, V extends string, L ext
 ) =>
   Effect.gen(function* () {
     const here = yield* replay.checkHere;
+    const { url } = here;
+    if (url === undefined || pageMatches(url, { page: approvalPage })) return false;
     if (here.signedIn) return true;
-    if (
-      next === undefined ||
-      here.url === undefined ||
-      pageMatches(here.url, { page: approvalPage }) ||
-      !replay.matchesRecorded(here.url, next)
-    )
-      return false;
+    if (next === undefined || !replay.matchesRecorded(url, next)) return false;
     const shown = yield* input.hooks.inspect(
       replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
     );
