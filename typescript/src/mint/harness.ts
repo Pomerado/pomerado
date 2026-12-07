@@ -1881,7 +1881,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let readStepRefused = false;
       /**
-       * A write build's report that asked its owner nothing was already sent back to ask
+       * A build's report that asked its owner nothing was already sent back to ask
        * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerAskOffered = false;
@@ -4831,14 +4831,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "Our own rule refused a step in this attempt, so site_lacks_capability may not fit, and the build has not ended. Prefer policy when Guardian or the read-only rule refused a step the task needs, or host_refused when a host check did, and say in the explanation what the caller can do. If the site itself lacks what the task needs, call report_blocked again.",
           );
         }
-        // A new write build that asked its owner nothing (no answer, no question left unanswered,
-        // no no) has its first site gap or caller stop sent back once to ask, and the next is
-        // taken. A question Guardian turned away reached nobody. A sign-in that never confirmed
-        // keeps its own ending: the site never judged the task.
+        // A new build that asked its owner nothing (no answer, no question left unanswered, no
+        // no) has its first site gap or caller stop sent back once to ask, and the next is taken.
+        // A question Guardian turned away reached nobody. A sign-in that never confirmed keeps its
+        // own ending: the site never judged the task.
         if (
           (reason === "site_lacks_capability" || reason === "caller_input") &&
           request.mode === "mint" &&
-          buildEffect === "write" &&
           !signInUnconfirmed &&
           !signInRefusalOnly &&
           !ownerAskOffered &&
@@ -4849,7 +4848,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ownerAskOffered = true;
           return refused(
             "owner_not_asked",
-            "This write build asked its owner nothing, so the build has not ended. When a condition in the request is what stops it, prefer one confirm question to the owner that says what the site shows and how it differs from the request. If the request rules out asking, or a question can't help, call report_blocked again.",
+            "This build asked its owner nothing, so the build has not ended. When a condition in the request is what stops it, prefer one confirm question to the owner that says what the site shows and how it differs from the request. When the request's limits rule out only part of the task, prefer one question offering to build the part the site allows. If the request rules out asking, or a question can't help, call report_blocked again.",
           );
         }
         if (reason === "host_refused" && !hostRefusing && hostRefusalPassed && hostRefusalRepeated)

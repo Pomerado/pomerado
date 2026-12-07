@@ -15,13 +15,13 @@ afterEach(async () => {
 });
 
 // The minter ends the synthetic attempt blocked, which stops the model at once.
-const reportBlocked: ModelResponse = {
+const reportBlocked = (callId: string): ModelResponse => ({
   usage: new Usage({ requests: 1, inputTokens: 2, outputTokens: 1, totalTokens: 3 }),
   output: [
     {
       type: "function_call",
       name: "report_blocked",
-      callId: "blocked",
+      callId,
       arguments: JSON.stringify({
         reason: "site_lacks_capability",
         explanation: "The synthetic site offers nothing to read.",
@@ -30,7 +30,7 @@ const reportBlocked: ModelResponse = {
       status: "completed",
     },
   ],
-};
+});
 
 /** The part of a tool's JSON schema this test walks. */
 interface JsonSchema {
@@ -61,7 +61,7 @@ it("offers execute with signInStep to the model on an autofill site", async () =
       getModel: () => ({
         getResponse: async (request) => {
           requests.push(request);
-          return reportBlocked;
+          return reportBlocked(`blocked_${requests.length}`);
         },
         getStreamedResponse: () => {
           throw new Error("Unused stream");
@@ -86,7 +86,7 @@ it("offers execute with signInStep to the model on an autofill site", async () =
       effect: "read",
     }).pipe(Effect.provideService(MintServices, dependencies)),
   );
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(2);
   const execute = requests[0]?.tools.find((tool) => tool.name === "execute");
   expect(JSON.stringify(execute ?? null)).toContain("signInStep");
   const signInStep = (execute as { readonly parameters?: JsonSchema } | undefined)?.parameters

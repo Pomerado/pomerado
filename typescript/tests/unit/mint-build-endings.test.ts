@@ -380,9 +380,14 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
   "keeps building after Guardian finds the evidence contradicts a %s report",
   async (reason) => {
     const reviews: string[] = [];
+    // A site gap from a build that asked its owner nothing goes back once to ask, before review.
+    const asks = reason === "site_lacks_capability" ? 1 : 0;
     const f = await fixture(
       (_request, index) =>
         [
+          ...(asks === 1
+            ? [call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "unasked")]
+            : []),
           call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "first"),
           call("report_blocked", { reason, explanation: "I couldn't finish the tool." }, "second"),
         ][index] ?? prose("Stopping."),
@@ -397,11 +402,11 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
       },
     );
     const outcome = await f.run();
-    const first = lastResult(f.requests[1]);
+    const first = lastResult(f.requests[1 + asks]);
     expect(first).toContain("report_contradicted");
     expect(first).toContain("populated list entries");
     // A report sent again before the build ran anything new stands on the same evidence.
-    expect(lastResult(f.requests[2])).toContain("report_contradicted");
+    expect(lastResult(f.requests[2 + asks])).toContain("report_contradicted");
     // Only the first report was reviewed; the build then ended on its own final text.
     expect(reviews.filter((review) => review.includes("couldn't finish"))).toEqual([]);
     expect(outcome).not.toHaveProperty("blocked");
@@ -521,6 +526,15 @@ it("ends a build its caller's own request stops as caller_input, citing the fiel
           explanation: conflictExplanation,
           intent: "The field delivery_date differs from the excerpt cited as its source.",
         }),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "The field delivery_date differs from the excerpt cited as its source.",
+          },
+          "again",
+        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -530,7 +544,7 @@ it("ends a build its caller's own request stops as caller_input, citing the fiel
     blocked: { reason: "caller_input", explanation: conflictExplanation },
     stopReason: "caller_input",
   });
-  expect(f.requests).toHaveLength(1);
+  expect(f.requests).toHaveLength(2);
 });
 
 it("refuses caller_input whose intent cites nothing in the request, then takes a quoted instruction", async () => {
@@ -556,6 +570,16 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
           },
           "quoted",
         ),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent:
+              "The request says that if the record's facts contradict their cited source, stop before creating anything.",
+          },
+          "quoted_again",
+        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -580,6 +604,11 @@ it("still ends a site gap as site_lacks_capability", async () => {
           explanation,
           intent: "The catalogue lists no product for it.",
         }),
+        call(
+          "report_blocked",
+          { reason: "site_lacks_capability", explanation, intent: "The catalogue lists no product for it." },
+          "again",
+        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -593,7 +622,7 @@ it("still ends a site gap as site_lacks_capability", async () => {
 
 // A stop our own rule made is no site gap: while Guardian's final refusal of a step, the read-only
 // rule's included, or a host check's refusal of one stands, the first site_lacks_capability report
-// goes back once, and the next stands.
+// goes back once, the next goes back once to ask the owner, and the one after stands.
 it.each([
   {
     by: "the read-only rule",
@@ -632,6 +661,7 @@ it.each([
         call("execute", { ...pureExample, target: "liveBrowser" }, "refused"),
         report("first"),
         report("second"),
+        report("third"),
       ][index] ?? prose("Stopping."),
     overrides,
   );
@@ -639,16 +669,16 @@ it.each([
     build: "incomplete",
     blocked: { reason: "site_lacks_capability", explanation },
   });
-  expect(f.requests).toHaveLength(3);
+  expect(f.requests).toHaveLength(4);
   expect(lastResult(f.requests[2])).toContain("own_rule_refused");
 });
 
-// A write build that asked its owner nothing has its first site gap sent back once, and the next
-// report ends it. A write build that asked, and a read build, end at once.
+// A build that asked its owner nothing has its first site gap sent back once, and the next report
+// ends it. A build that asked ends at once.
 it.each([
   { effect: "write", asked: false, refused: true },
   { effect: "write", asked: true, refused: false },
-  { effect: "read", asked: false, refused: false },
+  { effect: "read", asked: false, refused: true },
 ] as const)(
   "refuses a $effect build's first site gap once only when it asked nobody (asked: $asked)",
   async ({ effect, asked, refused }) => {
@@ -4220,6 +4250,7 @@ it.each([
           call("execute", authenticate),
           call("abandon_sign_in", { intent: "The account page cannot be signed in." }),
           call("report_blocked", lacksPublicPart),
+          call("report_blocked", lacksPublicPart, "again"),
         ][index] ?? prose("Stopping."),
       {
         reviewAndExecute: () => Effect.fail(failedSignIn),
@@ -4465,6 +4496,7 @@ it.each(["tool", "update"] as const)(
             "login",
           ),
           call("report_blocked", lacksPublicPart),
+          call("report_blocked", lacksPublicPart, "report_again"),
         ][index] ?? prose("Stopping."),
       {
         reviewAndExecute: () =>
