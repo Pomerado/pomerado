@@ -405,7 +405,7 @@ describe("source that could read a typed card back", () => {
         new Map([
           [
             "src/tool.mjs",
-            `${fills}\nawait page.getByRole("button", { name: "Pay" }).click();\nconst label = await page.locator("#n").getAttribute("aria-label");\nconst receipt = "invoice.pdf";`,
+            `${fills}\nawait page.getByRole("button", { name: "Pay" }).click();\nconst label = await page.locator("#n").getAttribute("aria-label");\nconst receipt = "invoice.pdf";\nconst pickup = await page.locator("input[name=pickup]:checked").isChecked();`,
           ],
         ]),
         false,
