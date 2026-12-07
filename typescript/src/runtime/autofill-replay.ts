@@ -40,6 +40,7 @@ import {
   withApprovalNumber,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
+import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
 import { screenProbes, showsAnotherScreen } from "./autofill-replay-screens.js";
 import {
   cantTell,
@@ -256,7 +257,12 @@ const inspectRecordedScreen = <E extends YieldableError, V extends string, L ext
           ? ({ notShown: step.found } satisfies NotShown)
           : yield* refusedScreen(input, replay, step.found)
         : replay.outcome("screen_changed");
-    return yield* awaitRecordedScreen(input, replay, step, recorded, until, later);
+    const shown = yield* awaitRecordedScreen(input, replay, step, recorded, until, later);
+    // A code screen missing after the click picked a method's option may wait for its confirm.
+    if (typeof shown === "string" || !("codeScreenMissing" in shown)) return shown;
+    if (!(yield* confirmPickedMethod(input, replay, step))) return shown;
+    const again = (yield* Clock.currentTimeMillis) + replay.timing.stepWaitMs;
+    return yield* awaitRecordedScreen(input, replay, step, recorded, again, later);
   });
 
 /**
