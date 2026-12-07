@@ -599,7 +599,12 @@ description says, except as below and for a write's record later cancelled, refu
 **Output fields.** Design the output for what a caller could use, and lean toward more fields
 and more information rather than the minimum: include the facts about each record or result
 that a caller could reasonably use to identify, choose, compare or act on it, not only the values
-the request names. Leave out what is unrelated to the tool's purpose or of no use to a caller.
+the request names. Return what the site gives for finding, opening, acting on, changing or undoing
+each record the tool reads or makes, its identifiers, references and links, as the page or
+response shows them. What the site issues to the caller about the caller's own records is the
+caller's data, a link that carries a token included; only the caller's sign-in secrets and the
+session's credentials stay out of results. Leave out what is unrelated to the tool's purpose or
+of no use to a caller.
 - Keep each value's full displayed text. Read the element that holds the whole value, never a
   shorter or secondary one. When the page splits one value across elements, such as a maker
   line above a linked name or an author line above a title, return each part in its own field. Never drop either part.
