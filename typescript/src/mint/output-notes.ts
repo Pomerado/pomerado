@@ -51,7 +51,6 @@ export const outputNotes = (input: {
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       ...(input.controlLabels === undefined ? {} : { controlLabels: input.controlLabels }),
       ...(input.alsoTested === undefined ? {} : { alsoTested: input.alsoTested }),
-      ...(input.inputSchema === undefined ? {} : { inputSchema: input.inputSchema }),
     }),
     ...lintSchemas(input.inputSchema, input.outputSchema),
   ];

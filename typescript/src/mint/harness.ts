@@ -185,7 +185,7 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, type FieldFill } from "../runtime/output-lint.js";
+import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -5975,12 +5975,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 .map((record) => record.id),
             ),
           ];
+          // Values an output field lists that no case on this source returned, a recommendation only.
+          const fills = fillsOnSource(entrypoint, digest);
+          const shape = fills.length === 0 ? undefined : yield* liveTestShape(entrypoint);
+          const untestedValues =
+            shape === undefined || !("outputSchema" in shape)
+              ? []
+              : unreturnedValues(fills, shape.outputSchema, shape.inputSchema);
           return {
             kind: "host_live_tests",
             entrypoint,
             ...(Either.isLeft(read) ? { casesFileProblem: read.left } : {}),
             cases: shown,
             ...(options.ran === undefined ? {} : { otherCases: file.cases.length - options.ran.length }),
+            ...(untestedValues.length === 0
+              ? {}
+              : {
+                  untestedValues,
+                  untestedValuesNote:
+                    "No case returned these listed values. A case for one helps when the site readily shows it, but none is required, and a value the site can return stays.",
+                }),
             ...(shown.some((testCase) => "outputChecks" in testCase)
               ? {
                   outputChecksInstruction:
@@ -6337,9 +6351,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               judged.output === undefined
                 ? []
                 : lintOutput(judged.output, {
-                    ...("outputSchema" in shape
-                      ? { outputSchema: shape.outputSchema, inputSchema: shape.inputSchema }
-                      : {}),
+                    ...("outputSchema" in shape ? { outputSchema: shape.outputSchema } : {}),
                     alsoTested: fillsOnSource(request.entrypoint, sourceDigest, outputAt),
                     samples: true,
                   });

@@ -9,6 +9,7 @@ import {
   lintOutput,
   lintSchemas,
   type OutputCheck,
+  unreturnedValues,
 } from "../../src/runtime/output-lint.js";
 
 const checksOf = (output: unknown, options?: Parameters<typeof lintOutput>[1]) =>
@@ -464,21 +465,19 @@ describe("listed values no tested run returned", () => {
   const run = (status: string, seating: string) => ({ venue: "Cafe", status, sort: "time", results: [{ seating }] });
   const fill = (status: string, seating: string) => fieldFill(run(status, seating), outputSchema);
 
-  it("flags a value a field lists that neither the run nor the other tested runs returned", () => {
-    const options = { outputSchema, inputSchema };
-    // One run alone is no evidence, and a field named like an input field echoes the caller.
-    expect(checksOf(run("available", "bar"), options)).toEqual([]);
-    expect(checksOf(run("available", "bar"), { ...options, alsoTested: [fill("no_slots", "table")] })).toEqual([
-      "status unreturned_value",
+  it("names each value a field lists that no tested run returned, as a recommendation only", () => {
+    // A field named like an input field echoes the caller.
+    expect(unreturnedValues([fill("available", "bar"), fill("no_slots", "table")], outputSchema, inputSchema)).toEqual([
+      { path: "status", values: ["closed"] },
     ]);
     expect(
-      checksOf(run("available", "bar"), { ...options, alsoTested: [fill("closed", "table"), fill("no_slots", "bar")] }),
+      unreturnedValues([fill("closed", "table"), fill("no_slots", "bar"), fill("available", "bar")], outputSchema, inputSchema),
     ).toEqual([]);
     // A fill taken without the schema says nothing of the values its run returned.
-    expect(
-      checksOf(run("available", "bar"), { ...options, alsoTested: [fieldFill(run("no_slots", "table"))] }),
-    ).toEqual([]);
+    expect(unreturnedValues([fieldFill(run("no_slots", "table"))], outputSchema, inputSchema)).toEqual([]);
     expect(fill("closed", "bar")["status"]).toEqual({ records: 1, filled: 1, values: ["closed"] });
+    // It is never an output check finding.
+    expect(checksOf(run("available", "bar"), { outputSchema, alsoTested: [fill("no_slots", "table")] })).toEqual([]);
   });
 });
 
