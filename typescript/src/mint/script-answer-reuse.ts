@@ -20,7 +20,8 @@ const reusable = Schema.is(ReusableType);
 
 /**
  * What a later ask must match to reuse an answer: the same id, type, screened prompt, and screened
- * options or a confirm's screened follow-up.
+ * options or a confirm's screened follow-up. A choice's options may come back in another order
+ * under other ids (`relabeledAnswer`).
  */
 const KeptQuestion = Schema.Struct({
   id: Schema.String,
@@ -101,6 +102,41 @@ export const scriptQuestionKeys = <E>(
 const sameQuestion = (left: KeptQuestion, right: KeptQuestion) =>
   JSON.stringify(left) === JSON.stringify(right);
 
+/**
+ * A kept choice's answer to the same choice asked again with its options in another order or under
+ * other ids: the same id, prompt and set of screened labels, no two options sharing one, so its
+ * pick moves to the option with the same label. Undefined for any other change, which asks again.
+ */
+const relabeledAnswer = (
+  { question, answer }: KeptScriptAnswer,
+  key: KeptQuestion,
+): KeptScriptAnswer["answer"] | undefined => {
+  const before = question.options ?? [];
+  const now = key.options ?? [];
+  const shown = new Set(now.map(({ label }) => label));
+  if (
+    question.type !== "choice" ||
+    key.type !== "choice" ||
+    question.id !== key.id ||
+    question.prompt !== key.prompt ||
+    before.length !== now.length ||
+    shown.size !== now.length ||
+    new Set(before.map(({ label }) => label)).size !== before.length ||
+    !before.every(({ label }) => shown.has(label))
+  )
+    return undefined;
+  const moved = (picked: unknown) => {
+    const label = before.find(({ id }) => id === picked)?.label;
+    return now.find((option) => option.label === label)?.id;
+  };
+  const { value } = answer;
+  if (typeof value === "string") return { ...answer, value: moved(value) };
+  if (typeof value === "object" && value !== null && "option" in value)
+    return { ...answer, value: { ...value, option: moved(value.option) } };
+  // The owner's own text names no option.
+  return answer;
+};
+
 /** Whether two requests carry the same order, as its notice shows it, or both none. */
 const sameOrder = (left: OrderFacts | undefined, right: OrderFacts | undefined) =>
   (left && orderNotice(left)) === (right && orderNotice(right));
@@ -108,10 +144,12 @@ const sameOrder = (left: OrderFacts | undefined, right: OrderFacts | undefined) 
 /**
  * The kept answers a script's ask may reuse, as a fresh answer's shape, or undefined to ask the
  * owner. Every question needs a kept answer to the same question, still valid for the question as
- * asked now. Any step may reuse it, the one that got it included, as often as the question comes
- * back and however long ago the owner gave it. A purchase confirm, which carries its order, reuses
- * only an answer kept with the same order, and only when each confirm it asks was answered yes; a
- * kept answer with an order answers no request without one.
+ * asked now; a choice whose options came back in another order or under other ids takes the pick
+ * of the option with the same label (`relabeledAnswer`). Any step may reuse it, the one that got
+ * it included, as often as the question comes back and however long ago the owner gave it. A
+ * purchase confirm, which carries its order, reuses only an answer kept with the same order, and
+ * only when each confirm it asks was answered yes; a kept answer with an order answers no request
+ * without one.
  */
 export const reusedScriptAnswers = (
   asked: InputRequest,
@@ -119,16 +157,16 @@ export const reusedScriptAnswers = (
   kept: readonly KeptScriptAnswer[],
 ): ValidAnswers | undefined => {
   const found: Record<string, KeptScriptAnswer["answer"]> = {};
+  const sameOrders = kept.filter((candidate) => sameOrder(candidate.order, asked.order));
   for (const key of keys) {
-    const entry =
-      key === undefined
-        ? undefined
-        : kept.find(
-            (candidate) =>
-              sameQuestion(candidate.question, key) && sameOrder(candidate.order, asked.order),
-          );
-    if (key === undefined || entry === undefined) return undefined;
-    found[key.id] = entry.answer;
+    if (key === undefined) return undefined;
+    const answer =
+      sameOrders.find((candidate) => sameQuestion(candidate.question, key))?.answer ??
+      sameOrders
+        .map((candidate) => relabeledAnswer(candidate, key))
+        .find((given) => given !== undefined);
+    if (answer === undefined) return undefined;
+    found[key.id] = answer;
   }
   const valid = validateKeptAnswers(asked, found);
   if (Either.isLeft(valid)) return undefined;
