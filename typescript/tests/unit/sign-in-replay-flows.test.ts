@@ -195,6 +195,8 @@ interface Answers {
   readonly link?: string;
   /** The owner gives no code when asked for one. */
   readonly noCode?: boolean;
+  /** The owner approves off the page (`approve`) and never answers the approval's question. */
+  readonly silent?: boolean;
 }
 const owner = (fake: ScriptedSite, answers: Answers = {}) => {
   const codes = [...(answers.codes ?? [code])];
@@ -221,6 +223,8 @@ const owner = (fake: ScriptedSite, answers: Answers = {}) => {
     Effect.sync(
       () =>
         Object.fromEntries(request.questions.map((question) => [question.id, reply(question)])) as InputAnswers,
+    ).pipe(
+      Effect.flatMap((given) => (answers.silent === true && "approved" in given ? Effect.never : Effect.succeed(given))),
     ),
   );
   return { ask, prompts };
@@ -917,8 +921,8 @@ const approvalSite = (then: string, shown?: string) =>
   });
 
 it.each([
-  ["device", "Approve the sign-in request example.test sent to your device, then confirm here."],
-  ["email_link", "Open the sign-in link example.test emailed you, then confirm here."],
+  ["device", "Approve the sign-in request example.test sent to your device. The job goes on by itself once you do."],
+  ["email_link", "Open the sign-in link example.test emailed you. The job goes on by itself once you do."],
 ] as const)("asks the owner to confirm a recorded %s approval, then checks the sign-in", async (approval, prompt) => {
   const fake = approvalSite("approve");
   const { result, prompts } = await signIn(
@@ -928,6 +932,18 @@ it.each([
   expect(result).toEqual(Either.right({ alreadySignedIn: false }));
   expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved"]);
   expect(prompts.at(-1)).toBe(prompt);
+});
+
+// The owner approves on the device and never answers: once the page signs in, the replay goes on.
+it("goes on once a recorded approval signs the page in, with no answer", { timeout: 10_000 }, async () => {
+  const fake = approvalSite("approve");
+  const { result } = await signIn(
+    recipe(loginStep, { page: `${origin}/approve`, fields: [], approval: "device" }),
+    fake,
+    { silent: true },
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved"]);
 });
 
 // A site's approval page holds a code of its own for each sign-in, so the page a new browser shows
@@ -956,7 +972,7 @@ it("names the number a device approval's matchSelector shows", async () => {
   );
   expect(result).toEqual(Either.right({ alreadySignedIn: false }));
   expect(prompts.at(-1)).toBe(
-    "Approve the sign-in request example.test sent to your device, then confirm here. If it asks you to choose a number, pick 42.",
+    "Approve the sign-in request example.test sent to your device. The job goes on by itself once you do. If it asks you to choose a number, pick 42.",
   );
 });
 

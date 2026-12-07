@@ -2078,10 +2078,10 @@ export interface BuildAssumption {
  * `confirmsReview` marks one that asks the owner to confirm the step an execution review refused
  * for want of that confirmation, by that review's `reviewId`: the review of the question is told,
  * and the owner's yes then authorizes exactly that step. The host keeps these marks to itself, so
- * the request the caller reads is a plain confirm.
+ * the request the caller reads is a plain confirm. Only the host closes a question on its own.
  */
 export const ProposedConfirmQuestion = Schema.Struct({
-  ...ConfirmQuestion.fields,
+  ...ConfirmQuestion.omit("closesOnItsOwn").fields,
   endsBuild: Schema.optional(Schema.Boolean),
   narrowsRequest: Schema.optional(Schema.Boolean),
   confirmsReview: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),

@@ -312,6 +312,8 @@ const replay = (
     readonly handOff?: () => void;
     /** What the owner does off the page before confirming an approval. */
     readonly approve?: () => void;
+    /** The owner approves off the page (`approve`) and never answers the approval's question. */
+    readonly silent?: boolean;
   } = {},
 ) => {
   const asked: string[] = [];
@@ -338,6 +340,8 @@ const replay = (
             ];
           }),
         ) as InputAnswers,
+    ).pipe(
+      Effect.flatMap((given) => (options.silent === true && "approved" in given ? Effect.never : Effect.succeed(given))),
     ),
   );
   return Effect.runPromise(
@@ -1568,6 +1572,17 @@ it("takes an approval on another page of its recorded origin, as a recipe's appr
   const taken = await replay(routed, library, { stepWaitMs: 10_000, choices: { states }, approve: () => void (routed.site.screen = "home") });
   expect(taken).toMatchObject({ outcome: "signed_in", asked: ["approved"] });
   expect(Date.now() - began).toBeLessThan(5_000);
+});
+
+it("goes on once an approval signs the page in, with no answer", { timeout: 10_000 }, async () => {
+  const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) },
+  ]);
+  const site = scriptedSite({ start: emailScreen, approval }, (at) => (at === "start" ? "approval" : undefined));
+  const ended = await replay(site, library, { silent: true, approve: () => void (site.site.screen = "home") });
+  expect(ended).toMatchObject({ outcome: "signed_in", asked: ["approved"] });
 });
 
 it("takes an approval by its origin only at the step wait, and only one the login's route holds", { timeout: 12_000 }, async () => {
