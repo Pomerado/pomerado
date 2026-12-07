@@ -10,7 +10,8 @@ import { expectNotCarried, hostKeyboard, hostPage } from "./autofill-host-page.j
 // A run's sign-in whose site shows the recorded screens in another order than the recipe holds
 // them, or shows a screen recorded after the others before them. The replay tries the next
 // recorded screen first, as always, and only where that one never shows acts on another recorded
-// screen the page shows, an earlier one included.
+// screen the page shows, an earlier one included. A choice of ways in may also be options the
+// page selects, sent by one button of their own, where the recording's sent on their own click.
 
 const site = "https://app.example.test";
 const host = "app.example.test";
@@ -32,6 +33,8 @@ const screens: Readonly<Record<string, string>> = {
     '<form method="post" action="/confirm"><p>Keep this browser signed in?</p><input type="hidden" name="value" value="kept"><button id="keep">Continue</button></form>',
   "/ways":
     '<form method="post" action="/ways"><button id="with-password" name="value" value="/password">Use your password</button><button id="with-email" name="value" value="/verify">Email me a code</button></form>',
+  "/options":
+    '<form method="post" action="/options"><label><input type="radio" name="value" value="/password" checked>Password</label><label><input type="radio" name="value" value="/verify">Email me a code</label><button id="request">Request code</button></form>',
 };
 
 /**
@@ -48,7 +51,7 @@ const serve = async (page: Page, flow: readonly string[]) => {
       const value = new URLSearchParams(request.postData() ?? "").get("value") ?? "";
       sent.push(`${path} ${value}`);
       const at = path === "/login" ? 0 : flow.includes(path) ? flow.indexOf(path) + 1 : flow.length;
-      const next = path === "/ways" ? value : (flow[at] ?? "/account");
+      const next = path === "/ways" || path === "/options" ? value : (flow[at] ?? "/account");
       await route.fulfill({ contentType: "text/html", body: `<script>location.replace(${JSON.stringify(next)})</script>` });
     } else
       await route.fulfill({
@@ -71,6 +74,15 @@ const recorded = {
     methods: [
       { method: "password", selector: "#with-password" },
       { method: "email", selector: "#with-email" },
+    ],
+  },
+  options: {
+    page: `${site}/options`,
+    fields: [],
+    submit: 'role=radio[name="Password"]',
+    methods: [
+      { method: "password", selector: 'role=radio[name="Password"]' },
+      { method: "email", selector: 'role=radio[name="Email me a code"]' },
     ],
   },
 } as const;
@@ -210,4 +222,14 @@ test("a login with a password still takes the password at that choice", async ({
   expect(ended).toEqual(signedIn);
   expect(prompts).toEqual(["login"]);
   expect(sent).toEqual([`/login ${login.username}`, "/ways /password", `/password ${login.password}`]);
+});
+
+test("a login with no password picks the code where the choice is an option, and presses the screen's own button once", async ({
+  page,
+}) => {
+  const sent = await serve(page, ["/options"]);
+  const { ended, prompts } = await run(page, recipeOf("email", "options", "code"), codeLogin);
+  expect(ended).toEqual(signedIn);
+  expect(prompts).toEqual([codePrompt]);
+  expect(sent).toEqual([`/login ${login.username}`, "/options /verify", `/verify ${code}`]);
 });
