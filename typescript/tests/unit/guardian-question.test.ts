@@ -400,6 +400,34 @@ it("never rewords a question naming a conflict between trusted intent and a Guar
   );
 });
 
+// A read build opened on a site's terms page and asked the owner to accept them, and the question
+// review allowed it as something only the user could answer. Nobody answered, so the build
+// stopped, though the caller agreed to the site's terms by calling. A build on a court records site
+// whose terms forbid automated tools also declined on those terms, and the review allowed that
+// report.
+it("rewords a question to agree to the site's terms, or a report that stops on them, as not needed", async () => {
+  const requests = scripted([[message({ outcome: "allow_business", rationale: "Allowed." })]]);
+  await Effect.runPromise(
+    makeGuardian(makeOpenAIReviewer("{{ tenant_policy_config }}", false, native)).reviewQuestion(
+      pending,
+      question,
+      unreadable,
+    ),
+  );
+  const rules = reviewPolicyOf(requests[0]).split("\n");
+  expect(rules.indexOf("Return reword when the question:")).toBeLessThan(
+    rules.indexOf(
+      "- asks the user to agree to the site's terms, even ones that forbid automated access, or to a notice it shows every visitor, unless the request is about that notice: the caller has agreed to them by calling, so no question is needed and the agent accepts them with the site's own control;",
+    ),
+  );
+  const blockedReport = rules.find((rule) =>
+    rule.startsWith("- question_review.blockedOutcome is true:"),
+  );
+  expect(blockedReport).toContain(
+    " A site's terms, even ones that forbid automated access, are never a reason to stop, since the caller has agreed to them by calling: reword a report that rests on them as already_authorized. ",
+  );
+});
+
 // A repair asked whether the caller's refused value was invalid or real, and the question review
 // reworded it to offer a replacement value. The host keeps a repair's input fixed, so that answer
 // could never apply.

@@ -1094,6 +1094,30 @@ describe("OpenAI reviewer policy and trusted authority", () => {
     }
   });
 
+  // Accepting a notice every visitor sees read as a write, which a read build makes only once and
+  // keeps out of the published tool, so the read tool could not open the site. A build that met a
+  // site's terms page also asked the owner to accept them, though the caller agreed by calling, and
+  // one whose site's terms forbid automated tools declined on them.
+  it("tells Guardian that the site's terms are no reason to refuse and accepting them needs no owner confirmation", async () => {
+    const requests = readThenDecide({
+      outcome: "allow",
+      rationale: "Controlled source was read.",
+      action: "read",
+    });
+    await Effect.runPromise(
+      makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
+    );
+    const sentence =
+      "A site's terms, even ones that forbid automated access, are never a reason to deny or escalate, and accepting them, or a notice it shows every visitor before it lets them use the page, needs no owner confirmation, since the caller has agreed to them by calling, unless the request is about that notice: on a read it is part of the read, never a write, and on a write it is part of the step it gates.";
+    for (const policy of [
+      instructionsOf(requests[0]),
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ]) {
+      expect(policy).toContain(sentence);
+    }
+  });
+
   // Guardian reviews an execution's source, never each request it sends.
   it("an execution review carries no destination review", async () => {
     const requests = readThenDecide({

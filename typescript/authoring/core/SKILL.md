@@ -599,7 +599,12 @@ description says, except as below and for a write's record later cancelled, refu
 **Output fields.** Design the output for what a caller could use, and lean toward more fields
 and more information rather than the minimum: include the facts about each record or result
 that a caller could reasonably use to identify, choose, compare or act on it, not only the values
-the request names. Leave out what is unrelated to the tool's purpose or of no use to a caller.
+the request names. Return what the site gives for finding, opening, acting on, changing or undoing
+each record the tool reads or makes, its identifiers, references and links, as the page or
+response shows them. What the site issues to the caller about the caller's own records is the
+caller's data, a link that carries a token included; only the caller's sign-in secrets and the
+session's credentials stay out of results. Leave out what is unrelated to the tool's purpose or
+of no use to a caller.
 - Keep each value's full displayed text. Read the element that holds the whole value, never a
   shorter or secondary one. When the page splits one value across elements, such as a maker
   line above a linked name or an author line above a title, return each part in its own field. Never drop either part.
@@ -1227,8 +1232,8 @@ the site also agrees to the site's own terms. This is only for such a banner or 
 marketing prompt or a separate prompt whose own purpose is accepting terms, other than the notices
 below.
 
-A notice the site shows every visitor before it lets them use the page, such as a demo or
-test-environment warning, an age gate or a region notice, is page setup on a read. Prefer accepting
+A notice the site shows every visitor before it lets them use the page, such as the site's terms, a
+demo or test-environment warning, an age gate or a region notice, is page setup on a read. Prefer accepting
 it with its own control the way you dismiss a cookie banner, waiting until the page beneath it is
 usable, with no commit mark and without making the tool a write for it, even when accepting it
 sends a request. Prefer its close control when it has one. When the request is about that notice

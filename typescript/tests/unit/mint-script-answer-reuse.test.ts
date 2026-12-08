@@ -1,9 +1,10 @@
 // Failure modes covered: a later step reuses an answer to a question that matches by id alone or
 // has another id, to one whose follow-up changed, to a code, secret, login or payment card
 // question, no longer valid for the question as asked, or after the owner answered its prompt
-// anew; the same question asked again, or long after the owner answered, asks the owner again; a
-// reuse changes the answer's shape; a host reading kept answers back decodes one it cannot read,
-// or refuses one an earlier release kept with more fields; a purchase confirm asks again for the
+// anew; the same question asked again, or long after the owner answered, or a choice with its
+// options in another order under other ids, asks the owner again; a reuse changes the answer's
+// shape; a host reading kept answers back decodes one it cannot read, or refuses one an earlier
+// release kept with more fields; a purchase confirm asks again for the
 // same order its owner said yes to, or reuses a yes to another order, a no, another job's yes or
 // a yes after a commit step ran; a script question Guardian rewords as a repeat takes an answer the
 // owner never gave: against a named no or another pick, from a yes among several options that go
@@ -125,6 +126,14 @@ describe("a later step's script question", () => {
       },
     ])
       expect(reuse(request([changed]), entries)).toBeUndefined();
+    // The same options in another order under other ids: the pick moves with its label.
+    const moved = [
+      { id: "o1", label: "Silver" },
+      { id: "o2", label: "Gold" },
+    ];
+    expect(reuse(request([{ ...choice, options: moved }]), entries)).toEqual({
+      plan: { type: "choice", value: "o2" },
+    });
     const confirm = { id: "approve", type: "confirm" as const, prompt: "Approve the terms?" };
     const withNote = { ...confirm, followUp: { prompt: "Anything to add?" } };
     const yes: ValidAnswers = { approve: { type: "confirm", value: { confirmed: true } } };

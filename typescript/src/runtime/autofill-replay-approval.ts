@@ -2,16 +2,18 @@ import { Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import {
   approvalNumberOf,
+  type AutofillApproval,
   type AutofillPopup,
   pastedLinkPrompt,
   pastedSignInLink,
 } from "../destinations/autofill-contracts.js";
+import { pageMatches } from "../destinations/autofill-recipe.js";
 import type { AutofillInspection } from "../destinations/autofill-step.js";
 import type { SignInRecipeStep } from "../destinations/sign-in-recipe.js";
 import { leftSignInScreens } from "./autofill-replay-pages.js";
 import { returnedCredential, type Replay } from "./autofill-replay-session.js";
 import { askOne, type AutofillReplayInput } from "./autofill-replay-steps.js";
-import type { AutofillHooks } from "./autofill-state.js";
+import { type AutofillHooks, screenSubmit } from "./autofill-state.js";
 import type { AutofillLogin } from "./autofill-values.js";
 
 /**
@@ -37,6 +39,71 @@ export const approvalNumber = <E>(
 /** A device approval's confirmation, naming the number to pick when its screen showed one. */
 export const withApprovalNumber = (prompt: string, number: string | undefined) =>
   number === undefined ? prompt : `${prompt} If it asks you to choose a number, pick ${number}.`;
+
+/** How often an off-page approval's question looks at the page while it waits for the caller. */
+const approvalLookMs = 2_000;
+
+/**
+ * An off-page approval's confirmation, for a device's request or an emailed link whose waiting page
+ * moves on by itself, which closes on its own (`closesOnItsOwn`): while it is open the page is
+ * looked at every `approvalLookMs`, and once `landed` finds the approval landed the question closes
+ * and the replay goes on as after the caller's yes. A look that fails, or finds the approval's screen
+ * or any other page, waits on, so only the caller's answer or the question's own end ends the wait
+ * otherwise, and a no declines. True to go on. A device approval names the number its screen shows
+ * (`withApprovalNumber`).
+ */
+export const confirmApproval = <E extends YieldableError>(
+  input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
+  approval: AutofillApproval | undefined,
+  number: string | undefined,
+  landed: Effect.Effect<boolean, unknown>,
+) =>
+  Effect.raceFirst(
+    askOne(input, {
+      id: "approved",
+      type: "confirm",
+      prompt:
+        approval === "email_link"
+          ? `Open the sign-in link ${input.site} emailed you. The job goes on by itself once you do.`
+          : withApprovalNumber(
+              `Approve the sign-in request ${input.site} sent to your device. The job goes on by itself once you do.`,
+              number,
+            ),
+      closesOnItsOwn: true,
+    }).pipe(Effect.map((answer) => answer?.type === "confirm" && answer.value.confirmed)),
+    Effect.gen(function* () {
+      for (;;) {
+        yield* Effect.sleep(approvalLookMs);
+        // A look that fails in any way, as one the page's navigation cut short, waits on.
+        if (yield* Effect.catchAllCause(landed, () => Effect.succeed(false))) return true;
+      }
+    }),
+  );
+
+/**
+ * Whether a recorded approval landed while its question is open (`confirmApproval`), read without
+ * navigating: the page has left the approval's page (`approvalPage`) and shows the signed-in marker
+ * (`checkHere`) or the next recorded screen (`next`), on its page with its controls shown. The
+ * approval's page, whatever it shows, and any page nobody recorded, such as one saying the request
+ * expired, is not.
+ */
+export const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  approvalPage: string,
+  next: SignInRecipeStep | undefined,
+) =>
+  Effect.gen(function* () {
+    const here = yield* replay.checkHere;
+    const { url } = here;
+    if (url === undefined || pageMatches(url, { page: approvalPage })) return false;
+    if (here.signedIn) return true;
+    if (next === undefined || !replay.matchesRecorded(url, next)) return false;
+    const shown = yield* input.hooks.inspect(
+      replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
+    );
+    return !("outcome" in shown);
+  });
 
 /**
  * An email-link approval recorded with `delivery: "paste"`, whose link signs in only the browser

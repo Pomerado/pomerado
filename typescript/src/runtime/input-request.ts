@@ -196,6 +196,11 @@ export const ConfirmQuestion = Schema.Struct({
       defaultText: Schema.optional(Schema.String.pipe(Schema.maxLength(maximumAnswerLength))),
     }),
   ),
+  /**
+   * The asker closes the question itself once what it asks about happens, as an off-page sign-in
+   * approval's once the page shows it landed. Until then the caller's answer counts as ever.
+   */
+  closesOnItsOwn: Schema.optional(Schema.Boolean),
 });
 /**
  * A one-time code, a TOTP code, other private text or a part of a payment card; masked everywhere

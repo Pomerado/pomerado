@@ -9,12 +9,24 @@
  * subdomain and not another scheme or port.
  */
 
-/** The parts of a payment card a checkout asks for, each a secret question's kind. */
-export type CardSlot = "card_number" | "card_expiry" | "card_cvc" | "billing_postal_code";
+/**
+ * The parts of a payment card a checkout asks for, each a secret question's kind but the expiry's
+ * month and year, which only a host that fills a payment method fills, for a checkout that splits
+ * the expiry into those two fields.
+ */
+export type CardSlot =
+  | "card_number"
+  | "card_expiry"
+  | "card_expiry_month"
+  | "card_expiry_year"
+  | "card_cvc"
+  | "billing_postal_code";
 
 export const cardSlots: readonly CardSlot[] = [
   "card_number",
   "card_expiry",
+  "card_expiry_month",
+  "card_expiry_year",
   "card_cvc",
   "billing_postal_code",
 ];

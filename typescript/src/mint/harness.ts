@@ -185,7 +185,7 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, type FieldFill } from "../runtime/output-lint.js";
+import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -1881,7 +1881,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let readStepRefused = false;
       /**
-       * A write build's report that asked its owner nothing was already sent back to ask
+       * A build's report that asked its owner nothing was already sent back to ask
        * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerAskOffered = false;
@@ -2019,7 +2019,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * The latest judged live test batch held a case the site blocked, or challenged past the
        * host's gate, and no finish_build since: the attempt's latest stop on record is the site's,
        * on a browser the host opened, so a `caller_input` report is refused as
-       * `caller_input_site_block`. In memory: a takeover starts without it.
+       * `caller_input_site_block`, and no report goes back to ask the owner (`owner_not_asked`). In
+       * memory: a takeover starts without it.
        */
       let testBrowserBlocked = false;
       const destinationEvidenceInstruction = {
@@ -4831,25 +4832,31 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "Our own rule refused a step in this attempt, so site_lacks_capability may not fit, and the build has not ended. Prefer policy when Guardian or the read-only rule refused a step the task needs, or host_refused when a host check did, and say in the explanation what the caller can do. If the site itself lacks what the task needs, call report_blocked again.",
           );
         }
-        // A new write build that asked its owner nothing (no answer, no question left unanswered,
-        // no no) has its first site gap or caller stop sent back once to ask, and the next is
-        // taken. A question Guardian turned away reached nobody. A sign-in that never confirmed
-        // keeps its own ending: the site never judged the task.
+        // A new build that asked its owner nothing (no answer, no question left unanswered, no
+        // no) has its first site gap or caller stop sent back once to ask, and the next is taken.
+        // A question Guardian turned away reached nobody. A sign-in that never confirmed keeps its
+        // own ending: the site never judged the task. So does a stop at the site's block, which no
+        // answer gets past: a block or challenge on a live test's browser, a challenge the host
+        // could not get past, a block the host saw, or the latest step failing at a bot check or
+        // rate limit.
         if (
           (reason === "site_lacks_capability" || reason === "caller_input") &&
           request.mode === "mint" &&
-          buildEffect === "write" &&
           !signInUnconfirmed &&
           !signInRefusalOnly &&
           !ownerAskOffered &&
           answeredQuestions.size === 0 &&
           !unanswered &&
-          !ownerRefused
+          !ownerRefused &&
+          !testBrowserBlocked &&
+          dependencies.hostChallengeRefused?.() !== true &&
+          dependencies.hostSiteBlocked?.() !== true &&
+          executions.at(-1)?.siteAccess === undefined
         ) {
           ownerAskOffered = true;
           return refused(
             "owner_not_asked",
-            "This write build asked its owner nothing, so the build has not ended. When a condition in the request is what stops it, prefer one confirm question to the owner that says what the site shows and how it differs from the request. If the request rules out asking, or a question can't help, call report_blocked again.",
+            "This build asked its owner nothing, so the build has not ended. When a condition in the request is what stops it, prefer one confirm question to the owner that says what the site shows and how it differs from the request. When the request's limits rule out only part of the task, prefer one question offering to build the part the site allows. If the request rules out asking, or a question can't help, call report_blocked again.",
           );
         }
         if (reason === "host_refused" && !hostRefusing && hostRefusalPassed && hostRefusalRepeated)
@@ -5754,7 +5761,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const outputKey = (entrypoint: string, id: string) => `${liveTestVersion(entrypoint)}\n${id}`;
       /**
        * Each case's latest output fields, by version and case id, as paths and counts with no
-       * value, and the source it ran: this attempt's runs only. A field no case on the same source
+       * value but the listed ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
        * filled is flagged on each, and on the example at publication.
        */
       const liveTestFills = new Map<
@@ -5976,12 +5983,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 .map((record) => record.id),
             ),
           ];
+          // Values an output field lists that no case on this source returned, a recommendation only.
+          const fills = fillsOnSource(entrypoint, digest);
+          const shape = fills.length === 0 ? undefined : yield* liveTestShape(entrypoint);
+          const untestedValues =
+            shape === undefined || !("outputSchema" in shape)
+              ? []
+              : unreturnedValues(fills, shape.outputSchema, shape.inputSchema);
           return {
             kind: "host_live_tests",
             entrypoint,
             ...(Either.isLeft(read) ? { casesFileProblem: read.left } : {}),
             cases: shown,
             ...(options.ran === undefined ? {} : { otherCases: file.cases.length - options.ran.length }),
+            ...(untestedValues.length === 0
+              ? {}
+              : {
+                  untestedValues,
+                  untestedValuesNote:
+                    "No case returned these listed values. A case for one helps when the site readily shows it, but none is required, and a value the site can return stays.",
+                }),
             ...(shown.some((testCase) => "outputChecks" in testCase)
               ? {
                   outputChecksInstruction:
@@ -6294,7 +6315,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             else
               liveTestFills.set(outputKey(request.entrypoint, run.id), {
                 sourceDigest,
-                fill: fieldFill(judged.output),
+                fill: fieldFill(
+                  judged.output,
+                  "outputSchema" in shape ? shape.outputSchema : undefined,
+                ),
               });
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
             verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;

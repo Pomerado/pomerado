@@ -34,12 +34,14 @@ import {
 } from "./autofill-replay-code-screen.js";
 import { admitScreen, noteExactSent } from "./autofill-replay-workspace.js";
 import {
+  approvalLanded,
   approvalNumber,
   approvalScreen,
+  confirmApproval,
   openPastedLink,
-  withApprovalNumber,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
+import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
 import { screenProbes, showsAnotherScreen } from "./autofill-replay-screens.js";
 import {
   cantTell,
@@ -256,7 +258,12 @@ const inspectRecordedScreen = <E extends YieldableError, V extends string, L ext
           ? ({ notShown: step.found } satisfies NotShown)
           : yield* refusedScreen(input, replay, step.found)
         : replay.outcome("screen_changed");
-    return yield* awaitRecordedScreen(input, replay, step, recorded, until, later);
+    const shown = yield* awaitRecordedScreen(input, replay, step, recorded, until, later);
+    // A code screen missing after the click picked a method's option may wait for its confirm.
+    if (typeof shown === "string" || !("codeScreenMissing" in shown)) return shown;
+    if (!(yield* confirmPickedMethod(input, replay, step))) return shown;
+    const again = (yield* Clock.currentTimeMillis) + replay.timing.stepWaitMs;
+    return yield* awaitRecordedScreen(input, replay, step, recorded, again, later);
   });
 
 /**
@@ -495,19 +502,14 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
               recorded.popup,
             )
           : undefined;
-      const answer = yield* askOne(input, {
-        id: "approved",
-        type: "confirm",
-        prompt:
-          recorded.approval === "email_link"
-            ? `Open the sign-in link ${input.site} emailed you, then confirm here.`
-            : withApprovalNumber(
-                `Approve the sign-in request ${input.site} sent to your device, then confirm here.`,
-                number,
-              ),
-      });
-      if (answer?.type !== "confirm" || !answer.value.confirmed)
-        return replay.outcome("approval_declined");
+      // The question closes on its own once the page shows the approval landed (`approvalLanded`).
+      const approved = yield* confirmApproval(
+        input,
+        recorded.approval,
+        number,
+        approvalLanded(input, replay, inspection.page, later[0]),
+      );
+      if (!approved) return replay.outcome("approval_declined");
       replay.state.steps.push({
         page: inspection.page,
         fields: [],

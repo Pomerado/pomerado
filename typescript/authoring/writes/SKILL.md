@@ -463,9 +463,10 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   returning, also when the page shows no confirmation, since that response already confirms
   the write. Declare `write: { confirmation: "readback" }`. Prefer not opening another page,
   such as a list, a history or an account screen, only to prove the write: a commit that went
-  through, with the new record's id, already proves it. Return the tool's whole output from the
-  step that confirms the write, read from the commit's response or the page it left: the caller
-  or the site may cancel, refund or delete the record soon after, and a later read-back then
+  through, with the new record's id, already proves it. Return the tool's whole output, what
+  the site gives for finding, opening, acting on, changing or undoing the record included (core
+  skill, "Output fields"), from the step that confirms the write, read from the commit's
+  response or the page it left: the caller or the site may cancel, refund or delete the record soon after, and a later read-back then
   shows less. Read each output field that describes the site's state as the write left it,
   from the commit's response or from the page once it shows the change, never from a read made
   before the change. In the same call as the click, read a success message that disappears on
