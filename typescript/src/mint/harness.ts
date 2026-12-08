@@ -1766,6 +1766,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let contradictedReport: { readonly executions: number } | undefined;
       /**
+       * Guardian denied a read step (explore, test or example) in this attempt, so that step never
+       * ran, and a later step it allowed may not be the one denied: a site-fault report may rest on
+       * our own denial, not on the site. An act step's denial may rest on the site's own path, as
+       * `readStepRefused`. Kept in memory only.
+       */
+      let readStepDeniedInAttempt = false;
+      /** A site-fault report over `readStepDeniedInAttempt` went back to the minter once. */
+      let readStepDenialReported = false;
+      /**
        * The blocked report ended as sign-in unavailable whose explanation Guardian asked to reword,
        * handed back to the minter once in the attempt to revise: the reason it reported, the
        * session loss it ended on and how many executions the build had then.
@@ -7028,6 +7037,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       result.cause.error.code === "ReviewDenied"
                     ) {
                       const review = result.cause.error.review;
+                      readStepDeniedInAttempt = true;
                       if (review?.refusal !== "correctable") readStepRefused = true;
                       else readStepDenied = review?.outcome === "deny";
                     }
@@ -8696,6 +8706,36 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       siteFaultReasons.has(submitted.reason)
                     )
                       return reportContradictedAnswer(submitted.reason, undefined);
+                    // A read build's site-fault report after Guardian denied a read step may rest
+                    // on our own denial: it goes back to the minter once in the attempt, and the
+                    // next stands. One the site is already limiting or blocking stands, as it does
+                    // for `owner_not_asked`.
+                    if (
+                      readStepDeniedInAttempt &&
+                      !readStepDenialReported &&
+                      buildEffect === "read" &&
+                      siteFaultReasons.has(submitted.reason) &&
+                      report.rateLimited !== true &&
+                      !testBrowserBlocked &&
+                      dependencies.hostChallengeRefused?.() !== true &&
+                      dependencies.hostSiteBlocked?.() !== true &&
+                      executions.at(-1)?.siteAccess === undefined
+                    ) {
+                      readStepDenialReported = true;
+                      yield* diagnose({
+                        phase: "blocked",
+                        reason: "step_denied",
+                        reported: submitted.reason,
+                      });
+                      return JSON.stringify({
+                        status: "blocked_refused",
+                        reason: "step_denied",
+                        reported: submitted.reason,
+                        userInputRequired: false,
+                        instruction:
+                          "Our own review denied your step, so it never ran, and the build has not ended. A denial is not evidence about the site. When the site's form has no setting for a request constraint, run the step with the site's broader setting or its default, and say in the step's intent how the tool will filter the results to match the request. If the request can't be met that way, ask the owner. Report blocked again only once a step that ran shows the site is at fault.",
+                      });
+                    }
                     const availableAt =
                       submitted.reason === "site_declined" ? report.availableAt : undefined;
                     // Guardian reviews the time beside the words, as the caller reads both.
