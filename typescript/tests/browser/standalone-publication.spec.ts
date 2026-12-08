@@ -534,9 +534,36 @@ test("finish_build refuses source that fills a card and could read it back", asy
       reason: "card_readback",
     });
     expect(JSON.stringify(refused)).toContain(
-      "Not published: the source fills a card and could read it back. Rule: a card stays with the host",
+      "Not published: the tool fills a card, and src/tool.mjs line 11, which it loads, reads the page's markup. Rule: a card stays with the host",
     );
     expect(publications(guardian.reviews)).toHaveLength(0);
+  } finally {
+    await site.close();
+  }
+});
+
+// A scratch probe nothing imports never runs with the card, so its fillCard and page reads neither
+// stop the tool's own steps nor its publication.
+test("finish_build publishes past a probe nothing imports that fills a card and reads the page", async () => {
+  test.setTimeout(60_000);
+  const site = await headingSite();
+  try {
+    const { built, last } = await mint({
+      effect: "read",
+      url: site.url,
+      guardian: recordingGuardian(),
+      turns: [
+        () =>
+          patch({
+            "src/tool.mjs": headingTool,
+            "scratch/pay-probe.mjs": `export default async ({ fillCard }, page) => {\n  await fillCard({ fields: [{ selector: "#number", handle: "{{card.c1}}" }] });\n  return page.content();\n};\n`,
+          }),
+        () => [call("execute", execution("example", "src/tool.mjs"), "example")],
+        (request) => finish(request, "finish", "example"),
+      ],
+    });
+    expect(toolResult(last, "example")).toMatchObject({ status: "completed" });
+    expect(built.build, JSON.stringify(built)).toBe("published");
   } finally {
     await site.close();
   }

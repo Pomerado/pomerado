@@ -642,7 +642,9 @@ const authoredExecution = (
       secretHandleRefusal(handles, files, execution, context.siteOrigin) ??
       fileHandleRefusal(files, execution) ??
       fileReadbackRefusal(files, execution, state.fileHandles.files.length > 0) ??
-      cardReadbackRefusal(files, execution, handles.issuedCard() || state.cardTyped.current) ??
+      cardReadbackRefusal(files, execution, handles.issuedCard() || state.cardTyped.current, [
+        execution.entrypoint,
+      ]) ??
       draftQuestionDeclarationFailure(execution.entrypoint, entrypointSource);
     if (refusal !== undefined) return unsupported(refusal);
     const selected = yield* stepInput(execution, {

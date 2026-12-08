@@ -255,8 +255,14 @@ already asked for, or to solve a CAPTCHA.
      value or the page's markup, runs or plants code in the page, opens a DevTools
      session, takes an accessibility snapshot, screenshot or PDF of the page, records the
      page, or reads a request body, in any step: write every act step that way from the
-     start, reading what the page shows as text instead. Only an explore step before the
-     card is filled may, so delete such probes before the step that fills the card. A ZIP
+     start, reading what the page shows as text instead, such as a price, total or
+     confirmation with `locator.textContent()`, `innerText()`, `allInnerTexts()`,
+     `getAttribute("<literal name>")` other than `"value"`, `count()` or `isVisible()`.
+     The host checks the files a paying step or the tool loads: every file under `src/`,
+     the step's entrypoint and the files they import. A probe nothing imports doesn't
+     count, so keep page-reading probes in their own files under `explore/` or `scratch/`,
+     never imported by the step that fills the card. Only an explore step before the card
+     is filled may read the page that way. A ZIP
      or postal-code field in the card form is slot `billing_postal_code`, named in the
      same call as the card's other fields: the host fills it from the payer's billing
      address.

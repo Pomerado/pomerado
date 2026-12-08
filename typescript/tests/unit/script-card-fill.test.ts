@@ -426,6 +426,117 @@ describe("source that could read a typed card back", () => {
     });
   });
 
+  // A step or a tool loads every file under src/, its entrypoint and the files they import. A probe
+  // nothing imports never runs with the card, so it neither turns the check on nor is refused.
+  describe("given the entrypoints a step or a tool loads", () => {
+    const script = (body: string, imports = "") =>
+      `${imports}export default async (context, page) => {\n${body}\n};`;
+    const fillsCard = `await context.fillCard({ fields: [{ selector: "#number", handle: "h" }] });`;
+    const tool = script(`${fillsCard}\nreturn total(page);`, `import { total } from "./total.mjs";\n`);
+    const totalReader = `export const total = (page) => page.locator("#total").textContent();`;
+
+    it("ignores a probe nothing imports, wherever the fillCard is", () => {
+      const besideTool = new Map([
+        ["src/tool.mjs", tool],
+        ["src/total.mjs", totalReader],
+        ["scratch/probe.mjs", script("return page.evaluate(() => document.title);")],
+      ]);
+      expect(cardReadback(besideTool, false, ["src/tool.mjs"])).toBeUndefined();
+      expect(
+        cardReadbackRefusal(besideTool, { target: "liveBrowser" }, false, ["src/tool.mjs"]),
+      ).toBeUndefined();
+      const alone = new Map([
+        ["src/tool.mjs", script(`return page.locator("#total").textContent();`)],
+        ["scratch/probe.mjs", script(`${fillsCard}\nreturn page.evaluate(() => document.title);`)],
+        ["explore/look.mjs", script(`return page.locator("#number").inputValue();`)],
+      ]);
+      expect(cardReadback(alone, false, ["src/tool.mjs"])).toBeUndefined();
+      expect(cardReadback(alone, false, ["explore/look.mjs"])).toBeUndefined();
+      // Run as the step's own entrypoint, the probe fills a card and reads the page.
+      expect(cardReadback(alone, false, ["scratch/probe.mjs"])).toEqual({
+        path: "scratch/probe.mjs",
+        line: 3,
+        does: "runs code in the page",
+      });
+    });
+
+    it("refuses a reader in a helper the entrypoint imports, naming that file", () => {
+      const files = new Map([
+        [
+          "explore/pay.mjs",
+          script(`${fillsCard}\nreturn summary(page);`, `import { summary } from "./helpers/summary.mjs";\n`),
+        ],
+        [
+          "explore/helpers/summary.mjs",
+          `export const summary = (page) =>\n  page.evaluate(() => document.body.innerText);`,
+        ],
+        ["scratch/other.mjs", script("return page.content();")],
+      ]);
+      expect(cardReadback(files, false, ["explore/pay.mjs"])).toEqual({
+        path: "explore/helpers/summary.mjs",
+        line: 2,
+        does: "runs code in the page",
+      });
+      expect(
+        cardReadbackRefusal(files, { target: "liveBrowser", purpose: "act" }, false, [
+          "explore/pay.mjs",
+        ]),
+      ).toBe(`explore/helpers/summary.mjs line 2 runs code in the page: ${rule}. Nothing was executed.`);
+    });
+
+    it("scans every file when an import cannot be resolved statically", () => {
+      const files = new Map([
+        ["src/tool.mjs", script(`${fillsCard}\nconst helper = await import(name);\nreturn helper.total(page);`)],
+        ["scratch/probe.mjs", script(`return page.locator("#number").inputValue();`)],
+      ]);
+      expect(cardReadback(files, false, ["src/tool.mjs"])).toEqual({
+        path: "scratch/probe.mjs",
+        line: 2,
+        does: "reads a field's value",
+      });
+    });
+
+    it("scans every file when an entrypoint is not among the files", () => {
+      const files = new Map([
+        ["src/tool.mjs", script(fillsCard)],
+        ["scratch/probe.mjs", script("return page.content();")],
+      ]);
+      expect(cardReadback(files, false, ["src/missing.mjs"])?.path).toBe("scratch/probe.mjs");
+    });
+
+    it("checks a publication's variant entrypoints with its own", () => {
+      const files = new Map([
+        ["src/tool.mjs", tool],
+        ["src/total.mjs", totalReader],
+        [
+          "explore/variant.mjs",
+          script(`${fillsCard}\nreturn read(page);`, `import { read } from "./read.mjs";\n`),
+        ],
+        ["explore/read.mjs", `export const read = (page) => page.locator("form").innerHTML();`],
+        ["scratch/probe.mjs", script("return page.screenshot();")],
+      ]);
+      expect(cardReadback(files, false, ["src/tool.mjs"])).toBeUndefined();
+      expect(cardReadback(files, false, ["src/tool.mjs", "explore/variant.mjs"])).toEqual({
+        path: "explore/read.mjs",
+        line: 1,
+        does: "reads the page's markup",
+      });
+    });
+
+    it("still scans the loaded files once the build has the caller's card", () => {
+      const files = new Map([
+        ["src/tool.mjs", script(`return page.locator("#total").textContent();`)],
+        ["scratch/probe.mjs", script(`return page.locator("#number").inputValue();`)],
+      ]);
+      expect(
+        cardReadbackRefusal(files, { target: "liveBrowser" }, true, ["src/tool.mjs"]),
+      ).toBeUndefined();
+      expect(
+        cardReadbackRefusal(files, { target: "liveBrowser" }, true, ["scratch/probe.mjs"]),
+      ).toBe(`scratch/probe.mjs line 2 reads a field's value: ${rule}. Nothing was executed.`);
+    });
+  });
+
   it("reads only the authored folders, so a skill that names fillCard turns nothing on", () => {
     const files = new Map([
       [".agents/caller-input/SKILL.md", "Pass the handles to the context's `fillCard`."],
