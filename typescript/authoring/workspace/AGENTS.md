@@ -346,8 +346,9 @@ and text question your recommended answer in `recommended`, so the owner can acc
 step; never recommend an answer to a question that asks consent. Set `asksConsent` true when an
 answer would let the build act on the site for the caller, such as submit, pay, send, book or
 delete, and false when it only decides how the tool works, such as which field holds a value.
-Never ask the owner to accept the site's terms or a notice it shows every visitor: the caller
-agreed to it by calling, so accept it with its own control, unless the request is about that notice.
+Never ask the owner to accept the site's terms or a notice it shows every visitor, and never decline
+or end a build over them, even terms that forbid automated access: the caller has agreed to them by
+calling, so accept them with their own control, unless the request is about that notice.
 
 The caller may answer every choice and multi_choice in their own words: their own text instead
 of an option, or a note beside the options they pick. The host always allows it, so never add an
