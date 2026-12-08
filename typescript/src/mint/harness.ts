@@ -1881,8 +1881,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let readStepRefused = false;
       /**
-       * Guardian's latest decision on a read step was a correctable denial: one it allows later
-       * clears it. A correctable escalation asks the owner instead. Kept in memory only.
+       * Guardian's latest decision on a read step was a correctable denial: any step or live test
+       * batch it allows later, or its correctable escalation of a read step, clears it. Kept in
+       * memory only.
        */
       let readStepDenied = false;
       /**
@@ -6298,6 +6299,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 "Guardian denied this batch, so nothing ran. Fix what the rationale names (often an input that names or guesses a private value, or a case that would change the site), then run again.",
             });
           }
+          // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
+          readStepDenied = false;
+          ownRuleDenial = undefined;
           if (signedInBatch)
             signedInTestInputs.push(
               ...uncountedTestInputs(
@@ -7011,17 +7015,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   Effect.suspend(() => {
                     // An act step Guardian allowed starts the run of refusals again; one it
                     // refused adds to it.
-                    if (readStepPurposes.has(submitted.purpose)) {
-                      if (
-                        Exit.isFailure(result) &&
-                        Cause.isFailType(result.cause) &&
-                        result.cause.error.code === "ReviewDenied"
-                      ) {
-                        const review = result.cause.error.review;
-                        if (review?.refusal !== "correctable") readStepRefused = true;
-                        else if (review?.outcome === "deny") readStepDenied = true;
-                      } else if (crossedDispatchBoundary) readStepDenied = false;
+                    if (
+                      readStepPurposes.has(submitted.purpose) &&
+                      Exit.isFailure(result) &&
+                      Cause.isFailType(result.cause) &&
+                      result.cause.error.code === "ReviewDenied"
+                    ) {
+                      const review = result.cause.error.review;
+                      if (review?.refusal !== "correctable") readStepRefused = true;
+                      else readStepDenied = review?.outcome === "deny";
                     }
+                    // Any step Guardian allowed ends a correctable denial's standing.
+                    if (crossedDispatchBoundary) readStepDenied = false;
                     if (submitted.purpose === "act") {
                       if (crossedDispatchBoundary) actRefusalsInRow = 0;
                       else if (
