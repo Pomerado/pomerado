@@ -297,8 +297,8 @@ the fixes can touch, all of them together in one batch named in `cases`, in the 
 each version you ship whose source the fixes changed; a version you stopped fixing and will not
 ship needs none. Each batch waits on its slowest case and its own review, so aim for few
 rounds; the cases that passed run again once after your last edit. A
-run that returns partly filled results, or passes only when run again, is missing a wait for
-content: fix the wait, not the retry, then run that input again a few times. When a case times out
+run that returns partly filled results, or passes only when run again with no block or challenge
+in the batch it failed in, is missing a wait for content: fix the wait, not the retry, then run that input again a few times. When a case times out
 twice at the same step of the tool, and no block or challenge caused it, prefer changing the
 approach over running it again.
 
@@ -341,7 +341,8 @@ case tests while time remained, holds publication back.
 Publication review starts only when at least 70% of the cases you ran on the code you publish pass. Inconclusive results count neither way.
 Deleting or changing a case after it failed does not hide the
 failure: the record keeps its last result as retired, and so does a failure that passes when run again on the same code, as
-flaky. A rerun on the same code that ends inconclusive, such as a challenge, leaves the failure as
+flaky, unless the site blocked or challenged a browser in its batch (siteBlocked), which counts
+neither way. A rerun on the same code that ends inconclusive, such as a challenge, leaves the failure as
 the case's result. A retired failure stops counting only on what the host can check: a case that passes the
 same input after you change the code, with a result the old case's own expectation accepts
 (`excusedBy`; an `InvalidInput` refusal satisfies `error`), or an input schema bound on a value
