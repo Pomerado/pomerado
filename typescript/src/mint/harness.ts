@@ -3835,13 +3835,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             {},
             `Not published: the source moves or reads a file outside the host's file service. Rule: ${fileReadbackRule}. Remove that code, then call finish_build again.`,
           );
-        if (error.reason === "card_readback")
+        if (error.reason === "card_readback") {
+          const found = error.cardReadback;
           return reply(
             error.code,
             error.reason,
-            {},
-            `Not published: the source fills a card and could read it back. Rule: ${cardReadbackRule}. Remove that code, then call finish_build again.`,
+            found === undefined ? {} : { path: found.path, line: found.line },
+            `Not published: ${
+              found === undefined
+                ? "the source fills a card and could read it back"
+                : `the tool fills a card, and ${found.path} line ${found.line}, which it loads, ${found.does}`
+            }. Rule: ${cardReadbackRule}. Remove that code, then call finish_build again.`,
           );
+        }
         if (
           error.reason === "session_token_literal" ||
           error.reason === "session_token_placeholder"

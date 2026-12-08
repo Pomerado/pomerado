@@ -300,10 +300,19 @@ export const mintPublication =
             new MintFailure({ code: "PublicationUnavailable", reason: "file_readback" }),
           );
         // Nor code that fills a card and could read it back. A tool asks for its own card at run
-        // time, so only its source's fillCard turns the check on.
-        if (cardReadback(runnable, false) !== undefined)
+        // time, so only a fillCard in a file it loads turns the check on: the tool's entrypoint's
+        // or a variant's, never a probe nothing imports.
+        const cardRead = cardReadback(snapshot, false, [
+          publication.entrypoint,
+          ...(publication.metadata.supportedVariants ?? []).map((variant) => variant.entrypoint),
+        ]);
+        if (cardRead !== undefined)
           return yield* Effect.fail(
-            new MintFailure({ code: "PublicationUnavailable", reason: "card_readback" }),
+            new MintFailure({
+              code: "PublicationUnavailable",
+              reason: "card_readback",
+              cardReadback: cardRead,
+            }),
           );
         yield* context.review({
           entrypoint: `operation/${publication.entrypoint}`,

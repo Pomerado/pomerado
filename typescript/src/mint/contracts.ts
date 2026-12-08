@@ -675,6 +675,15 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
   readonly publicationBlock?: PublicationFileBlock;
   /** For `entrypoint_mismatch`, the entrypoint the named execution's receipt ran. */
   readonly expectedEntrypoint?: string;
+  /**
+   * For `card_readback`, the first file the tool loads that could read a typed card back, its line
+   * and what that code does, as `cardReadback` finds them.
+   */
+  readonly cardReadback?: {
+    readonly path: string;
+    readonly line: number;
+    readonly does: string;
+  };
   /** For a registry refusal, the check that refused the publication. */
   readonly registryIssue?: RegistryIssue;
   /** For a refused login URL, why no sign-in can start from it; never the URL itself. */
