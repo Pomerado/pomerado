@@ -5664,11 +5664,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * The decision ledger the reviews of a blocked explanation and of a stopped build's last
        * answer read: this attempt's denials and host refusals, each case's latest verdict counted,
-       * the latest cases that did not pass, a replaced failure included, and each no-match case's
-       * latest verdict. Undefined when there is nothing to record.
+       * the latest cases that did not pass, a replaced failure included, each no-match case's
+       * latest verdict, and whether the host saw the site block the build. Undefined when there is
+       * nothing to record.
        */
       const decisionLedger = (): DecisionLedger | undefined => {
         const entryStatus = recordedEntryStatus();
+        const siteBlocked = dependencies.hostSiteBlocked?.() === true;
         const latest = [...liveTestRecords.playwright.values(), ...liveTestRecords.http.values()];
         const failing = [...liveTestReplaced, ...latest].filter(
           (record) => record.verdict !== "pass",
@@ -5681,6 +5683,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ledgerDenials.length === 0 &&
           ledgerHostRefusals.length === 0 &&
           entryStatus === undefined &&
+          !siteBlocked &&
           latest.length === 0 &&
           liveTestReplaced.length === 0
         )
@@ -5729,6 +5732,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             : {}),
           ...(ledgerHostRefusals.length === 0 ? {} : { hostRefusals: [...ledgerHostRefusals] }),
           ...(entryStatus === undefined ? {} : { entryPageStatus: entryStatus }),
+          ...(siteBlocked ? { siteBlocked: true as const } : {}),
           ...(noMatch.length === 0
             ? {}
             : {

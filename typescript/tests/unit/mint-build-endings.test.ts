@@ -2390,6 +2390,42 @@ it("reviews the last answer against the host's own answers in the decision ledge
   });
 });
 
+// A report that the site refused access is true only against the host's record that the site
+// blocked the build, which the review of a blocked report now reads in the decision ledger.
+it("gives the review of a blocked report the host's record that the site blocked the build", async () => {
+  const explanation = "The site refused access to every browser the host could open.";
+  const ledgers: unknown[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call(
+          "report_blocked",
+          { reason: "site_lacks_capability", explanation, intent: "The site refused every visit." },
+          "report",
+        ),
+      ][index] ?? prose("Stopping."),
+    {
+      hostSiteBlocked: () => true,
+      reviewQuestion: (_candidate, context) =>
+        Effect.sync(() => {
+          ledgers.push(context?.decisionLedger);
+          return context?.decisionLedger?.siteBlocked === true
+            ? { outcome: "allow_business" as const, rationale: "The host recorded the block." }
+            : {
+                outcome: "reword" as const,
+                rationale: "Nothing shows the site refused access.",
+                label: "misdescribed" as const,
+              };
+        }),
+    },
+  );
+  expect(await f.run()).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "site_lacks_capability", explanation },
+  });
+  expect(ledgers).toEqual([{ denials: [], testFailures: [], siteBlocked: true }]);
+});
+
 it("keeps a last answer Guardian asked only to word differently", async () => {
   const f = await fixture(() => prose("The check page came back and the search never ran."), {
     reviewQuestion: () =>

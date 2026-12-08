@@ -2914,6 +2914,11 @@ export interface DecisionLedger {
    */
   readonly entryPageStatus?: number;
   /**
+   * The host saw the site block this build in this attempt, as `MintDependencies.hostSiteBlocked`
+   * answered when the ledger was read.
+   */
+  readonly siteBlocked?: true;
+  /**
    * Each no-match case's latest verdict, a pass included: a case that expects no results, or one
    * marked `noMatch`, with a short screened excerpt of its output.
    */
@@ -3437,7 +3442,8 @@ export interface MintDependencies {
    * such as the site's own block page, a wait the site asks for longer than the host waits, or an
    * edge's refusal of a sign-in: a stop no answer from the owner gets past. The harness reads it
    * before a new build's site gap or caller stop goes back to ask the owner (`owner_not_asked`),
-   * which it then skips. Absent, the harness knows only its own records.
+   * which it then skips, and as it builds the decision ledger the review of a blocked explanation
+   * reads, which then carries `siteBlocked`. Absent, the harness knows only its own records.
    */
   readonly hostSiteBlocked?: () => boolean;
   /**
