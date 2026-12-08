@@ -8716,6 +8716,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       buildEffect === "read" &&
                       siteFaultReasons.has(submitted.reason) &&
                       report.rateLimited !== true &&
+                      !testBrowserBlocked &&
+                      dependencies.hostChallengeRefused?.() !== true &&
                       dependencies.hostSiteBlocked?.() !== true &&
                       executions.at(-1)?.siteAccess === undefined
                     ) {
