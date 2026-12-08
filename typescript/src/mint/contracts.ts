@@ -1616,7 +1616,9 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   fault hands it back to the build to keep working, once in the attempt.
  * - `policy`: Guardian refused an execution with refusal `final`, or refused a publication for a
  *   reason no correction gets past (`publicationRefusalUnfixable`), in this attempt, and nothing
- *   within authority gets past it. An execution refusal Guardian marked `correctable` is never one.
+ *   within authority gets past it. An execution refusal Guardian marked `correctable` is never one,
+ *   except its denial of the latest read step when a site gap just went back as `own_rule_refused`
+ *   and nothing ran since.
  * - `owner_declined`: the owner explicitly said no to a step the build needs: a confirm question
  *   answered no, or a login request declined.
  * - `question_unanswered`: a question the build needed went unanswered, and the build cannot go
@@ -2914,6 +2916,11 @@ export interface DecisionLedger {
    */
   readonly entryPageStatus?: number;
   /**
+   * The host saw the site block this build in this attempt, as `MintDependencies.hostSiteBlocked`
+   * answered when the ledger was read.
+   */
+  readonly siteBlocked?: true;
+  /**
    * Each no-match case's latest verdict, a pass included: a case that expects no results, or one
    * marked `noMatch`, with a short screened excerpt of its output.
    */
@@ -3437,7 +3444,8 @@ export interface MintDependencies {
    * such as the site's own block page, a wait the site asks for longer than the host waits, or an
    * edge's refusal of a sign-in: a stop no answer from the owner gets past. The harness reads it
    * before a new build's site gap or caller stop goes back to ask the owner (`owner_not_asked`),
-   * which it then skips. Absent, the harness knows only its own records.
+   * which it then skips, and as it builds the decision ledger the review of a blocked explanation
+   * reads, which then carries `siteBlocked`. Absent, the harness knows only its own records.
    */
   readonly hostSiteBlocked?: () => boolean;
   /**

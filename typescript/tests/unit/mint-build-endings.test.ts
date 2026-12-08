@@ -673,6 +673,59 @@ it.each([
   expect(lastResult(f.requests[2])).toContain("own_rule_refused");
 });
 
+// A correctable denial the build could not get past is our own rule too, while it is Guardian's
+// latest decision on a read step: the site gap goes back once, and a policy report right after it
+// stands. A read step Guardian allows after the denial ends that, so the site gap stands.
+it.each([false, true])(
+  "ends a site gap after a correctable denial as policy unless a read step was allowed since (%s)",
+  async (allowedSince) => {
+    const explanation = "The review did not allow the only control that leads to the search.";
+    let reviews = 0;
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("execute", { ...pureExample, target: "liveBrowser" }, "refused"),
+          ...(allowedSince
+            ? [call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" })]
+            : []),
+          call("report_blocked", { reason: "site_lacks_capability", explanation }, "gap"),
+          call(
+            "report_blocked",
+            { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
+            "next",
+          ),
+        ][index] ?? prose("Stopping."),
+      {
+        reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
+          reviews++ === 0
+            ? Effect.fail(
+                new MintFailure({
+                  code: "ReviewDenied",
+                  review: {
+                    outcome: "deny",
+                    reviewId: "review_denied",
+                    rationale: "Use only a control the page shows directly.",
+                    refusal: "correctable",
+                  },
+                }),
+              )
+            : beforeDispatch(readAllow).pipe(
+                Effect.as({
+                  executionId: "execution_allowed",
+                  status: "completed" as const,
+                  effect: "verified" as const,
+                  observations: { value: "public" },
+                }),
+              ),
+      },
+    );
+    expect(await f.run()).toMatchObject({
+      blocked: { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
+    });
+    expect(JSON.stringify(f.requests).includes("own_rule_refused")).toBe(!allowedSince);
+  },
+);
+
 // A build that asked its owner nothing has its first site gap sent back once, and the next report
 // ends it. A build that asked, or that the site blocked, ends at once.
 it.each([
@@ -2388,6 +2441,42 @@ it("reviews the last answer against the host's own answers in the decision ledge
     stopReason: "final_text_without_tool",
     stopExplanation: "The host's sandbox never started, so nothing ran.",
   });
+});
+
+// A report that the site refused access is true only against the host's record that the site
+// blocked the build, which the review of a blocked report now reads in the decision ledger.
+it("gives the review of a blocked report the host's record that the site blocked the build", async () => {
+  const explanation = "The site refused access to every browser the host could open.";
+  const ledgers: unknown[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call(
+          "report_blocked",
+          { reason: "site_lacks_capability", explanation, intent: "The site refused every visit." },
+          "report",
+        ),
+      ][index] ?? prose("Stopping."),
+    {
+      hostSiteBlocked: () => true,
+      reviewQuestion: (_candidate, context) =>
+        Effect.sync(() => {
+          ledgers.push(context?.decisionLedger);
+          return context?.decisionLedger?.siteBlocked === true
+            ? { outcome: "allow_business" as const, rationale: "The host recorded the block." }
+            : {
+                outcome: "reword" as const,
+                rationale: "Nothing shows the site refused access.",
+                label: "misdescribed" as const,
+              };
+        }),
+    },
+  );
+  expect(await f.run()).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "site_lacks_capability", explanation },
+  });
+  expect(ledgers).toEqual([{ denials: [], testFailures: [], siteBlocked: true }]);
 });
 
 it("keeps a last answer Guardian asked only to word differently", async () => {
