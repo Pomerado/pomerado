@@ -1766,6 +1766,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let contradictedReport: { readonly executions: number } | undefined;
       /**
+       * Guardian denied a read step (explore, test or example) since the last step or live test
+       * batch it allowed, so that step never ran: a site-fault report rests on our own denial, not
+       * on the site. An act step's denial may rest on the site's own path, as `readStepRefused`.
+       */
+      let readStepUnrun = false;
+      /** A site-fault report over `readStepUnrun` went back to the minter once in the attempt. */
+      let readStepUnrunReported = false;
+      /**
        * The blocked report ended as sign-in unavailable whose explanation Guardian asked to reword,
        * handed back to the minter once in the attempt to revise: the reason it reported, the
        * session loss it ended on and how many executions the build had then.
@@ -6307,6 +6315,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
           readStepDenied = false;
+          readStepUnrun = false;
           ownRuleDenial = undefined;
           if (signedInBatch)
             signedInTestInputs.push(
@@ -7028,11 +7037,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       result.cause.error.code === "ReviewDenied"
                     ) {
                       const review = result.cause.error.review;
+                      readStepUnrun = true;
                       if (review?.refusal !== "correctable") readStepRefused = true;
                       else readStepDenied = review?.outcome === "deny";
                     }
                     // Any step Guardian allowed ends a correctable denial's standing.
                     if (crossedDispatchBoundary) readStepDenied = false;
+                    if (crossedDispatchBoundary) readStepUnrun = false;
                     if (submitted.purpose === "act") {
                       if (crossedDispatchBoundary) actRefusalsInRow = 0;
                       else if (
@@ -8696,6 +8707,28 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       siteFaultReasons.has(submitted.reason)
                     )
                       return reportContradictedAnswer(submitted.reason, undefined);
+                    // A site-fault report while a step Guardian denied never ran rests on our own
+                    // denial: it goes back to the minter once in the attempt, and the next stands.
+                    if (
+                      readStepUnrun &&
+                      !readStepUnrunReported &&
+                      siteFaultReasons.has(submitted.reason)
+                    ) {
+                      readStepUnrunReported = true;
+                      yield* diagnose({
+                        phase: "blocked",
+                        reason: submitted.reason,
+                        refused: "step_denied",
+                      });
+                      return JSON.stringify({
+                        status: "blocked_refused",
+                        reason: "step_denied",
+                        reported: submitted.reason,
+                        userInputRequired: false,
+                        instruction:
+                          "Our own review denied your step, so it never ran, and the build has not ended. A denial is not evidence about the site. When the site's form has no setting for a request constraint, run the step with the site's broader setting or its default, and say in the step's intent how the tool will filter the results to match the request. If the request can't be met that way, ask the owner. Report blocked again only once a step that ran shows the site is at fault.",
+                      });
+                    }
                     const availableAt =
                       submitted.reason === "site_declined" ? report.availableAt : undefined;
                     // Guardian reviews the time beside the words, as the caller reads both.

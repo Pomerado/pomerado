@@ -453,6 +453,32 @@ it("hands a contradicted site-fault report back only once in an attempt", async 
   });
 });
 
+// A build ended as the site's fault when the only evidence was Guardian's denial of the step that
+// would have tested it. A denial is no evidence about the site: while the denied step never ran,
+// the report goes back once, and the next stands.
+it("hands a site-fault report back once while a read step Guardian denied never ran", async () => {
+  const explanation = "The site does not offer this search.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" }, "denied"),
+        call("report_blocked", { reason: "site_unavailable", explanation }, "first"),
+        call("report_blocked", { reason: "site_unavailable", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    {
+      reviewAndExecute: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "ReviewDenied",
+            review: { outcome: "deny", reviewId: "review_denied", rationale: "Do not submit it." },
+          }),
+        ),
+    },
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_unavailable", explanation } });
+  expect(lastResult(f.requests[2])).toContain("step_denied");
+});
+
 // A read build whose example passed and whose site then stopped it published nothing when its
 // minter reported the block instead of calling finish_build. The report goes back once, naming the
 // run that passed, so the host can publish what it ran; a second report ends the build.
@@ -622,10 +648,12 @@ it("still ends a site gap as site_lacks_capability", async () => {
 
 // A stop our own rule made is no site gap: while Guardian's final refusal of a step, the read-only
 // rule's included, or a host check's refusal of one stands, the first site_lacks_capability report
-// goes back once, the next goes back once to ask the owner, and the one after stands.
+// goes back once, the next goes back once to ask the owner, and the one after stands. A step
+// Guardian denied never ran, so one more goes back first (`step_denied`).
 it.each([
   {
     by: "the read-only rule",
+    reports: 4,
     overrides: {
       reviewAndExecute: () =>
         Effect.fail(
@@ -638,6 +666,7 @@ it.each([
   },
   {
     by: "a host check",
+    reports: 3,
     overrides: {
       preflight: () =>
         Effect.succeed({
@@ -647,7 +676,7 @@ it.each([
         }),
     },
   },
-])("refuses a site gap once after $by refused a step", async ({ overrides }) => {
+])("refuses a site gap once after $by refused a step", async ({ reports, overrides }) => {
   const explanation = "The site needs a profile form before it shows the search.";
   const report = (id: string) =>
     call(
@@ -662,6 +691,7 @@ it.each([
         report("first"),
         report("second"),
         report("third"),
+        report("fourth"),
       ][index] ?? prose("Stopping."),
     overrides,
   );
@@ -669,7 +699,7 @@ it.each([
     build: "incomplete",
     blocked: { reason: "site_lacks_capability", explanation },
   });
-  expect(f.requests).toHaveLength(4);
+  expect(f.requests).toHaveLength(1 + reports);
   expect(lastResult(f.requests[2])).toContain("own_rule_refused");
 });
 
