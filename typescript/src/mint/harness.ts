@@ -1766,13 +1766,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let contradictedReport: { readonly executions: number } | undefined;
       /**
-       * Guardian denied a read step (explore, test or example) since the last step or live test
-       * batch it allowed, so that step never ran: a site-fault report rests on our own denial, not
-       * on the site. An act step's denial may rest on the site's own path, as `readStepRefused`.
+       * Guardian denied a read step (explore, test or example) in this attempt, so that step never
+       * ran, and a later step it allowed may not be the one denied: a site-fault report may rest on
+       * our own denial, not on the site. An act step's denial may rest on the site's own path, as
+       * `readStepRefused`. Kept in memory only.
        */
-      let readStepUnrun = false;
-      /** A site-fault report over `readStepUnrun` went back to the minter once in the attempt. */
-      let readStepUnrunReported = false;
+      let readStepDeniedInAttempt = false;
+      /** A site-fault report over `readStepDeniedInAttempt` went back to the minter once. */
+      let readStepDenialReported = false;
       /**
        * The blocked report ended as sign-in unavailable whose explanation Guardian asked to reword,
        * handed back to the minter once in the attempt to revise: the reason it reported, the
@@ -6315,7 +6316,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
           readStepDenied = false;
-          readStepUnrun = false;
           ownRuleDenial = undefined;
           if (signedInBatch)
             signedInTestInputs.push(
@@ -7037,13 +7037,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       result.cause.error.code === "ReviewDenied"
                     ) {
                       const review = result.cause.error.review;
-                      readStepUnrun = true;
+                      readStepDeniedInAttempt = true;
                       if (review?.refusal !== "correctable") readStepRefused = true;
                       else readStepDenied = review?.outcome === "deny";
                     }
                     // Any step Guardian allowed ends a correctable denial's standing.
                     if (crossedDispatchBoundary) readStepDenied = false;
-                    if (crossedDispatchBoundary) readStepUnrun = false;
                     if (submitted.purpose === "act") {
                       if (crossedDispatchBoundary) actRefusalsInRow = 0;
                       else if (
@@ -8707,14 +8706,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       siteFaultReasons.has(submitted.reason)
                     )
                       return reportContradictedAnswer(submitted.reason, undefined);
-                    // A site-fault report while a step Guardian denied never ran rests on our own
+                    // A site-fault report after Guardian denied a read step may rest on our own
                     // denial: it goes back to the minter once in the attempt, and the next stands.
                     if (
-                      readStepUnrun &&
-                      !readStepUnrunReported &&
+                      readStepDeniedInAttempt &&
+                      !readStepDenialReported &&
                       siteFaultReasons.has(submitted.reason)
                     ) {
-                      readStepUnrunReported = true;
+                      readStepDenialReported = true;
                       yield* diagnose({
                         phase: "blocked",
                         reason: submitted.reason,

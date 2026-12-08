@@ -705,7 +705,8 @@ it.each([
 
 // A correctable denial the build could not get past is our own rule too, while it is Guardian's
 // latest decision on a read step: the site gap goes back once, and a policy report right after it
-// stands. A read step Guardian allows after the denial ends that, so the site gap stands.
+// stands. A read step Guardian allows after the denial ends that, so the site gap stands once it
+// goes back as `step_denied`: the step allowed since may not be the one denied.
 it.each([false, true])(
   "ends a site gap after a correctable denial as policy unless a read step was allowed since (%s)",
   async (allowedSince) => {
@@ -724,6 +725,9 @@ it.each([false, true])(
             { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
             "next",
           ),
+          ...(allowedSince
+            ? [call("report_blocked", { reason: "site_lacks_capability", explanation }, "again")]
+            : []),
         ][index] ?? prose("Stopping."),
       {
         reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
@@ -753,6 +757,7 @@ it.each([false, true])(
       blocked: { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
     });
     expect(JSON.stringify(f.requests).includes("own_rule_refused")).toBe(!allowedSince);
+    expect(JSON.stringify(f.requests).includes("step_denied")).toBe(allowedSince);
   },
 );
 
