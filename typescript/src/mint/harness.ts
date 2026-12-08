@@ -1881,6 +1881,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let readStepRefused = false;
       /**
+       * Guardian's latest decision on a read step was a correctable denial: any step or live test
+       * batch it allows later, or its correctable escalation of a read step, clears it. Kept in
+       * memory only.
+       */
+      let readStepDenied = false;
+      /**
+       * A site gap went back as `own_rule_refused` over `readStepDenied`, with how many executions
+       * the build had then: a policy report before anything else runs stands on that denial.
+       */
+      let ownRuleDenial: { readonly executions: number } | undefined;
+      /**
        * A build's report that asked its owner nothing was already sent back to ask
        * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
@@ -4812,21 +4823,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "caller_input needs the caller's own request, or a task update the owner confirmed, as its basis, so the build has not ended. In intent, name the request field or the update's revision that stops the build, or quote the words of the caller's instruction or of that update, then call report_blocked again. Prefer another reason when the site or a host check stopped it.",
           );
         // A site gap while our own refusal of a step stands, Guardian's final one of a read step
-        // (the read-only rule's included) or a host check's, goes back once to name that refusal,
-        // and the next is taken. An act step's refusal, a sign-in's and a host refusal of a
-        // publication or task update may themselves point to a site gap, and a sign-in that never
-        // confirmed keeps its own ending.
+        // or its correctable denial of the latest one (the read-only rule's included) or a host
+        // check's, goes back once to name that refusal, and the next is taken. An act step's
+        // refusal, a sign-in's and a host refusal of a publication or task update may themselves
+        // point to a site gap, and a sign-in that never confirmed keeps its own ending.
         if (
           reason === "site_lacks_capability" &&
           !ownRuleOffered &&
           !signInUnconfirmed &&
           (readStepRefused ||
+            readStepDenied ||
             (hostRefused &&
               standingHostRefusals.some(({ refusal }) =>
                 stepRefusalSources.has(refusal?.source ?? ""),
               )))
         ) {
           ownRuleOffered = true;
+          if (readStepDenied) ownRuleDenial = { executions: executions.length };
           return refused(
             "own_rule_refused",
             "Our own rule refused a step in this attempt, so site_lacks_capability may not fit, and the build has not ended. Prefer policy when Guardian or the read-only rule refused a step the task needs, or host_refused when a host check did, and say in the explanation what the caller can do. If the site itself lacks what the task needs, call report_blocked again.",
@@ -4914,9 +4927,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             },
           );
         }
+        // A policy report right after a site gap went back over a correctable denial, with nothing
+        // run since, stands on that denial.
         if (
           reason === "policy" &&
           !guardianRefused &&
+          ownRuleDenial?.executions !== executions.length &&
           actRefusalsInRow < actRefusalsForPolicy &&
           dependencies.policyBlockAllowed?.(screenedExplanation) !== true
         ) {
@@ -6283,6 +6299,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 "Guardian denied this batch, so nothing ran. Fix what the rationale names (often an input that names or guesses a private value, or a case that would change the site), then run again.",
             });
           }
+          // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
+          readStepDenied = false;
+          ownRuleDenial = undefined;
           if (signedInBatch)
             signedInTestInputs.push(
               ...uncountedTestInputs(
@@ -7000,10 +7019,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       readStepPurposes.has(submitted.purpose) &&
                       Exit.isFailure(result) &&
                       Cause.isFailType(result.cause) &&
-                      result.cause.error.code === "ReviewDenied" &&
-                      result.cause.error.review?.refusal !== "correctable"
-                    )
-                      readStepRefused = true;
+                      result.cause.error.code === "ReviewDenied"
+                    ) {
+                      const review = result.cause.error.review;
+                      if (review?.refusal !== "correctable") readStepRefused = true;
+                      else readStepDenied = review?.outcome === "deny";
+                    }
+                    // Any step Guardian allowed ends a correctable denial's standing.
+                    if (crossedDispatchBoundary) readStepDenied = false;
                     if (submitted.purpose === "act") {
                       if (crossedDispatchBoundary) actRefusalsInRow = 0;
                       else if (
@@ -7653,6 +7676,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 yield* reviewCompleted;
                 // A completed review replaces the input feedback an earlier one returned.
                 inputFeedbackReview = undefined;
+                // It is also a run since a site gap went back over a denial.
+                ownRuleDenial = undefined;
                 // This finish_build got past the host's checks to Guardian's review, so an earlier
                 // host refusal no longer stands: what Guardian decided is what the build answers.
                 if (hostRefused && !hostChecksRefused) {
