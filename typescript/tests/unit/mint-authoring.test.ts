@@ -1924,7 +1924,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["114ea71c7ef6779e91330939d63f1ea7af34e79751b988c6d1a9cd0512a4a1cf", "core"],
+    ["f7fa408aa6699e408829acd8d321711b482e645eae4f4ee427ef1ac1e250d1fd", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
     ["62d56faa29ea73c20696d827a2c1b2228f719b06c8f876f06939bdb6635aabd5", "auth"],
     ["ae06194a7bf041df8f18636d3bfe3a30749cd9d5a26df271866ee3547f7403ed", "testing"],
@@ -1934,7 +1934,7 @@ it("renders the pinned standalone authoring", async () => {
     ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
     ["a2228ed0dbc9c2d4de824d69f0818539d5f6f86285eaef1cc19a863094f1c8ea", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
-    ["cff9d291abdc8070c626f3ba42c6302865600f77fd412df758a0259c286514ed", "workspace/AGENTS.md"],
+    ["b62c85d838b74ad37519bd7a5b30ca1fbd98385cba15ed1df8e6722e0503998d", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
 });
@@ -2055,7 +2055,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
     ["d2a7b236292b47e9e29a652672956cb6304a12feb71e07f0fa27b8f6da64f76a", "search"],
-    ["3b9b96a05377145d4ec2b600852c851003cc0988ef73b30f9001f4c2a4cfc4cb", "workspace/AGENTS.md"],
+    ["dfabc7997d8cd00a66694bf7c116a4523a15d9835f4abf6e09517c3aa877040d", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),

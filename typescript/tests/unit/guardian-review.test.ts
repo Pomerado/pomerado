@@ -1095,8 +1095,9 @@ describe("OpenAI reviewer policy and trusted authority", () => {
   });
 
   // Accepting a notice every visitor sees read as a write, which a read build makes only once and
-  // keeps out of the published tool, so the read tool could not open the site.
-  it("tells Guardian that accepting a notice every visitor sees is part of a read", async () => {
+  // keeps out of the published tool, so the read tool could not open the site. A build that met a
+  // site's terms page also asked the owner to accept them, though the caller agreed by calling.
+  it("tells Guardian that accepting the site's terms or a notice every visitor sees needs no owner confirmation", async () => {
     const requests = readThenDecide({
       outcome: "allow",
       rationale: "Controlled source was read.",
@@ -1106,7 +1107,7 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       makeGuardian(reviewer(markedUpstreamPolicy)).review(pending, readEntrypoint),
     );
     const sentence =
-      "On a read, accepting a notice or terms the site shows every visitor before it lets them use the page is part of the read, never a write, unless the request is about that notice.";
+      "Accepting the site's terms, or a notice it shows every visitor before it lets them use the page, needs no owner confirmation, since the caller agreed to it by calling, unless the request is about that notice: on a read it is part of the read, never a write, and on a write it is part of the step it gates.";
     for (const policy of [
       instructionsOf(requests[0]),
       guardianExecutionPolicy(otherHost),

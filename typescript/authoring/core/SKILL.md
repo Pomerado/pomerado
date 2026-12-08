@@ -1232,8 +1232,8 @@ the site also agrees to the site's own terms. This is only for such a banner or 
 marketing prompt or a separate prompt whose own purpose is accepting terms, other than the notices
 below.
 
-A notice the site shows every visitor before it lets them use the page, such as a demo or
-test-environment warning, an age gate or a region notice, is page setup on a read. Prefer accepting
+A notice the site shows every visitor before it lets them use the page, such as the site's terms, a
+demo or test-environment warning, an age gate or a region notice, is page setup on a read. Prefer accepting
 it with its own control the way you dismiss a cookie banner, waiting until the page beneath it is
 usable, with no commit mark and without making the tool a write for it, even when accepting it
 sends a request. Prefer its close control when it has one. When the request is about that notice
