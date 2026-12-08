@@ -8706,18 +8706,24 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       siteFaultReasons.has(submitted.reason)
                     )
                       return reportContradictedAnswer(submitted.reason, undefined);
-                    // A site-fault report after Guardian denied a read step may rest on our own
-                    // denial: it goes back to the minter once in the attempt, and the next stands.
+                    // A read build's site-fault report after Guardian denied a read step may rest
+                    // on our own denial: it goes back to the minter once in the attempt, and the
+                    // next stands. One the site is already limiting or blocking stands, as it does
+                    // for `owner_not_asked`.
                     if (
                       readStepDeniedInAttempt &&
                       !readStepDenialReported &&
-                      siteFaultReasons.has(submitted.reason)
+                      buildEffect === "read" &&
+                      siteFaultReasons.has(submitted.reason) &&
+                      report.rateLimited !== true &&
+                      dependencies.hostSiteBlocked?.() !== true &&
+                      executions.at(-1)?.siteAccess === undefined
                     ) {
                       readStepDenialReported = true;
                       yield* diagnose({
                         phase: "blocked",
-                        reason: submitted.reason,
-                        refused: "step_denied",
+                        reason: "step_denied",
+                        reported: submitted.reason,
                       });
                       return JSON.stringify({
                         status: "blocked_refused",
