@@ -1043,20 +1043,65 @@ it("names a case that passed only when run again unchanged as flaky in the batch
 const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
 const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
 
-// A failure in a batch where the site blocked a browser shows the site refusing the browser, not
-// a race, so a pass when run again unchanged retires it counting neither way.
-it("retires a failure from a blocked batch that passed when run again unchanged, never as flaky", async () => {
+// A failure in a batch where the site blocked or challenged a browser shows the site refusing the
+// browser, not a race, so a pass when run again unchanged retires it counting neither way.
+it.each(["site_block", "challenge"] as const)(
+  "retires a failure from a batch with a %s that passed when run again unchanged, never as flaky",
+  async (reason) => {
+    const record = await batchesThenPublish(
+      (batch) =>
+        batch === 0
+          ? { "other-store": emptyList, "also-1": { status: "inconclusive", reason } }
+          : {},
+      [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}],
+    );
+    expect(record.retired).toEqual([
+      expect.objectContaining({ id: "other-store", lastVerdict: "fail", siteBlocked: true }),
+    ]);
+    expect(record.retired[0]).not.toHaveProperty("flaky");
+    expect(record.retired[0]).not.toHaveProperty("clearedBy");
+    expect(record.coverage).toContain("0 of those failures still count.");
+    expect(record.instructions[1]).toMatch(/^Every case passes on the current source/);
+  },
+);
+
+// A blocked batch's failure whose case then changed is retired as changed, and still counts.
+it("keeps counting a blocked batch's failure whose case changed after it", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList, "also-1": siteBlock } : {}),
-    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}],
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withOthers },
+      { "test/cases.json": withOthers.replace("Mill Street", "Elm Street") },
+    ],
   );
   expect(record.retired).toEqual([
-    expect.objectContaining({ id: "other-store", lastVerdict: "fail", siteBlocked: true }),
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "changed after it failed",
+      lastVerdict: "fail",
+      clearedBy: expect.anything(),
+    }),
   ]);
-  expect(record.retired[0]).not.toHaveProperty("flaky");
-  expect(record.retired[0]).not.toHaveProperty("clearedBy");
-  expect(record.coverage).toContain("0 of those failures still count.");
-  expect(record.instructions[1]).toMatch(/^Every case passes on the current source/);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+});
+
+// A failure retired as siteBlocked that later fails again in a batch the site did not block, and
+// passes again on the same source, is flaky: flaky wins.
+it("keeps a failure as flaky once it fails unblocked after a siteBlocked retirement", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList, "also-1": siteBlock }
+        : batch === 2
+          ? { "other-store": emptyList }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+  expect(record.instructions[3]).toContain("other-store failed on this same source");
 });
 
 // A failure in a batch the site did not block stays flaky, even when a blocked batch fails it again.

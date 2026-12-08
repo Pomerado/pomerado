@@ -782,8 +782,8 @@ export interface LiveTestRecord {
   readonly flaky?: true;
   /**
    * A failure in a batch where the site blocked or challenged a case's browser: one judged
-   * inconclusive on a site block or a challenge. Absent in a record from an older release: not
-   * blocked.
+   * inconclusive on a site block or a challenge. Withheld when the case already failed on this
+   * source in a batch that was not blocked. Absent in a record from an older release: not blocked.
    */
   readonly blockedBatch?: true;
   /**
@@ -886,7 +886,8 @@ export const caseStatus = (
  * failing result's of this version, its own latest or a retired one, as `excusedBy` matches a
  * retired failure, and that has not passed since on `sourceDigest`, the version's current source.
  * A case with such a failure on `sourceDigest` itself is left out until the source changes: a pass
- * on the source it failed on is flaky, and excuses nothing.
+ * on the source it failed on is flaky, and excuses nothing. A siteBlocked failure counts neither
+ * way.
  */
 export const pendingFailureCases = (
   file: LiveTestCasesFile,
@@ -894,7 +895,9 @@ export const pendingFailureCases = (
   replaced: readonly LiveTestRecord[],
   sourceDigest: string,
 ): readonly string[] => {
-  const failing = [...records.values(), ...replaced].filter((record) => record.verdict === "fail");
+  const failing = [...records.values(), ...replaced].filter(
+    (record) => record.verdict === "fail" && record.siteBlocked !== true,
+  );
   const failedHere = new Set(
     failing.filter((record) => record.sourceDigest === sourceDigest).map((record) => record.caseDigest),
   );
@@ -1226,7 +1229,7 @@ const retiredViews = (
           record.flaky === true
             ? "failed, then passed when run again unchanged on the same source: flaky"
             : record.siteBlocked === true
-              ? "failed in a batch where the site blocked or challenged a browser, then passed when run again unchanged on the same source: the site refusing the browser"
+              ? "failed in a batch where the site blocked or challenged a browser, then passed when run again unchanged on the same source"
               : current.has(record.id)
                 ? "changed after it failed"
                 : "changed after it failed, then deleted",
@@ -1428,7 +1431,7 @@ export const liveTestsEvidence = (options: {
       kind: "host_live_tests",
       note: nothing
         ? "Written by the host, never by the minter. The minter designed and ran no live test case, so beyond the example nothing was tested live."
-        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, or siteBlocked when the site blocked or challenged a browser in the batch it failed in, which counts neither way), with their last result. A retired failure stops counting when the host marks it outsideSchema or names its excusedBy. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
+        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, or siteBlocked when the site blocked or challenged a browser in the batch it failed in, which counts neither way), with their last result. A retired failure stops counting when the host marks it siteBlocked or outsideSchema or names its excusedBy. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
       ...(signedIn
         ? {
             signedIn: true,

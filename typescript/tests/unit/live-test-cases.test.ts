@@ -9,6 +9,7 @@ import {
   judgeCase,
   liveTestsEvidence,
   liveTestsEvidenceProblem,
+  pendingFailureCases,
   primaryListOf,
   signedInTestInputRefusal,
   testInputKey,
@@ -511,5 +512,25 @@ describe("failingLiveTestCases", () => {
     expect(failingCasesRefusal({ version: "playwright", ids: ["a", "b", "c"] })).toContain(
       "live test cases a, b and c fail on this source,",
     );
+  });
+});
+
+describe("pendingFailureCases", () => {
+  // A failure retired as siteBlocked was the site refusing a browser, so no code change is pending
+  // on it; a flaky one is.
+  it("leaves out a case whose only failure is retired as siteBlocked", () => {
+    const testCase = { id: "a", purpose: "One query.", input: { query: "lamp" }, expect: "result" as const };
+    const file = { cases: [testCase] };
+    const failure = {
+      id: "a",
+      caseDigest: caseDigest(testCase),
+      sourceDigest: "earlier",
+      verdict: "fail" as const,
+      got: "an error",
+      durationMs: 1,
+      retired: true as const,
+    };
+    expect(pendingFailureCases(file, new Map(), [{ ...failure, siteBlocked: true }], "now")).toEqual([]);
+    expect(pendingFailureCases(file, new Map(), [{ ...failure, flaky: true }], "now")).toEqual(["a"]);
   });
 });

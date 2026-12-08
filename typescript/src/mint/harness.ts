@@ -6109,12 +6109,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * The cases in `file` with a failing result of `entrypoint`'s version on `digest`, its own
        * latest or a retired one, as `pendingFailureCases` matches them: the ones the host's reserve
        * leaves out until the source changes, since a pass on the source a case failed on excuses
-       * nothing.
+       * nothing. A siteBlocked failure counts neither way.
        */
       const failedOnSourceCases = (file: LiveTestCasesFile, entrypoint: string, digest: string) => {
         const failedHere = new Set(
           [...recordsFor(entrypoint).values(), ...replacedOn(entrypoint)]
-            .filter((record) => record.verdict === "fail" && record.sourceDigest === digest)
+            .filter(
+              (record) =>
+                record.verdict === "fail" &&
+                record.siteBlocked !== true &&
+                record.sourceDigest === digest,
+            )
             .map((record) => record.caseDigest),
         );
         return file.cases
@@ -6421,26 +6426,32 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               previous !== undefined &&
               previous.verdict === "fail" &&
               (previous.caseDigest !== digestOfCase || passedAgain) &&
-              !misjudged &&
-              !liveTestReplaced.some(
+              !misjudged
+            ) {
+              const kept = liveTestReplaced.findIndex(
                 (entry) =>
                   liveTestVersion(entry.entrypoint) === version &&
                   entry.id === previous.id &&
                   entry.caseDigest === previous.caseDigest &&
                   entry.sourceDigest === previous.sourceDigest,
-              )
-            ) {
-              liveTestReplaced.push({
-                ...previous,
-                retired: true,
-                ...(flaky ? { flaky: true } : {}),
-                ...(siteBlocked ? { siteBlocked: true } : {}),
-              });
-              const ofVersion = liveTestReplaced.filter(
-                (entry) => liveTestVersion(entry.entrypoint) === version,
               );
-              for (const dropped of ofVersion.slice(0, Math.max(0, ofVersion.length - maximumBatchCases)))
-                liveTestReplaced.splice(liveTestReplaced.indexOf(dropped), 1);
+              const retirement = {
+                ...previous,
+                retired: true as const,
+                ...(flaky ? { flaky: true as const } : {}),
+                ...(siteBlocked ? { siteBlocked: true as const } : {}),
+              };
+              if (kept === -1) {
+                liveTestReplaced.push(retirement);
+                const ofVersion = liveTestReplaced.filter(
+                  (entry) => liveTestVersion(entry.entrypoint) === version,
+                );
+                for (const dropped of ofVersion.slice(0, Math.max(0, ofVersion.length - maximumBatchCases)))
+                  liveTestReplaced.splice(liveTestReplaced.indexOf(dropped), 1);
+              } else if (flaky && liveTestReplaced[kept]?.siteBlocked === true)
+                // The same failure, retired as siteBlocked, is flaky once the case also failed in
+                // a batch the site did not block: flaky wins.
+                liveTestReplaced[kept] = retirement;
             }
             records.set(run.id, {
               id: run.id,
