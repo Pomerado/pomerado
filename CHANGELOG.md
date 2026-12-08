@@ -1760,7 +1760,7 @@
 
 ### Fixes
 
-- A build that Guardian kept from a step it needed, with a refusal marked `correctable` whose fix the page does not offer, no longer ends as `site_lacks_capability`. Its first such report goes back once as `own_rule_refused`, as after a final refusal, and a `policy` report after it stands. Before, only a final refusal counted, so `policy` was refused and the caller read that the site lacked what the task needs.
+- A build that Guardian kept from a step it needed, with a denial marked `correctable` whose fix the page does not offer, no longer ends as `site_lacks_capability`. Its first such report goes back once as `own_rule_refused`, as after a final refusal, and a `policy` report after it stands. Before, only a final refusal counted, so `policy` was refused and the caller read that the site lacked what the task needs.
 
 - Guardian's cookie banner rule, and the core skill's, let a step open a banner's settings only to reject what is not essential and save, when the request asks to reject it and only the settings do that. Before, a request to reject optional cookies on such a banner left no allowed way past it.
 

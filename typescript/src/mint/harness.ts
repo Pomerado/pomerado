@@ -1874,10 +1874,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let ownRuleOffered = false;
       /**
-       * Guardian refused a read step (explore, test or example) in this attempt, final or
-       * correctable, the read-only rule's out-of-authority denial included: it rests on our own
-       * rule, while an act step's may rest on the site's own path, such as one no single session
-       * reaches. Kept in memory only, as `ownRuleOffered`.
+       * Guardian denied a read step (explore, test or example) in this attempt, or refused one
+       * finally, the read-only rule's out-of-authority denial included: it rests on our own rule,
+       * while an act step's may rest on the site's own path, such as one no single session
+       * reaches. A correctable escalation asks the owner instead. Kept in memory only, as
+       * `ownRuleOffered`.
        */
       let readStepRefused = false;
       /**
@@ -4915,7 +4916,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           );
         }
         // A policy report after a site gap went back over Guardian's refusal of a read step
-        // stands on that refusal, a correctable one included.
+        // stands on that refusal, a correctable denial included.
         if (
           reason === "policy" &&
           !guardianRefused &&
@@ -7003,7 +7004,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       readStepPurposes.has(submitted.purpose) &&
                       Exit.isFailure(result) &&
                       Cause.isFailType(result.cause) &&
-                      result.cause.error.code === "ReviewDenied"
+                      result.cause.error.code === "ReviewDenied" &&
+                      (result.cause.error.review?.outcome === "deny" ||
+                        result.cause.error.review?.refusal !== "correctable")
                     )
                       readStepRefused = true;
                     if (submitted.purpose === "act") {
