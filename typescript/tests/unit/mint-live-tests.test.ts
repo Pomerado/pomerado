@@ -1104,6 +1104,33 @@ it("keeps a failure as flaky once it fails unblocked after a siteBlocked retirem
   expect(record.instructions[3]).toContain("other-store failed on this same source");
 });
 
+// The same, when the case changes after its unblocked failure: the failure counts as changed.
+it("keeps counting an unblocked failure after a siteBlocked retirement once the case changes", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList, "also-1": siteBlock }
+        : batch === 2
+          ? { "other-store": emptyList }
+          : {},
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withOthers },
+      {},
+      {},
+      { "test/cases.json": withOthers.replace("Mill Street", "Elm Street") },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "changed after it failed",
+      lastVerdict: "fail",
+      clearedBy: expect.anything(),
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+});
+
 // A failure in a batch the site did not block stays flaky, even when a blocked batch fails it again.
 it("keeps a failure from a batch the site did not block as flaky", async () => {
   const record = await batchesThenPublish(

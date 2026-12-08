@@ -6448,9 +6448,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 );
                 for (const dropped of ofVersion.slice(0, Math.max(0, ofVersion.length - maximumBatchCases)))
                   liveTestReplaced.splice(liveTestReplaced.indexOf(dropped), 1);
-              } else if (flaky && liveTestReplaced[kept]?.siteBlocked === true)
-                // The same failure, retired as siteBlocked, is flaky once the case also failed in
-                // a batch the site did not block: flaky wins.
+              } else if (!siteBlocked && liveTestReplaced[kept]?.siteBlocked === true)
+                // The same failure, retired as siteBlocked, counts once the case also failed in a
+                // batch the site did not block, then passed again or changed: that retirement wins.
                 liveTestReplaced[kept] = retirement;
             }
             records.set(run.id, {
