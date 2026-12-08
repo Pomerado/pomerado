@@ -1040,6 +1040,43 @@ it("names a case that passed only when run again unchanged as flaky in the batch
   expect(instructions[2]).toMatch(/^Every case passes on the current source/);
 });
 
+const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
+const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
+
+// A failure in a batch where the site blocked a browser shows the site refusing the browser, not
+// a race, so a pass when run again unchanged retires it counting neither way.
+it("retires a failure from a blocked batch that passed when run again unchanged, never as flaky", async () => {
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList, "also-1": siteBlock } : {}),
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", siteBlocked: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("flaky");
+  expect(record.retired[0]).not.toHaveProperty("clearedBy");
+  expect(record.coverage).toContain("0 of those failures still count.");
+  expect(record.instructions[1]).toMatch(/^Every case passes on the current source/);
+});
+
+// A failure in a batch the site did not block stays flaky, even when a blocked batch fails it again.
+it("keeps a failure from a batch the site did not block as flaky", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList }
+        : batch === 1
+          ? { "other-store": emptyList, "also-1": siteBlock }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+  expect(record.instructions[2]).toContain("other-store failed on this same source");
+});
+
 // A failure judged by the list the host guessed, run again once the cases file names its list,
 // was the host's misjudgment, not a race: the new result replaces it.
 it("replaces a failure judged by another resultsList instead of keeping it as flaky", async () => {

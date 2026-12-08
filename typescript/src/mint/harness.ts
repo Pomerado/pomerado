@@ -5968,8 +5968,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             options.ran === undefined
               ? cases
               : cases.filter((testCase) => options.ran?.includes(testCase.id));
-          // Cases that failed on this source and passed when run again unchanged, which
-          // publication review holds as a missing wait until a pass after a code change.
+          // Cases that failed on this source, in a batch where the site blocked or challenged no
+          // browser, and passed when run again unchanged, which publication review holds as a
+          // missing wait until a pass after a code change.
           const flaky = [
             ...new Set(
               replacedOn(entrypoint)
@@ -6017,7 +6018,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   : `Design a wide, varied first batch of about 10 to 20 cases in ${liveTestCasesPath} from what you saw on the site and your own code, as the testing skill says: one case that sets together every input the example left unset, the example's input once more, no results, the next page, then each kind of query the tool names, a single result, a closed or sold-out record when the site readily offers one, boundary values, other stores, regions or tenants you found on the site that differ from the example (another template, a feature turned off, a redirect, a large record, another country or URL shape), other layouts and records of other kinds, and a case for each branch of your code no other case runs. Then call live_tests with action run.`
                 : cases.every((testCase) => testCase.status === "pass")
                   ? flaky.length > 0
-                    ? `Every case's latest run passes, but ${flaky.join(", ")} failed on this same source and passed only when run again unchanged. The host keeps each such failure as flaky, and publication review reads a flaky case as a missing wait or a race at its frame, so it holds publication. Prefer fixing that wait in the code now, then run those cases again in one batch, with a copy or two of each under new ids, before finish_build. Another pass on unchanged code clears nothing.`
+                    ? `Every case's latest run passes, but ${flaky.join(", ")} failed on this same source, in a batch where the site blocked or challenged no browser, and passed only when run again unchanged. The host keeps each such failure as flaky, and publication review reads a flaky case as a missing wait or a race at its frame, so it holds publication. Prefer fixing that wait in the code now, then run those cases again in one batch, with a copy or two of each under new ids, before finish_build. Another pass on unchanged code clears nothing.`
                     : "Every case passes on the current source. Check what the outputs mean (filters applied to every item, rows each filter excludes gone, page two holding new rows, the order, the applied location), add a case for anything the tool claims that no case tests yet, then make your last edit, run every case again, run the example last and call finish_build."
                   : `Fix the code for each failing case at its frame. Fix everything this batch revealed before you run again, then rerun the failing cases and every case the fixes can touch, together in one batch named in cases, on each version you ship whose source the fixes changed. Add a case for anything the tool claims that no case tests yet, then, after your last edit, run every case once with cases null. Publication review reads ${liveTestsEvidencePath}, the host's record of these results on the source you publish, against what the tool claims.`,
           };
@@ -6320,6 +6321,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   "outputSchema" in shape ? shape.outputSchema : undefined,
                 ),
               });
+          // Whether the site blocked or challenged a browser in this batch: a run judged
+          // inconclusive on a site block or a challenge.
+          const blockedBatch = judgedRuns.some(
+            ({ judged }) =>
+              judged.verdict === "inconclusive" &&
+              (judged.got === "site_block" || judged.got === "challenge"),
+          );
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
             verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;
             if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
@@ -6378,17 +6386,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const records = recordsFor(request.entrypoint);
             const version = liveTestVersion(request.entrypoint);
             const previous = records.get(run.id);
+            const sameRun =
+              previous?.caseDigest === digestOfCase && previous.sourceDigest === sourceDigest;
             // A failure the run replaces stays in the record: the case changed after it, or it
-            // passed when run again on the same source and case, which shows it is flaky.
-            const flaky =
-              previous?.caseDigest === digestOfCase &&
-              previous.sourceDigest === sourceDigest &&
-              judged.verdict === "pass";
+            // passed when run again on the same source and case, which shows it is flaky, unless
+            // the site blocked or challenged a browser in its batch: then the site refused the
+            // browser, not the tool, and it counts neither way.
+            const passedAgain = sameRun && judged.verdict === "pass";
+            const siteBlocked = passedAgain && previous.blockedBatch === true;
+            const flaky = passedAgain && !siteBlocked;
             // A failure judged by another resultsList whose own output passes by this one was the
             // host's judgment, not a race: the new result replaces it. A next-page case's own
             // output is both its pages.
             const misjudged =
-              flaky &&
+              passedAgain &&
               previous.resultsList !== file.resultsList &&
               typeof before === "object" &&
               before !== null &&
@@ -6409,7 +6420,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             if (
               previous !== undefined &&
               previous.verdict === "fail" &&
-              (previous.caseDigest !== digestOfCase || flaky) &&
+              (previous.caseDigest !== digestOfCase || passedAgain) &&
               !misjudged &&
               !liveTestReplaced.some(
                 (entry) =>
@@ -6419,7 +6430,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   entry.sourceDigest === previous.sourceDigest,
               )
             ) {
-              liveTestReplaced.push({ ...previous, retired: true, ...(flaky ? { flaky: true } : {}) });
+              liveTestReplaced.push({
+                ...previous,
+                retired: true,
+                ...(flaky ? { flaky: true } : {}),
+                ...(siteBlocked ? { siteBlocked: true } : {}),
+              });
               const ofVersion = liveTestReplaced.filter(
                 (entry) => liveTestVersion(entry.entrypoint) === version,
               );
@@ -6450,6 +6466,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(testCase.noMatch === true ? { noMatch: true } : {}),
               ...(file.resultsList === undefined ? {} : { resultsList: file.resultsList }),
               ...(signedInBatch ? { signedIn: true as const } : {}),
+              // A failure in a blocked batch, unless this case already failed on this source in a
+              // batch that was not: that failure would have been flaky.
+              ...(judged.verdict === "fail" &&
+              blockedBatch &&
+              !(sameRun && previous.verdict === "fail" && previous.blockedBatch !== true)
+                ? { blockedBatch: true as const }
+                : {}),
             });
           }
           batchesJudged += 1;
@@ -6463,11 +6486,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(run.start === undefined ? {} : { start: run.start }),
             })),
           });
-          testBrowserBlocked = judgedRuns.some(
-            ({ judged }) =>
-              judged.verdict === "inconclusive" &&
-              (judged.got === "site_block" || judged.got === "challenge"),
-          );
+          testBrowserBlocked = blockedBatch;
           yield* reportBestEffort(
             dependencies.diagnostics?.emit("mint.live_tests", {
               cases: selected.length,
