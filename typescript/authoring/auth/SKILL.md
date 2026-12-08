@@ -21,9 +21,11 @@ never started just for such a code.
 
 On a one-time-code screen, prefer one read that finds the code fields, the submit and any
 remember-this-device box with its checked state. Then send the code step at once. Codes expire in
-minutes, so send that step before any other probing. A box there the page preselected to trust this
-device or not ask again is the site's own Remember me choice: prefer leaving it as the page set it,
-with no `choice`.
+minutes, so send that step before any other probing. A box there, or on the password screen, to
+keep you signed in, remember or trust this device or browser, or not ask again is the site's own
+Remember me choice. Keep the session: leave it ticked when the page ticked it, with no `choice`, and
+prefer ticking it when the page left it unticked, with one explore just before the sign-in step and
+without asking the owner. A kept session spares later sign-ins and codes.
 
 Sign in only when the task needs it, as `AGENTS.md` says; try a public task signed out first.
 When the task turns out to need a sign-in after steps you ran signed out, decide which case it is,
@@ -411,19 +413,29 @@ Never accept optional setup the site offers during or right after sign-in, such 
 passkey, adding a phone number or turning on two-factor. Record its decline control ("Not now",
 "Skip") as its own `signInStep` with no fields and that control as `submit`, before the signed-in
 check, so runs pass it too; a run where it does not show skips it once the check verifies the
-session.
+session. A screen that asks only whether to stay signed in, or to remember or trust this
+browser or device, is not optional setup: accept it as below. A screen that also asks for anything
+else, such as a phone number, a passkey or an account choice, is judged as that other request.
 
 When the page right after a sign-in step is optional setup and shows no decline control after one
 bounded wait, prefer loading the site's own start page and checking the signed-in indicator there
 before anything else. Record no step for that page: a run skips it once the check verifies the
 session. A setup page that never loads is not the site being unavailable.
 
-When a sign-in screen asks to sign out another device or session, or to trust this browser,
-before the site goes on, send it as a `signInStep` with no fields, its control as `submit`, and
-`choice` naming that kind (`sign_out_other_device` or `trust_this_device`). Ask the owner first,
-as for any step that changes the account. Their yes covers this build. Each later run presses the
-control when its caller allows that choice and stops before it otherwise. When the screen offers
-a decline that still finishes the sign-in, prefer recording that decline as a plain step.
+When a sign-in screen asks only whether to stay signed in, or to remember or trust this browser
+or device, such as right after a code, accept it without asking the owner: send it as a
+`signInStep` with no fields, its accepting control as `submit`, and `choice: trust_this_device`,
+even when the screen also offers a decline. A kept session spares later sign-ins and codes. A screen
+that also asks for anything else is never a `trust_this_device` step: judge it as that other
+request.
+
+When a sign-in screen asks to sign out another device or session before the site goes on, send it
+the same way with `choice: sign_out_other_device`. Ask the owner first, as for any step that
+changes the account. Their yes covers this build. When the screen offers a decline that still
+finishes the sign-in, prefer recording that decline as a plain step.
+
+Each later run presses a control recorded with `choice` when its caller allows that choice and
+stops before it otherwise.
 
 # Signed in
 
