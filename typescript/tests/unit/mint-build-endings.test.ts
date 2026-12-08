@@ -673,6 +673,36 @@ it.each([
   expect(lastResult(f.requests[2])).toContain("own_rule_refused");
 });
 
+// A correctable refusal the build could not get past is our own rule too: the site gap goes back
+// once, and the policy report that follows stands on it.
+it("ends as policy after a site gap went back over a correctable refusal", async () => {
+  const explanation = "The review did not allow the only control that leads to the search.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, target: "liveBrowser" }, "refused"),
+        call("report_blocked", { reason: "site_lacks_capability", explanation }, "gap"),
+        call("report_blocked", { reason: "policy", explanation }, "policy"),
+      ][index] ?? prose("Stopping."),
+    {
+      reviewAndExecute: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "ReviewDenied",
+            review: {
+              outcome: "deny",
+              reviewId: "review_denied",
+              rationale: "Use only a control the page shows directly.",
+              refusal: "correctable",
+            },
+          }),
+        ),
+    },
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "policy", explanation } });
+  expect(lastResult(f.requests[2])).toContain("own_rule_refused");
+});
+
 // A build that asked its owner nothing has its first site gap sent back once, and the next report
 // ends it. A build that asked, or that the site blocked, ends at once.
 it.each([

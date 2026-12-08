@@ -1874,10 +1874,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let ownRuleOffered = false;
       /**
-       * Guardian made a final refusal of a read step (explore, test or example) in this attempt,
-       * the read-only rule's out-of-authority denial included: it rests on our own rule, while an
-       * act step's may rest on the site's own path, such as one no single session reaches. Kept
-       * in memory only, as `ownRuleOffered`.
+       * Guardian refused a read step (explore, test or example) in this attempt, final or
+       * correctable, the read-only rule's out-of-authority denial included: it rests on our own
+       * rule, while an act step's may rest on the site's own path, such as one no single session
+       * reaches. Kept in memory only, as `ownRuleOffered`.
        */
       let readStepRefused = false;
       /**
@@ -4811,9 +4811,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "caller_input_not_cited",
             "caller_input needs the caller's own request, or a task update the owner confirmed, as its basis, so the build has not ended. In intent, name the request field or the update's revision that stops the build, or quote the words of the caller's instruction or of that update, then call report_blocked again. Prefer another reason when the site or a host check stopped it.",
           );
-        // A site gap while our own refusal of a step stands, Guardian's final one of a read step
-        // (the read-only rule's included) or a host check's, goes back once to name that refusal,
-        // and the next is taken. An act step's refusal, a sign-in's and a host refusal of a
+        // A site gap while our own refusal of a step stands, Guardian's of a read step (the
+        // read-only rule's included) or a host check's, goes back once to name that refusal, and
+        // the next is taken. An act step's refusal, a sign-in's and a host refusal of a
         // publication or task update may themselves point to a site gap, and a sign-in that never
         // confirmed keeps its own ending.
         if (
@@ -4914,9 +4914,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             },
           );
         }
+        // A policy report after a site gap went back over Guardian's refusal of a read step
+        // stands on that refusal, a correctable one included.
         if (
           reason === "policy" &&
           !guardianRefused &&
+          !(ownRuleOffered && readStepRefused) &&
           actRefusalsInRow < actRefusalsForPolicy &&
           dependencies.policyBlockAllowed?.(screenedExplanation) !== true
         ) {
@@ -7000,8 +7003,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       readStepPurposes.has(submitted.purpose) &&
                       Exit.isFailure(result) &&
                       Cause.isFailType(result.cause) &&
-                      result.cause.error.code === "ReviewDenied" &&
-                      result.cause.error.review?.refusal !== "correctable"
+                      result.cause.error.code === "ReviewDenied"
                     )
                       readStepRefused = true;
                     if (submitted.purpose === "act") {
