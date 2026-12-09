@@ -2274,6 +2274,20 @@ it("appends only what a library did not hold, leaving every stored entry as it w
   expect(decodeSignInStateEntry(stored[0]?.replace("#continue", "#other"))).toBeUndefined();
 });
 
+it("appends a sign-in that stopped on a page it never read with no marker, its last state leading nowhere", () => {
+  const appended = appendSignInStates(signInStatesOf({}, []), {
+    states: [
+      { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+      { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") },
+    ],
+    signedIn: { selector: "#account" },
+    open: true,
+  });
+  if ("refused" in appended) throw new Error(appended.refused);
+  expect(appended.added.map((entry) => entry.kind)).toEqual(["state", "state", "transition"]);
+  expect(appended.library.signedIn).toEqual([]);
+});
+
 it("refuses to append a state whose step its readers can't read back, and counts what a reader leaves out", () => {
   // A step with a field no reader knows, as a newer writer's step reads to an older reader.
   const unknown = stepAt("/sign-in", [email], "#continue", { sendsLater: true });
