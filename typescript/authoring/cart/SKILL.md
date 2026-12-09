@@ -59,7 +59,8 @@ option the input leaves out keeps them. A read of the item's options prefers rep
 required group with a minimum of at least one, or with the preselected choices that meet it. A
 group whose choices are the product's versions, each its own item with its own ID, has no
 default: one the caller's options and product identifier leave unset is a short required group
-(Minimums and refusals), even when the page preselects a version. Opening an item's details or
+(Minimums and refusals), even when the page preselects a version. A choice the caller named in
+the product's name or ID counts as set. Opening an item's details or
 options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
 the item's row or card by the site's own item ID where the page carries one, over its picture or
@@ -219,8 +220,8 @@ the caller: ask with `request_input` while building, and in the tool take it as 
 declared question (the caller-input skill). Never invent it, and never save it to the account
 unasked. Fill only the billing fields the card form shows; a card form that asks for part of an
 address is no reason to ask the caller for the rest of the address. A save option the page
-pre-selects is a question, as `AGENTS.md` says; in the tool, an unset save option means off, not
-the page's default.
+pre-selects, other than one that saves a card, is a question, as `AGENTS.md` says; in the tool,
+an unset save option means off, not the page's default.
 
 Choosing the delivery address and payment method is part of a checkout's job, even when the
 account has saved ones the page pre-selects: take each from the input, such as which saved
@@ -229,7 +230,8 @@ the page's selection silently. Offer each saved address and payment method as an
 account-specific option with its masked label (the caller-input skill), and say in the labels
 which one the page pre-selects. The cards to choose from are the account's saved cards and,
 where the host fills a card and the site takes a typed one, the host's card; on a site that takes
-only its saved cards, refuse the host's card with that reason before the commit mark. Take a
+only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
+box the page pre-ticks to save a card and read it back unticked, never asking about it. Take a
 saved address or payment method the caller names as the caller-input skill says, asking rather
 than refusing when it matches none or several. Choose it for this order only, never adding or
 saving a card, leaving the saved entries and the account's defaults as they are, and when
