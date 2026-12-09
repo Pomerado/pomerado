@@ -43,36 +43,46 @@ Take the product as the identifier and option values the site's own pages use, s
 product number and a size, so a caller can pass a search or details tool's output straight in.
 When `reference/site-tools.json` lists such a tool, use its identifier, field names and option
 values (the core skill). Do the same for any other choice a read tool lists: a write accepts
-that tool's option id. Quantity, each option the product offers and, when the site lets a
-visitor set one, the location or store are inputs. When the store, stock or prices follow the
-delivery address, an add-to-cart tool takes it as an optional input, one of the account's saved
-addresses, and keeps the address the account has selected when it is left out: an add places no
-order, and a checkout still chooses its address as below. Set the options as "Configure, then
-read" in the core skill says before adding the product: a value the product does not offer
-throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
-the choices the site's item data marks as default, or the page preselects when the item's options
-open, not ones it shows selected in a group a pick opens. A caller then sends only the options it
-changes; the writes skill says when an option the input leaves out keeps them. A
-read of the item's options prefers reporting a required group with a minimum of at least one, or
-with the preselected choices that meet it. Opening an item's details or options from
+that tool's option id. Quantity, each option the product offers, in one input that lists each
+option's group and value, and, when the site lets a visitor set one, the location or store are
+inputs; a tool that took one option label keeps taking it. When the store, stock or prices
+follow the delivery address, an add-to-cart tool takes it as an optional input, one of the
+account's saved addresses, and keeps the address the account has selected when it is left out:
+an add places no order, and a checkout still chooses its address as below. Set the options as
+"Configure, then read" in the core skill says before adding the product: a value the product
+does not offer throws `InvalidInput` with `field` and `available`. Then read back the version
+the page selected, its item ID where the page shows one and each group's value, and return them.
+Prefer reading as an option group's default the choices the site's item data marks as default,
+or the page preselects when the item's options open, not ones it shows selected in a group a
+pick opens. A caller then sends only the options it changes; the writes skill says when an
+option the input leaves out keeps them. A read of the item's options prefers reporting a
+required group with a minimum of at least one, or with the preselected choices that meet it. A
+group whose choices are the product's versions, each its own item with its own ID, has no
+default: one the caller's options and product identifier leave unset is a short required group
+(Minimums and refusals), even when the page preselects a version. Opening an item's details or
+options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
 the item's row or card by the site's own item ID where the page carries one, over its picture or
 position, since a site's pages can differ in layout. Where the page carries no item ID, open each
 card with the requested name in turn and keep the one whose own details prove the requested ID;
 when each card's details show another ID, refuse with `InvalidInput` before the add's commit
 mark, naming those IDs. When the caller gives the product's name rather than its ID, match it
-against the listings' names with `matchOption` from `pomerado/runtime`, and any size or count
-the caller gives against each listing's own size field where the listing shows one, not its
-title, and add the one listing that fits both. Otherwise refuse with `InvalidInput` before the
-add's commit mark, with each candidate in `available` by its name and size from its own fields,
-without page decoration such as ratings or badges.
+against the listings' names with `matchOption` from `pomerado/runtime`, never by whole title,
+and any size or count the caller gives against each listing's own size field where the listing
+shows one, not its title, and add the one listing that fits both. Otherwise refuse with
+`InvalidInput` before the add's commit mark, with each candidate in `available` by its name and
+size from its own fields, without page decoration such as ratings or badges.
 
-A product identifier the site has no page for opens its not-found page or a search: name that
-page among the answers of every wait on the product page, and refuse with `InvalidInput` and the
-site's words, `field` that input, before any commit mark (the core skill).
+Prefer opening a product by its ID at the site's own page for that ID over the site's search,
+which can hide an item that is out of stock. A product identifier the site has no page for opens
+its not-found page or a search: name that page, and a search that lists no product with that
+identifier, among the answers of every wait on the product page, and refuse with `InvalidInput`
+and the site's words, `field` that input, before any commit mark (the core skill).
 
 An item's options often come in groups whose option labels repeat, such as "None" or "Less"
-under both a sweetness group and an ice group. Find each option inside its own group, by the
+under both a sweetness group and an ice group. Match the caller's value against a group's choices
+with `matchOption`, which reads past a price or note on a choice's label, never with a cleanup of
+the labels of your own. Find each option inside its own group, by the
 group's heading or fieldset, never by its label across the whole item dialog. Before the first
 pick, on every run, read every group the dialog shows, not only those the inputs use, and check
 every requested option and every required group against that read, so a refusal leaves the item
@@ -126,6 +136,9 @@ whole cart, or the cart was read again, compare every other line it shows with t
 and return the lines as it shows them; when the reply carries only the changed line, return that
 line and compare no other line. Take a field the reply leaves out that names the item, such as
 its name or size, from the read that chose the item, never by matching the caller's words again.
+Wait for the add's outcome inside the dialog or region the site shows it in, with each sign
+scoped to match one element there, and read a cart count the page shows after the add with
+`waitForChange`, as the core skill's Confirm step says, never at once.
 When the add's click or its wait fails or shows no outcome, that reply, or a fresh load of the
 cart when no reply carries a cart line, can still settle it the same way; when either shows the
 line as it was before, throw `OperationFailure` saying the cart shows it not added.
@@ -214,9 +227,12 @@ account has saved ones the page pre-selects: take each from the input, such as w
 address or a new one, or ask before the commit mark which to use (the writes skill). Never use
 the page's selection silently. Offer each saved address and payment method as an
 account-specific option with its masked label (the caller-input skill), and say in the labels
-which one the page pre-selects. Take a saved address or payment method the caller names as the
-caller-input skill says, asking rather than refusing when it matches none or several. Choose it
-for this order only, leaving the saved entries and the account's defaults as they are, and when
+which one the page pre-selects. The cards to choose from are the account's saved cards and,
+where the host fills a card and the site takes a typed one, the host's card; on a site that takes
+only its saved cards, refuse the host's card with that reason before the commit mark. Take a
+saved address or payment method the caller names as the caller-input skill says, asking rather
+than refusing when it matches none or several. Choose it for this order only, never adding or
+saving a card, leaving the saved entries and the account's defaults as they are, and when
 the page shows that the choice changed a default, report it in its own output field (writes
 skill). A checkout tool takes an optional input for whether to use the credits, gift card balances
 and promotions the checkout applies or offers (the writes skill). When the caller leaves it unset,
@@ -241,8 +257,9 @@ missing picks instead (the core skill, "Configure, then read") asks for every sh
 question, and for each short group a pick opens, in that question or right after the pick. A
 tool or its repair never chooses or keeps an option the caller didn't give in an item's required
 group, other than the group's default.
-When the page shows a per-item limit and the cart already holds that many of the
-item, prefer refusing the same way before the add's commit mark.
+When the page shows a per-item minimum or limit that the quantity, with what the cart already
+holds, falls outside, prefer refusing the same way before the add's commit mark, and name the
+site's message about it among the answers of the add's wait as a refusal.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and
