@@ -1060,6 +1060,14 @@ describe("the publication policy", () => {
     );
   });
 
+  // A cart add that checked only the item and quantity it wrote published while an option the
+  // caller set, which its reply or read-back showed, went unchecked.
+  it("finds a write to existing state that leaves a value the caller set unchecked", () => {
+    const rule =
+      "Unreconciled write, a confirmation finding instead: a write to existing state, such as a cart, that does not read it before the commit, and after it from the commit's reply where that reply carries the changed state or by reading it again where it doesn't, to check the requested change happened, with each value the caller set that the reply or read shows, and, as far as that reply or read shows the rest, that nothing else changed.";
+    expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
+  });
+
   // A write that throws for a value that differs once its last commit step showed the written
   // record fails a run whose write landed, verified() or not: the caller gets an error in place of
   // the output.
