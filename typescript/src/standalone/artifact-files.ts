@@ -12,6 +12,7 @@ import { createLocalWorkspace } from "../execution/local-workspace.js";
 import { localError, localRelativePath } from "../execution/local-path.js";
 import { ScriptQuestionDeclarations } from "../runtime/script-input.js";
 import { SignInRunFailed } from "../runtime/sign-in-replay.js";
+import { plainSignInOrigin } from "../runtime/sign-in-origins.js";
 import { Artifact, PageUrl, SignInOrigin, type MintArtifact } from "./contracts.js";
 
 /** Where an integration keeps its sign-in's screens, beside `pomerado.json`. */
@@ -109,6 +110,15 @@ const HttpUrl = Schema.String.pipe(
     );
   }),
 );
+/**
+ * A deployment's sign-in origin, by the rule a request's take (`plainSignInOrigin`): an https
+ * origin exactly as `URL.origin` writes it, on a plain host name.
+ */
+const DeploymentOrigin = Schema.String.pipe(
+  Schema.filter(
+    (value) => plainSignInOrigin(value) || "an https origin such as https://login.example.com",
+  ),
+);
 export const Deployment = Schema.Struct({
   name: Schema.String.pipe(Schema.pattern(/^[a-z][a-z0-9_]{0,63}$/)),
   description: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(4096)),
@@ -116,10 +126,45 @@ export const Deployment = Schema.Struct({
     url: HttpUrl,
     intent: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(16384)),
     effect: Schema.Literal("read", "write"),
-    authenticationOrigins: Schema.optionalWith(Schema.Array(HttpUrl), { exact: true }),
+    authenticationOrigins: Schema.optionalWith(Schema.Array(DeploymentOrigin), { exact: true }),
   }),
 });
 export type Deployment = typeof Deployment.Type;
+
+/**
+ * A deployment as this version reads it, from one an earlier version may have written: each
+ * `request.authenticationOrigins` entry that is an https URL with no user name or password on a
+ * plain host name becomes its `URL.origin`, so `https://login.example.com/` or one with a path
+ * still serves, each origin once. Any other entry, such as an http one or one with a user name,
+ * fails here with a message naming the field and its index, never the value. Everything else is
+ * left for `Deployment` to check.
+ */
+export const migrateDeployment = (raw: unknown): Effect.Effect<unknown, Error> =>
+  Effect.suspend(() => {
+    if (typeof raw !== "object" || raw === null) return Effect.succeed(raw);
+    const request: unknown = Reflect.get(raw, "request");
+    if (typeof request !== "object" || request === null) return Effect.succeed(raw);
+    const origins: unknown = Reflect.get(request, "authenticationOrigins");
+    if (!Array.isArray(origins)) return Effect.succeed(raw);
+    const migrated: string[] = [];
+    for (const [index, value] of origins.entries()) {
+      const url = typeof value === "string" ? URL.parse(value) : null;
+      if (
+        url === null ||
+        url.protocol !== "https:" ||
+        url.username !== "" ||
+        url.password !== "" ||
+        !plainSignInOrigin(url.origin)
+      )
+        return Effect.fail(
+          new Error(
+            `deployment.json request.authenticationOrigins[${index}] is not an https sign-in origin. Write it as an https origin exactly as URL.origin writes it, such as https://login.example.com.`,
+          ),
+        );
+      if (!migrated.includes(url.origin)) migrated.push(url.origin);
+    }
+    return Effect.succeed({ ...raw, request: { ...request, authenticationOrigins: migrated } });
+  });
 
 export const validateArtifact = (value: unknown) =>
   Schema.decodeUnknown(Artifact)(value).pipe(
@@ -226,11 +271,11 @@ export const writeArtifact = (directory: string, artifact: MintArtifact) =>
 export const readIntegration = (directory: string) =>
   Effect.gen(function* () {
     const workspace = yield* createLocalWorkspace({ root: directory });
-    const deployment = yield* workspace
-      .read("deployment.json")
-      .pipe(
-        Effect.flatMap(Schema.decodeUnknown(Schema.parseJson(Deployment))),
-        Effect.mapError(localError),
-      );
+    const deployment = yield* workspace.read("deployment.json").pipe(
+      Effect.flatMap((text) => Effect.try(() => JSON.parse(text) as unknown)),
+      Effect.flatMap(migrateDeployment),
+      Effect.flatMap(Schema.decodeUnknown(Deployment)),
+      Effect.mapError(localError),
+    );
     return { artifact: yield* readArtifact(directory), deployment };
   });

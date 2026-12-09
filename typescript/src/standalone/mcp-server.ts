@@ -18,7 +18,7 @@ import { InputAnswers } from "../runtime/input-request.js";
 import { fileFormat } from "../runtime/files.js";
 import { createPomerado } from "./pomerado.js";
 import { type MintArtifact, type PomeradoOptions, type PomeradoRequest } from "./contracts.js";
-import { Deployment, validateArtifact } from "./artifact-files.js";
+import { Deployment, migrateDeployment, validateArtifact } from "./artifact-files.js";
 import {
   makeMcpJobs,
   mcpFailureMessage,
@@ -327,7 +327,9 @@ const businessInput = (
 export const makeIntegrationMcp = (options: IntegrationMcpOptions) =>
   Effect.gen(function* () {
     const artifact = yield* validateArtifact(options.artifact);
-    const deployment = yield* Schema.decodeUnknown(Deployment)(options.deployment).pipe(
+    // An earlier version's sign-in origins are read as origins, or refused naming the field.
+    const migrated = yield* migrateDeployment(options.deployment);
+    const deployment = yield* Schema.decodeUnknown(Deployment)(migrated).pipe(
       Effect.mapError((cause) => new Error("Invalid integration deployment.", { cause })),
     );
     const write = deployment.request.effect === "write";
