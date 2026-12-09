@@ -67,18 +67,22 @@ position, since a site's pages can differ in layout. Where the page carries no i
 card with the requested name in turn and keep the one whose own details prove the requested ID;
 when each card's details show another ID, refuse with `InvalidInput` before the add's commit
 mark, naming those IDs. When the caller gives the product's name rather than its ID, match it
-against the listings' names with `matchOption` from `pomerado/runtime`, and any size or count
-the caller gives against each listing's own size field where the listing shows one, not its
-title, and add the one listing that fits both. Otherwise refuse with `InvalidInput` before the
-add's commit mark, with each candidate in `available` by its name and size from its own fields,
-without page decoration such as ratings or badges.
+against the listings' names with `matchOption` from `pomerado/runtime`, never by whole title,
+and any size or count the caller gives against each listing's own size field where the listing
+shows one, not its title, and add the one listing that fits both. Otherwise refuse with
+`InvalidInput` before the add's commit mark, with each candidate in `available` by its name and
+size from its own fields, without page decoration such as ratings or badges.
 
-A product identifier the site has no page for opens its not-found page or a search: name that
-page among the answers of every wait on the product page, and refuse with `InvalidInput` and the
-site's words, `field` that input, before any commit mark (the core skill).
+Prefer opening a product by its ID at the site's own page for that ID over the site's search,
+which can hide an item that is out of stock. A product identifier the site has no page for opens
+its not-found page or a search: name that page, and a search that lists no product with that
+identifier, among the answers of every wait on the product page, and refuse with `InvalidInput`
+and the site's words, `field` that input, before any commit mark (the core skill).
 
 An item's options often come in groups whose option labels repeat, such as "None" or "Less"
-under both a sweetness group and an ice group. Find each option inside its own group, by the
+under both a sweetness group and an ice group. Match the caller's value against a group's choices
+with `matchOption`, which reads past a price or note on a choice's label, never with a cleanup of
+the labels of your own. Find each option inside its own group, by the
 group's heading or fieldset, never by its label across the whole item dialog. Before the first
 pick, on every run, read every group the dialog shows, not only those the inputs use, and check
 every requested option and every required group against that read, so a refusal leaves the item
@@ -132,6 +136,9 @@ whole cart, or the cart was read again, compare every other line it shows with t
 and return the lines as it shows them; when the reply carries only the changed line, return that
 line and compare no other line. Take a field the reply leaves out that names the item, such as
 its name or size, from the read that chose the item, never by matching the caller's words again.
+Wait for the add's outcome inside the dialog or region the site shows it in, with each sign
+scoped to match one element there, and read a cart count the page shows after the add with
+`waitForChange`, as the core skill's Confirm step says, never at once.
 When the add's click or its wait fails or shows no outcome, that reply, or a fresh load of the
 cart when no reply carries a cart line, can still settle it the same way; when either shows the
 line as it was before, throw `OperationFailure` saying the cart shows it not added.
@@ -247,8 +254,9 @@ missing picks instead (the core skill, "Configure, then read") asks for every sh
 question, and for each short group a pick opens, in that question or right after the pick. A
 tool or its repair never chooses or keeps an option the caller didn't give in an item's required
 group, other than the group's default.
-When the page shows a per-item limit and the cart already holds that many of the
-item, prefer refusing the same way before the add's commit mark.
+When the page shows a per-item minimum or limit that the quantity, with what the cart already
+holds, falls outside, prefer refusing the same way before the add's commit mark, and name the
+site's message about it among the answers of the add's wait as a refusal.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and

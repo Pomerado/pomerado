@@ -1144,8 +1144,31 @@ it("has a cart tool refuse a product the site has no page for", async () => {
     " ",
   );
   expect(cart).toContain(
-    "A product identifier the site has no page for opens its not-found page or a search: name that page among the answers of every wait on the product page, and refuse with `InvalidInput` and the site's words, `field` that input, before any commit mark (the core skill).",
+    "A product identifier the site has no page for opens its not-found page or a search: name that page, and a search that lists no product with that identifier, among the answers of every wait on the product page, and refuse with `InvalidInput` and the site's words, `field` that input, before any commit mark (the core skill).",
   );
+});
+
+/*
+ * Retail add-to-cart runs refused a real product found by its ID through a search that hides
+ * items out of stock, or by a name a whole-title match missed, refused a choice whose label
+ * carried a price, timed out on a search that listed no product for a made-up ID, on an add dialog
+ * where a sign matched twice and on a minimum-quantity message, and read the cart count before it
+ * changed. The cart skill covers each.
+ */
+it("has an add-to-cart tool open an ID's own page, match names and choices by words and read the add's outcome where it shows", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  for (const line of [
+    "Prefer opening a product by its ID at the site's own page for that ID over the site's search, which can hide an item that is out of stock.",
+    "match it against the listings' names with `matchOption` from `pomerado/runtime`, never by whole title,",
+    "Match the caller's value against a group's choices with `matchOption`, which reads past a price or note on a choice's label, never with a cleanup of the labels of your own.",
+    "Wait for the add's outcome inside the dialog or region the site shows it in, with each sign scoped to match one element there, and read a cart count the page shows after the add with `waitForChange`, as the core skill's Confirm step says, never at once.",
+    "When the page shows a per-item minimum or limit that the quantity, with what the cart already holds, falls outside, prefer refusing the same way before the add's commit mark, and name the site's message about it among the answers of the add's wait as a refusal.",
+  ]) {
+    expect(cart).toContain(line);
+  }
 });
 
 /*
@@ -1951,7 +1974,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
-    ["76fe7fc6c926b51e61b0f80bcd58a0a4433a4c2fb6fe6e5bd9847dc6a4e64e99", "cart"],
+    ["1d432d4a8a0ad3da50a0bb344537dc5eda73a42d227b5acdd340e099de37245f", "cart"],
     ["a1b2d3b627468daa56a247292c1a268a8cf0e3baf52108feafee47691777c30a", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
