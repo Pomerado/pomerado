@@ -1860,6 +1860,21 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
   );
 });
 
+// A checkout offered no way to pay with another card, and a card the host fills was tried on a
+// site that takes only the cards saved on its account. The cart skill has a checkout choose among
+// the saved cards and the host's card, refuse the host's card where the site takes only saved
+// ones, and never add or save a card.
+it("has a checkout choose among saved cards and the host's card and never save a card", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(cart).toContain(
+    "The cards to choose from are the account's saved cards and, where the host fills a card and the site takes a typed one, the host's card; on a site that takes only its saved cards, refuse the host's card with that reason before the commit mark.",
+  );
+  expect(cart).toContain("Choose it for this order only, never adding or saving a card,");
+});
+
 // A checkout used or dropped the account's credits with no way for the caller to choose. The cart
 // skill has a checkout take whether to use them as an optional input, and ask before the commit
 // mark when the caller leaves it unset, as for the payment method.
@@ -1974,7 +1989,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
-    ["1d432d4a8a0ad3da50a0bb344537dc5eda73a42d227b5acdd340e099de37245f", "cart"],
+    ["ee8de0ba830c8e96cc875bb1d06c51dc4e744e4669200b63884fa4bd9bccbcbf", "cart"],
     ["a1b2d3b627468daa56a247292c1a268a8cf0e3baf52108feafee47691777c30a", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],

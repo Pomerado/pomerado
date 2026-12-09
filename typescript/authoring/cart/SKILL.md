@@ -227,9 +227,12 @@ account has saved ones the page pre-selects: take each from the input, such as w
 address or a new one, or ask before the commit mark which to use (the writes skill). Never use
 the page's selection silently. Offer each saved address and payment method as an
 account-specific option with its masked label (the caller-input skill), and say in the labels
-which one the page pre-selects. Take a saved address or payment method the caller names as the
-caller-input skill says, asking rather than refusing when it matches none or several. Choose it
-for this order only, leaving the saved entries and the account's defaults as they are, and when
+which one the page pre-selects. The cards to choose from are the account's saved cards and,
+where the host fills a card and the site takes a typed one, the host's card; on a site that takes
+only its saved cards, refuse the host's card with that reason before the commit mark. Take a
+saved address or payment method the caller names as the caller-input skill says, asking rather
+than refusing when it matches none or several. Choose it for this order only, never adding or
+saving a card, leaving the saved entries and the account's defaults as they are, and when
 the page shows that the choice changed a default, report it in its own output field (writes
 skill). A checkout tool takes an optional input for whether to use the credits, gift card balances
 and promotions the checkout applies or offers (the writes skill). When the caller leaves it unset,
