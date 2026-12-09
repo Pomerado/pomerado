@@ -91,10 +91,8 @@ export const unitAmount = (text: unknown): string | undefined => {
  * ambiguous. When none match that way either, labels match as above once "&" reads as "and" and
  * symbols such as ™ and stars are dropped, so cheese and macaroni names Macaroni & Cheese™, its
  * words in any order, and with none again, once "w/" reads as "with" and "w/o" or "w/out" as
- * "without", so burger with cheese names Burger w/ Cheese, and with none still, once each word of
- * four or more letters reads as its singular, so k-cup pods names K-Cup Pod. When all this names
- * no one label and the value names no price, labels match as above with each price they show, a
- * currency sign and
+ * "without", so burger with cheese names Burger w/ Cheese. When all this names no one label and
+ * the value names no price, labels match as above with each price they show, a currency sign and
  * its amount such as +$0.50 or (+$0.75), dropped, so cheese names Cheese +$0.50 over Extra Cheese
  * +$0.75, and the labels as given come back. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
@@ -162,16 +160,6 @@ export const matchOption = (
     text
       .replace(/(?<![\p{L}\p{N}])w\/o(?:ut)?(?![\p{L}\p{N}])/giu, " without ")
       .replace(/(?<![\p{L}\p{N}])w\//giu, " with ");
-  // Each word of four or more letters as its singular: ies as y, es after s, x, z, ch or sh dropped,
-  // else a final s not after another s dropped.
-  const singular = (text: string) =>
-    text.replace(/\p{L}{4,}/gu, (word) =>
-      word
-        .toLowerCase()
-        .replace(/ies$/u, "y")
-        .replace(/(s|x|z|ch|sh)es$/u, "$1")
-        .replace(/(?<!s)s$/u, ""),
-    );
   const price = String.raw`[-+]?\s?\p{Sc}\s?\p{N}+(?:[.,]\p{N}+)*`;
   const unpriced = (text: string) => text.replace(new RegExp(String.raw`\(\s*${price}\s*\)|${price}`, "gu"), " ");
   // The labels that match as above once `change` rewrites the value and each label.
@@ -187,9 +175,7 @@ export const matchOption = (
     // With none, the labels that match once "&" reads as "and" and symbols such as ™ are dropped.
     const anded = spaced.length > 0 ? spaced : rewritten(plain);
     // With none, the labels that match once "w/" reads as "with" and "w/o" or "w/out" as "without".
-    const spelledOut = anded.length > 0 ? anded : rewritten(spelled);
-    // With none, the labels that match once each word reads as its singular.
-    const worded = spelledOut.length > 0 ? spelledOut : rewritten(singular);
+    const worded = anded.length > 0 ? anded : rewritten(spelled);
     // With no one match and no price in the value, the labels that match with each price they show dropped.
     const priced = worded.length === 1 || unpriced(value) !== value ? [] : rewritten(unpriced);
     const found = priced.length > 0 ? priced : worded;

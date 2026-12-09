@@ -1127,7 +1127,7 @@ it("has an add-to-cart tool take every option, read back the version and keep no
   for (const line of [
     "Quantity, each option the product offers, in one input that lists each option's group and value, and, when the site lets a visitor set one, the location or store are inputs; a tool that took one option label keeps taking it.",
     "Then read back the version the page selected, its item ID where the page shows one and each group's value, and return them.",
-    "A group whose choices are the product's versions, each its own item with its own ID, has no default: one the caller's options and product identifier leave unset is a short required group (Minimums and refusals), even when the page preselects a version.",
+    "A group whose choices are the product's versions, each its own item with its own ID, has no default: one the caller's options and product identifier leave unset is a short required group (Minimums and refusals), even when the page preselects a version. A choice the caller named in the product's name or ID counts as set.",
   ]) {
     expect(cart).toContain(line);
   }
@@ -1863,14 +1863,17 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
 // A checkout offered no way to pay with another card, and a card the host fills was tried on a
 // site that takes only the cards saved on its account. The cart skill has a checkout choose among
 // the saved cards and the host's card, refuse the host's card where the site takes only saved
-// ones, and never add or save a card.
+// ones, and never add or save a card, unticking a box the page pre-ticks to save one unasked.
 it("has a checkout choose among saved cards and the host's card and never save a card", async () => {
   const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
     /\s+/g,
     " ",
   );
   expect(cart).toContain(
-    "The cards to choose from are the account's saved cards and, where the host fills a card and the site takes a typed one, the host's card; on a site that takes only its saved cards, refuse the host's card with that reason before the commit mark.",
+    "The cards to choose from are the account's saved cards and, where the host fills a card and the site takes a typed one, the host's card; on a site that takes only its saved cards, refuse the host's card with that reason before the commit mark. Untick a box the page pre-ticks to save a card and read it back unticked, never asking about it.",
+  );
+  expect(cart).toContain(
+    "A save option the page pre-selects, other than one that saves a card, is a question,",
   );
   expect(cart).toContain("Choose it for this order only, never adding or saving a card,");
 });
@@ -1989,7 +1992,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
-    ["ee8de0ba830c8e96cc875bb1d06c51dc4e744e4669200b63884fa4bd9bccbcbf", "cart"],
+    ["7683c3888b0f6de2439c760a25a45c56a65c1ae4e4919627adf5b60e1abcc284", "cart"],
     ["a1b2d3b627468daa56a247292c1a268a8cf0e3baf52108feafee47691777c30a", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],

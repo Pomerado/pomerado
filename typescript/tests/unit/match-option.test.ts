@@ -92,9 +92,3 @@ it("lists a label whose words the value all holds beside a label that holds the 
   });
   expect(matchOption("no onions", ["Onions", "Pickles"])).toEqual({ status: "missing", candidates: ["Onions", "Pickles"] });
 });
-
-it("reads each word as its singular when nothing else matches", () => {
-  const labels = ["Breakfast Blend Coffee K-Cup Pod, 120-count", "House Decaf Coffee K-Cup Pod, 120-count"];
-  expect(matchOption("Breakfast Blend K-Cup Pods 120-count", labels)).toEqual({ status: "matched", label: labels[0] });
-  expect(matchOption("glasses", ["Glass", "Cups"])).toEqual({ status: "matched", label: "Glass" });
-});
