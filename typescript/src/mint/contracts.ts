@@ -361,8 +361,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
   /**
    * Set on a `write_not_submitted` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnRefusal` and the step named for publication entered no commit
-   * mark and recorded no confirmation, so the minter hears how to publish on the site's own no to
-   * the example. Absent otherwise, and the minter hears what it always has.
+   * mark, or only setting steps, and recorded no confirmation, so the minter hears how to publish
+   * on the site's own no to the example. Absent otherwise, and the minter hears what it always has.
    */
   readonly publishesOnRefusal?: true;
   /**
