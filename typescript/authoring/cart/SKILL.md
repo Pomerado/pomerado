@@ -43,18 +43,24 @@ Take the product as the identifier and option values the site's own pages use, s
 product number and a size, so a caller can pass a search or details tool's output straight in.
 When `reference/site-tools.json` lists such a tool, use its identifier, field names and option
 values (the core skill). Do the same for any other choice a read tool lists: a write accepts
-that tool's option id. Quantity, each option the product offers and, when the site lets a
-visitor set one, the location or store are inputs. When the store, stock or prices follow the
-delivery address, an add-to-cart tool takes it as an optional input, one of the account's saved
-addresses, and keeps the address the account has selected when it is left out: an add places no
-order, and a checkout still chooses its address as below. Set the options as "Configure, then
-read" in the core skill says before adding the product: a value the product does not offer
-throws `InvalidInput` with `field` and `available`. Prefer reading as an option group's default
-the choices the site's item data marks as default, or the page preselects when the item's options
-open, not ones it shows selected in a group a pick opens. A caller then sends only the options it
-changes; the writes skill says when an option the input leaves out keeps them. A
-read of the item's options prefers reporting a required group with a minimum of at least one, or
-with the preselected choices that meet it. Opening an item's details or options from
+that tool's option id. Quantity, each option the product offers, in one input that lists each
+option's group and value, and, when the site lets a visitor set one, the location or store are
+inputs; a tool that took one option label keeps taking it. When the store, stock or prices
+follow the delivery address, an add-to-cart tool takes it as an optional input, one of the
+account's saved addresses, and keeps the address the account has selected when it is left out:
+an add places no order, and a checkout still chooses its address as below. Set the options as
+"Configure, then read" in the core skill says before adding the product: a value the product
+does not offer throws `InvalidInput` with `field` and `available`. Then read back the version
+the page selected, its item ID where the page shows one and each group's value, and return them.
+Prefer reading as an option group's default the choices the site's item data marks as default,
+or the page preselects when the item's options open, not ones it shows selected in a group a
+pick opens. A caller then sends only the options it changes; the writes skill says when an
+option the input leaves out keeps them. A read of the item's options prefers reporting a
+required group with a minimum of at least one, or with the preselected choices that meet it. A
+group whose choices are the product's versions, each its own item with its own ID, has no
+default: one the caller's options and product identifier leave unset is a short required group
+(Minimums and refusals), even when the page preselects a version. Opening an item's details or
+options from
 its own card, name or picture, not a control labelled add or plus, is a read. Prefer finding
 the item's row or card by the site's own item ID where the page carries one, over its picture or
 position, since a site's pages can differ in layout. Where the page carries no item ID, open each

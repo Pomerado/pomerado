@@ -1114,6 +1114,26 @@ it("has a write find its quantity control by role and a count-labelled total by 
 });
 
 /*
+ * Add-to-cart tools took one option label, or none, and kept the version a product page
+ * preselected for a group the caller left out, without saying which version they added. The cart
+ * skill takes every option as one input of groups and values, reads back the selected version and
+ * treats a group of versions left unset as a short required group.
+ */
+it("has an add-to-cart tool take every option, read back the version and keep no preselected one", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  for (const line of [
+    "Quantity, each option the product offers, in one input that lists each option's group and value, and, when the site lets a visitor set one, the location or store are inputs; a tool that took one option label keeps taking it.",
+    "Then read back the version the page selected, its item ID where the page shows one and each group's value, and return them.",
+    "A group whose choices are the product's versions, each its own item with its own ID, has no default: one the caller's options and product identifier leave unset is a short required group (Minimums and refusals), even when the page preselects a version.",
+  ]) {
+    expect(cart).toContain(line);
+  }
+});
+
+/*
  * Cart tools given a product the site had no page for waited on the product page for an add
  * control, and timed out on the site's not-found page. The cart skill has every wait on the
  * product page name that page and refuse with the site's words.
@@ -1931,7 +1951,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
-    ["65c67264ed8d481caa0e1f98e9ddcc47be0808ce7a5238d3c31e75c9b8a4d340", "cart"],
+    ["76fe7fc6c926b51e61b0f80bcd58a0a4433a4c2fb6fe6e5bd9847dc6a4e64e99", "cart"],
     ["a1b2d3b627468daa56a247292c1a268a8cf0e3baf52108feafee47691777c30a", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
