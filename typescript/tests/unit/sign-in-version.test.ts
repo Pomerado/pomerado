@@ -594,7 +594,8 @@ describe("checkSignInScreens", () => {
 });
 
 // A host that opted in to sign-in on declared authentication origins drops only the
-// `foreign_origin` findings on exactly those origins; every other finding stays.
+// `foreign_origin` findings of state pages and popups exactly on those origins. The entry URL's
+// finding always stays: a published sign-in starts on the site and follows its own redirect.
 describe("dropPermittedForeignOrigins", () => {
   const identity = "https://login.identity.example";
   type Step = SignInVersion["recipe"]["steps"][number];
@@ -633,15 +634,19 @@ describe("dropPermittedForeignOrigins", () => {
       popup: { opener: "primary", origin: identity },
     },
   ];
-  /** A sign-in whose every page is on a hosted identity provider on another site. */
-  const hosted: SignInScreens = { entryUrl: `${identity}/sso/login`, states: library(hostedSteps) };
+  /** A sign-in entered from the site's own login route, whose screens are on a hosted identity provider. */
+  const hosted: SignInScreens = { entryUrl: `${site}/sso`, states: library(hostedSteps) };
   const check = (screens: SignInScreens) =>
     checkSignInScreens({ siteOrigin: site, screens, signedOutSnapshots: [] });
+  const withEntry = (entryUrl: string): SignInScreens => ({ ...hosted, entryUrl });
+  const withPage = (page: string): SignInScreens => ({
+    ...hosted,
+    states: library([{ ...hostedSteps[0]!, page }]),
+  });
 
   it("refuses the hosted sign-in as foreign_origin without a permitted origin (the default)", () => {
     const findings = check(hosted);
     expect(findings).toEqual([
-      { rule: "foreign_origin", part: "entryUrl" },
       { rule: "foreign_origin", part: "states.states[0].step.page" },
       { rule: "foreign_origin", part: "states.states[1].step.page" },
       { rule: "foreign_origin", part: "states.states[1].step.popup.origin" },
@@ -649,8 +654,76 @@ describe("dropPermittedForeignOrigins", () => {
     expect(dropPermittedForeignOrigins(findings, hosted, [])).toEqual(findings);
   });
 
-  it("drops the foreign_origin findings on a declared origin, exactly", () => {
+  it("drops the state pages' and popup's foreign_origin findings on a declared origin, exactly", () => {
     expect(dropPermittedForeignOrigins(check(hosted), hosted, [identity])).toEqual([]);
+  });
+
+  it("drops a step-up state's finding on a declared origin like any other state's", () => {
+    const appended = appendSignInStates(hosted.states, {
+      states: [
+        {
+          fingerprint: {
+            top: identity,
+            boxes: [{ frame: identity, kind: "code" as const }],
+            submit: true,
+          },
+          step: {
+            page: `${identity}/sso/verify`,
+            fields: [{ selector: "#code", slot: "code" }],
+            submit: "#verify",
+          },
+        },
+      ],
+      signedIn: { selector: "[data-testid=account-menu]", openPath: "/account" },
+      stepUp: true,
+    });
+    if ("refused" in appended) throw new Error(appended.refused);
+    const stepUp: SignInScreens = { ...hosted, states: appended.library };
+    expect(check(stepUp)).toContainEqual({ rule: "foreign_origin", part: "states.states[2].step.page" });
+    expect(dropPermittedForeignOrigins(check(stepUp), stepUp, [identity])).toEqual([]);
+  });
+
+  it("never drops the entry URL's finding: an entry URL on the declared origin is still refused", () => {
+    for (const entry of [
+      `${identity}/sso/login`,
+      `${identity}/sso/login?returnUrl=https%3A%2F%2Fother-rp.example%2Fcallback`,
+      `${identity}/idp/SSO?TARGET=https://other-rp.example/`,
+    ]) {
+      const screens = withEntry(entry);
+      expect(dropPermittedForeignOrigins(check(screens), screens, [identity]), entry).toContainEqual({
+        rule: "foreign_origin",
+        part: "entryUrl",
+      });
+    }
+  });
+
+  it("never drops a state page or popup whose URL carries a user name or password", () => {
+    for (const page of [
+      "https://bob:pw@login.identity.example/sso/login",
+      "https://bob@login.identity.example/sso/login",
+      "https://:pw@login.identity.example/sso/login",
+    ]) {
+      const screens = withPage(page);
+      expect(dropPermittedForeignOrigins(check(screens), screens, [identity]), page).toContainEqual({
+        rule: "foreign_origin",
+        part: "states.states[0].step.page",
+      });
+    }
+    // A popup origin with a user name: kept even when the library holds one as typed.
+    const [first] = hosted.states.states;
+    const popup: SignInScreens = {
+      ...hosted,
+      states: {
+        ...hosted.states,
+        states: [
+          { ...first!, step: { ...first!.step, popup: { opener: "primary", origin: "https://bob@login.identity.example" } } },
+        ],
+      },
+    };
+    expect(dropPermittedForeignOrigins(check(popup), popup, [identity])).toContainEqual({
+      rule: "foreign_origin",
+      part: "states.states[0].step.popup.origin",
+    });
   });
 
   it("keeps them on an undeclared origin, another port, a parent or sibling host, or http", () => {
@@ -680,27 +753,19 @@ describe("dropPermittedForeignOrigins", () => {
   });
 
   it("keeps insecure_origin: an http page on the declared host is still refused", () => {
-    const insecure: SignInScreens = {
-      ...hosted,
-      states: library([{ ...hostedSteps[0]!, page: "http://login.identity.example/sso/login" }]),
-    };
+    const insecure = withPage("http://login.identity.example/sso/login");
     const kept = dropPermittedForeignOrigins(check(insecure), insecure, [identity]);
     expect(kept).toContainEqual({ rule: "insecure_origin", part: "states.states[0].step.page" });
     expect(kept).toContainEqual({ rule: "foreign_origin", part: "states.states[0].step.page" });
   });
 
   it("keeps every other rule on a declared origin, such as a one-time entry URL or a sign-out", () => {
-    const oneTime: SignInScreens = {
-      ...hosted,
-      entryUrl: `${identity}/oauth2/authorize?client_id=web&state=Zm9vYmFyMTIzNDU2Nzg5MA`,
-    };
+    const oneTime = withEntry(`${identity}/oauth2/authorize?client_id=web&state=Zm9vYmFyMTIzNDU2Nzg5MA`);
     expect(dropPermittedForeignOrigins(check(oneTime), oneTime, [identity])).toEqual([
+      { rule: "foreign_origin", part: "entryUrl" },
       { rule: "one_time_url", part: "entryUrl" },
     ]);
-    const signOut: SignInScreens = {
-      ...hosted,
-      states: library([{ ...hostedSteps[0]!, page: `${identity}/logout` }]),
-    };
+    const signOut = withPage(`${identity}/logout`);
     expect(dropPermittedForeignOrigins(check(signOut), signOut, [identity])).toContainEqual({
       rule: "sign_out",
       part: "states.states[0].step.page",

@@ -3640,7 +3640,7 @@ for (const [entry, step] of [
  * another site (`/sso` → `identityHost`'s `/sso/login` → the shop's `/sso/callback`), declaring
  * that provider's origin, with or without the opt-in to publish a sign-in on it.
  */
-const buildHosted = (shop: Shop, endpoint: string, allow: boolean | undefined) =>
+const buildHosted = (shop: Shop, endpoint: string, allow: boolean | undefined, loginUrl?: string) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -3649,13 +3649,17 @@ const buildHosted = (shop: Shop, endpoint: string, allow: boolean | undefined) =
           const steps: Output[] = [
             patch,
             [
-              signInStep(
+              execute(
+                "authenticate",
                 {
-                  fields: [
-                    { selector: "input[name=username]", accepts: ["email"] },
-                    { selector: "input[name=password]", slot: "password" },
-                  ],
-                  submit: "button",
+                  signInStep: {
+                    fields: [
+                      { selector: "input[name=username]", accepts: ["email"] },
+                      { selector: "input[name=password]", slot: "password" },
+                    ],
+                    submit: "button",
+                  },
+                  ...(loginUrl === undefined ? {} : { loginUrl }),
                 },
                 "sign_in",
               ),
@@ -3720,14 +3724,15 @@ test("a local build whose sign-in pages are on a declared identity provider's or
     expect(JSON.stringify(finish)).toContain('"foreign_origin"');
     expect(JSON.stringify(refused.requests)).not.toContain(shopAccount.password);
 
-    // With it, the same build publishes its sign-in on that origin, value-free, and saves it.
-    const allowed = await buildHosted(shop, endpoint, true);
+    // With it, the same build, naming the shop's own login route, publishes its sign-in: it starts
+    // on the shop, follows the shop's fresh redirect, and fills the provider's screens.
+    const allowed = await buildHosted(shop, endpoint, true, `${shop.origin}/sso`);
     expect(allowed.built.build, JSON.stringify(allowed.built)).toBe("published");
     expect(allowed.asked.map(({ questions }) => questions)).toEqual([[loginQuestion(shop.origin)]]);
     expect(shop.state.ssoPosts).toBe(2);
     const artifact = allowed.built.artifact;
     if (artifact === undefined) throw new Error("No artifact");
-    expect(artifact.signIn?.entryUrl).toBe(`${identityOrigin}/sso/login`);
+    expect(artifact.signIn?.entryUrl).toBe(`${shop.origin}/sso`);
     expect(artifact.signIn?.authenticationOrigins).toEqual([identityOrigin]);
     expect(artifact.signIn?.states?.states.map(({ step }) => step.page)).toEqual([
       `${identityOrigin}/sso/login`,
@@ -3805,5 +3810,57 @@ test("the opt-in does not publish a sign-in on an identity provider's origin the
     );
     expect(built.build).not.toBe("published");
     expect(shop.state.ssoPosts).toBe(0);
+  });
+});
+
+test("with the opt-in, a sign-in entered from the identity provider's own page is still refused: the entry URL must be on the site", async () => {
+  test.info().annotations.push({
+    type: "slow",
+    description: "Original SDKs, Chromium, a scripted build with a hosted sign-in",
+  });
+  test.setTimeout(120_000);
+  await withShop(async (shop, endpoint) => {
+    const identityOrigin = `https://${identityHost}:${shop.port}`;
+    // No login route named: the entry URL is the provider's page, which may carry a return parameter.
+    const built = await buildHosted(shop, endpoint, true);
+    expect(built.built.build, JSON.stringify(built.built)).not.toBe("published");
+    expect(built.built.artifact).toBeUndefined();
+    const finish = objects(resultOf(built.requests.at(-1)!, "finish_build"));
+    expect(finish).toContainEqual(expect.objectContaining({ reason: "sign_in_version_refused" }));
+    expect(JSON.stringify(finish)).toContain('"entryUrl"');
+    expect(JSON.stringify(finish)).not.toContain(`"states.states[0].step.page"`);
+    expect(shop.state.ssoPosts).toBe(1);
+    expect(identityOrigin).toContain(identityHost);
+  });
+});
+
+test("a mint whose authentication origin is not a canonical https origin is refused before it opens the site", async () => {
+  await withShop(async (shop, endpoint) => {
+    for (const origin of [`http://${identityHost}:${shop.port}`, `https://${identityHost}:${shop.port}/sso`]) {
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* createPomerado({
+              browser: { endpoint },
+              minterProvider: provider(() => [message("Unused.")]),
+              guardianProvider: guardian(),
+              outcomeReviewerProvider: quietReviewer,
+              ask: answers([]),
+              timeoutMs: 30_000,
+            });
+            return yield* service.mint({
+              url: `${shop.origin}/sso`,
+              intent: "Read the account",
+              input: {},
+              effect: "read",
+              authenticationOrigins: [origin],
+              allowSignInOnAuthenticationOrigins: true,
+            });
+          }),
+        ).pipe(Effect.either),
+      );
+      expect(result._tag, origin).toBe("Left");
+      expect(shop.state.ssoPosts).toBe(0);
+    }
   });
 });

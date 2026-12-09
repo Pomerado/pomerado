@@ -102,10 +102,14 @@ export type SignInVersionRule =
 
 /**
  * A sign-in's findings (`checkSignInScreens`) without the `foreign_origin` ones a host permits:
- * those on a part whose URL is on exactly one of `origins` (same scheme, host and port), each an
- * https origin as `URL.origin` writes it. Only the entry URL, a state's step page and its popup's
- * origin; never a workspace step's page, whose finding is about its workspace relation. Every other
- * finding stays, `insecure_origin` included, and so does a `foreign_origin` on any other origin.
+ * those on a state's step page or its popup's origin whose URL is on exactly one of `origins`
+ * (same scheme, host and port), each an https origin as `URL.origin` writes it, with no user name
+ * or password in the URL. Never the entry URL's: a published sign-in starts on the site itself and
+ * follows the site's own fresh redirect to the identity provider, so an entry URL on the provider,
+ * which may carry a plain return parameter (`?returnUrl=`, `?TARGET=`) no one-time rule catches,
+ * is still refused. Never a workspace step's page, whose finding is about its workspace relation.
+ * Every other finding stays, `insecure_origin` included, and so does a `foreign_origin` on any
+ * other origin.
  */
 export const dropPermittedForeignOrigins = (
   findings: readonly SignInVersionFinding[],
@@ -122,10 +126,17 @@ export const dropPermittedForeignOrigins = (
   const onPermitted = (value: string | undefined) => {
     if (value === undefined) return false;
     const url = URL.parse(value);
-    return url !== null && url.protocol === "https:" && permitted.has(url.origin);
+    return (
+      url !== null &&
+      url.protocol === "https:" &&
+      url.username === "" &&
+      url.password === "" &&
+      permitted.has(url.origin)
+    );
   };
   const urlOf = (part: string): string | undefined => {
-    if (part === "entryUrl") return screens.entryUrl;
+    // The entry URL's finding always stays (above).
+    if (part === "entryUrl") return undefined;
     const state = /^states\.states\[(\d+)\]\.step\.(page|popup\.origin)$/u.exec(part);
     if (state === null) return undefined;
     const step = screens.states.states[Number(state[1])]?.step;
