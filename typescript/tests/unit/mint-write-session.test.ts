@@ -582,21 +582,21 @@ describe("a write session's publication check", () => {
         contract: "declares the reservation a setting",
         settings: ["reserve_pickup"],
         entered: ["reserve_pickup"],
-        published: true,
+        refused: undefined,
       },
       {
         contract: "declares no settings",
         settings: undefined,
         entered: ["reserve_pickup"],
-        published: false,
+        refused: "write_path_unfinished",
       },
       {
         contract: "declares the reservation a setting, and the step entered the order",
         settings: ["reserve_pickup"],
         entered: ["reserve_pickup", "place_order"],
-        published: false,
+        refused: "confirmation_unrecorded",
       },
-    ])("publishes on a no after setting steps when the contract $contract: $published", (row) => {
+    ])("publishes on a no after setting steps when the contract $contract, unless $refused", (row) => {
       const declinedOrder = Schema.Struct({
         status: Schema.Literal("refused"),
         reason: Schema.Literal("order_declined"),
@@ -612,7 +612,7 @@ describe("a write session's publication check", () => {
         ...contract({
           confirmation: "message",
           commits: ["reserve_pickup", "place_order"],
-          commitsUnproven: ["place_order"],
+          ...(row.entered.includes("place_order") ? {} : { commitsUnproven: ["place_order"] }),
           ...(row.settings === undefined ? {} : { settings: row.settings }),
         }),
         outputSchema: contractJsonSchema(Schema.Union(placed, declinedOrder)),
@@ -633,14 +633,16 @@ describe("a write session's publication check", () => {
         }),
       );
       expect(published).toEqual(
-        row.published
+        row.refused === undefined
           ? Exit.succeed({
               extracted,
               declared: "message",
               commitsUnproven: ["place_order"],
               refusal: { reason: "order_declined" },
             })
-          : Exit.fail(expect.objectContaining({ code: "PublicationUnavailable" })),
+          : Exit.fail(
+              expect.objectContaining({ code: "PublicationUnavailable", reason: row.refused }),
+            ),
       );
     });
 
