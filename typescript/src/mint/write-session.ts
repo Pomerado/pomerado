@@ -101,8 +101,9 @@ export interface WriteSessionMarks {
   readonly assessment?: OutcomeAssessment["outcome"];
   /**
    * The refusal this step returned in a shape its own output schema declares, while its runner
-   * showed it entered no commit mark and recorded no confirmation (`returnedRefusal`): the site's
-   * own no to the session's input, such as a product it does not offer for these facts. A host
+   * showed it entered no commit mark, or only setting steps, and recorded no confirmation
+   * (`returnedRefusal`): the site's own no to the session's input, such as a product it does not
+   * offer for these facts, or its caller's no at the confirm before the save. A host
    * sets it only on the session's last act step, and only when no other step may have sent a write
    * without entering a mark, since the check reads it on the step named for publication alone.
    */
@@ -327,7 +328,10 @@ const unreachedMarks = (remaining: readonly string[], steps: readonly WriteSessi
  *
  * A host that publishes a write whose example ended in the site's own no sets `publishOnRefusal`.
  * Then, when the step named for publication entered no commit mark, recorded no confirmation and
- * returned a declared refusal (`refused`), the refusal is the session's proven outcome: the check
+ * returned a declared refusal (`refused`), the refusal is the session's proven outcome. So it is,
+ * as a caller's no at the confirm before the save, when every mark that step and the session
+ * entered or streamed is a setting step the contract declares (`write.settings`), the contract then
+ * read first; a contract that declares no settings counts every mark as a save, as before. The check
  * skips the sent and write path checks, and the composed script must declare that refusal's reason
  * in its output schema and name every commit step after the last one the session entered (all of
  * them when it entered none) in `commitsUnproven`. The result carries the refusal as `refusal`. A
@@ -422,11 +426,29 @@ export const checkWriteSession = <
 }) =>
   Effect.gen(function* () {
     const { session, step } = check;
-    // The step named for publication saved and confirmed nothing, so the site's own no may stand.
+    // The step named for publication returned a declared refusal after entering commit marks, so
+    // the contract, read first here, tells whether each was a setting step.
+    const refusedAfterMarks =
+      check.publishOnRefusal === true &&
+      step.confirmation === undefined &&
+      step.refused !== undefined &&
+      (step.enteredMarks?.length ?? 0) > 0;
+    const early = refusedAfterMarks ? yield* check.extract : undefined;
+    const settings = new Set(early?.contract.write?.settings ?? []);
+    // Every mark the step and the session entered or streamed is a declared setting step, so the
+    // save step that follows them never ran. A contract that declares no settings has none.
+    const settingsOnly =
+      refusedAfterMarks &&
+      (step.enteredMarks ?? []).every((name) => settings.has(name)) &&
+      session.steps.every((entry) =>
+        [...entry.enteredMarks, ...(entry.streamedMarks ?? [])].every((name) => settings.has(name)),
+      );
+    // The step named for publication saved and confirmed nothing, or saved only setting steps, so
+    // the site's own no may stand.
     const refusable =
       check.publishOnRefusal === true &&
       step.confirmation === undefined &&
-      step.enteredMarks?.length === 0;
+      (step.enteredMarks?.length === 0 || settingsOnly);
     // The step named for publication read back the page, so an outcome that stands without a save
     // may publish on it.
     const readBack = check.publishOnReadBack === true && step.confirmation === "readback";
@@ -487,7 +509,7 @@ export const checkWriteSession = <
       unreached.every((name) => pathMarks.indexOf(name) > lastEntered);
     if (unrun.length > 0 && !(readBack && escapes && unreached.length === unrun.length))
       return yield* refuse("write_path_unfinished", unrun, unreached, escapes);
-    const extracted = yield* check.extract;
+    const extracted = early ?? (yield* check.extract);
     const declared = extracted.contract.write?.confirmation;
     const declaredUnproven = new Set(extracted.contract.write?.commitsUnproven ?? []);
     const owed = unrun.filter((name) => !declaredUnproven.has(name));

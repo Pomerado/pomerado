@@ -575,6 +575,75 @@ describe("a write session's publication check", () => {
       expect(published).toEqual(Exit.fail(expect.objectContaining({ reason: row.reason })));
     });
 
+    // A checkout that reserves a pickup time, a setting step, then places the order. The caller
+    // said no at the order's confirm, after the reservation, so the order step never ran.
+    it.each([
+      {
+        contract: "declares the reservation a setting",
+        settings: ["reserve_pickup"],
+        entered: ["reserve_pickup"],
+        published: true,
+      },
+      {
+        contract: "declares no settings",
+        settings: undefined,
+        entered: ["reserve_pickup"],
+        published: false,
+      },
+      {
+        contract: "declares the reservation a setting, and the step entered the order",
+        settings: ["reserve_pickup"],
+        entered: ["reserve_pickup", "place_order"],
+        published: false,
+      },
+    ])("publishes on a no after setting steps when the contract $contract: $published", (row) => {
+      const declinedOrder = Schema.Struct({
+        status: Schema.Literal("refused"),
+        reason: Schema.Literal("order_declined"),
+      });
+      const placed = Schema.Struct({ status: Schema.Literal("placed"), order: Schema.String });
+      const step: WriteSessionMarks = {
+        enteredMarks: row.entered,
+        action: "write",
+        possiblySent: true,
+        refused: { reason: "order_declined" },
+      };
+      const extracted = {
+        ...contract({
+          confirmation: "message",
+          commits: ["reserve_pickup", "place_order"],
+          commitsUnproven: ["place_order"],
+          ...(row.settings === undefined ? {} : { settings: row.settings }),
+        }),
+        outputSchema: contractJsonSchema(Schema.Union(placed, declinedOrder)),
+      };
+      const published = Effect.runSyncExit(
+        checkWriteSession({
+          session: { steps: [step] },
+          step,
+          extract: Effect.succeed(extracted),
+          writePath: {
+            steps: [
+              { commit: "reserve_pickup", does: "Reserves a pickup time" },
+              { commit: "place_order", does: "Places the order" },
+            ],
+            ends: "The placed order",
+          },
+          publishOnRefusal: true,
+        }),
+      );
+      expect(published).toEqual(
+        row.published
+          ? Exit.succeed({
+              extracted,
+              declared: "message",
+              commitsUnproven: ["place_order"],
+              refusal: { reason: "order_declined" },
+            })
+          : Exit.fail(expect.objectContaining({ code: "PublicationUnavailable" })),
+      );
+    });
+
     it("publishes on the refusal when the output holds a recursive type in another branch", () => {
       const detailed = Schema.Struct({ ...quoted.fields, details: JsonData });
       const published = Effect.runSyncExit(
