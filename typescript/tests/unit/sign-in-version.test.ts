@@ -821,3 +821,52 @@ describe("dropPermittedForeignOrigins and non-plain permitted origins", () => {
       );
     });
 });
+
+// A workspace step's pop-up names an absolute origin, not one under the relation: it is dropped
+// exactly as any pop-up is, while the step's page keeps its own finding.
+describe("dropPermittedForeignOrigins on a workspace step's pop-up", () => {
+  const identity = "https://login.identity.example";
+  const withPopup = (parent: string): SignInScreens => ({
+    entryUrl: version.entryUrl,
+    states: {
+      workspace: { parent },
+      states: [
+        {
+          format: 1,
+          kind: "state",
+          key: "0".repeat(32),
+          source: "recorded",
+          fingerprint: { top: site, boxes: [], submit: true },
+          step: {
+            origin: "workspace",
+            page: "/sign-in",
+            fields: [{ selector: "#password", slot: "password" }],
+            submit: "#go",
+            popup: { opener: "primary", origin: identity },
+          },
+        },
+      ],
+      transitions: [],
+      signedIn: [{ format: 1, kind: "signed_in", key: "f".repeat(32), selector: "#account" }],
+    } as unknown as SignInStates,
+  });
+  const check = (screens: SignInScreens) =>
+    checkSignInScreens({ siteOrigin: site, screens, signedOutSnapshots: [] });
+
+  it("drops the pop-up's finding on a declared origin under a valid relation", () => {
+    const screens = withPopup("example.com");
+    expect(check(screens)).toEqual([{ rule: "foreign_origin", part: "states.states[0].step.popup.origin" }]);
+    expect(dropPermittedForeignOrigins(check(screens), screens, [identity])).toEqual([]);
+    expect(dropPermittedForeignOrigins(check(screens), screens, ["https://other.identity.example"])).toEqual(
+      check(screens),
+    );
+  });
+
+  it("keeps the step page's finding when the relation names another domain", () => {
+    const screens = withPopup("example.org");
+    expect(dropPermittedForeignOrigins(check(screens), screens, [identity])).toEqual([
+      { rule: "workspace_parent", part: "states.workspace" },
+      { rule: "foreign_origin", part: "states.states[0].step.page" },
+    ]);
+  });
+});

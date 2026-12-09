@@ -109,8 +109,12 @@ export type SignInVersionRule =
  * published sign-in starts on the site itself and follows the site's own fresh redirect to the
  * identity provider, so an entry URL on the provider, which may carry a plain return parameter
  * (`?returnUrl=`, `?TARGET=`) no one-time rule catches, is still refused. Never a workspace step's
- * page, whose finding is about its workspace relation. Every other finding stays,
- * `insecure_origin` included, and so does a `foreign_origin` on any other origin.
+ * page, whose finding is about its workspace relation. A workspace step's pop-up origin, though,
+ * may be dropped: the step names it as an absolute origin, not through the relation, and it is the
+ * window the workspace page opens for the provider's sign-in, so it is judged as any pop-up is,
+ * exactly on a declared origin. The step's page keeps its own finding, so a workspace step without
+ * a valid relation is still refused. Every other finding stays, `insecure_origin` included, and so
+ * does a `foreign_origin` on any other origin.
  */
 export const dropPermittedForeignOrigins = (
   findings: readonly SignInVersionFinding[],
