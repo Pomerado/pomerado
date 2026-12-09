@@ -58,6 +58,7 @@ import type {
 import type { ReviewedTaskUpdate } from "../guardian/task-update.js";
 import type { InputRequest, ValidAnswers } from "../runtime/input-request.js";
 import type { PomeradoRequest } from "./contracts.js";
+import { plainSignInOrigin } from "../runtime/sign-in-origins.js";
 import type { StandaloneSession } from "./session.js";
 import { error } from "./errors.js";
 import { failureDetail } from "../runtime/failure-detail.js";
@@ -258,6 +259,23 @@ export interface ReviewStep {
 }
 
 /**
+ * Refuses a request whose `authenticationOrigins` are not each an https origin exactly as
+ * `URL.origin` writes it on a plain host name (`plainSignInOrigin`), before any page loads, so an
+ * http origin, a path, a user name, a wildcard or a non-canonical spelling is never trusted for
+ * typing or publishing.
+ */
+export const admitAuthenticationOrigins = (
+  request: Pick<PomeradoRequest, "authenticationOrigins">,
+) =>
+  (request.authenticationOrigins ?? []).every(plainSignInOrigin)
+    ? Effect.void
+    : Effect.fail(
+        new Error(
+          "Provide each authenticationOrigins entry as an https origin exactly as URL.origin writes it, such as https://login.example.com",
+        ),
+      );
+
+/**
  * The request's Guardian and the facts each review reads: the effective task (the build's
  * effect, site, input and accepted updates), its browser and the page it last observed, its
  * execution history and step results, and the input schema of its latest example or contract run.
@@ -265,6 +283,7 @@ export interface ReviewStep {
 export const requestContext = (session: StandaloneSession, request: PomeradoRequest) =>
   Effect.gen(function* () {
     const { options, policy, secrets, projection, browser } = session;
+    yield* admitAuthenticationOrigins(request);
     const requested = yield* requestSite(session, request);
     let site = requested;
     const invocationId = randomUUID();
@@ -292,6 +311,8 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
     let siteSince = 0;
     /** The request's own sign-in origins, which belong to its first site only. */
     let authenticationOrigins: readonly string[] = request.authenticationOrigins ?? [];
+    /** The request's opt-in to publish a sign-in on those origins, which belongs to its first site only. */
+    let allowSignInOnAuthenticationOrigins = request.allowSignInOnAuthenticationOrigins === true;
     const signedIn = () =>
       executions
         .slice(siteSince)
@@ -633,6 +654,7 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
         if (moved !== undefined) {
           site = moved;
           authenticationOrigins = [];
+          allowSignInOnAuthenticationOrigins = false;
           siteSince = executions.length;
           signInCodeHandles.clear();
           observed = undefined;
@@ -666,6 +688,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       /** The sign-in origins the build's current site takes besides its own. */
       get authenticationOrigins() {
         return authenticationOrigins;
+      },
+      /** Whether a published sign-in may have pages on those origins (the request's opt-in). */
+      get allowSignInOnAuthenticationOrigins() {
+        return allowSignInOnAuthenticationOrigins;
       },
       /** The caller's input as the effective task has it. */
       get input() {

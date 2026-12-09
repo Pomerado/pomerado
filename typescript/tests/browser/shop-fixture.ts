@@ -65,6 +65,10 @@ interface ShopState extends StoreState {
   sessionPosts: number;
   /** Posts of a login to the identity service on `identityHost`, its preflights left out. */
   identityPosts: number;
+  /** Posts of a login to the hosted sign-in page on `identityHost` (`/sso/login`). */
+  ssoPosts: number;
+  /** Tickets the hosted sign-in issued that the shop's `/sso/callback` has not redeemed yet. */
+  ssoTickets: Set<string>;
   /** Posts to the analytics service on `analyticsHost`, its preflights left out. */
   analyticsPosts: number;
   /** The notes the signed-in account saved on `/account/note`, in order. */
@@ -581,6 +585,44 @@ ${next === null ? "" : `<a rel="next" href="${next}">Next</a>`}`,
 <script>const identity='https://${identityHost}:'+location.port;document.querySelector('#login').addEventListener('submit',async event=>{event.preventDefault();const form=new FormData(event.target);const signedIn=await fetch(identity+'/v1/sign-in?key=public',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:form.get('username'),password:form.get('password')})});if(!signedIn.ok)return;const {idToken}=await signedIn.json();const session=await fetch('/api/identity-session',{method:'POST',headers:{authorization:'Bearer '+idToken}});if(session.ok)location.href='/account'})</script>`,
       { "set-cookie": cookiesFor(request) },
     );
+  // A hosted sign-in on another site, as an SSO identity provider runs one: the shop's `/sso` sends
+  // the browser to `/sso/login` on `identityHost`, whose own page takes the login and posts it to
+  // itself; a good login goes back to the shop's `/sso/callback` with a one-time ticket, which the
+  // shop trades for its session. The shop's own origin never sees the login or the sign-in page.
+  const onIdentity = (request: IncomingMessage) =>
+    (request.headers.host ?? "").split(":")[0] === identityHost;
+  const portOf = (request: IncomingMessage) => (request.headers.host ?? "").split(":")[1] ?? "";
+  const ssoStart: Route = (request, response) => {
+    if (onIdentity(request)) return json(response, 404, {});
+    response.writeHead(302, { location: `https://${identityHost}:${portOf(request)}/sso/login` });
+    response.end();
+  };
+  const ssoLoginForm = (error = "") =>
+    `<title>Sign in</title>${error === "" ? "" : `<p role="alert">${error}</p>`}<form id="login" method="post" action="/sso/login"><label>Email<input name="username" type="email" autocomplete="username"></label><label>Password<input name="password" type="password" autocomplete="current-password"></label><button>Sign in</button></form>`;
+  const ssoLogin: Route = async (request, response) => {
+    if (!onIdentity(request)) return json(response, 404, {});
+    if (request.method !== "POST") return html(response, ssoLoginForm());
+    state.ssoPosts += 1;
+    const form = new URLSearchParams(await readBody(request));
+    if (form.get("username") !== shopAccount.username || form.get("password") !== shopAccount.password)
+      return html(response, ssoLoginForm("Invalid login"));
+    const ticket = `tkt-${randomBytes(12).toString("hex")}`;
+    state.ssoTickets.add(ticket);
+    response.writeHead(303, {
+      location: `https://www.shop.test:${portOf(request)}/sso/callback?ticket=${ticket}`,
+    });
+    response.end();
+  };
+  const ssoCallback: Route = (request, response) => {
+    if (onIdentity(request)) return json(response, 404, {});
+    const ticket = new URL(request.url ?? "/", "https://www.shop.test").searchParams.get("ticket");
+    if (ticket === null || !state.ssoTickets.delete(ticket)) return json(response, 401, {});
+    response.writeHead(303, {
+      location: "/account",
+      "set-cookie": [`shop_session=${signedIn}; Path=/; Secure; HttpOnly; SameSite=Lax`],
+    });
+    response.end();
+  };
   /** A JSON post's field `key`, or undefined. */
   const field = (body: unknown, key: string) =>
     typeof body === "object" && body !== null && key in body
@@ -731,6 +773,9 @@ ${next === null ? "" : `<a rel="next" href="${next}">Next</a>`}`,
     ["/api/identity-session", postOnly(identitySession)],
     ["/v1/collect", analyticsCollect],
     ["/account/note", accountNote],
+    ["/sso", ssoStart],
+    ["/sso/login", ssoLogin],
+    ["/sso/callback", ssoCallback],
   ]);
 };
 
@@ -768,6 +813,8 @@ export const startShop = async (directory: string): Promise<Shop> => {
     loginPageLoads: 0,
     sessionPosts: 0,
     identityPosts: 0,
+    ssoPosts: 0,
+    ssoTickets: new Set(),
     analyticsPosts: 0,
     accountNotes: [],
     api: "ok",

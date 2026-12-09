@@ -11,6 +11,7 @@ import {
 import { oneTimeLoginUrlParameters } from "./login-url.js";
 import { namesIdentityOrPrivateMask, namesMaskedContact } from "./sign-in-guards.js";
 import { registrableDomain, sameSite } from "../runtime/same-site.js";
+import { plainSignInOrigin } from "../runtime/sign-in-origins.js";
 import { workspaceRelation, type WorkspaceRelation } from "../runtime/workspace-origin.js";
 
 // A sign-in checked as a unit: one value-free recipe, or one screens library, that every run
@@ -56,6 +57,12 @@ export interface SignInVersionInput {
    * build kept it: `one_time_url` then does not refuse it.
    */
   readonly entryUrlAsked?: boolean | undefined;
+  /**
+   * Whether the host permits sign-in on another site's origin, as the local host does with
+   * `allowSignInOnAuthenticationOrigins`: an entry URL with a query or fragment is then refused
+   * (`entry_query`), asked about or not.
+   */
+  readonly refuseEntryQuery?: boolean | undefined;
 }
 
 /** The checks' rules, each a reason a version is refused. */
@@ -85,6 +92,11 @@ export type SignInVersionRule =
   | "one_time_url"
   // The entry URL carries a user name or password.
   | "url_credentials"
+  // The entry URL has a query or fragment, on a host that permits sign-in on another site's origin
+  // (`refuseEntryQuery`). A plain return parameter on the site's own login route, such as
+  // `?returnUrl=` or `?TARGET=`, which no one-time rule catches, could have the provider send the
+  // sign-in's ticket to another relying party.
+  | "entry_query"
   // The recipe's workspace relation names another domain than the site's registrable domain.
   | "workspace_parent"
   // The entry URL, a page or a popup is not https, wherever it is.
@@ -99,6 +111,56 @@ export type SignInVersionRule =
   // origin that is no workspace step, such as another site's sign-in, or on the page the entry URL
   // opens, which a run opens rather than matches.
   | "wildcard_placement";
+
+/**
+ * A sign-in's findings (`checkSignInScreens`) without the `foreign_origin` ones a host permits:
+ * those on a state's step page or its popup's origin whose URL is on exactly one of `origins`
+ * (same scheme, host and port), each an https origin as `URL.origin` writes it on a plain host
+ * name (`plainSignInOrigin`), with no user name or password in the URL. Never the entry URL's: a
+ * published sign-in starts on the site itself and follows the site's own fresh redirect to the
+ * identity provider, so an entry URL on the provider, which may carry a plain return parameter
+ * (`?returnUrl=`, `?TARGET=`) no one-time rule catches, is still refused. Never a workspace step's
+ * page, whose finding is about its workspace relation. A workspace step's pop-up origin, though,
+ * may be dropped: the step names it as an absolute origin, not through the relation, and it is the
+ * window the workspace page opens for the provider's sign-in, so it is judged as any pop-up is,
+ * exactly on a declared origin. The step's page keeps its own finding, so a workspace step without
+ * a valid relation is still refused. Every other finding stays, `insecure_origin` included, and so
+ * does a `foreign_origin` on any other origin.
+ */
+export const dropPermittedForeignOrigins = (
+  findings: readonly SignInVersionFinding[],
+  screens: SignInScreens,
+  origins: readonly string[],
+): readonly SignInVersionFinding[] => {
+  // Each permitted origin passes the same rule a request's origins do (`plainSignInOrigin`), even
+  // from a host that did not check its request: any other entry permits nothing.
+  const permitted = new Set(origins.filter(plainSignInOrigin));
+  if (permitted.size === 0) return findings;
+  const onPermitted = (value: string | undefined) => {
+    if (value === undefined) return false;
+    const url = URL.parse(value);
+    return (
+      url !== null &&
+      url.protocol === "https:" &&
+      url.username === "" &&
+      url.password === "" &&
+      permitted.has(url.origin)
+    );
+  };
+  const urlOf = (part: string): string | undefined => {
+    // The entry URL's finding always stays (above).
+    if (part === "entryUrl") return undefined;
+    const state = /^states\.states\[(\d+)\]\.step\.(page|popup\.origin)$/u.exec(part);
+    if (state === null) return undefined;
+    const step = screens.states.states[Number(state[1])]?.step;
+    if (step === undefined) return undefined;
+    if (state[2] === "page") return step.origin === "workspace" ? undefined : step.page;
+    return step.popup?.origin;
+  };
+  return findings.filter(
+    (finding) => !(finding.rule === "foreign_origin" && onPermitted(urlOf(finding.part))),
+  );
+};
 
 /** A refused part, by its path in the version, such as `recipe.steps[2].submit`. */
 export interface SignInVersionFinding {
@@ -217,6 +279,8 @@ const checkSignInParts = (
   if (!onSite(siteOrigin, entryUrl)) refuse("foreign_origin", "entryUrl");
   if (entry !== null && (entry.username !== "" || entry.password !== ""))
     refuse("url_credentials", "entryUrl");
+  // Read on the address as written, so an empty query (`/login?`) counts too.
+  if (input.refuseEntryQuery === true && /[?#]/u.test(entryUrl)) refuse("entry_query", "entryUrl");
   if (input.entryUrlAsked !== true && oneTimeLoginUrlParameters(entryUrl).length > 0)
     refuse("one_time_url", "entryUrl");
   const entryPast = pastOrigin(entryUrl);

@@ -26,7 +26,7 @@ import { sessionCardFill } from "./card-fill.js";
 import { localHandOffAsker, visibleBrowser } from "./hand-off.js";
 import { admitArtifactCursor, sealArtifactOutput } from "./list-cursors.js";
 import type { StandaloneSession } from "./session.js";
-import { requestSite } from "./request-context.js";
+import { admitAuthenticationOrigins, requestSite } from "./request-context.js";
 import { beforeOperationFailure, returnedRun, runOutcomeFailure } from "./run-report.js";
 
 /**
@@ -80,6 +80,7 @@ export const runOperation = (
 ) =>
   Effect.gen(function* () {
     const { options, browser, ask, secrets } = session;
+    yield* admitAuthenticationOrigins(request);
     const { siteOrigin } = yield* requestSite(session, request);
     // A cursor this host did not sign for this tool and these inputs, or one past its hour, ends
     // the run here, before the sign-in or any page load.

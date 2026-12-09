@@ -46,6 +46,15 @@ export interface PomeradoRequest {
   readonly input?: unknown;
   readonly effect?: "read" | "write" | "ask";
   readonly authenticationOrigins?: readonly string[];
+  /**
+   * Opt-in: publish a sign-in whose pages are on one of `authenticationOrigins`, such as a portal
+   * that signs in through a hosted identity provider on another site. A declared origin's
+   * `foreign_origin` findings are dropped when it matches exactly (scheme, host and port); every
+   * other sign-in rule still applies, https included, and an undeclared origin is still refused.
+   * The published tool saves the declared origins with its sign-in, and a run types there and on
+   * the site only. Off (the default), a sign-in on another site's pages does not publish.
+   */
+  readonly allowSignInOnAuthenticationOrigins?: boolean;
 }
 
 /**

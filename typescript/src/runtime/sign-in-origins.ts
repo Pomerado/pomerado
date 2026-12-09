@@ -1,6 +1,21 @@
 import { publicSuffixListed, sameSite, siteDomain } from "./same-site.js";
 
 /**
+ * Whether `value` is a sign-in origin a host may declare: an https origin exactly as `URL.origin`
+ * writes it, on a plain host name (lower-case letters, digits, dots and hyphens; punycode for an
+ * IDN), so never http, a path, a user name, a wildcard, upper case, a default port or whitespace.
+ */
+export const plainSignInOrigin = (value: string) => {
+  const url = URL.parse(value);
+  return (
+    url !== null &&
+    url.protocol === "https:" &&
+    url.origin === value &&
+    /^[a-z0-9.-]+$/u.test(url.hostname)
+  );
+};
+
+/**
  * Whether a URL is on the site or one of its configured sign-in origins, with no user name or
  * password in it: where the host types a sign-in's values.
  */
