@@ -234,8 +234,17 @@ already asked for, or to solve a CAPTCHA.
      (`card_number`, `card_expiry`, `card_cvc`, or for an expiry split into month and year
      fields `card_expiry_month` and `card_expiry_year`, only when the year field takes four
      digits) and the order total the checkout shows as
-     `{ amount, currency }`. On a checkout the site opened in a pop-up, also pass
-     `popup: { opener: "primary", origin }` as a sign-in step names it. The host fills
+     `{ amount, currency }`. A checkout that asks for the card before it shows a final total
+     takes the caller's limit as `total`, or, with none, the amount it shows so far: each
+     item's price times its quantity plus the shipping or fees it shows, with no tax. Fill
+     the card only when that amount is within any limit the caller set, after the
+     purchase's final confirm passed that amount as the `order`'s `total` with
+     `noFinalTotal: true`, never calling it the order total. Before pressing pay, read the
+     final total when the page shows one; when it is over `total`, press nothing: refuse for
+     the limit as the cart skill says, or report it as below. When the page shows neither a
+     final total nor every item's price, fill nothing and refuse. On a checkout the site
+     opened in a pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step
+     names it. The host fills
      the card and clicks nothing, so the step that calls `fillCard` goes straight on to
      every press after it, under the write's commit rules: any submit that sends the
      card, then pay. The host reviews that whole step before the cardholder approves,
