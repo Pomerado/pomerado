@@ -3864,3 +3864,42 @@ test("a mint whose authentication origin is not a canonical https origin is refu
     }
   });
 });
+
+// Review (local only): the run types only on the origins the tool saved or the run names, so an
+// artifact whose saved origin is removed or moved to another port never sends the login.
+test("review: a run of a hosted sign-in whose saved origin was removed or altered types nothing on the provider", async () => {
+  test.info().annotations.push({
+    type: "slow",
+    description: "A scripted build, then three runs that each wait for a screen they may not read",
+  });
+  // Each run waits for its first screen, which is on an origin it no longer trusts, so its scan
+  // never reads it: the run ends as `state_not_shown` after the replay's wait, about a minute.
+  test.setTimeout(330_000);
+  await withShop(async (shop, endpoint) => {
+    const identityOrigin = `https://${identityHost}:${shop.port}`;
+    const allowed = await buildHosted(shop, endpoint, true, `${shop.origin}/sso`);
+    expect(allowed.built.build).toBe("published");
+    const artifact = allowed.built.artifact;
+    if (artifact === undefined || artifact.signIn === undefined) throw new Error("No sign-in");
+    const posts = shop.state.ssoPosts;
+    const { authenticationOrigins: _saved, ...unsaved } = artifact.signIn;
+    for (const signIn of [
+      unsaved,
+      { ...artifact.signIn, authenticationOrigins: [`https://${identityHost}:1`] },
+      { ...artifact.signIn, authenticationOrigins: [`${identityOrigin}.`.replace(`:${shop.port}.`, `.:${shop.port}`)] },
+    ]) {
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const service = yield* createPomerado({ browser: { endpoint }, ask: answers([]), timeoutMs: 30_000 });
+            return yield* service.run({ ...artifact, signIn }, { url: `${shop.origin}/account`, intent: "Read the account", input: {} });
+          }),
+        ).pipe(Effect.either),
+      ).catch((error: unknown) => ({ _tag: "Threw", error }));
+      const label = JSON.stringify((signIn as { authenticationOrigins?: unknown }).authenticationOrigins ?? null);
+      expect(result._tag, label).toBe("Left");
+      expect(JSON.stringify(result), label).toContain('"SignInRunFailed"');
+      expect(shop.state.ssoPosts).toBe(posts);
+    }
+  });
+});
