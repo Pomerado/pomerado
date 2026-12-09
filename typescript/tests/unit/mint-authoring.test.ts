@@ -1027,7 +1027,8 @@ it("has a search step wait for the site's results or its own no-match state", as
  * confirm with no items or total. The writes skill, which every write build and repair reads, has
  * the last choice or confirm before a paying commit, once its total shows, pass `order`, and a
  * changed script gain one. A tool switched the account's credits off after the caller's yes, so
- * the order charged more than that confirm showed: the skill asks it right before the commit.
+ * the order charged more than that confirm showed: the skill asks it right before the commit. On a
+ * checkout that asks for the card first, that confirm comes before the card fill.
  */
 it("has a write's last question before a commit that pays pass order, in any change too, right before that commit", async () => {
   const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
@@ -1035,7 +1036,7 @@ it("has a write's last question before a commit that pays pass order, in any cha
     " ",
   );
   expect(writes).toContain(
-    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click, passes `order` (the caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
+    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
   );
 });
 
@@ -1051,7 +1052,7 @@ it("has a purchase confirm's order and a checkout's output give lines, fees and 
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("writes")).toContain(
-    "Fill `order` as the checkout shows it, every charge and credit line included: each item's real quantity, its `unit` when sold by weight or measure, and its price each, its line total or both; fees and a tip go in their own fields, and every discount, credit and promotion, summed, in `discount`. When an item's measure is in a unit `unit` does not list, give it quantity 1 and its line total, with the measure as the checkout shows it in its name. `total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it.",
+    "Fill `order` as the checkout shows it, every charge and credit line included: each item's real quantity, its `unit` when sold by weight or measure, and its price each, its line total or both; fees and a tip go in their own fields, and every discount, credit and promotion, summed, in `discount`. When an item's measure is in a unit `unit` does not list, give it quantity 1 and its line total, with the measure as the checkout shows it in its name. `total` is what the commit will charge the caller or, with no final total shown before the buying click or, on a checkout that asks for the card first, before the card fill, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it.",
   );
   expect(text("caller-input")).toContain(
     "its `items` (each `name`, `quantity`, `unit` for an item sold by weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and `amount`), `discount`, `shipping`, `tax`, `tip` and `total`",
@@ -1858,7 +1859,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
     "tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
   );
   expect(text("writes")).toContain(
-    "`total` is what the commit will charge the caller or, with no final total shown before the buying click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
+    "`total` is what the commit will charge the caller or, with no final total shown before the buying click or, on a checkout that asks for the card first, before the card fill, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so the caller reads that it is not the final total. The lines add up to it. A fee is only what the chosen options charge, not the price of an upgrade the page offers.",
   );
   expect(text("core")).toContain(
     "(`case_variant`). Return a site label the tool doesn't recognise as the site shows it, not under a catch-all value.",
@@ -1999,7 +2000,7 @@ it("renders the pinned standalone authoring", async () => {
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
+    ["499e3627142253ae53f2b2a9e2cbe3ae13571d5ee93892814c49d10432a5a3db", "writes"],
     ["7683c3888b0f6de2439c760a25a45c56a65c1ae4e4919627adf5b60e1abcc284", "cart"],
     ["80745304d1ac840cf7bcdfcc695ea746496b91c53acf0a9e55e7566f30197983", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
