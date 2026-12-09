@@ -870,3 +870,26 @@ describe("dropPermittedForeignOrigins on a workspace step's pop-up", () => {
     ]);
   });
 });
+
+describe("refuseEntryQuery", () => {
+  const states = (): SignInStates => {
+    const appended = appendSignInStates(signInStatesOf({}, []), {
+      states: version.recipe.steps.map((step, at) => ({
+        fingerprint: { top: new URL(step.page).origin, boxes: [{ frame: new URL(step.page).origin, kind: at === 0 ? ("identifier" as const) : ("password" as const) }], submit: true },
+        step,
+      })),
+      signedIn: version.recipe.signedIn,
+    });
+    if ("refused" in appended) throw new Error(appended.refused);
+    return appended.library;
+  };
+  const check = (entryUrl: string, refuseEntryQuery?: boolean) =>
+    checkSignInScreens({ siteOrigin: site, screens: { entryUrl, states: states() }, signedOutSnapshots: [], refuseEntryQuery });
+  it("refuses an entry URL with a query or fragment only when the host sets it", () => {
+    for (const entry of ["https://www.example.com/login?returnUrl=%2F", "https://www.example.com/login?", "https://www.example.com/login#next"]) {
+      expect(check(entry, true), entry).toEqual([{ rule: "entry_query", part: "entryUrl" }]);
+      expect(check(entry), entry).toEqual([]);
+    }
+    expect(check("https://www.example.com/login", true)).toEqual([]);
+  });
+});

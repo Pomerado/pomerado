@@ -57,6 +57,12 @@ export interface SignInVersionInput {
    * build kept it: `one_time_url` then does not refuse it.
    */
   readonly entryUrlAsked?: boolean | undefined;
+  /**
+   * Whether the host permits sign-in on another site's origin, as the local host does with
+   * `allowSignInOnAuthenticationOrigins`: an entry URL with a query or fragment is then refused
+   * (`entry_query`), asked about or not.
+   */
+  readonly refuseEntryQuery?: boolean | undefined;
 }
 
 /** The checks' rules, each a reason a version is refused. */
@@ -86,6 +92,11 @@ export type SignInVersionRule =
   | "one_time_url"
   // The entry URL carries a user name or password.
   | "url_credentials"
+  // The entry URL has a query or fragment, on a host that permits sign-in on another site's origin
+  // (`refuseEntryQuery`). A plain return parameter on the site's own login route, such as
+  // `?returnUrl=` or `?TARGET=`, which no one-time rule catches, could have the provider send the
+  // sign-in's ticket to another relying party.
+  | "entry_query"
   // The recipe's workspace relation names another domain than the site's registrable domain.
   | "workspace_parent"
   // The entry URL, a page or a popup is not https, wherever it is.
@@ -268,6 +279,8 @@ const checkSignInParts = (
   if (!onSite(siteOrigin, entryUrl)) refuse("foreign_origin", "entryUrl");
   if (entry !== null && (entry.username !== "" || entry.password !== ""))
     refuse("url_credentials", "entryUrl");
+  // Read on the address as written, so an empty query (`/login?`) counts too.
+  if (input.refuseEntryQuery === true && /[?#]/u.test(entryUrl)) refuse("entry_query", "entryUrl");
   if (input.entryUrlAsked !== true && oneTimeLoginUrlParameters(entryUrl).length > 0)
     refuse("one_time_url", "entryUrl");
   const entryPast = pastOrigin(entryUrl);

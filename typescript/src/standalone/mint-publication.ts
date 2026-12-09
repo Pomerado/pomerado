@@ -218,14 +218,16 @@ export const screenedSignIn = <E>(
  * pages as it recorded the sign-in. A login URL, page or popup off the site's registrable domain
  * is refused (`foreign_origin`), on a sign-in origin the request declares in
  * `authenticationOrigins` too unless the request opted in with
- * `allowSignInOnAuthenticationOrigins`, when one exactly on a declared origin passes
- * (`permittedOrigins`); one that is not https is refused either way (`insecure_origin`).
+ * `allowSignInOnAuthenticationOrigins`, when a page or pop-up exactly on a declared origin passes
+ * (`permittedOrigins`, undefined without the opt-in); one that is not https is refused either way
+ * (`insecure_origin`). With the opt-in, a login URL with a query or fragment is refused
+ * (`entry_query`), even a one-time one the host asked about.
  */
 export const shippedSignIn = (
   signIn: PublishedSignIn,
   siteOrigin: string,
   oneTimeLoginUrlsAsked: ReadonlySet<string>,
-  permittedOrigins: readonly string[] = [],
+  permittedOrigins?: readonly string[],
 ): Effect.Effect<SignInScreens, MintFailure> => {
   const { states, entryUrl } = signIn;
   const findings =
@@ -237,9 +239,10 @@ export const shippedSignIn = (
             screens: { entryUrl, states },
             signedOutSnapshots: [],
             entryUrlAsked: oneTimeLoginUrlsAsked.has(entryUrl),
+            refuseEntryQuery: permittedOrigins !== undefined,
           }),
           { entryUrl, states },
-          permittedOrigins,
+          permittedOrigins ?? [],
         );
   return states !== undefined && findings.length === 0
     ? Effect.succeed({ entryUrl, states })
@@ -290,7 +293,7 @@ export const mintPublication =
                 screened,
                 context.siteOrigin,
                 state.oneTimeLoginUrlsAsked,
-                context.allowSignInOnAuthenticationOrigins ? context.authenticationOrigins : [],
+                context.allowSignInOnAuthenticationOrigins ? context.authenticationOrigins : undefined,
               );
         // Published code never holds a handle: no saved file the operation could run may hold one,
         // whatever its extension. That is every saved file when Node could load one its imports
