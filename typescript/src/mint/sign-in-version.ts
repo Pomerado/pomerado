@@ -100,6 +100,44 @@ export type SignInVersionRule =
   // opens, which a run opens rather than matches.
   | "wildcard_placement";
 
+/**
+ * A sign-in's findings (`checkSignInScreens`) without the `foreign_origin` ones a host permits:
+ * those on a part whose URL is on exactly one of `origins` (same scheme, host and port), each an
+ * https origin as `URL.origin` writes it. Only the entry URL, a state's step page and its popup's
+ * origin; never a workspace step's page, whose finding is about its workspace relation. Every other
+ * finding stays, `insecure_origin` included, and so does a `foreign_origin` on any other origin.
+ */
+export const dropPermittedForeignOrigins = (
+  findings: readonly SignInVersionFinding[],
+  screens: SignInScreens,
+  origins: readonly string[],
+): readonly SignInVersionFinding[] => {
+  const permitted = new Set(
+    origins.filter((origin) => {
+      const url = URL.parse(origin);
+      return url !== null && url.protocol === "https:" && url.origin === origin;
+    }),
+  );
+  if (permitted.size === 0) return findings;
+  const onPermitted = (value: string | undefined) => {
+    if (value === undefined) return false;
+    const url = URL.parse(value);
+    return url !== null && url.protocol === "https:" && permitted.has(url.origin);
+  };
+  const urlOf = (part: string): string | undefined => {
+    if (part === "entryUrl") return screens.entryUrl;
+    const state = /^states\.states\[(\d+)\]\.step\.(page|popup\.origin)$/u.exec(part);
+    if (state === null) return undefined;
+    const step = screens.states.states[Number(state[1])]?.step;
+    if (step === undefined) return undefined;
+    if (state[2] === "page") return step.origin === "workspace" ? undefined : step.page;
+    return step.popup?.origin;
+  };
+  return findings.filter(
+    (finding) => !(finding.rule === "foreign_origin" && onPermitted(urlOf(finding.part))),
+  );
+};
+
 /** A refused part, by its path in the version, such as `recipe.steps[2].submit`. */
 export interface SignInVersionFinding {
   readonly rule: SignInVersionRule;

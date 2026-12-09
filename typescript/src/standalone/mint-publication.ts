@@ -27,7 +27,11 @@ import { holdsFileHandle } from "../mint/file-handles.js";
 import { fileReadback } from "../mint/file-readback.js";
 import { cardReadback } from "../mint/card-readback.js";
 import type { PublishedSignIn } from "../mint/sign-in-recorder.js";
-import { checkSignInScreens, type SignInScreens } from "../mint/sign-in-version.js";
+import {
+  checkSignInScreens,
+  dropPermittedForeignOrigins,
+  type SignInScreens,
+} from "../mint/sign-in-version.js";
 import { emptyCallerInput, sourceDigest } from "../mint/step-checks.js";
 import { liveTestsEvidencePath } from "../mint/live-tests.js";
 import { checkWriteSession } from "../mint/write-session.js";
@@ -213,23 +217,30 @@ export const screenedSignIn = <E>(
  * applied the identity guards to each screen and compared the marker with the build's signed-out
  * pages as it recorded the sign-in. A login URL, page or popup off the site's registrable domain
  * is refused (`foreign_origin`), on a sign-in origin the request declares in
- * `authenticationOrigins` too, and one that is not https (`insecure_origin`).
+ * `authenticationOrigins` too unless the request opted in with
+ * `allowSignInOnAuthenticationOrigins`, when one exactly on a declared origin passes
+ * (`permittedOrigins`); one that is not https is refused either way (`insecure_origin`).
  */
 export const shippedSignIn = (
   signIn: PublishedSignIn,
   siteOrigin: string,
   oneTimeLoginUrlsAsked: ReadonlySet<string>,
+  permittedOrigins: readonly string[] = [],
 ): Effect.Effect<SignInScreens, MintFailure> => {
   const { states, entryUrl } = signIn;
   const findings =
     states === undefined || signIn.unreadable === true
       ? [{ rule: "invalid_recipe" as const, part: "states.states" }]
-      : checkSignInScreens({
-          siteOrigin,
-          screens: { entryUrl, states },
-          signedOutSnapshots: [],
-          entryUrlAsked: oneTimeLoginUrlsAsked.has(entryUrl),
-        });
+      : dropPermittedForeignOrigins(
+          checkSignInScreens({
+            siteOrigin,
+            screens: { entryUrl, states },
+            signedOutSnapshots: [],
+            entryUrlAsked: oneTimeLoginUrlsAsked.has(entryUrl),
+          }),
+          { entryUrl, states },
+          permittedOrigins,
+        );
   return states !== undefined && findings.length === 0
     ? Effect.succeed({ entryUrl, states })
     : Effect.fail(
@@ -275,7 +286,12 @@ export const mintPublication =
         const signIn =
           screened === undefined
             ? undefined
-            : yield* shippedSignIn(screened, context.siteOrigin, state.oneTimeLoginUrlsAsked);
+            : yield* shippedSignIn(
+                screened,
+                context.siteOrigin,
+                state.oneTimeLoginUrlsAsked,
+                context.allowSignInOnAuthenticationOrigins ? context.authenticationOrigins : [],
+              );
         // Published code never holds a handle: no saved file the operation could run may hold one,
         // whatever its extension. That is every saved file when Node could load one its imports
         // don't name (see runnableOperationFiles). Otherwise a probe no import reaches, saved only

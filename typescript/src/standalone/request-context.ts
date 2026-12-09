@@ -292,6 +292,8 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
     let siteSince = 0;
     /** The request's own sign-in origins, which belong to its first site only. */
     let authenticationOrigins: readonly string[] = request.authenticationOrigins ?? [];
+    /** The request's opt-in to publish a sign-in on those origins, which belongs to its first site only. */
+    let allowSignInOnAuthenticationOrigins = request.allowSignInOnAuthenticationOrigins === true;
     const signedIn = () =>
       executions
         .slice(siteSince)
@@ -633,6 +635,7 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
         if (moved !== undefined) {
           site = moved;
           authenticationOrigins = [];
+          allowSignInOnAuthenticationOrigins = false;
           siteSince = executions.length;
           signInCodeHandles.clear();
           observed = undefined;
@@ -666,6 +669,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       /** The sign-in origins the build's current site takes besides its own. */
       get authenticationOrigins() {
         return authenticationOrigins;
+      },
+      /** Whether a published sign-in may have pages on those origins (the request's opt-in). */
+      get allowSignInOnAuthenticationOrigins() {
+        return allowSignInOnAuthenticationOrigins;
       },
       /** The caller's input as the effective task has it. */
       get input() {
