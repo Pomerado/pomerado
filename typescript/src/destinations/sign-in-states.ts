@@ -1024,12 +1024,16 @@ export const signInStatesStepUps = (library: SignInStates): readonly AutofillRec
  * the page its last step led to, for a sign-in that stopped there before it signed in, such as one
  * whose person left that page's question unanswered: a state the library already knows, of the
  * same sign-in (a step-up's, or the site's own), which its last step leads to in place of the
- * marker it never reached, so `signedIn` is not stored then. `stepUp` says it is a step-up,
- * recorded from a signed-in session's page that asked for the login again.
+ * marker it never reached, so `signedIn` is not stored then. `open` says its last step led to a
+ * page it never read, for a sign-in that stopped before it signed in, such as one whose code no one
+ * gave: without `to`, its last state then leads nowhere until a later sign-in records that page,
+ * and `signedIn` is not stored. `stepUp` says it is a step-up, recorded from a signed-in session's
+ * page that asked for the login again.
  */
 export interface ObservedSignIn {
   readonly from?: string | undefined;
   readonly to?: StateFingerprint | undefined;
+  readonly open?: true | undefined;
   readonly stepUp?: true | undefined;
   readonly states: readonly {
     readonly fingerprint: StateFingerprint;
@@ -1083,7 +1087,8 @@ export const signInStatesToRetire = (
  * as they are, and those entries (`added`), none when it knew them all. A state is known by its
  * key, its fingerprint and step alike. A sign-in that stopped before it signed in (`to`) leads to
  * the oldest known state of its own sign-in with that look and top origin, never one the page only
- * reads on (`readsOn`), a step-up's for a step-up, and adds no marker. A library that would pass
+ * reads on (`readsOn`), a step-up's for a step-up, and adds no marker; one that stopped on a page it
+ * never read (`open`) leads nowhere and adds no marker either. A library that would pass
  * `maximumStates` drops its least recently used states, as many as it would pass it by, those
  * whose key `onRoutes` holds last (`signInStatesToRetire`), never one the sign-in went through,
  * went on from (`from`) or led to (`to`); it names their keys (`retired`) for a host to drop from
@@ -1121,11 +1126,17 @@ export const appendSignInStates = (
         );
   if (to !== undefined && led === undefined) return { refused: "unknown_state" };
   const states = observed.states.map(({ fingerprint, step }) => stateEntry(fingerprint, step, "recorded", observed.stepUp));
-  const end = led ?? signedInEntry(observed.signedIn, observed.stepUp);
-  const path = [...(observed.from === undefined ? [] : [observed.from]), ...states.map((s) => s.key), end.key];
+  const marker =
+    led === undefined && observed.open !== true ? signedInEntry(observed.signedIn, observed.stepUp) : undefined;
+  const end = led ?? marker;
+  const path = [
+    ...(observed.from === undefined ? [] : [observed.from]),
+    ...states.map((s) => s.key),
+    ...(end === undefined ? [] : [end.key]),
+  ];
   const fresh = [
     ...states,
-    ...(led === undefined ? [end] : []),
+    ...(marker === undefined ? [] : [marker]),
     ...path.slice(1).map((next, index) => transitionEntry(path[index] ?? "", next)),
   ];
   const known = new Set(
