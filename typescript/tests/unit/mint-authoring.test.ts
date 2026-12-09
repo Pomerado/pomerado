@@ -1551,13 +1551,13 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
   expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
     "The order must go out right after the fill, in the same step, so that step is judged whole before the cardholder approves: deny source that calls fillCard unless it goes straight on to every press after it through pay, any submit that sends the card included, with no question between them that the checkout doesn't require. At that pay press check only that the total equals the card-fill step's total and is within any trusted_authority.paymentLimit, and that the pay press enters its commit mark, presses once and changes nothing else, and allow it. After a payment-method fill, deny a later step that sends the card or presses pay without filling the card again.",
   );
-  // A checkout that asks for the card before its final total fills on the amount shown so far,
-  // and the final total, once shown, decides before pay.
+  // A checkout that asks for the card before its final total fills on the caller's limit, or with
+  // none the amount shown so far, and the final total, once shown, decides before pay.
   expect(flat("caller-input")).toContain(
-    "A checkout that asks for the card before it shows a final total takes the amount it shows so far: each item's price times its quantity plus the shipping or fees it shows, with no tax. Fill the card on it only when it is within the caller's limit, after the purchase's final confirm passed it as the `order`'s `total` with `noFinalTotal: true`, never calling it the order total. Before pressing pay, read the final total when the page shows one; when it is over the caller's limit or that amount, press nothing: refuse for the limit as the cart skill says, or report it as below. When the page shows neither a final total nor every item's price, fill nothing and refuse.",
+    "A checkout that asks for the card before it shows a final total takes the caller's limit as `total`, or, with none, the amount it shows so far: each item's price times its quantity plus the shipping or fees it shows, with no tax. Fill the card only when that amount is within any limit the caller set, after the purchase's final confirm passed that amount as the `order`'s `total` with `noFinalTotal: true`, never calling it the order total. Before pressing pay, read the final total when the page shows one; when it is over `total`, press nothing: refuse for the limit as the cart skill says, or report it as below. When the page shows neither a final total nor every item's price, fill nothing and refuse.",
   );
   expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
-    "On a checkout that asks for the card before it shows a final total, check the step's total instead against the amount it shows so far, each item's price times its quantity plus the shipping or fees it shows, with no tax, and at the pay press below the final total, when the page shows one, need only be no more than that step's total.",
+    "On a checkout that asks for the card before it shows a final total, check instead that the step's total is the caller's limit, or with no limit the amount it shows so far, each item's price times its quantity plus the shipping or fees it shows, with no tax, and that this amount is within the step's total; at the pay press below, the final total, when the page shows one, need only be no more than that step's total.",
   );
 });
 
@@ -2001,7 +2001,7 @@ it("renders the pinned standalone authoring", async () => {
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["d0e9015826178cb0f6c93609bbfffbc960d3e76328b5ea5f465870cbc7f344f0", "writes"],
     ["7683c3888b0f6de2439c760a25a45c56a65c1ae4e4919627adf5b60e1abcc284", "cart"],
-    ["9c6a8fe5f5eed76a8d9d8f04892faf587e90a7744110b0a91d3ff8151e4a0916", "caller-input"],
+    ["80745304d1ac840cf7bcdfcc695ea746496b91c53acf0a9e55e7566f30197983", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
