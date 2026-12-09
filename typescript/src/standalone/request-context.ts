@@ -57,7 +57,8 @@ import type {
 } from "../mint/contracts.js";
 import type { ReviewedTaskUpdate } from "../guardian/task-update.js";
 import type { InputRequest, ValidAnswers } from "../runtime/input-request.js";
-import { SignInOrigin, type PomeradoRequest } from "./contracts.js";
+import type { PomeradoRequest } from "./contracts.js";
+import { plainSignInOrigin } from "../runtime/sign-in-origins.js";
 import type { StandaloneSession } from "./session.js";
 import { error } from "./errors.js";
 import { failureDetail } from "../runtime/failure-detail.js";
@@ -259,19 +260,14 @@ export interface ReviewStep {
 
 /**
  * Refuses a request whose `authenticationOrigins` are not each an https origin exactly as
- * `URL.origin` writes it (`SignInOrigin`) on a plain host name, before any page loads, so an http
- * origin, a path, a user name, a wildcard or a non-canonical spelling is never trusted for typing
- * or publishing.
+ * `URL.origin` writes it on a plain host name (`plainSignInOrigin`), before any page loads, so an
+ * http origin, a path, a user name, a wildcard or a non-canonical spelling is never trusted for
+ * typing or publishing.
  */
 export const admitAuthenticationOrigins = (
   request: Pick<PomeradoRequest, "authenticationOrigins">,
 ) =>
-  (request.authenticationOrigins ?? []).every(
-    (origin) =>
-      Schema.is(SignInOrigin)(origin) &&
-      // A plain host name (punycode for an IDN): never a wildcard or another character URL keeps.
-      /^[a-z0-9.-]+$/u.test(URL.parse(origin)?.hostname ?? ""),
-  )
+  (request.authenticationOrigins ?? []).every(plainSignInOrigin)
     ? Effect.void
     : Effect.fail(
         new Error(

@@ -11,6 +11,7 @@ import {
 import { oneTimeLoginUrlParameters } from "./login-url.js";
 import { namesIdentityOrPrivateMask, namesMaskedContact } from "./sign-in-guards.js";
 import { registrableDomain, sameSite } from "../runtime/same-site.js";
+import { plainSignInOrigin } from "../runtime/sign-in-origins.js";
 import { workspaceRelation, type WorkspaceRelation } from "../runtime/workspace-origin.js";
 
 // A sign-in checked as a unit: one value-free recipe, or one screens library, that every run
@@ -103,25 +104,22 @@ export type SignInVersionRule =
 /**
  * A sign-in's findings (`checkSignInScreens`) without the `foreign_origin` ones a host permits:
  * those on a state's step page or its popup's origin whose URL is on exactly one of `origins`
- * (same scheme, host and port), each an https origin as `URL.origin` writes it, with no user name
- * or password in the URL. Never the entry URL's: a published sign-in starts on the site itself and
- * follows the site's own fresh redirect to the identity provider, so an entry URL on the provider,
- * which may carry a plain return parameter (`?returnUrl=`, `?TARGET=`) no one-time rule catches,
- * is still refused. Never a workspace step's page, whose finding is about its workspace relation.
- * Every other finding stays, `insecure_origin` included, and so does a `foreign_origin` on any
- * other origin.
+ * (same scheme, host and port), each an https origin as `URL.origin` writes it on a plain host
+ * name (`plainSignInOrigin`), with no user name or password in the URL. Never the entry URL's: a
+ * published sign-in starts on the site itself and follows the site's own fresh redirect to the
+ * identity provider, so an entry URL on the provider, which may carry a plain return parameter
+ * (`?returnUrl=`, `?TARGET=`) no one-time rule catches, is still refused. Never a workspace step's
+ * page, whose finding is about its workspace relation. Every other finding stays,
+ * `insecure_origin` included, and so does a `foreign_origin` on any other origin.
  */
 export const dropPermittedForeignOrigins = (
   findings: readonly SignInVersionFinding[],
   screens: SignInScreens,
   origins: readonly string[],
 ): readonly SignInVersionFinding[] => {
-  const permitted = new Set(
-    origins.filter((origin) => {
-      const url = URL.parse(origin);
-      return url !== null && url.protocol === "https:" && url.origin === origin;
-    }),
-  );
+  // Each permitted origin passes the same rule a request's origins do (`plainSignInOrigin`), even
+  // from a host that did not check its request: any other entry permits nothing.
+  const permitted = new Set(origins.filter(plainSignInOrigin));
   if (permitted.size === 0) return findings;
   const onPermitted = (value: string | undefined) => {
     if (value === undefined) return false;

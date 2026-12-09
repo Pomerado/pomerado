@@ -66,3 +66,13 @@ describe("requestContext", () => {
     expect(opened).toBe(false);
   });
 });
+
+describe("plainSignInOrigin", () => {
+  it("is the one rule the request check and the publication drop share", async () => {
+    const { plainSignInOrigin } = await import("../../src/runtime/sign-in-origins.js");
+    expect(plainSignInOrigin("https://login.identity.example")).toBe(true);
+    expect(plainSignInOrigin("https://login.identity.example:8443")).toBe(true);
+    for (const origin of ["https://*.identity.example", "https://login_id.identity.example", "http://login.identity.example", "https://login.identity.example/"])
+      expect(plainSignInOrigin(origin), origin).toBe(false);
+  });
+});

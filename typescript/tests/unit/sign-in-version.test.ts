@@ -790,3 +790,34 @@ describe("dropPermittedForeignOrigins", () => {
     expect(dropPermittedForeignOrigins(findings, empty, [identity])).toEqual(findings);
   });
 });
+
+// Defense in depth: the drop applies the request's own rule (`plainSignInOrigin`) to each permitted
+// origin, so a host that skipped the request check still permits nothing a request could not name.
+describe("dropPermittedForeignOrigins and non-plain permitted origins", () => {
+  const screensOn = (origin: string): SignInScreens => ({
+    entryUrl: `${site}/sso`,
+    states: {
+      states: [
+        {
+          format: 1,
+          kind: "state",
+          key: "0".repeat(32),
+          source: "recorded",
+          fingerprint: { top: origin, boxes: [], submit: true },
+          step: { page: `${origin}/sso/login`, fields: [{ selector: "#password", slot: "password" }], submit: "#go" },
+        },
+      ],
+      transitions: [],
+      signedIn: [{ format: 1, kind: "signed_in", key: "f".repeat(32), selector: "#account" }],
+    } as unknown as SignInStates,
+  });
+  for (const origin of ["https://*.identity.example", "https://login_id.identity.example", "https://login.identity.example:8443"])
+    it(`${origin === "https://login.identity.example:8443" ? "drops" : "keeps"} a page on ${origin} it names exactly`, () => {
+      const screens = screensOn(origin);
+      const findings = checkSignInScreens({ siteOrigin: site, screens, signedOutSnapshots: [] });
+      expect(findings).toContainEqual({ rule: "foreign_origin", part: "states.states[0].step.page" });
+      expect(dropPermittedForeignOrigins(findings, screens, [origin])).toEqual(
+        origin.endsWith(":8443") ? [] : findings,
+      );
+    });
+});
