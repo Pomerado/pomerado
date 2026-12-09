@@ -746,7 +746,8 @@ account-specific value, such as a passenger, loyalty number, saved card, address
 account ID, is a free-form input, never an enum member, example or default in the
 public schema (core's input schema rules). Only the last choice or confirm asked before a commit
 that buys or pays, once the page shows that commit's items and total, or its items and their
-prices when it shows no final total before the buying click, passes `order` (the caller-input
+prices when it shows no final total before the buying click or, on a checkout that asks for the
+card first, before the card fill, passes `order` (the caller-input
 skill). When you change a script whose last such question passes none, add it, whatever the change
 is for. Ask it right before that commit, once every step in `write.settings` and every other step
 that can change the items or total has run.
@@ -756,7 +757,8 @@ fees and a tip go in their own fields, and every discount, credit and promotion,
 `discount`. When an item's measure is in a unit `unit` does not list, give
 it quantity 1 and its line total, with the measure as the checkout shows it in its name.
 `total` is what the commit will charge the caller or, with no final total shown before the buying
-click, the goods price plus the charges the page shows, with no tax, and `noFinalTotal: true`, so
+click or, on a checkout that asks for the card first, before the card fill, the goods price plus
+the charges the page shows, with no tax, and `noFinalTotal: true`, so
 the caller reads that it is not the final total. The lines add up to it. A fee is only what
 the chosen options charge, not the price of an upgrade the page offers.
 
