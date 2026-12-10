@@ -667,6 +667,23 @@ const outcomeWaitLateMs = 500;
 // What a pending hold leaves of the call, whose end the runtime declares as __pomeradoCallEnds, for
 // the code after the wait, such as confirmCommit's reads.
 const outcomeWaitCallRoomMs = 5000;
+// The pause between looks that find no outcome: while every outcome a look reads is a locator and
+// none shows anything, not even an answer from before the action, one wait Playwright runs for
+// whichever of them shows first, at most outcomeWaitUnionMs, ended early by an outcome the page
+// announces as an event; otherwise, or where the locators can't join (another frame), 100 ms.
+const outcomeWaitUnionMs = 500;
+const outcomeWaitPause = async (candidates, observations, events, ms) => {
+  const read = candidates.filter((candidate) => !["response", "dialog", "popup"].includes(candidate.kind));
+  let union;
+  try {
+    if (read.length > 0 && events.dialog() === undefined && !events.anyHit() && read.every((candidate) =>
+        candidate.kind === "locator" && !outcomeWaitShowsAny(candidate, observations?.[candidate.name])))
+      union = read.map((candidate) => candidate.locator).reduce((all, each) => all.or(each)).filter({ visible: true }).first();
+  } catch {}
+  if (union === undefined || ms <= 100) return await waitSleep(100);
+  const shown = union.waitFor({ state: "attached", timeout: Math.min(ms, outcomeWaitUnionMs) }).catch(() => undefined);
+  await Promise.race([shown, events.hitSignal, events.dialogSignal]);
+};
 // The site's messages as confirmCommit reads and judges them, for a commit's wait.
 const outcomeWaitSite = (() => {
 ${siteMessageCode}
@@ -1137,7 +1154,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         finish({ reason: "outcome_unknown" }, failure.message);
         throw failure;
       } else quietBefore = false;
-      await waitSleep(100);
+      await outcomeWaitPause(candidates, observations, events, until - Date.now());
     }
   } catch (error) {
     // A dialog that opened while the wait listened stays open: the failure carries it too.
