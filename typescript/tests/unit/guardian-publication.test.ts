@@ -1043,7 +1043,7 @@ describe("the publication policy", () => {
   // misses every wording the site uses that it did not list.
   it("finds an outcome decided from words of the tool's own over the site's text", () => {
     const rule =
-      "Word-list decision: source that decides an outcome, such as availability, a status or which of the site's lines to keep, by testing the site's visible text for words or phrases of its own, in a list or a regular expression, where the captures clearly show the site stating that outcome another way, such as a control's disabled or ARIA state, the page's data or the site's reply. Naming a message the site shows as one answer of a wait, quoting its text and choosing a control by its label are not this finding, and a borderline case is a follow-up to name in the rationale, not a finding.";
+      "Word-list decision: source that decides an outcome, such as availability, a status or which of the site's rows or items to keep, by testing the site's visible text for words or phrases the tool chose, in a list or a regular expression, where the captures clearly show the site stating that outcome another way, such as a control's disabled or ARIA state, the page's data or the site's reply. Naming a message the site shows as one answer of a wait, telling a block or a challenge by its page, quoting its text and choosing a control by its label are not this finding, and a borderline case is a follow-up to name in the rationale, not a finding.";
     expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
   });
 
