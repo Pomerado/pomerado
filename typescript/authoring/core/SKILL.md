@@ -949,6 +949,9 @@ before testing absence or choosing a branch or fallback; after an action, prefer
 reply to the request the action sent over what the page shows, apart from an error the page shows.
 When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed
 time.
+After an action, trust the site's own confirmation on the page it leaves you on. Open another page
+to check only when that confirmation is missing or doesn't name what you did. Read each page once,
+after it settles.
 Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of
