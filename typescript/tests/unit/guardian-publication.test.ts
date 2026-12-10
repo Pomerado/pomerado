@@ -1039,6 +1039,14 @@ describe("the publication policy", () => {
     expect(publicationOutputPolicy).not.toMatch(/Shortlist place|a place the caller gives/u);
   });
 
+  // A tool that decides availability or a status by searching the page's text for words it chose
+  // misses every wording the site uses that it did not list.
+  it("finds an outcome decided from words of the tool's own over the site's text", () => {
+    const rule =
+      "Word-list decision: source that decides an outcome, such as availability, a status or which of the site's rows or items to keep, by testing the site's visible text for words or phrases the tool chose, in a list or a regular expression, where the captures clearly show the site stating that outcome another way, such as a control's disabled or ARIA state, the page's data or the site's reply. Naming a message the site shows as one answer of a wait, telling a block or a challenge by its page, quoting its text and choosing a control by its label are not this finding, and a borderline case is a follow-up to name in the rationale, not a finding.";
+    expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
+  });
+
   // A tool that checks an address the page shows after it set it in its own way, or over an
   // element that also holds a saved address's name, fails runs where the site applied the right
   // address. The shared helpers compare it, for a saved address too.
@@ -1344,7 +1352,7 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a throw, in a read or in a write before its first commit mark, that replaces a state the site clearly shows about the request, such as an item it says is unavailable, where the skills give no throw for it: return it as an outcome the output schema declares, with the site's own words. A tool's own fault and a refusal of the caller's input stay throws, a block, a challenge, a rate limit, a sign-in page, a code or step-up check and a card's approval page stay with the host, and a borderline case is a follow-up to name in the rationale, not a finding.",
+      "So is a throw, in a read or in a write before its first commit mark, that replaces a state the site clearly shows about the request, such as an item it says is unavailable, where the skills give no throw for it: return it as an outcome the output schema declares, with the site's own words. A tool's own fault and a refusal of the caller's input stay throws; a block, a challenge, a rate limit, a sign-in page, a code or step-up check and a card's approval page stay with the host, and a borderline case is a follow-up to name in the rationale, not a finding.",
     );
   });
 
