@@ -878,8 +878,11 @@ On a hosted browser each Playwright call is a remote round trip, and each awaite
 its own, so a read costs its number of calls, not its navigations. Read every field a page needs in
 one `evaluate`, `readRows` or snapshot per page, never one locator call per field or a probe per
 element; run independent checks together, and read each value once, reusing it at later steps
-unless a change would make it wrong. Prefer values the list page already holds, in its rows or
-its embedded data, or the
+unless a change would make it wrong. Read everything a step needs, its values and the presence
+checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for
+the page and then reads them all in one call; it reads a target in a shadow root or an iframe as
+missing, so check such a target with a separate read. Prefer values the list page already holds,
+in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
 the request is better served as two tools, a search and a details read by identifier; say so in
@@ -944,6 +947,8 @@ that readiness condition from the intended page, not from having seen a particul
 challenge. After navigation or any action, wait for a unique operation control or page state
 before testing absence or choosing a branch or fallback; after an action, prefer the site's own
 reply to the request the action sent over what the page shows, apart from an error the page shows.
+When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed
+time.
 Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of
