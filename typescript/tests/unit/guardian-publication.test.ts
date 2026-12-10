@@ -1039,6 +1039,14 @@ describe("the publication policy", () => {
     expect(publicationOutputPolicy).not.toMatch(/Shortlist place|a place the caller gives/u);
   });
 
+  // A tool that decides availability or a status by searching the page's text for words it chose
+  // misses every wording the site uses that it did not list.
+  it("finds an outcome decided from words of the tool's own over the site's text", () => {
+    const rule =
+      "Word-list decision: source that decides an outcome, such as availability, a status, a refusal, a match or which of the site's lines to keep, by testing the site's visible text for words or phrases of its own, in a list or a regular expression, instead of reading the site's own state: a control's disabled or ARIA state, its styling, the page's data or the site's reply. Quoting the site's text, waiting for its no-results message and choosing a control by its label are not this finding.";
+    expect(publicationOutputPolicy.split(rule)).toHaveLength(2);
+  });
+
   // A tool that checks an address the page shows after it set it in its own way, or over an
   // element that also holds a saved address's name, fails runs where the site applied the right
   // address. The shared helpers compare it, for a saved address too.
