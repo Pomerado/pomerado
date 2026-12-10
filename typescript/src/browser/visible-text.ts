@@ -79,22 +79,23 @@ export const visuallyHiddenCode = String.raw`  const clipsOverflow = (value) => 
  *   default), then reads each field in one `page.evaluate` in the main frame of `ready`'s page.
  *   `fields` maps each name to a CSS selector, or to
  *   `{ selector, attribute?, value?, as?, lines? }`, matched as `document.querySelectorAll`
- *   matches it, and as `page.locator(selector)` does
- *   outside shadow roots and frames: a target in a shadow root, open or closed, or in an iframe
- *   reads as missing, so read it on its own. It returns one record per name: `count`, the
- *   matches, as `count()` counts them; `visible`, those Playwright calls visible, as
- *   `filter({ visible: true })` keeps them and `isVisible()` judges a single match; `text`, the
- *   first rendered match's text as `visibleText` reads it, or null when none is rendered; with
- *   `attribute`, the first match's attribute as `first().getAttribute()` reads it, such as a
- *   button's `disabled`; with `value: true`, the first match's value as `inputValue()` reads an
- *   input, textarea or select's. Each is null when nothing matches, so a target the page lacks
- *   reads `{ count: 0, visible: 0, text: null }`.
+ *   matches it, and as `page.locator(selector)` does outside shadow roots and frames: a target in
+ *   a shadow root, open or closed, or in an iframe reads as missing, so read it on its own. It
+ *   returns one record per name: `count`, the matches, as `count()` counts them; `visible`, those
+ *   Playwright calls visible, as `filter({ visible: true })` keeps them and `isVisible()` judges a
+ *   single match; `text`, the first rendered match's text as `visibleText` reads it, or null when
+ *   none is rendered; with `attribute`, the first match's attribute as `first().getAttribute()`
+ *   reads it, such as a button's `disabled`; with `value: true`, the first match's value as
+ *   `inputValue()` reads an input, textarea or select's. Each is null when nothing matches, so a
+ *   target the page lacks reads `{ count: 0, visible: 0, text: null }`. Where `visible` is over 1,
+ *   `text` is the first match's while `visibleText` fails as ambiguous: check `visible` before
+ *   trusting `text`.
  *
  * They read the page as it is now and never wait, apart from `readPageFields`' one wait: wait for
  * the answer first, for example with `waitForOutcome`. They never change the page. They do not
- * read into an iframe (read its frame's locator instead), they read a panel collapsed by size alone, such as `max-height: 0` with
- * `overflow: hidden`, as visible, and they treat an absolutely positioned slide placed beyond the
- * page's width, as some carousels do, as hidden.
+ * read into an iframe (read its frame's locator instead), they read a panel collapsed by size
+ * alone, such as `max-height: 0` with `overflow: hidden`, as visible, and they treat an absolutely
+ * positioned slide placed beyond the page's width, as some carousels do, as hidden.
  *
  * Options:
  *

@@ -880,8 +880,9 @@ one `evaluate`, `readRows` or snapshot per page, never one locator call per fiel
 element; run independent checks together, and read each value once, reusing it at later steps
 unless a change would make it wrong. Read everything a step needs, its values and the presence
 checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for
-the page and then reads them all in one call. Prefer values the list page already holds, in its rows or
-its embedded data, or the
+the page and then reads them all in one call; it reads a target in a shadow root or an iframe as
+missing, so check such a target with a separate read. Prefer values the list page already holds,
+in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
 the request is better served as two tools, a search and a details read by identifier; say so in

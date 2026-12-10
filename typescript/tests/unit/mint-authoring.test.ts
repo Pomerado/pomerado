@@ -1603,7 +1603,7 @@ it("has a step read everything in one go and confirm a click from the site's ans
   const texts = await renderedTexts("typescript/authoring");
   const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
   expect(core).toContain(
-    "Read everything a step needs, its values and the presence checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one call.",
+    "Read everything a step needs, its values and the presence checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one call; it reads a target in a shadow root or an iframe as missing, so check such a target with a separate read.",
   );
   expect(core).toContain(
     "When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed time.",
@@ -2008,7 +2008,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["a8de7b64554a71edb01be80d71701c8df3fd4ae1363f43078b448e5dc91938db", "core"],
+    ["fb57332fbd9fd2c7158aa515f8d55578f605967ada56a5b7b39661629c167b9c", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
