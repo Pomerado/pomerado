@@ -1048,9 +1048,12 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // Once the page answered the action, by reacting and then going quiet for the settle window, a
       // match from before it that still reads the same is its answer before the unchanged window
       // ends. A look whose only answer is such a match takes its sample first, so the quiet runs
-      // past the look it decides on. An unchangedMs the code passed always holds in full.
+      // past the look it decides on. An in-between answer the code named in pending, showing, says
+      // the page is still working. An unchangedMs the code passed always holds in full.
       const final = (staleNow) => candidates.some((candidate) => !pendingNames.has(candidate.name) && shows(candidate, staleNow));
-      if (stale && !holding && !blocked && options.unchangedMs === undefined && progress.answerable() && !final(true) && final(false)) {
+      const between = candidates.some((candidate) => pendingNames.has(candidate.name) && shows(candidate, true));
+      if (stale && !holding && !blocked && !between && options.unchangedMs === undefined && progress.answerable() && !final(true) &&
+          final(false)) {
         await sampleProgress();
         // An outcome the page announced as an event during the sample decides at the next look.
         if (events.dialogOpen() || events.anyHit()) continue;

@@ -575,6 +575,30 @@ test("a response from another site is no reaction, so a list the page redraws la
   ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
 });
 
+test("an in-between answer the code named shows the page still working, so the list it redraws late is the answer", async ({
+  page,
+}) => {
+  // The page says it is searching from 150 ms, with no request, and redraws the list at 1.5 s.
+  await filterSite(
+    page,
+    `await sleep(150);
+      document.querySelector("#answer").insertAdjacentHTML("beforeend", "<p>Searching for rooms</p>");
+      await sleep(1350);
+      redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        searching: answer.getByText("Searching for rooms", { exact: true }),
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), pending: "searching", timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
 test("a loading sign that shows once the page went quiet holds the list until the redraw", async ({ page }) => {
   // The site answers at 200 ms, the page shows it is busy from 1 s, as the hold could first end,
   // and it redraws the list at 1.6 s.
