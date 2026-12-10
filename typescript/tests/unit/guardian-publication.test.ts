@@ -1344,7 +1344,7 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a throw on any other state the site itself shows, a page it serves in place of the expected one included, other than a block, a challenge, its rate limit, a sign-in page, a code or step-up check or a card's approval page, which the host handles: return it as an outcome the output schema declares, with the site's own words. Throw only for the tool's own fault, such as a missing control the site always has, a broken selector or a value the tool set that the page did not keep, or for the caller's input.",
+      "So is a throw, in a read or in a write before its first commit mark, that replaces a state the site clearly shows about the request, such as another page served in place of the expected one or an item it says is unavailable, where the skills give no throw for it: return it as an outcome the output schema declares, with the site's own words. A block, a challenge, a rate limit, a sign-in page, a code or step-up check and a card's approval page stay with the host, and a borderline case is a follow-up to name in the rationale, not a finding.",
     );
   });
 
