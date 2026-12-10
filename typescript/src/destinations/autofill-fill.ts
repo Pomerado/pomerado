@@ -336,7 +336,7 @@ const valueFreeLabels = (error: Error, values: readonly string[]) => {
  * even when it was the first call, so a lost reply stays uncertain. A date's call held the date,
  * and a typing call its value (`held`, the step's values), so their failures keep finite facts
  * only. A typing call's failure has the phase `lostTypingPhase`: the host clicks the submit only
- * after every field.
+ * after every field. The detail names the failed call's kind and its field's slot, never a value.
  */
 const failedCall = (
   progress: FillProgress,
@@ -345,15 +345,18 @@ const failedCall = (
     readonly held?: readonly string[];
     readonly mayMutate: boolean;
     readonly typing?: true;
+    readonly kind?: AutofillFillCall["kind"];
+    readonly slot?: FillSlot | undefined;
   },
 ): AutofillStepReport => {
+  const named = { call: call.kind, slot: call.slot };
   const detail =
     call.held === undefined
-      ? failureDetail("autofill_step_failed", { operation: "autofill.fill", error })
+      ? failureDetail("autofill_step_failed", { operation: "autofill.fill", error, context: named })
       : failureDetail("autofill_step_failed", {
           operation: "autofill.fill",
           ...(call.typing === true ? { phase: lostTypingPhase } : {}),
-          context: { errorName: error.name, ...valueFreeLabels(error, call.held) },
+          context: { errorName: error.name, ...named, ...valueFreeLabels(error, call.held) },
         });
   return progress.typed || call.mayMutate
     ? {
@@ -615,7 +618,7 @@ const fillCall =
               check: progress.check,
               typedAt: progress.typedAt,
             }),
-            call.kind === "focus" ? 15 : 30,
+            30,
           )
           .pipe(
             Effect.flatMap(Schema.decodeUnknown(Schema.Union(FillAnswer, Changed))),
@@ -934,6 +937,8 @@ const fillField = (
           ? {}
           : { held: [...input.values, ...(picked ?? [])] }),
         mayMutate: format !== undefined || picked !== undefined,
+        kind: call.kind,
+        slot: field?.slot,
       });
     const answer = answered.right;
     if ("refusal" in answer || "checked" in answer)
@@ -1017,7 +1022,12 @@ const codeAtOnce = (
     progress.check = [index];
     const answered = yield* fillCall(input, progress)({ kind: "focus", index, bindingKey });
     progress.check = [];
-    if (answered._tag === "Left") return failedCall(progress, answered.left, { mayMutate: false });
+    if (answered._tag === "Left")
+      return failedCall(progress, answered.left, {
+        mayMutate: false,
+        kind: "focus",
+        slot: input.step.fields[index]?.slot,
+      });
     const answer = answered.right;
     if ("checked" in answer) return "untyped";
     if ("refusal" in answer) return stopped(input.step, progress, answer, "field");
@@ -1097,7 +1107,12 @@ const fillRow = (
       emptyBoxes: boxes,
       row,
     });
-    if (answered._tag === "Left") return failedCall(progress, answered.left, { mayMutate: false });
+    if (answered._tag === "Left")
+      return failedCall(progress, answered.left, {
+        mayMutate: false,
+        kind: "focus",
+        slot: input.step.fields[first]?.slot,
+      });
     const answer = answered.right;
     if ("refusal" in answer || "checked" in answer)
       return stopped(input.step, progress, answer, "field");
@@ -1687,7 +1702,7 @@ const submitStep = (
       sent,
     );
     if (clicked._tag === "Left")
-      return failedCall(progress, clicked.left, { mayMutate: hostSubmits(step) });
+      return failedCall(progress, clicked.left, { mayMutate: hostSubmits(step), kind: "submit" });
     const answer = clicked.right;
     if ("pageSent" in answer) return filledReport(step, progress, "page", answer.url);
     if ("checked" in answer && (yield* sent))
