@@ -248,10 +248,15 @@ already asked for, or to solve a CAPTCHA.
      the limit as the cart skill says, or report it as below. When the page shows neither a
      final total nor every item's price, fill nothing and refuse. A card the site only
      holds for a booking, charging nothing now, such as against a no-show or late
-     cancellation fee, fills the same way with `total: { amount: "0", currency }` written
-     in the call; a step that charges anything now passes the total it shows. On a
-     checkout the site opened in a pop-up, also pass
-     `popup: { opener: "primary", origin }` as a sign-in step names it. The host fills
+     cancellation fee, passes `total: { amount: "0", currency }` written in the call,
+     which reads nothing on the page. So before the fill and again before the press, read
+     what the page says is due now: when any amount is due now, such as a deposit or a
+     prepayment, fill nothing and refuse. An amount payable later at the venue, or a
+     no-show or late cancellation fee, is not due now and is no reason to refuse; for a
+     hold this check takes the place of the final total check above. A step that charges
+     anything now passes the total it shows instead. On a checkout the site opened in a
+     pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step names it.
+     The host fills
      the card and clicks nothing, so the step that calls `fillCard` goes straight on to
      every press after it, under the write's commit rules: any submit that sends the
      card, then pay. The host reviews that whole step before the cardholder approves,
