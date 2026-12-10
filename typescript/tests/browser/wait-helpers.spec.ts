@@ -1136,19 +1136,19 @@ test("a total that stays the same counts only after the loading sign went", asyn
   expect(quiet.ms).toBeLessThan(2000);
 });
 
-/** Chooses 3 guests as the wait's action, with the default windows, and adds how long it took. */
+/** Chooses 3 guests as the wait's action, with the default windows, and adds how long after it the wait returned. */
 const defaultChangeBody = `
-  const started = Date.now();
   const read = await waitForChange({ total: page.locator("#total") }, {
     action: () => page.locator("#guests").selectOption("3", { timeout: 1000 }),
   });
-  return { ...read, ms: Date.now() - started };`;
+  return { ...read, ms: waitReport().at(-1).elapsedMs };`;
 
 test("a total the site answers the choice with at once, unchanged, counts once the page went quiet", async ({
   page,
 }) => {
   // The site answers at 200 ms with the same total: the page answered the choice, so the total
-  // counts once it was quiet for the settle window and a second has passed, well before 2 s.
+  // counts once it was quiet for the settle window and a second has passed. Quiet alone never lets
+  // it count before 2 s.
   await site(
     page,
     `<label>Guests <select id="guests"><option>2</option><option>3</option></select></label>
@@ -1166,7 +1166,7 @@ test("a total the site answers the choice with at once, unchanged, counts once t
   const answered = (await call(page, defaultChangeBody)).result as { values: unknown; changed: boolean; ms: number };
   expect(answered).toMatchObject({ values: { total: "$240" }, changed: false });
   expect(answered.ms).toBeGreaterThanOrEqual(1000);
-  expect(answered.ms).toBeLessThan(1700);
+  expect(answered.ms).toBeLessThan(2000);
 });
 
 test("a choice the page shows no reaction to keeps the whole unchanged window, so a late total is the new one", async ({

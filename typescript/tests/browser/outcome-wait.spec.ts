@@ -518,20 +518,79 @@ const filterSite = async (page: Page, onclick: string) => {
 
 const unfiltered = ["Garden room", "Courtyard room", "Loft room"];
 
+/** `filterBody` on `waitForOutcomeResult`, which `waitCode` declares, with how long after the action it answered. */
+const filterResultBody = (options: string) => `
+  const answer = page.locator("#answer");
+  const result = await waitForOutcomeResult({
+    failed: answer.getByRole("alert"),
+    empty: answer.getByText("No rooms match your dates", { exact: true }),
+    results: answer.getByRole("list", { name: "Rooms", exact: true }),
+  }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), ${options} });
+  return { shown: result.outcome, afterMs: result.afterMs, rooms: await answer.getByRole("listitem").allInnerTexts() };
+`;
+
+/** How long after its action a `filterResultBody` wait answered, in milliseconds. */
+const afterMs = (answer: { result?: unknown }) => (answer.result as { afterMs?: number } | undefined)?.afterMs ?? Number.NaN;
+
 test("a filter the site answers at once, leaving the list as it was, ends its hold once the page went quiet", async ({
   page,
 }) => {
   // The site answers at 200 ms and the list stays as it was: the page answered the filter, so the
-  // list counts once it was quiet for the settle window and a second has passed, well before 2 s.
+  // list counts once it was quiet for the settle window and a second has passed. The unchanged
+  // window alone never lets it count before 2 s.
   await filterSite(page, `await fetch("/api/200");`);
-  const answer = await call(page, timed(filterBody("timeout: 8000")));
+  const answer = await call(page, filterResultBody("timeout: 8000"), waitCode);
   expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
-  expect(elapsed(answer)).toBeGreaterThanOrEqual(1000);
-  expect(elapsed(answer)).toBeLessThan(1700);
+  expect(afterMs(answer)).toBeGreaterThanOrEqual(1000);
+  expect(afterMs(answer)).toBeLessThan(2000);
   // An unchanged window the code passes holds in full.
-  const held = await call(page, timed(filterBody("timeout: 8000, unchangedMs: 2000")));
+  const held = await call(page, filterResultBody("timeout: 8000, unchangedMs: 2000"), waitCode);
   expect(held).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
-  expect(elapsed(held)).toBeGreaterThanOrEqual(2000);
+  expect(afterMs(held)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a response from another site is no reaction, so a list the page redraws late is the answer", async ({
+  page,
+}) => {
+  // The filter's click sends another site a beacon that answers at 150 ms, which a response
+  // outcome's look sees, and the page redraws the list on its own at 1.4 s.
+  await page.route("https://beacon.example.net/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } });
+  });
+  await filterSite(
+    page,
+    `fetch("https://beacon.example.net/hit", { method: "POST", mode: "no-cors" }); await sleep(1400); redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        saved: { response: { url: /\\/save$/ } },
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
+test("a loading sign that shows once the page went quiet holds the list until the redraw", async ({ page }) => {
+  // The site answers at 200 ms, the page shows it is busy from 1 s, as the hold could first end,
+  // and it redraws the list at 1.6 s.
+  await filterSite(
+    page,
+    `const answer = document.querySelector("#answer");
+      await fetch("/api/200");
+      await sleep(800);
+      answer.setAttribute("aria-busy", "true");
+      await sleep(600);
+      answer.removeAttribute("aria-busy");
+      redraw(["Garden room"]);`,
+  );
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room"] },
+  });
 });
 
 test("a filter the page shows no reaction to keeps the whole hold, so a list it redraws late is the answer", async ({

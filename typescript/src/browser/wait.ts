@@ -360,11 +360,12 @@ const waitProgress = (options = {}) => {
     if (waitClosedLosses > closedAtSample) changes = changes.filter((kind) => kind !== "page replaced");
     else waitClosedLosses = 0;
     closedAtSample = waitClosedLosses;
-    // Every kind but a site request still in flight shows the page reacting.
+    // Every kind shows the page reacting but a site request still in flight and the responses a
+    // response outcome saw, which count any response the page got, a beacon's or a poll's included.
     const note = (kind) => {
       if (baseline) return;
       mark(kind, now);
-      if (kind !== "site request") react(now);
+      if (kind !== "site request" && kind !== "responses seen") react(now);
     };
     for (const kind of changes) note(kind);
     if (page.url() !== url) {
@@ -441,6 +442,7 @@ const waitProgress = (options = {}) => {
     const now = Date.now();
     return [...pending.values()].some(({ at, caused }) => caused && now - at < waitLimits.lateFillCap);
   };
+  const answerable = () => reactedAt !== undefined && Date.now() - started >= waitCausedMs && !causedInflight();
   return {
     // Before the action: what already shows is the page from before it.
     baseline: () => {
@@ -462,12 +464,13 @@ const waitProgress = (options = {}) => {
     // Without a baseline, a sign already showing at the first look is the page still loading.
     sample: (changes) => sample(changes),
     quietMs,
-    // Whether the page answered the action: it reacted, then showed no progress for quietFor, a
-    // site request in flight or a loading sign showing included, with no request the action
-    // started still in flight. Never before waitCausedMs after the action returned, so a request
-    // the page sends that late still counts as the action's and holds the answer.
-    answered: (quietFor) =>
-      reactedAt !== undefined && Date.now() - started >= waitCausedMs && quietMs() >= quietFor && !causedInflight(),
+    // Whether the page may have answered the action: it reacted, no request the action started is
+    // still in flight, and waitCausedMs have passed since the action returned, so a request the page
+    // sends that late still counts as the action's and holds the answer.
+    answerable,
+    // Whether the page answered the action: answerable, and since then no progress for quietFor, a
+    // site request in flight or a loading sign showing included, up to the last look.
+    answered: (quietFor) => answerable() && quietMs() >= quietFor,
     // A loading sign showing or a site request in flight, at the last look. waitForRows judges the
     // generic signs itself, beside its rows (pageSigns false).
     busy: (pageSigns = true) => {
@@ -629,6 +632,12 @@ const outcomeWaitSeen = (observations) =>
       return name + (matched ? " " + kind + " matched" : " no matching " + kind + " of " + seen + " seen");
     })
     .join(", ");
+// The outcomes' reads as the page shows them, for the reaction a look sees: a response outcome's
+// count of responses seen counts every response the page gets, other sites' beacons and polls too.
+const outcomeWaitPageReads = (observations) =>
+  JSON.stringify(observations === undefined ? null
+    : Object.fromEntries(Object.entries(observations).map(([name, observation]) =>
+      [name, observation.kind === "response" ? { ...observation, seen: undefined } : observation])));
 const outcomeWaitFailure = (reason, message, observations, extra) =>
   Object.assign(new Error(reason + message), {
     name: "OutcomeWaitFailure",
@@ -861,10 +870,6 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     cleanupMs = () => Math.min(250, beforeStop());
     const unchangedMs = options.unchangedMs ?? waitLimits.unchanged;
     const unchangedFrom = begun + unchangedMs;
-    // Once the page answered the action, by reacting and then going quiet for the settle window, a
-    // match from before it that still reads the same is its answer before the unchanged window
-    // ends. An unchangedMs the code passed always holds in full.
-    const answers = () => options.unchangedMs === undefined && progress.answered(waitLimits.settle);
     // A page or frame the action is replacing or removing can drop a look midway; the next look
     // reads the page again.
     // The page cannot always be read: a native dialog stops its scripts, and while a navigation
@@ -999,6 +1004,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     // before the action is kept out of that look by the stale rule below, not by a second look.
     let last;
     let signature;
+    let pageSignature;
     let quietBefore = false;
     while (true) {
       // A request the action started that was in flight as the look began counts as in flight for
@@ -1013,9 +1019,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // such requests held it back still returns in time. One clock read serves this and the
       // deadline below, so the hold never outlasts the deadline even with no unchanged window.
       const now = Date.now();
-      const answered = now < unchangedFrom && answers();
-      const stale = (now < unchangedFrom && !answered) ||
-        (now < until - unchangedMs && (inflightAtStart || progress.causedInflight()));
+      const holding = now < until - unchangedMs && (inflightAtStart || progress.causedInflight());
+      let stale = now < unchangedFrom || holding;
+      let answered = false;
       // With the page unreadable, a native dialog open included, only the outcomes the page
       // announced as events decide, in the listed order: a dialog outcome wins unless a response
       // or popup outcome listed before it already matched, and that one wins with the dialog held.
@@ -1027,6 +1033,32 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         blocked ? ["response", "dialog", "popup"].includes(candidate.kind) && events.hit(candidate.name) !== undefined
           : !(replacing && (candidate.kind === "locator" || candidate.kind === "invalid")) &&
             outcomeWaitShows(candidate, observations?.[candidate.name], state, staleNow, now);
+      // This look's progress sample. A look that decides nothing takes it after deciding.
+      const current = JSON.stringify(observations ?? null);
+      const reads = outcomeWaitPageReads(observations);
+      let sampled = false;
+      const sampleProgress = async () => {
+        sampled = true;
+        await unblocked(progress.sample(
+          observations === undefined ? ["page replaced"]
+            : signature === undefined || current === signature ? []
+            : reads !== pageSignature ? ["outcome matches changing"] : ["responses seen"],
+        ));
+      };
+      // Once the page answered the action, by reacting and then going quiet for the settle window, a
+      // match from before it that still reads the same is its answer before the unchanged window
+      // ends. A look whose only answer is such a match takes its sample first, so the quiet runs
+      // past the look it decides on. An unchangedMs the code passed always holds in full.
+      const final = (staleNow) => candidates.some((candidate) => !pendingNames.has(candidate.name) && shows(candidate, staleNow));
+      if (stale && !holding && !blocked && options.unchangedMs === undefined && progress.answerable() && !final(true) && final(false)) {
+        await sampleProgress();
+        // An outcome the page announced as an event during the sample decides at the next look.
+        if (events.dialogOpen() || events.anyHit()) continue;
+        signature = current;
+        pageSignature = reads;
+        answered = progress.answered(waitLimits.settle);
+        if (answered) stale = false;
+      }
       // An in-between answer the code named in pending never decides while it shows: it holds the
       // wait for a final one, up to waitLimits.pending from the first look that shows it, never past
       // the deadline nor later than outcomeWaitCallRoomMs before the call's own end. One still
@@ -1108,15 +1140,14 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         finish({ reason }, failure.message);
         throw failure;
       }
-      // Only a look that decides nothing samples the page's progress: the decision never uses it.
-      const current = JSON.stringify(observations ?? null);
-      await unblocked(progress.sample(
-        observations === undefined ? ["page replaced"]
-          : signature !== undefined && current !== signature ? ["outcome matches changing"] : [],
-      ));
-      // An outcome the page announced as an event during the sample decides at the next look.
-      if (events.dialogOpen() || events.anyHit()) continue;
-      signature = current;
+      // A look that decides nothing samples the page's progress, unless the early release above did.
+      if (!sampled) {
+        await sampleProgress();
+        // An outcome the page announced as an event during the sample decides at the next look.
+        if (events.dialogOpen() || events.anyHit()) continue;
+        signature = current;
+        pageSignature = reads;
+      }
       if (now >= until && held !== undefined) {
         const evidence = await waitBounded(
           outcomeWaitEvidence(held, observations[held.name], state, events, now),
@@ -1568,7 +1599,7 @@ const waitForChange = async (fields, options = {}) => {
     // passed always holds in full.
     return {
       ready: () => state.complete && (changed || progress.quietMs() >= quietFor ||
-        (answered = options.unchangedMs === undefined && progress.answered(Math.min(quietFor, settle)))),
+        (answered = options.unchangedMs === undefined && progress.answered(Math.min(quietFor, waitLimits.settle)))),
       settleMs: changed ? settle : 0,
       filled: state.filled,
       snapshot: JSON.stringify(state.values),
@@ -1576,7 +1607,7 @@ const waitForChange = async (fields, options = {}) => {
       problems: state.problems.length > 0 ? state.problems.join("; ") : changed ? "values changed but not yet holding" : "values unchanged",
       summary: (elapsed, looks) =>
         (changed ? "values changed"
-          : answered ? "values confirmed unchanged once the page answered the choice and went quiet for " + Math.min(quietFor, settle) + " ms"
+          : answered ? "values confirmed unchanged once the page answered the choice and went quiet for " + Math.min(quietFor, waitLimits.settle) + " ms"
           : "values confirmed unchanged after " + unchangedMs + " ms without progress") +
         ", after " + elapsed + " ms (" + looks + " looks)",
       result: { values: state.values, changed },
@@ -1741,7 +1772,7 @@ const waitForChange = async (fields, options = {}) => {
  * progress sign showing, so a loading sign or request the choice started must first go. After an
  * `action`, and without an `unchangedMs` of the code's own, the same values count sooner once the
  * page answered the choice as `waitForOutcome` reads an answer: it reacted, then showed no progress
- * for `stableMs`, at least 1 s after the action returned.
+ * for `settle` (0.5 s), at least 1 s after the action returned.
  *
  * `waitForReady(control, { overlays, expand, dismiss, pending, until, editable, stableMs,
  * dismissLimit, watch, deadline, ...options })` waits before an action until the control's one visible
