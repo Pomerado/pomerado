@@ -124,8 +124,8 @@ or its text; read it there, and change it with its own buttons.
 
 ## Read the cart before and after
 
-Open the cart through the site's own cart link in its header or menu, never a cart address
-written into the code: a site can serve more than one cart page, and only its own link opens the
+Open the cart through the site's own cart link in its header or menu, and on to the full cart
+when that link opens a preview panel, never a cart address written into the code: a site can serve more than one cart page, and only its own link opens the
 one the account uses. Return a notice the cart shows about the cart or a line, such as a quantity
 it adjusted, in the site's own words.
 Read the cart's lines before the write, in the session and in the composed script; never
@@ -239,7 +239,8 @@ box the page pre-ticks to save a card and read it back unticked, never asking ab
 saved address or payment method the caller names as the caller-input skill says, asking rather
 than refusing when it matches none or several. Read every saved address the page lists,
 opening a list it collapses behind a control, and when checkout opens on its address step with
-none selected, choose there the same way; never add, edit or save an address. Choose it for this order only, never adding or
+none selected, choose there the same way, never adding or editing an address to do so. Choose it
+for this order only, never adding or
 saving a card, leaving the saved entries and the account's defaults as they are, and when
 the page shows that the choice changed a default, report it in its own output field (writes
 skill). A checkout tool takes an optional input for whether to use the credits, gift card balances
@@ -335,7 +336,7 @@ asked for as "standard", takes the free option the page offers that arrives soon
 shipment, in place of the tier the site presents as standard; with no free option, ask the caller
 to choose among the offered options, each with its fee where the page shows it, and an option to
 stop that orders nothing, rather than refusing. A paid option the page leaves
-unselected beside the chosen one is no reason to stop or ask. For any other tier left unset, choose the tier the
+unselected beside the option chosen for that shipment is no reason to stop or ask. For any other tier left unset, choose the tier the
 site presents as standard, not one sold as faster, larger or premium; when the site shows no
 standard tier, ask the caller which to use.
 
