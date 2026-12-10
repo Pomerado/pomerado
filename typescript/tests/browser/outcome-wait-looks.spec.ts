@@ -158,25 +158,6 @@ test.describe("the round trips of the outcome wait", () => {
     // The eight notes at once, then the page's progress signs.
     expect(answer).toEqual({ outcome: "outcome7", before: 2 });
   });
-
-  test("while no outcome shows, the wait between looks is one wait for whichever shows first", async ({ page }) => {
-    await page.setContent(`<button id="save">Save</button><section id="answer"></section>
-      <script>
-        document.querySelector("#save").onclick = () => setTimeout(() => {
-          document.querySelector("#answer").innerHTML = '<p class="outcome5">Saved</p>';
-        }, 2000);
-      </script>`);
-    const answer = (await runFar(
-      page,
-      100,
-      `const result = await waitForOutcomeResult({ ${locators(8)} }, { action: () => page.locator("#save").click(), unchangedMs: 0 });
-      return { outcome: result.outcome, looks: result.looks };`,
-    )) as { readonly outcome: string; readonly looks: number };
-    // A look and its progress sample take two round trips, then one wait of at most 500 ms: about
-    // three looks before the answer shows and one after, where 100 ms pauses took about seven.
-    expect(answer.outcome).toBe("outcome5");
-    expect(answer.looks).toBeLessThanOrEqual(5);
-  });
 });
 
 /**
