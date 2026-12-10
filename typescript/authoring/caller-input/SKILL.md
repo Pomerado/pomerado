@@ -319,9 +319,10 @@ already asked for, or to solve a CAPTCHA.
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
    (`method` and `date`) when the checkout shows them, which everyone sees unmasked, so
    never the address or card. Ask it with one `ask` call that writes the question and its
-   `order` in place, as in `ask({ confirm_order: { options, order: { currency, items, total } } })`,
-   never with `askOne` or an object of questions built before the call: a host reads what
-   the tool pays with from that call and may refuse to publish one asked another way.
+   `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
+   with its `options` when it is a choice, never with `askOne` or an object of questions
+   built before the call: a host reads what the tool pays with from that call and may refuse
+   to publish one asked another way.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;
