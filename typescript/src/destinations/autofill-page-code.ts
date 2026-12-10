@@ -1660,7 +1660,9 @@ const recordedChallengeVisible = async (fields) => {
  * field when they are none; otherwise its frames on the site count for the indicator too. Once
  * the indicator shows, on the marker's `urlPath` when it names one, the password field counts only
  * in the page's own document and in the first frame on the site that shows the indicator, and no
- * other frame is read for it.
+ * other frame is read for it. With `markerWaitMs`, the call first reads the marker alone again
+ * every 50 ms, in the primary page's frames on the site and on its `urlPath`, until it shows or
+ * that many milliseconds passed, and then reads all of the above once.
  */
 export const autofillSignedInCode = (
   targetId: string,
@@ -1675,10 +1677,10 @@ export const autofillSignedInCode = (
   authenticationOrigins: readonly string[] = [],
   popupFields: readonly string[] = [],
   urlPath?: string,
+  markerWaitMs = 0,
 ) =>
   `${primaryPageCode(targetId)}
 const popupOrigins = ${JSON.stringify(popups.map((popup) => popup.origin))};
-${openPopupsCode("primary", "popupOrigins", "openPopups")}
 const onSiteHost = ${hostOnSiteSource(siteHost)};
 const onSite = (frame) => {
   let host = "";
@@ -1739,6 +1741,20 @@ const signInFields = ${JSON.stringify(signInFields)};
 const challengeFields = ${JSON.stringify(challengeFields)};
 const popupFields = ${JSON.stringify(popupFields)};
 const urlPath = ${JSON.stringify(urlPath ?? null)};
+// The marker alone, read again until it shows or the call's wait passed, so a page that draws it
+// late is read as soon as it does. A read that throws, as on a frame that detaches, shows none.
+const markerUntil = Date.now() + ${markerWaitMs};
+const markerDrawn = async () => {
+  try {
+    return (urlPath === null || new URL(primary.url()).pathname === urlPath) &&
+      (selector === null || (await visibleIn(selector, primary.frames().filter(onSite))));
+  } catch {
+    return false;
+  }
+};
+while (Date.now() < markerUntil && !(await markerDrawn()))
+  await new Promise((resolve) => setTimeout(resolve, Math.min(50, markerUntil - Date.now())));
+${openPopupsCode("primary", "popupOrigins", "openPopups")}
 // A sign-in pop-up still open that still asks is a sign-in under way; otherwise its frames on the
 // site show the indicator as the primary page's do. One that closes as the host reads it shows
 // nothing.

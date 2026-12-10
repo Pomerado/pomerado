@@ -1339,6 +1339,11 @@ export const checkAutofillSignedIn = (input: {
   readonly challengeScreens?: AutofillScreens | undefined;
   /** The configured sign-in origins off the site, where a recorded challenge also counts. */
   readonly authenticationOrigins?: readonly string[] | undefined;
+  /**
+   * How long the call may first wait for the marker to show on the page as it is, as a page that
+   * draws its header late needs, before it reads the rest; none by default.
+   */
+  readonly markerWaitMs?: number | undefined;
 }): Effect.Effect<AutofillSignedInCheck> =>
   Effect.gen(function* () {
     const { indicator, page } = input;
@@ -1375,6 +1380,7 @@ export const checkAutofillSignedIn = (input: {
           input.authenticationOrigins ?? [],
           fieldsOf(true),
           indicator.urlPath,
+          input.markerWaitMs,
         ),
         15,
       )
