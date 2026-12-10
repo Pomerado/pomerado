@@ -116,7 +116,17 @@ it("drops characters that never show, as normalizeText does", () => {
 
 it("still matches a page that shows a short word for a different longer wanted word, a known limit", () => {
   expect(sameText("Ms", "Miss")).toBe(true);
-  expect(sameText("XL", "XXXL")).toBe(true);
+});
+
+it("never reads a word as short for one that only repeats its letters", () => {
+  const pairs: Pairs = [
+    ["X-Large", "XX-Large"],
+    ["X-Small", "XXX-Small"],
+    ["XL", "XXXL"],
+    ["Row A", "Row AA"],
+  ];
+  for (const [shown, wanted] of pairs)
+    expect(sameText(shown, wanted), `shown ${shown} | wanted ${wanted}`).toBe(false);
 });
 
 it("needs the same number of words in the same order", () => {

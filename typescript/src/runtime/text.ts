@@ -246,9 +246,10 @@ export const matchOption = (
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
  * such as Hindi, Thai and Japanese, still count. A word `shown` writes short, such as St for Saint
  * or Blvd for Boulevard, matches the full word in `wanted` when it starts with the same letter,
- * keeps its letters in order and is at most half as long. This holds only for words of Latin
- * letters, never inside an email, domain or file name. A short word in `wanted` never matches a
- * longer one in `shown`, so a wanted Pen never matches a shown Pencil. Both texts need the same
+ * keeps its letters in order, is at most half as long and lacks a letter the full word has, so X
+ * never stands for XX. This holds only for words of Latin letters, never inside an email,
+ * domain or file name. A short word in `wanted` never matches a longer one in `shown`, so a
+ * wanted Pen never matches a shown Pencil. Both texts need the same
  * number of words in the same order, and a word holding a digit or another symbol, such as a slash
  * or a bracket, must be the same word, so 12 never matches 123, C++ never matches C and Blue/Green
  * never matches Blue Green. A space, hyphen, dash, slash or parentheses between digits is one
@@ -268,7 +269,8 @@ export const matchOption = (
  * changed it, and never decides whether a write goes on. Every word and number of `wanted` must
  * appear in `shown`, in order. A word may be written short or in full either way, with the same
  * first letter, its letters in order and a short form of two letters or more, at most three fifths
- * as long as the full word, and of two letters when it is the full word's start. So Parkway
+ * as long as the full word, lacking a letter the full word has, and of two letters when it is the
+ * full word's start. So Parkway
  * matches PKWY, Suite matches STE and St matches Street, either way, while Main never matches
  * Martin, Mainland or M, Larkspur never matches Lark, Oakwood never matches Oak and Avenue never
  * matches Ave. A number reads as above and keeps its groups, though the site may pad a group of a
@@ -359,10 +361,12 @@ export const sameText = (
       .replace(/\((?=\p{N}+\)[\s/\-\u2010-\u2014]*\p{N})/gu, "")
       .replace(/(?<=\p{N})[\s/()\-\u2010-\u2014]+(?=\p{N})/gu, "-");
   // One word writes another short: same first letter, its letters in order in the other word,
-  // and at most half as long when `halfLength` holds, three fifths otherwise.
+  // which holds a letter it lacks, and at most half as long when `halfLength` holds, three fifths
+  // otherwise.
   const shortens = (short: string, full: string, halfLength: boolean) => {
     const latin = /^\p{Script=Latin}+$/u.test(short + full);
-    if (!latin || short[0] !== full[0]) return false;
+    if (!latin || short[0] !== full[0] || [...full].every((letter) => short.includes(letter)))
+      return false;
     if (halfLength ? short.length * 2 > full.length : short.length * 5 > full.length * 3)
       return false;
     let next = 0;
