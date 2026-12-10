@@ -50,6 +50,10 @@ separately are both applied as given, even when they're far apart.
    suggestion list or picker offered nothing, or a write finds a day disabled without the page
    saying why. Prefer not starting a refusal of an ambiguous value with it (below).
 3. Throw the error that matches what happened:
+   - A refusal the tool makes itself, because the caller's request can't be met as given or
+     breaks a rule the tool enforces, when it returns no declared refusal (writes skill):
+     `InvalidInput`, never a plain `Error` and never `InputNotApplied`, which is only for a valid
+     value the page didn't apply.
    - `InvalidInput`: the caller's value is wrong or the site does not offer it. It breaks a rule
      above, or is not among the options the page lists, such as a store missing from its
      picker. For a filter or checkbox list, prefer reading the options the control offers
