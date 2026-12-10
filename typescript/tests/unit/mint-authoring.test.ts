@@ -1614,6 +1614,20 @@ it("has a step read everything in one go and confirm a click from the site's ans
   );
 });
 
+// A tool that waited for its whole section to show no loading placeholders timed out on two the
+// site kept up beside the part it read, before it changed anything. A check after extracting that
+// the page did not re-render pays off only on a list that loads more as you scroll.
+it("has a step wait only for what it reads or acts on, and re-check a scrolling list after extracting", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
+  expect(core).toContain(
+    "Wait only for the part of the page you read or act on; a placeholder or changing region elsewhere is not a reason to keep waiting.",
+  );
+  expect(core).toContain(
+    "After extracting from a list that loads more as you scroll, confirm the page did not re-render under you: the same IDs for the rows you returned, the same values for the fields you returned, and the same URL as before extraction. If any changed, read again within the deadline.",
+  );
+});
+
 // A check for something neither the caller asked for nor the tool changes, or one that needs the
 // page to show something a correct run may not show, stops correct runs of every kind of tool. So
 // each check guards the caller's request or the tool's own change, a write's checks only what its
@@ -2012,7 +2026,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["390c08f4973c0d53913561db644a0ab694f98b867471d9564a6e0a2f4fa5c59b", "core"],
+    ["30136981ae60cf901a94b7f5761b5064283bb84e6ac13b2e89d2d873a9468f1a", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
