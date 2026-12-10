@@ -611,7 +611,8 @@ of no use to a caller.
   shorter or secondary one. When the page splits one value across elements, such as a maker
   line above a linked name or an author line above a title, return each part in its own field. Never drop either part.
 - Prefer a separate typed field for each fact over folding it into another field's text. Never
-  derive a value the page does not show.
+  derive a value the page does not show, and where it shows one, such as a total or the record's
+  own id, return the page's value over one the tool computes or takes from another field.
 - A field that is not a needed value is nullable, and it is null exactly when this record does
   not show it.
 - Never declare a field the code does not read. A field that is always null, empty or fixed is
