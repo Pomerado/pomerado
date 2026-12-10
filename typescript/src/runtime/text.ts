@@ -247,9 +247,9 @@ export const matchOption = (
  * such as Hindi, Thai and Japanese, still count. A word `shown` writes short, such as St for Saint
  * or Blvd for Boulevard, matches the full word in `wanted` when it starts with the same letter,
  * keeps its letters in order, is at most half as long and lacks a letter the full word has, so X
- * never stands for XX. This holds only for words of Latin
- * letters, never inside an email, domain or file name. A short word in `wanted` never matches a
- * longer one in `shown`, so a wanted Pen never matches a shown Pencil. Both texts need the same
+ * never stands for XX. This holds only for words of Latin letters, never inside an email,
+ * domain or file name. A short word in `wanted` never matches a longer one in `shown`, so a
+ * wanted Pen never matches a shown Pencil. Both texts need the same
  * number of words in the same order, and a word holding a digit or another symbol, such as a slash
  * or a bracket, must be the same word, so 12 never matches 123, C++ never matches C and Blue/Green
  * never matches Blue Green. A space, hyphen, dash, slash or parentheses between digits is one
