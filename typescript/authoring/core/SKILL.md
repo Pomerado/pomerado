@@ -961,8 +961,10 @@ deadline across navigation
 and first-page readiness, as in `references/navigation.ts`. Readiness polling and every re-check
 below only observe: do not repeat `goto`, reload, login, submission, the action that caused the
 change or another action inside them. Preserve site/path and account guards while waiting.
-Wait for the values you will return, not for their containers or the rest of the page. A record
-is ready when each value you return is filled in and reads the same on two looks
+Wait for the values you will return, not for their containers or the rest of the page.
+Wait only for the part of the page you read or act on; a placeholder or changing region
+elsewhere is not a reason to keep waiting.
+A record is ready when each value you return is filled in and reads the same on two looks
 (`waitForValues`): two consecutive identical reads, the first included. Call it after a step
 that changed the page, and never again on a page nothing changed since. A list is ready when
 the rows you return, the first `limit` from the page's
@@ -994,9 +996,10 @@ for the committed state
 waits: re-check the condition until it holds or the budget ends, then throw `OperationFailure`
 naming what was last observed and what was expected. Never swallow a failed wait and continue
 (`try { await wait } catch {}`): either the condition is required, so throw, or it is not, so do
-not wait for it. After extracting, confirm the page did not re-render under you: the same IDs
-for the rows you returned, the same values for the fields you returned, and the same URL as
-before extraction. If any changed, read again within the deadline.
+not wait for it.
+After extracting from a list that loads more as you scroll, confirm the page did not re-render
+under you: the same IDs for the rows you returned, the same values for the fields you returned,
+and the same URL as before extraction. If any changed, read again within the deadline.
 Build any check that values stopped changing from stable keys, such as record IDs, names and
 prices, never from text that changes on its own, such as a countdown, a timer, a rotating badge
 or a live viewer count.
