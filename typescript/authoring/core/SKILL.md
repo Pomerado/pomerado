@@ -250,7 +250,9 @@ exception: it is optional unless the task can't run without it (below).
   on what it buys and how many, each paid option, the price or total against a limit the caller
   set, the address, the payment and the final confirm with the items and total it showed. Compare
   a value with the caller's input only where the page shows it in full; a summary that shows only
-  part of it is unknown, not a mismatch. A repair's first move on a check that stopped a run where
+  part of it is unknown, not a mismatch.
+  Don't require the page's text to match exactly: sites add to, shorten and reword their labels.
+  A repair's first move on a check that stopped a run where
   the task went right is to loosen it, or remove it when it guards neither the caller's request nor
   the tool's own change, not to add another; a check on what a write's action depends on stays,
   and the repair fixes how it reads and matches the page.
