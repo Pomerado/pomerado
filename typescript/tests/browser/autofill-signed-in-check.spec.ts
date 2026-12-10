@@ -71,6 +71,7 @@ const checkPage = async (
     readonly challengeScreens?: AutofillScreens;
     readonly frames?: Readonly<Record<string, string>>;
     readonly urlPath?: string;
+    readonly markerWaitMs?: number;
   } = {},
 ) => {
   await page.route(/^https:\/\//u, (route) => {
@@ -91,6 +92,7 @@ const checkPage = async (
         ? {}
         : { authenticationOrigins: options.authenticationOrigins }),
       ...(options.challengeScreens === undefined ? {} : { challengeScreens: options.challengeScreens }),
+      ...(options.markerWaitMs === undefined ? {} : { markerWaitMs: options.markerWaitMs }),
     }),
   );
 };
@@ -296,6 +298,23 @@ test("an unrelated security settings form on the account page does not block sig
     signedIn: true,
     url: `${site}/account`,
   });
+});
+
+// A marker the page draws after the check began is read as soon as it shows, within the call's
+// wait, and not at its end. Without a wait, the call reads the page as it is.
+test("the signed-in check waits within its call for a marker the page draws late", async ({ page }) => {
+  const late = `<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '${marker}'), 500)</script>`;
+  expect(await checkPage(page, late, null, screens)).toEqual({
+    signedIn: false,
+    failed: "indicator_not_visible",
+    url: `${site}/account`,
+  });
+  const began = Date.now();
+  expect(await checkPage(page, late, null, screens, "/account", { markerWaitMs: 10_000 })).toEqual({
+    signedIn: true,
+    url: `${site}/account`,
+  });
+  expect(Date.now() - began).toBeLessThan(5_000);
 });
 
 test("an account page below an auth URL prefix still accepts an unrelated security form", async ({ page }) => {
