@@ -1137,7 +1137,7 @@ export const inspectAutofillStep = (input: {
           )
         : [];
     const inspected = yield* page
-      .execute(autofillStepCode(page.targetId, step, judgment, undefined, hostFilled), 15)
+      .execute(autofillStepCode(page.targetId, step, judgment, undefined, hostFilled), 30)
       .pipe(Effect.flatMap(Schema.decodeUnknown(Located)), Effect.either);
     if (inspected._tag === "Left")
       return {

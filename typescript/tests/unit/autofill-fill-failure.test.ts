@@ -58,7 +58,11 @@ it("refuses an initial focus whose reply was lost before any credential reached 
     ["synthetic-password"],
     () => {},
   );
-  expect(report).toMatchObject({ outcome: "refused", reason: "page_unavailable" });
+  expect(report).toMatchObject({
+    outcome: "refused",
+    reason: "page_unavailable",
+    failureDetail: { operation: "autofill.fill", context: { call: "focus", slot: "password" } },
+  });
 });
 
 it("keeps atomic insertion uncertain when it reached the site but its reply was lost", async () => {
