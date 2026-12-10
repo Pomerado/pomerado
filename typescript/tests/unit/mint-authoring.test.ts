@@ -1598,7 +1598,8 @@ it("has the site's reply to an action's request count over what the page shows",
 
 // A tool that read a step's values and presence checks one locator call at a time paid a round
 // trip for each, and one that waited a set time after a click the site had already answered paid
-// that time on every run.
+// that time on every run. One that opened another page to prove an action the page it left already
+// confirmed, or read the same page again, paid a page load or a read for nothing.
 it("has a step read everything in one go and confirm a click from the site's answer", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
@@ -1607,6 +1608,9 @@ it("has a step read everything in one go and confirm a click from the site's ans
   );
   expect(core).toContain(
     "When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed time.",
+  );
+  expect(core).toContain(
+    "After an action, trust the site's own confirmation on the page it leaves you on. Open another page to check only when that confirmation is missing or doesn't name what you did. Read each page once, after it settles.",
   );
 });
 
@@ -2008,7 +2012,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["fb57332fbd9fd2c7158aa515f8d55578f605967ada56a5b7b39661629c167b9c", "core"],
+    ["390c08f4973c0d53913561db644a0ab694f98b867471d9564a6e0a2f4fa5c59b", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
