@@ -959,7 +959,8 @@ Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of
 your own that reads every condition in one `evaluate` per pass;
-`count()` and `isVisible()` only observe the current instant. Share one bounded navigation
+`count()` and `isVisible()` only observe the current instant: never wait by probing states one
+after another; name them all in one `waitForOutcome`. Share one bounded navigation
 deadline across navigation
 and first-page readiness, as in `references/navigation.ts`. Readiness polling and every re-check
 below only observe: do not repeat `goto`, reload, login, submission, the action that caused the
