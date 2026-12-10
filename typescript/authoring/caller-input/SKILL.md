@@ -318,7 +318,10 @@ already asked for, or to solve a CAPTCHA.
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
    (`method` and `date`) when the checkout shows them, which everyone sees unmasked, so
-   never the address or card.
+   never the address or card. Ask it with one `ask` call that writes the question and its
+   `order` in place, as in `ask({ confirm_order: { options, order: { currency, items, total } } })`,
+   never with `askOne` or an object of questions built before the call: a host reads what
+   the tool pays with from that call and may refuse to publish one asked another way.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;
@@ -327,7 +330,8 @@ already asked for, or to solve a CAPTCHA.
 
    With an array or an object, `ask` returns one answer per question id, so read
    `answer.<id>`, as in `answer.seat`.
-   For one question, `askOne("seat", { options })` returns that answer directly.
+   For one question other than a purchase's final confirm, `askOne("seat", { options })`
+   returns that answer directly.
    One ask takes up to eight questions, with up to 50 options per choice. A choice
    returns the chosen `value`, a multi-choice an array of values. Write answers into
    the next call's code with `JSON.stringify`.
