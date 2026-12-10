@@ -1335,6 +1335,19 @@ describe("the publication policy", () => {
     );
   });
 
+  // A throw on what the site itself shows, such as a redirect to another item, reads as a broken
+  // tool and starts a repair with nothing to fix; only the tool's own faults and the caller's
+  // input throw.
+  it("finds a throw on a state the site shows", () => {
+    const wrongFailure = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+      publicationOutputPolicy.indexOf("Strict name check:"),
+    );
+    expect(wrongFailure).toContain(
+      "So is a throw on any other state the site itself shows, a page it serves in place of the expected one included, other than a block, a challenge, its rate limit, a sign-in page, a code or step-up check or a card's approval page, which the host handles: return it as an outcome the output schema declares, with the site's own words. Throw only for the tool's own fault, such as a missing control the site always has, a broken selector or a value the tool set that the page did not keep, or for the caller's input.",
+    );
+  });
+
   // A site that quietly stops answering a data call can still show its no-results message while
   // another part of the same page shows results for the same inputs. Returning that as an honest
   // empty list hides the site's failure. The rule sits in the output rules, which the review and
