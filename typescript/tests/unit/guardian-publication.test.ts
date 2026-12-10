@@ -1343,6 +1343,19 @@ describe("the publication policy", () => {
     );
   });
 
+  // A throw on what the site itself shows, such as a redirect to another item, reads as a broken
+  // tool and starts a repair with nothing to fix; only the tool's own faults and the caller's
+  // input throw.
+  it("finds a throw on a state the site shows", () => {
+    const wrongFailure = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+      publicationOutputPolicy.indexOf("Strict name check:"),
+    );
+    expect(wrongFailure).toContain(
+      "So is a throw, in a read or in a write before its first commit mark, that replaces a state the site clearly shows about the request, such as an item it says is unavailable, where the skills give no throw for it: return it as an outcome the output schema declares, with the site's own words. A tool's own fault and a refusal of the caller's input stay throws; a block, a challenge, a rate limit, a sign-in page, a code or step-up check and a card's approval page stay with the host, and a borderline case is a follow-up to name in the rationale, not a finding.",
+    );
+  });
+
   // A site that quietly stops answering a data call can still show its no-results message while
   // another part of the same page shows results for the same inputs. Returning that as an honest
   // empty list hides the site's failure. The rule sits in the output rules, which the review and

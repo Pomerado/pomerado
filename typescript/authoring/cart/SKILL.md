@@ -124,6 +124,10 @@ or its text; read it there, and change it with its own buttons.
 
 ## Read the cart before and after
 
+Open the cart through the site's own cart link in its header or menu, and on to the full cart
+when that link opens a preview panel, never a cart address written into the code: a site can serve more than one cart page, and only its own link opens the
+one the account uses. Return a notice the cart shows about the cart or a line, such as a quantity
+it adjusted, in the site's own words.
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
 confirm the add or quantity change from the site's reply to the request that made it, as the
@@ -233,7 +237,10 @@ where the host fills a card and the site takes a typed one, the host's card; on 
 only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
 box the page pre-ticks to save a card and read it back unticked, never asking about it. Take a
 saved address or payment method the caller names as the caller-input skill says, asking rather
-than refusing when it matches none or several. Choose it for this order only, never adding or
+than refusing when it matches none or several. Read every saved address the page lists,
+opening a list it collapses behind a control, and when checkout opens on its address step with
+none selected, choose there the same way, never adding or editing an address to do so. Choose it
+for this order only, never adding or
 saving a card, leaving the saved entries and the account's defaults as they are, and when
 the page shows that the choice changed a default, report it in its own output field (writes
 skill). A checkout tool takes an optional input for whether to use the credits, gift card balances
@@ -242,7 +249,9 @@ ask before the commit mark, as for the payment method. A paid add-on within the 
 such as a protection plan for the item bought, is an input or a question too. A paid membership,
 subscription or trial the checkout offers is
 outside its purpose: decline it without asking, never accept it without an input the caller set,
-and handle its pop-up as conditional (the forms skill), since it shows only to some accounts.
+and handle its pop-up as conditional (the forms skill), since it shows only to some accounts. A panel the
+site shows between the cart and checkout offering more items is conditional too: go on through
+its own continue control, adding nothing.
 
 ## Minimums and refusals
 
@@ -317,7 +326,8 @@ shows a dialog saying so, rather than showing an error. Read the store's and the
 before waiting for the add control, and return the state the site shows, in its own words, as the
 refusal for the item, as for one out of stock, before any commit mark, setting the address
 included, never pressing past such a dialog or retrying. Never wait out a timeout for
-a control the page replaced. An item the store lists only on a menu it serves at other hours can't
+a control the page replaced. A prompt to check availability shown in
+place of an answer is no answer: press it and read what the site then shows. An item the store lists only on a menu it serves at other hours can't
 be ordered now: return that as the item's refusal, naming that menu and its hours.
 
 When the order must take one of a service's tiers of speed, class or service level, take the
@@ -325,7 +335,8 @@ caller's choice from an optional input and keep it as given. A delivery speed le
 asked for as "standard", takes the free option the page offers that arrives soonest, for each
 shipment, in place of the tier the site presents as standard; with no free option, ask the caller
 to choose among the offered options, each with its fee where the page shows it, and an option to
-stop that orders nothing, rather than refusing. For any other tier left unset, choose the tier the
+stop that orders nothing, rather than refusing. A paid option the page leaves
+unselected beside the option chosen for that shipment is no reason to stop or ask. For any other tier left unset, choose the tier the
 site presents as standard, not one sold as faster, larger or premium; when the site shows no
 standard tier, ask the caller which to use.
 
@@ -361,10 +372,11 @@ typed as the core skill says.
 
 Prefer returning each line bought with its quantity, its unit when the site sells it by weight or
 measure, its unit price, with the unit it is per when the page shows one, and its line total, read
-with `readPrice` in the currency the page shows (the core skill's output fields), and each fee as its
-own entry, by its name on the site and its amount, with the tip and any discount in their own
+with `readPrice` in the currency the page shows (the core skill's output fields), and each fee, one the page
+shows under a line included, as its own entry, by its name on the site and its amount, with the tip and any discount in their own
 fields. Return each credit, gift card balance or promotion applied as its own entry the same way,
-with the total before them and the amount charged after them. This output is a suggestion, separate from the `order` a
+with the total before them and the amount charged after them. When the order leaves in the cart
+a line of an item it bought, report that line. This output is a suggestion, separate from the `order` a
 purchase's final confirm passes (the caller-input skill), which has its own fixed fields.
 
 Prefer avoiding these, which fit the tool to the build's one order:

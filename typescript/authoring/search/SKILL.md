@@ -109,7 +109,9 @@ instead: a small default keyed by field name, with every other field through its
 the results once the rows you return
 have their key fields, filled in and holding still (`waitForRows`). When the site marks results
 as suggestions rather than matches, such as "no exact matches, showing similar items", return
-that. Keep the matches apart from related items, recommendations and sponsored carousels, and
+that. A search the site sends to a category or brand page in place of its results
+lists that page's products as the results, with that page's name as `applied_query` and
+`query_corrected` true (below). Keep the matches apart from related items, recommendations and sponsored carousels, and
 mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
 skill's "Results, related records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
