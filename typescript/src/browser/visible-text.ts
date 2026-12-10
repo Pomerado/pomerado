@@ -47,9 +47,9 @@ export const visuallyHiddenCode = String.raw`  const clipsOverflow = (value) => 
 
 /**
  * Page code for a Kernel call body, where `page` is in scope: paste it at the top of the code
- * string, then read values with `visibleText`, `visibleTexts` or `readRows` and your verified
- * Playwright locators. They read only the text a person sees on the rendered page, never the
- * text of a hidden element, a script, a style or a template.
+ * string, then read values with `visibleText`, `visibleTexts`, `readRows` or `readPageFields` and
+ * your verified Playwright locators. They read only the text a person sees on the rendered page,
+ * never the text of a hidden element, a script, a style or a template.
  *
  * - `visibleText(locator, { as, lines, maxLength }?)` returns the text of the locator's one
  *   rendered match. A hidden match is skipped, so a locator that matches a hidden copy beside the
@@ -73,9 +73,26 @@ export const visuallyHiddenCode = String.raw`  const clipsOverflow = (value) => 
  *   }, { limit: 20 });
  *   ```
  *
- * They read the page as it is now and never wait: wait for the answer first, for example with
- * `waitForOutcome`. They never change the page. They do not read into an iframe (read its frame's
- * locator instead), they read a panel collapsed by size alone, such as `max-height: 0` with
+ * - `readPageFields(ready, fields, { as, lines, maxLength, timeout }?)` reads every value and
+ *   presence check a step needs in one call. It waits once, with `waitFor`, for the first match of
+ *   `ready`, a locator for an element the drawn page shows, to be visible (`timeout` 30 s by
+ *   default), then reads each field in one `page.evaluate` in the main frame of `ready`'s page.
+ *   `fields` maps each name to a CSS selector, or to
+ *   `{ selector, attribute?, value?, as?, lines? }`, matched as `document.querySelectorAll`
+ *   matches it, and as `page.locator(selector)` does
+ *   outside shadow roots and frames: a target in a shadow root, open or closed, or in an iframe
+ *   reads as missing, so read it on its own. It returns one record per name: `count`, the
+ *   matches, as `count()` counts them; `visible`, those Playwright calls visible, as
+ *   `filter({ visible: true })` keeps them and `isVisible()` judges a single match; `text`, the
+ *   first rendered match's text as `visibleText` reads it, or null when none is rendered; with
+ *   `attribute`, the first match's attribute as `first().getAttribute()` reads it, such as a
+ *   button's `disabled`; with `value: true`, the first match's value as `inputValue()` reads an
+ *   input, textarea or select's. Each is null when nothing matches, so a target the page lacks
+ *   reads `{ count: 0, visible: 0, text: null }`.
+ *
+ * They read the page as it is now and never wait, apart from `readPageFields`' one wait: wait for
+ * the answer first, for example with `waitForOutcome`. They never change the page. They do not
+ * read into an iframe (read its frame's locator instead), they read a panel collapsed by size alone, such as `max-height: 0` with
  * `overflow: hidden`, as visible, and they treat an absolutely positioned slide placed beyond the
  * page's width, as some carousels do, as hidden.
  *
@@ -109,7 +126,8 @@ export const visuallyHiddenCode = String.raw`  const clipsOverflow = (value) => 
  * - `ambiguous`: `visibleText` found several rendered matches (`matched`, `rendered`). Scope the
  *   locator to one, or use `visibleTexts` or `readRows` for a list.
  * - `too_long`: a value is longer than `maxLength` (`length`, `maxLength`, and `field` and `row`
- *   in `readRows`), which usually means the locator names a container rather than the value.
+ *   in `readRows`, `field` in `readPageFields`), which usually means the locator names a container
+ *   rather than the value.
  */
 export const visibleTextCode = String.raw`
 const visibleTextFailure = (reason, message, detail) =>
@@ -205,6 +223,40 @@ ${visuallyHiddenCode}
     visit(root);
     return normalize(parts.join(""), { lines });
   };
+  if (arg.page !== undefined) {
+    // Playwright's isVisible: a box with area that checkVisibility() and visibility show, or for
+    // display: contents a visible child element or text.
+    const playwrightVisible = (element) => {
+      const computed = style(element);
+      const area = (rect) => rect.width > 0 && rect.height > 0;
+      if (computed.display === "contents")
+        return [...element.childNodes].some((child) => {
+          if (child.nodeType === Node.ELEMENT_NODE) return playwrightVisible(child);
+          if (child.nodeType !== Node.TEXT_NODE) return false;
+          const range = document.createRange();
+          range.selectNode(child);
+          return area(range.getBoundingClientRect());
+        });
+      return element.checkVisibility() && computed.visibility === "visible" && area(element.getBoundingClientRect());
+    };
+    const fields = {};
+    for (const [name, field] of arg.page) {
+      // excluded() reads the mode from arg.
+      arg.as = field.as;
+      const matches = [...document.querySelectorAll(field.selector)];
+      const shown = matches.find((element) => rendered(element, null));
+      const text = shown === undefined ? null : read(shown, field.lines);
+      if (text !== null && text.length > arg.maxLength) return { tooLong: { field: name, length: text.length } };
+      const first = matches[0];
+      const record = { count: matches.length, visible: matches.filter(playwrightVisible).length, text };
+      if (field.attribute !== null) record.attribute = first?.getAttribute(field.attribute) ?? null;
+      if (field.value)
+        record.value = first instanceof HTMLInputElement || first instanceof HTMLTextAreaElement
+          || first instanceof HTMLSelectElement ? first.value : null;
+      fields[name] = record;
+    }
+    return { fields };
+  }
   if (arg.fields === undefined)
     return elements.map((element) => (rendered(element, null) ? read(element, arg.lines) : null));
   const rows = elements.filter((element) => rendered(element, null));
@@ -286,5 +338,30 @@ const readRows = async (rows, fields, options = {}) => {
         + " characters, over the " + maxLength + " limit",
       { ...answer.tooLong, maxLength });
   return answer.records;
+};
+const readPageFields = async (ready, fields, options = {}) => {
+  const { as, lines, maxLength } = visibleTextOptions(options);
+  const named = Object.entries(fields).map(([name, field]) => {
+    const spec = typeof field === "string" ? { selector: field } : field;
+    if (typeof spec?.selector !== "string") throw new TypeError("field " + name + " needs a selector");
+    return [name, {
+      selector: spec.selector,
+      attribute: spec.attribute ?? null,
+      value: spec.value === true,
+      as: visibleTextOptions({ as: spec.as ?? as }).as,
+      lines: spec.lines === undefined ? lines : spec.lines === true,
+    }];
+  });
+  // The one wait is a Playwright locator wait, which a host's page wrappers see, on an element the
+  // page shows. The one read is a page evaluate: no selector engine call, whose lookup can walk
+  // the whole DOM on each count or evaluateAll.
+  await ready.first().waitFor({ state: "visible", timeout: options.timeout ?? 30000 });
+  const answer = await ready.page().evaluate(
+    "(" + visibleTextPage + ")([], " + JSON.stringify({ as, lines, maxLength, page: named }) + ")");
+  if (answer.tooLong !== undefined)
+    throw visibleTextFailure("too_long",
+      "field " + answer.tooLong.field + " has " + answer.tooLong.length + " characters, over the " + maxLength + " limit",
+      { ...answer.tooLong, maxLength });
+  return answer.fields;
 };
 `;

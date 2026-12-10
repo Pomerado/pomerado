@@ -1596,6 +1596,20 @@ it("has the site's reply to an action's request count over what the page shows",
   );
 });
 
+// A tool that read a step's values and presence checks one locator call at a time paid a round
+// trip for each, and one that waited a set time after a click the site had already answered paid
+// that time on every run.
+it("has a step read everything in one go and confirm a click from the site's answer", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
+  expect(core).toContain(
+    "Read everything a step needs, its values and the presence checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one call.",
+  );
+  expect(core).toContain(
+    "When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed time.",
+  );
+});
+
 // A check for something neither the caller asked for nor the tool changes, or one that needs the
 // page to show something a correct run may not show, stops correct runs of every kind of tool. So
 // each check guards the caller's request or the tool's own change, a write's checks only what its
@@ -1994,7 +2008,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["48a9592bd13b49554d4ed7964bfcd57ba3cca657d2e15cdc3ca6f9f0de5b3572", "core"],
+    ["a8de7b64554a71edb01be80d71701c8df3fd4ae1363f43078b448e5dc91938db", "core"],
     ["87632c3435858901b17a50a00a871c205031bcd671e555ca466df70ac9e56094", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
