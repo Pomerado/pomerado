@@ -485,6 +485,190 @@ test("an already-settled page adds no extra delay", async ({ page }) => {
   expect(sinceAnswer).toBeLessThan(2000);
 });
 
+/**
+ * Results on a site page whose "Pets allowed" filter runs `onclick`, an async script body with
+ * `sleep(ms)` and `redraw(names)` in scope. The site answers `/api/<ms>` that many milliseconds
+ * later with one room.
+ */
+const filterSite = async (page: Page, onclick: string) => {
+  const origin = "https://rooms.example.test";
+  await page.route(`${origin}/**`, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/")) {
+      await new Promise((resolve) => setTimeout(resolve, Number(path.slice("/api/".length))));
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(["Garden room"]) });
+      return;
+    }
+    await route.fulfill({
+      contentType: "text/html",
+      body: `<button type="button">Pets allowed</button>
+        <section id="answer">${rooms.replace("</ul>", "<li>Loft room</li></ul>")}</section>
+        <script>
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const redraw = (names) => {
+            document.querySelector("#answer").innerHTML =
+              '<ul aria-label="Rooms">' + names.map((name) => "<li>" + name + "</li>").join("") + "</ul>";
+          };
+          document.querySelector("button").onclick = async () => { ${onclick} };
+        </script>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+};
+
+const unfiltered = ["Garden room", "Courtyard room", "Loft room"];
+
+/** `filterBody` on `waitForOutcomeResult`, which `waitCode` declares, with how long after the action it answered. */
+const filterResultBody = (options: string) => `
+  const answer = page.locator("#answer");
+  const result = await waitForOutcomeResult({
+    failed: answer.getByRole("alert"),
+    empty: answer.getByText("No rooms match your dates", { exact: true }),
+    results: answer.getByRole("list", { name: "Rooms", exact: true }),
+  }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), ${options} });
+  return { shown: result.outcome, afterMs: result.afterMs, rooms: await answer.getByRole("listitem").allInnerTexts() };
+`;
+
+/** How long after its action a `filterResultBody` wait answered, in milliseconds. */
+const afterMs = (answer: { result?: unknown }) => (answer.result as { afterMs?: number } | undefined)?.afterMs ?? Number.NaN;
+
+test("a filter the site answers at once, leaving the list as it was, ends its hold once the page went quiet", async ({
+  page,
+}) => {
+  // The site answers at 200 ms and the list stays as it was: the page answered the filter, so the
+  // list counts once it was quiet for the settle window and a second has passed. The unchanged
+  // window alone never lets it count before 2 s.
+  await filterSite(page, `await fetch("/api/200");`);
+  const answer = await call(page, filterResultBody("timeout: 8000"), waitCode);
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(afterMs(answer)).toBeGreaterThanOrEqual(1000);
+  expect(afterMs(answer)).toBeLessThan(2000);
+  // An unchanged window the code passes holds in full.
+  const held = await call(page, filterResultBody("timeout: 8000, unchangedMs: 2000"), waitCode);
+  expect(held).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(afterMs(held)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a response from another site is no reaction, so a list the page redraws late is the answer", async ({
+  page,
+}) => {
+  // The filter's click sends another site a beacon that answers at 150 ms, which a response
+  // outcome's look sees, and the page redraws the list on its own at 1.4 s.
+  await page.route("https://beacon.example.net/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } });
+  });
+  await filterSite(
+    page,
+    `fetch("https://beacon.example.net/hit", { method: "POST", mode: "no-cors" }); await sleep(1400); redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        saved: { response: { url: /\\/save$/ } },
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
+test("an in-between answer the code named shows the page still working, so the list it redraws late is the answer", async ({
+  page,
+}) => {
+  // The page says it is searching from 150 ms, with no request, and redraws the list at 1.5 s.
+  await filterSite(
+    page,
+    `await sleep(150);
+      document.querySelector("#answer").insertAdjacentHTML("beforeend", "<p>Searching for rooms</p>");
+      await sleep(1350);
+      redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        searching: answer.getByText("Searching for rooms", { exact: true }),
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), pending: "searching", timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
+test("a loading sign that shows once the page went quiet holds the list until the redraw", async ({ page }) => {
+  // The site answers at 200 ms, the page shows it is busy from 1 s, as the hold could first end,
+  // and it redraws the list at 1.6 s.
+  await filterSite(
+    page,
+    `const answer = document.querySelector("#answer");
+      await fetch("/api/200");
+      await sleep(800);
+      answer.setAttribute("aria-busy", "true");
+      await sleep(600);
+      answer.removeAttribute("aria-busy");
+      redraw(["Garden room"]);`,
+  );
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room"] },
+  });
+});
+
+test("a filter the page shows no reaction to keeps the whole hold, so a list it redraws late is the answer", async ({
+  page,
+}) => {
+  // No request, no loading sign, no change until the list redraws at 1.8 s: the list from before
+  // the filter is no answer for the whole unchanged window.
+  await filteredResults(page, "replace", 1800);
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room", "Courtyard room"] },
+  });
+  // Left as it was, it counts only once the window ends.
+  await filteredResults(page, "same");
+  const same = await call(page, timed(filterBody("timeout: 8000")));
+  expect(same).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(same)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a second request the filter starts after its first answer holds the list until the redraw", async ({
+  page,
+}) => {
+  // The first request ends at 200 ms; the second starts at 600 ms and redraws the list at 1.4 s.
+  await filterSite(page, `await fetch("/api/200"); await sleep(400); redraw(await (await fetch("/api/800")).json());`);
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room"] },
+  });
+});
+
+test("a loading sign the filter shows holds the list for the settle window after it goes", async ({ page }) => {
+  // The site answers at 200 ms, but the list stays busy until 1.5 s: the page is quiet only after.
+  await filterSite(
+    page,
+    `const answer = document.querySelector("#answer");
+      answer.setAttribute("aria-busy", "true");
+      await fetch("/api/200");
+      await sleep(1300);
+      answer.removeAttribute("aria-busy");`,
+  );
+  const answer = await call(page, timed(filterBody("timeout: 8000")));
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(answer)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a site request still in flight keeps the whole hold after the page answered the filter", async ({
+  page,
+}) => {
+  // The filter's request ends at 900 ms, and another starts at 1.1 s and runs past 2 s: the page
+  // never goes quiet inside the window, so the list counts only once it ends.
+  await filterSite(page, `await fetch("/api/900"); await sleep(200); await fetch("/api/1400");`);
+  const answer = await call(page, timed(filterBody("timeout: 8000")));
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(answer)).toBeGreaterThanOrEqual(2000);
+});
+
 test("an action that loads a new page waits for that page's answer", async ({ page }) => {
   const origin = "https://rooms.example.test";
   await page.route(`${origin}/**`, async (route) => {

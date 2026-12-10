@@ -1136,6 +1136,52 @@ test("a total that stays the same counts only after the loading sign went", asyn
   expect(quiet.ms).toBeLessThan(2000);
 });
 
+/** Chooses 3 guests as the wait's action, with the default windows, and adds how long after it the wait returned. */
+const defaultChangeBody = `
+  const read = await waitForChange({ total: page.locator("#total") }, {
+    action: () => page.locator("#guests").selectOption("3", { timeout: 1000 }),
+  });
+  return { ...read, ms: waitReport().at(-1).elapsedMs };`;
+
+test("a total the site answers the choice with at once, unchanged, counts once the page went quiet", async ({
+  page,
+}) => {
+  // The site answers at 200 ms with the same total: the page answered the choice, so the total
+  // counts once it was quiet for the settle window and a second has passed. Quiet alone never lets
+  // it count before 2 s.
+  await site(
+    page,
+    `<label>Guests <select id="guests"><option>2</option><option>3</option></select></label>
+    <p id="total">$240</p>
+    <script>
+      document.querySelector("#guests").onchange = async () => {
+        document.querySelector("#total").textContent = await (await fetch("/quote")).json();
+      };
+    </script>`,
+    async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return { body: JSON.stringify("$240") };
+    },
+  );
+  const answered = (await call(page, defaultChangeBody)).result as { values: unknown; changed: boolean; ms: number };
+  expect(answered).toMatchObject({ values: { total: "$240" }, changed: false });
+  expect(answered.ms).toBeGreaterThanOrEqual(1000);
+  expect(answered.ms).toBeLessThan(2000);
+});
+
+test("a choice the page shows no reaction to keeps the whole unchanged window, so a late total is the new one", async ({
+  page,
+}) => {
+  // Nothing the wait watches moves until the total changes at 1.8 s.
+  await quotePage(page, "$360", 1800);
+  expect((await call(page, defaultChangeBody)).result).toMatchObject({ values: { total: "$360" }, changed: true });
+  // Left as it was, the total counts only once the page was quiet for the whole window.
+  await quotePage(page, "$240", null);
+  const same = (await call(page, defaultChangeBody)).result as { values: unknown; changed: boolean; ms: number };
+  expect(same).toMatchObject({ values: { total: "$240" }, changed: false });
+  expect(same.ms).toBeGreaterThanOrEqual(2000);
+});
+
 test("a hold timer the choice starts is no progress for a value wait, so an unchanged total still returns", async ({
   page,
 }) => {
