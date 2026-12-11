@@ -121,9 +121,9 @@ export default defineOperation(
             return undefined;
           });
           if (shown === "confirmation")
-            return { state: "submitted", reference: (await confirmation.getAttribute("data-reference")) ?? "" };
+            return { state: "submitted", reference: (await confirmation.getAttribute("data-reference", { timeout: waitLimits.action })) ?? "" };
           const same = shown === "form" &&
-            (await form.getAttribute("data-form-id")) === ${JSON.stringify(form.formId)};
+            (await form.getAttribute("data-form-id", { timeout: waitLimits.action })) === ${JSON.stringify(form.formId)};
           return same ? { state: "waiting" } : { state: "changed" };
         `,
       });
