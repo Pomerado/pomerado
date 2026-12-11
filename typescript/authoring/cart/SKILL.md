@@ -52,8 +52,9 @@ an add places no order, and a checkout still chooses its address as below. Set t
 "Configure, then read" in the core skill says before adding the product: a value the product
 does not offer throws `InvalidInput` with `field` and `available`. Then read back the version
 the page selected, its item ID where the page shows one and each group's value, and return them.
-Unless the caller asked for a subscription or recurring delivery, choose the one-time purchase
-and read back that it took, or refuse before the add's commit mark when the page offers none.
+When the page offers a subscription or recurring delivery the caller didn't ask for, choose the
+one-time purchase, whatever the page preselects, and read back that it took, or refuse before the
+add's commit mark when it offers no one-time purchase.
 Prefer reading as an option group's default the choices the site's item data marks as default,
 or the page preselects when the item's options open, not ones it shows selected in a group a
 pick opens. A caller then sends only the options it changes; the writes skill says when an
