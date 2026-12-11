@@ -1328,12 +1328,14 @@ export type AutofillScreens = readonly {
  * indicator counts in its frames on the site too. Once the indicator shows on its path, a password
  * field counts only in the page's own document and in the frame the indicator shows in: no other
  * frame is read for one, so the check waits for no frame still loading, such as a bot check's or
- * an ad's. Before an indicator with a selector shows, a password field counts only in a frame whose
- * own address is on the site or one of `authenticationOrigins`: another site's frame, such as an
- * ad's, a tracker's or a bot check's, an about:blank or about:srcdoc frame and a frame still
- * loading are not read for one, and the indicator not showing fails the check anyway. A frame in
- * the page whose read throws, as one that detaches during the check,
- * shows nothing, and the other frames are still read; the page's own document is read as before.
+ * an ad's. Before an indicator with a selector shows, a password field counts only in a frame on
+ * the site or one of `authenticationOrigins`, as a recorded challenge field does, an about:blank or
+ * about:srcdoc frame by the address above it and a frame still loading by its frame element's src:
+ * another site's frame, such as an ad's, a tracker's or a bot check's, is not read for one. A
+ * sign-in form only in such a frame leaves `passwordFieldVisible` unset, so `sessionOnPage` reads
+ * the page `unknown` rather than `signed_out` and `markerCantTell` can hold. A frame in the page
+ * whose read throws, as one that detaches during the check, shows nothing, and the other frames
+ * are still read; the page's own document is read as before.
  */
 export const checkAutofillSignedIn = (input: {
   readonly indicator: AutofillSignedIn;

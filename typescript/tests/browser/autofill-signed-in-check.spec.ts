@@ -263,9 +263,9 @@ test("the signed-in check with the marker shown does not wait for a frame still 
 });
 
 // While a marker with a selector does not show, the sign-in's password field is read only in frames
-// whose own address is on the site or a configured sign-in origin. Another site's frame, such as
-// an inner service's login, is not read for it, and the check waits for no frame still loading,
-// such as an ad's.
+// on the site or a configured sign-in origin. Another site's frame, such as an inner service's
+// login, is not read for it, and the check waits for none still loading, such as an ad's. The
+// site's own srcdoc frame, and its frame still loading, are read.
 test("the signed-in check without the marker reads no frame of another site", async ({ page }) => {
   let frameAnswered = false;
   let release = () => {};
@@ -303,6 +303,29 @@ test("the signed-in check without the marker reads no frame of another site", as
     url: `${site}/session-ended`,
   });
   expect(frameAnswered).toBe(false);
+  await page.route(`${site}/login-frame`, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return route.fulfill({ contentType: "text/html", body: form });
+  });
+  for (const frame of [`<iframe srcdoc='${form}'></iframe>`, `<iframe src="/login-frame"></iframe>`]) {
+    await page.route(`${site}/session-ended`, (route) => route.fulfill({ contentType: "text/html", body: frame }));
+    await page.goto(`${site}/session-ended`, { waitUntil: "domcontentloaded" });
+    expect(
+      await Effect.runPromise(
+        checkAutofillSignedIn({
+          indicator: { selector: "#identity" },
+          page: await hostPage(page),
+          siteOrigin: site,
+          screens,
+        }),
+      ),
+    ).toEqual({
+      signedIn: false,
+      failed: "indicator_not_visible",
+      url: `${site}/session-ended`,
+      passwordFieldVisible: true,
+    });
+  }
 });
 
 // A frame the marker does not show in is not read for the password field even when the marker
