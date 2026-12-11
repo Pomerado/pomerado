@@ -628,6 +628,16 @@ and is not a second write.
 The read-back, as the session's rules above describe it, compares what the site saved with what
 the caller asked for, in the form the site saves it.
 
+The confirmation, or the page the read-back reads, may sit behind a screen the site shows only
+sometimes, such as an offer to add more items or another shop's items, a survey, a rating prompt
+or an app prompt. Handle it as the forms skill's conditional pop-ups: name its own decline or
+close control as `dismiss` of the read's wait (`waitForValues`, `waitForRows` or `waitForReady`),
+so it is closed whenever it shows and never required. When the result shows only on another page,
+such as the order's own details page or the order history, open that page and read it there.
+Going there, opening the record's own link and closing such screens are reads, part of the
+read-back, never a second write. Pick the record this write made by the number or time the
+commit's answer gave, not only by being the newest entry.
+
 A structured value has one exact reading: an option or record the tool picks, a yes or no, a
 number, date, time or amount, an email, a phone number, or a reference code or ID the caller
 gives. Free text is words the caller typed into a text box that a site may respell or
