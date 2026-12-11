@@ -3762,7 +3762,7 @@ it("goes on in a learned look-alike along the login's own route, or after a stat
   expect(before.clicks).toEqual(["#next", "#continue", "#go", "#verify"]);
 });
 
-it("presses a learned look-alike alone only where the press would go once more, and never the same control", async () => {
+it("never presses a learned look-alike alone that presses the control the state just acted in pressed", async () => {
   const sendPage: Screen = { path: "/send", boxes: [], buttons: ["#send"], texts: ["get a code"] };
   const goPage: Screen = { path: "/go", boxes: [], buttons: ["#go"], texts: ["go on"] };
   // A press the library knows may have a code sent goes once; a learned look-alike pressing the
@@ -3775,16 +3775,6 @@ it("presses a learned look-alike alone only where the press would go once more, 
   const sent = await replayOnClock(sends, repairedFrom([emailState, send, codeState], send, [sendElsewhere, typesPassword]));
   expect(sent.ended).toMatchObject({ reason: "state_repeated" });
   expect(sends.clicks).toEqual(["#continue", "#send"]);
-  // Nor one pressing another control there, as no press goes once more after one that may send.
-  const sendOrOther: Screen = { ...sendPage, buttons: ["#send", "#other"] };
-  const sendFirst = { fingerprint: arrival(sendOrOther), step: stepAt("/send", [], "#send") };
-  const other = { fingerprint: arrival(sendOrOther), step: stepAt("/send", [], "#other") };
-  const others = scriptedSite({ start: emailScreen, send: sendOrOther, password: passwordScreen }, (at, clicked) =>
-    clicked === "#continue" ? "send" : clicked === "#other" ? "password" : clicked === "#go" ? "home" : at,
-  );
-  const otherEnded = await replayOnClock(others, repairedFrom([emailState, sendFirst, codeState], sendFirst, [other, typesPassword]));
-  expect(otherEnded.ended).toMatchObject({ reason: "state_repeated" });
-  expect(others.clicks).toEqual(["#continue", "#send"]);
   // A press made once more stays the state's own, never a look-alike's of the same control.
   const go = { fingerprint: arrival(goPage), step: stepAt("/go", [], "#go") };
   const goElsewhere = { fingerprint: arrival(goPage), step: stepAt("/go/again", [], "#go") };
@@ -3792,6 +3782,30 @@ it("presses a learned look-alike alone only where the press would go once more, 
   const went = await replayOnClock(goes, repairedFrom([emailState, go, typesPassword], go, [goElsewhere, typesPassword]));
   expect(went.ended).toMatchObject({ reason: "state_repeated" });
   expect(goes.clicks).toEqual(["#continue", "#go", "#go"]);
+}, 20_000);
+
+it("goes on from a cold start in the opener a repair walked from an opener whose press may lead to a code and left the page as it was", async () => {
+  const start: Screen = { path: "/", boxes: [], buttons: ["#sign-in", "#account-menu"], texts: ["welcome"] };
+  const codeState = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  // The first opener's press led once to a code page, and now leaves the page as it was; a repair
+  // went on from it through another opener on the same page.
+  const opener = { fingerprint: arrival(start), step: stepAt("/", [], "#sign-in") };
+  const repaired = { fingerprint: arrival(start), step: stepAt("/", [], "#account-menu") };
+  const library = repairedFrom([opener, codeState], opener, [repaired, emailState, codeState]);
+  const next: Readonly<Record<string, string>> = { "#account-menu": "email", "#continue": "verify", "#verify": "home" };
+  // The repair's route holds both openers, the first one first, as a host keeps it.
+  const route = { states: [opener, repaired, emailState, codeState].map(keyOf) };
+  for (const [choices, after] of [
+    [undefined, 30_000],
+    [route, 1_500],
+  ] as const) {
+    const { timedSite, at } = timed(scriptedSite({ start, email: emailScreen, verify: codeScreen }, (_at, clicked) => next[clicked]));
+    const { ended } = await replayOnClock(timedSite, library, undefined, Effect.void, true, true, { choices });
+    expect(ended).toMatchObject({ outcome: "signed_in", loginProved: true });
+    expect(timedSite.clicks).toEqual(["#sign-in", "#account-menu", "#continue", "#verify"]);
+    expect((at.get("#account-menu") ?? 0) - (at.get("#sign-in") ?? 0)).toBeGreaterThanOrEqual(after);
+    expect((at.get("#account-menu") ?? 0) - (at.get("#sign-in") ?? 0)).toBeLessThan(after + 1_500);
+  }
 }, 20_000);
 
 // Two code screens a site serves at random after the same email, in a frame on its sign-in origin,

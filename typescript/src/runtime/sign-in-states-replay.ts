@@ -910,7 +910,7 @@ const routeNext = <E extends YieldableError, V extends string, L extends Autofil
  * The first learned look-alike of the state just acted in (`learnedNext`) that the page is, or in
  * place one in a pop-up (`inPopup`), and whose controls show, in the order this login takes them
  * (`ranked`): one that types something (`typing`), and a press alone only where that state's own
- * press would be made once more (`pressing`), in its place, once its own control shows and differs
+ * press alone was made (`pressing`), in place of it once more, once its own control shows and differs
  * from that state's, as a recipe presses its next screen's button once it shows; never one that
  * presses that state's own control, as that press would go out once more after it. Before the step
  * wait (`routed`), only a press alone the login's own route holds right after that state
@@ -1971,6 +1971,7 @@ const endsEarly = <E extends YieldableError, V extends string, L extends Autofil
  * went, held still `quietMs`, and `landingSettleMs` at least, with every box empty and no code
  * marker, is a look-alike learned after it that types something, or, after no code, one the
  * login's own route holds next that presses another control alone in place of the press made
+ * once more, or of a press that typed nothing and may lead to a code or link, which never goes
  * once more (`routeNext`), once its controls show (`learnedAlike`) and the host's challenge look found none
  * there, for any host, the page settling again after a look that cleared one; at the step wait, a
  * new text no known
@@ -2260,9 +2261,14 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           // look, so a challenge drawn late shows first, as a recipe's button-only screen holds
           // `landingSettleMs` before the wait passes on to it. One that presses alone is pressed
           // so only where the login's own route holds it next, else at the step wait, and never
-          // after a code.
+          // after a code or a method's pick. So is one after a press alone that may lead to a code
+          // or link, which never goes once more: a repair that went on from that press, where it
+          // left the page as it was, learned that look-alike there.
           const settledHere = at - held.since >= Math.max(quiet.quietMs, landingSettleMs);
           const codeWent = takesCodeIn(run, state) && replay.sent.maySent.has("code");
+          const pressedAlone =
+            acted.press !== undefined ||
+            (resolved(run, state.step).fields.length === 0 && state.step.methods === undefined);
           if (
             again &&
             (settledHere || capped) &&
@@ -2275,7 +2281,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           ) {
             const alike = yield* learnedAlike(run, state, shape, {
               typing: settledHere,
-              pressing: acted.press === undefined ? false : capped || "routed",
+              pressing: pressedAlone ? capped || "routed" : false,
               sent: acted.sends === true || sendsOnPress(run, state, true),
             });
             const gate = challenged ? undefined : run.input.hooks.challenge;
