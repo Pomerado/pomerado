@@ -1626,7 +1626,7 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
     "Don't re-wait for a state already proven, such as the answer `waitForOutcome` returned. Keep short caps on waits that may never fire.",
     "2. Set. Set settings and filters, such as a location, store, sort or item option, once, in one visit, before reading results or adding. Apply each input's value through the page's own control, in the order the page's groups depend on each other. Read a chooser or options panel once, plan every pick, then make them, and re-read it only after a pick redraws it, since one choice can change the options of the next.",
     "run independent checks together, merge back-to-back reads of the same controls into one read, and read each value once, reusing it at later steps unless a change would make it wrong. Wait once for the site's own sign that the next step is ready, then read what you need in one in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no repeated `count()` or visibility probes.",
-    "Don't probe for things a page usually lacks, such as an empty-state message or a promotion; check for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
+    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
     "at least 30 s on a wait for something the step needs to draw or load",
     "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
     "Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain write result, wait again and never repeat the click.",
@@ -2080,7 +2080,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["d3aa9eb2deafee1f3f277227edb083759cf7a34a8f44d50e9189a8aeb5f7c30d", "core"],
+    ["2b443a9b434c5e6dbb7fc0e16d2348614af71422e06b61181ec8e34172e1b5f1", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],

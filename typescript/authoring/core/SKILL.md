@@ -891,9 +891,9 @@ repeated `count()` or visibility probes. Read
 everything a step needs, its values and the presence checks its guards make, in one go with
 `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one
 call; it reads a target in a shadow root or an iframe as missing, so check such a target with a
-separate read. Don't probe for things a page usually lacks, such as an empty-state message or a
-promotion; check for them in the same wait or read as the expected state. Scope a dialog check to
-the page's dialog elements, never every element on the page. Prefer values the list page already holds,
+separate read. Don't probe for things a page usually lacks, such as an empty-state message; check
+for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog
+elements, never every element on the page. Prefer values the list page already holds,
 in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
