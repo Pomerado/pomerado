@@ -262,9 +262,10 @@ test("the signed-in check with the marker shown does not wait for a frame still 
   expect(frameAnswered).toBe(false);
 });
 
-// Without the marker the sign-in's form is read only in frames on the site or a configured sign-in
-// origin. Another site's frame, such as an inner service's login, is never read for it, and the
-// check waits for no frame still loading, such as an ad's.
+// While a marker with a selector does not show, the sign-in's password field is read only in frames
+// whose own address is on the site or a configured sign-in origin. Another site's frame, such as
+// an inner service's login, is not read for it, and the check waits for no frame still loading,
+// such as an ad's.
 test("the signed-in check without the marker reads no frame of another site", async ({ page }) => {
   let frameAnswered = false;
   let release = () => {};
