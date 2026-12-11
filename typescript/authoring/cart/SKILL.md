@@ -319,8 +319,8 @@ return the writes skill's refusal for a site's no, naming the site's state, befo
 
 Where the build runs test cases (testing skill), prefer including an item already in the cart,
 an item the site shows as unavailable, an item shown at a discounted price and an item the
-site's search shows twice, and, for a checkout, a cart under the store's minimum and a limit
-below the total. These are suggestions: a build that can't find such a case on the site goes on
+site's search shows twice, and, for a checkout, a cart under the store's minimum, a store that is
+closed or not delivering now, and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on
 without it.
 
 An example item that is out of stock doesn't end the build. The tool returns that as the site's
@@ -329,9 +329,12 @@ refusal for the item, and the build publishes on it as the writes skill says.
 An item or store that can't be ordered right now, such as a store that is closed or takes only
 scheduled orders, or an item marked unavailable, often hides or relabels the add control, or
 shows a dialog saying so, rather than showing an error. Read the store's and the item's state
-before waiting for the add control, and return the state the site shows, in its own words, as the
-refusal for the item, as for one out of stock, before any commit mark, setting the address
-included, never pressing past such a dialog or retrying. Never wait out a timeout for
+before waiting for the add control, and return the state the site shows, in its own words, with
+the time it opens when the page shows one, as the refusal for the item, as for one out of stock,
+before any commit mark, setting the address included, never pressing past such a dialog or
+retrying. A checkout checks availability first, before its first commit mark and before asking its
+caller anything, such as which payment method or address to use: that the store takes orders
+now and that each item, quantity, time slot and delivery or pickup method can be had. Never wait out a timeout for
 a control the page replaced. A prompt to check availability shown in
 place of an answer is no answer: press it and read what the site then shows. An item the store lists only on a menu it serves at other hours can't
 be ordered now: return that as the item's refusal, naming that menu and its hours.
