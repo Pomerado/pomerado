@@ -164,7 +164,7 @@ skill, output fields), so a line's quantity, new or above one, doesn't read as a
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout settles the cart once, and reuses that read for the
-checks, the plan and the baseline. It reads the lines it is about to buy before its
+cart's line checks, the plan and the before read. It reads the lines it is about to buy before its
 commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it,
 rather than working around it to pay.
 When the purchase click or its wait fails or shows no outcome, the account's order list or

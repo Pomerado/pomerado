@@ -1618,23 +1618,23 @@ it("has a step read everything in one go and confirm a click from the site's ans
 // choice twice or read a cart three times paid each round trip on every run; one made faster that
 // dropped a re-wait on an uncertain write result failed its first real run. The core skill has a
 // tool wait once and read once, set each choice once and keep every guard, and the publication
-// skill has an example run again after an edit. The cart skill's checkout is checked above.
+// skill has an example run again after an edit. The cart skill's checkout is checked below.
 it("has a tool wait once, read once, set each choice once and keep its guards when made faster", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   for (const sentence of [
     "Don't re-wait for a state already proven, such as the answer `waitForOutcome` returned. Keep short caps on waits that may never fire.",
     "2. Set. Set settings and filters, such as a location, store, sort or item option, once, in one visit, before reading results or adding. Apply each input's value through the page's own control, in the order the page's groups depend on each other. Read a chooser or options panel once, plan every pick, then make them, and re-read it only after a pick redraws it, since one choice can change the options of the next.",
-    "run independent checks together, merge back-to-back reads of the same controls into one read, and read each value once, reusing it at later steps unless a change would make it wrong. Wait once for the site's own sign that the next step is ready, then read what you need in one in-page read, with no poll loops, fixed sleeps or repeated `count()` or visibility probes.",
-    "Don't probe for things a page usually lacks, such as an empty-state message or an extra dialog; check for them inside the read for the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
+    "run independent checks together, merge back-to-back reads of the same controls into one read, and read each value once, reusing it at later steps unless a change would make it wrong. Wait once for the site's own sign that the next step is ready, then read what you need in one in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no repeated `count()` or visibility probes.",
+    "Don't probe for things a page usually lacks, such as an empty-state message or a promotion; check for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
     "at least 30 s on a wait for something the step needs to draw or load",
-    "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never send a request of the tool's own to do it.",
+    "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
     "Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain write result, wait again and never repeat the click.",
   ]) {
     expect(text("core")).toContain(sentence);
   }
   expect(text("publication")).toContain(
-    "After any edit that follows a test run, run the example again from the start before publishing, under the usual read rules: an example proves only the source it ran.",
+    "After any edit to a read's flow that follows a test run, run its example again from the start before publishing, under the usual read rules: an example proves only the source it ran.",
   );
 });
 
@@ -2008,7 +2008,7 @@ it("has an add choose the one-time purchase and a checkout refuse an unasked rec
     "in the site's own words. Return whether each line is one-time or recurring where the page shows it.",
   );
   expect(cart).toContain(
-    "A checkout settles the cart once, and reuses that read for the checks, the plan and the baseline. It reads the lines it is about to buy before its commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it, rather than working around it to pay.",
+    "A checkout settles the cart once, and reuses that read for the cart's line checks, the plan and the before read. It reads the lines it is about to buy before its commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it, rather than working around it to pay.",
   );
 });
 
@@ -2080,16 +2080,16 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["d95f49baa658b8672f87d8fff7719242bac5d6b3afa3b0ffbfb77e5091287af9", "core"],
+    ["d3aa9eb2deafee1f3f277227edb083759cf7a34a8f44d50e9189a8aeb5f7c30d", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["499e3627142253ae53f2b2a9e2cbe3ae13571d5ee93892814c49d10432a5a3db", "writes"],
-    ["aba7915da96693616e3f4f2354899180edbdc80d237a60bb157b70b9b47c5d1e", "cart"],
+    ["9e364b627a479291220634a7d65bd0b16a5da405237316e49b7c348dad6b5f47", "cart"],
     ["20a7ba49c09cf421d75de9e1e92e63cecc7613bbd28187432286cf4be2400975", "caller-input"],
-    ["5788674f09e84e5f9f5aab35c554c8531167bd6f4b36ff80728626170e80d591", "publication"],
+    ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);

@@ -29,9 +29,9 @@ part of executing the flow, not extra success assertions. Do not add fixed pause
 intermediate state pass. When a final check fails, use the retained execution evidence to
 diagnose where the flow diverged.
 
-Make this choice in source before running the full proving example. After any edit that follows a
-test run, run the example again from the start before publishing, under the usual read rules: an
-example proves only the source it ran. Do not strip checks from source
+Make this choice in source before running the full proving example. After any edit to a read's flow
+that follows a test run, run its example again from the start before publishing, under the usual
+read rules: an example proves only the source it ran. Do not strip checks from source
 after its example and publish it against the old execution. For a write, preserve the recorded
 session, confirmation and no-replay rules; do not run a possibly committed action again merely
 to prove an edited script.

@@ -886,13 +886,14 @@ one `evaluate`, `readRows` or snapshot per page, never one locator call per fiel
 element; run independent checks together, merge back-to-back reads of the same controls into one
 read, and read each value once, reusing it at later steps unless a change would make it wrong.
 Wait once for the site's own sign that the next step is ready, then read what you need in one
-in-page read, with no poll loops, fixed sleeps or repeated `count()` or visibility probes. Read
+in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no
+repeated `count()` or visibility probes. Read
 everything a step needs, its values and the presence checks its guards make, in one go with
 `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one
 call; it reads a target in a shadow root or an iframe as missing, so check such a target with a
-separate read. Don't probe for things a page usually lacks, such as an empty-state message or an
-extra dialog; check for them inside the read for the expected state. Scope a dialog check to the
-page's dialog elements, never every element on the page. Prefer values the list page already holds,
+separate read. Don't probe for things a page usually lacks, such as an empty-state message or a
+promotion; check for them in the same wait or read as the expected state. Scope a dialog check to
+the page's dialog elements, never every element on the page. Prefer values the list page already holds,
 in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
@@ -960,7 +961,7 @@ before testing absence or choosing a branch or fallback; after an action, prefer
 reply to the request the action sent over what the page shows, apart from an error the page shows.
 When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed
 time. To confirm a write, prefer the replies the site's own page already makes, observed passively,
-over reopening a page, and never send a request of the tool's own to do it.
+over reopening a page, and never fetch or send a request yourself to do it.
 After an action, trust the site's own confirmation on the page it leaves you on. Open another page
 to check only when that confirmation is missing or doesn't name what you did. Read each page once,
 after it settles.
