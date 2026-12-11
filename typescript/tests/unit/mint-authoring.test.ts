@@ -1614,6 +1614,30 @@ it("has a step read everything in one go and confirm a click from the site's ans
   );
 });
 
+// A tool that probed a page with a count or visibility check over and over before it read it, set a
+// choice twice or read a cart three times paid each round trip on every run; one made faster that
+// dropped a re-wait on an uncertain write result failed its first real run. The core skill has a
+// tool wait once and read once, set each choice once and keep every guard, and the publication
+// skill has an example run again after an edit. The cart skill's checkout is checked below.
+it("has a tool wait once, read once, set each choice once and keep its guards when made faster", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  for (const sentence of [
+    "Don't re-wait for a state already proven, such as the answer `waitForOutcome` returned. Keep short caps on waits that may never fire.",
+    "2. Set. Set settings and filters, such as a location, store, sort or item option, once, in one visit, before reading results or adding. Apply each input's value through the page's own control, in the order the page's groups depend on each other. Read a chooser or options panel once, plan every pick, then make them, and re-read it only after a pick redraws it, since one choice can change the options of the next.",
+    "run independent checks together, merge back-to-back reads of the same controls into one read, and read each value once, reusing it at later steps unless a change would make it wrong. Wait once for the site's own sign that the next step is ready, then read what you need in one in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no repeated `count()` or visibility probes.",
+    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
+    "at least 30 s on a wait for something the step needs to draw or load",
+    "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
+    "Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain write result, wait again and never repeat the click.",
+  ]) {
+    expect(text("core")).toContain(sentence);
+  }
+  expect(text("publication")).toContain(
+    "After any edit to a read's flow that follows a test run, run its example again from the start before publishing, under the usual read rules: an example proves only the source it ran.",
+  );
+});
+
 // A tool that waited for its whole section to show no loading placeholders timed out on two the
 // site kept up beside the part it read, before it changed anything. A check after extracting that
 // the page did not re-render pays off only on a list that loads more as you scroll.
@@ -1984,7 +2008,7 @@ it("has an add choose the one-time purchase and a checkout refuse an unasked rec
     "in the site's own words. Return whether each line is one-time or recurring where the page shows it.",
   );
   expect(cart).toContain(
-    "A checkout reads the lines it is about to buy before its commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it, rather than working around it to pay.",
+    "A checkout settles the cart once, and reuses that read for the cart's line checks, the plan and the before read. It reads the lines it is about to buy before its commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it, rather than working around it to pay.",
   );
 });
 
@@ -1994,7 +2018,7 @@ it("has an add choose the one-time purchase and a checkout refuse an unasked rec
 // also missed choices picked through their own quantity controls and groups a pick opened, and
 // read a cart line's nested options as not applied. The cart skill reads each group's preselected
 // choices as its default and its picks from what the page states, sets such picks through their
-// controls, reads the dialog again after each pick, compares a line's nested options too, and
+// controls, reads the dialog again after a pick that redraws it, compares a line's nested options too, and
 // names each short group in a refusal; the caller-input skill names a refusal's ids in its message
 // and pairs each choice's name with its id in a result.
 it("has a cart tool read preselected choices as defaults and a listed choice pair its name with its id", async () => {
@@ -2010,7 +2034,7 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     'When the read before the first pick finds problems with the caller\'s choices, such as an option its group does not list, more picks than a group takes, or a short required group the tool does not ask about, refuse once with `InvalidInput` for all of them, naming each group in the message with its reason, such as a short group with the picks it has and the picks it needs, over passing on the site\'s generic words. When one input holds the item\'s options, make it `field`, with each problem group\'s choices in `available` as that input takes them, each starting with its group\'s name. A tool that asks for missing picks instead (the core skill, "Configure, then read") asks for every short group in one question, and for each short group a pick opens, in that question or right after the pick. A tool or its repair never chooses or keeps an option the caller didn\'t give in an item\'s required group, other than the group\'s default.',
   );
   expect(text("cart")).toContain(
-    'check a limit on one choice apart from them. Prefer reading choices that each carry a quantity control as their group\'s options, and setting each pick through that control. Scroll each choice into view, opening its group when collapsed, before picking it. A pick can open groups nested under it, so prefer reading the dialog again after each pick. After a group\'s picks, read what the page shows selected in it; when that differs from the request, throw `InputNotApplied` as the core skill\'s "Configure, then read" step 3 says, naming the group and what the page shows, before the add\'s commit mark.',
+    'check a limit on one choice apart from them. Prefer reading choices that each carry a quantity control as their group\'s options, and setting each pick through that control. Scroll each choice into view, opening its group when collapsed, before picking it. A pick can open groups nested under it, so read the dialog again after a pick that redraws it. After a group\'s picks, read what the page shows selected in it; when that differs from the request, throw `InputNotApplied` as the core skill\'s "Configure, then read" step 3 says, naming the group and what the page shows, before the add\'s commit mark.',
   );
   expect(text("cart")).toContain(
     'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them, a line with no quantity control or price included, rather than as an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
@@ -2056,16 +2080,16 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["7e65db552408aaa2ceedb1538282887db4ed8ad1c3bb92d6a0ee2234c3f734dc", "core"],
+    ["2b443a9b434c5e6dbb7fc0e16d2348614af71422e06b61181ec8e34172e1b5f1", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["499e3627142253ae53f2b2a9e2cbe3ae13571d5ee93892814c49d10432a5a3db", "writes"],
-    ["8d98a5235677074c6fd046ac0911f3609bb5259c7ae2e068f70765a99e67b232", "cart"],
+    ["9e364b627a479291220634a7d65bd0b16a5da405237316e49b7c348dad6b5f47", "cart"],
     ["20a7ba49c09cf421d75de9e1e92e63cecc7613bbd28187432286cf4be2400975", "caller-input"],
-    ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
+    ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);

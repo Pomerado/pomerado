@@ -114,7 +114,8 @@ answers `{ success, result, error, stderr }`. Throw
 - Skip a step whose result the page already shows. Click a control that only reveals more of the
   page only when what the next step needs isn't shown: wait for that or the control, whichever shows
   first.
-- `waitForOutcome` already waited for its answer, so prefer no extra wait for that same answer after it.
+- Don't re-wait for a state already proven, such as the answer `waitForOutcome` returned. Keep
+  short caps on waits that may never fire.
 - A step that changes the site's own setting, such as a store, location, currency or language,
   may reload the page some time after the site saves it, or redraw it without loading a new one,
   and the element the next step uses may already show before then, where `waitForOutcome` counts
@@ -756,9 +757,11 @@ that depends on them:
    disabled control showing one value, is a fixed value and that group's default: read it, pick it
    only when the page requires a pick and shows it unselected, and never ask for it or refuse for
    want of an input.
-2. Set. Apply each input's value through the page's own control, in the order the page's
-   groups depend on each other, and read a later group's choices only after the groups before it
-   are set, since one choice can change the options of the next. An input whose
+2. Set. Set settings and filters, such as a location, store, sort or item option, once, in one
+   visit, before reading results or adding. Apply each input's value through the page's own
+   control, in the order the page's groups depend on each other. Read a chooser or options panel
+   once, plan every pick, then make them, and re-read it only after a pick redraws it, since one
+   choice can change the options of the next. An input whose
    options depend on another goes after it, such as times after their date, slots after the
    party size, models after the make or regions after the country, even when the page shows it
    first. Read each group's required number of picks as the page states it, and confirm the page
@@ -880,11 +883,17 @@ the requested operation.
 On a hosted browser each Playwright call is a remote round trip, and each awaited call waits for
 its own, so a read costs its number of calls, not its navigations. Read every field a page needs in
 one `evaluate`, `readRows` or snapshot per page, never one locator call per field or a probe per
-element; run independent checks together, and read each value once, reusing it at later steps
-unless a change would make it wrong. Read everything a step needs, its values and the presence
-checks its guards make, in one go with `readPageFields` (`visibleTextCode`), which waits once for
-the page and then reads them all in one call; it reads a target in a shadow root or an iframe as
-missing, so check such a target with a separate read. Prefer values the list page already holds,
+element; run independent checks together, merge back-to-back reads of the same controls into one
+read, and read each value once, reusing it at later steps unless a change would make it wrong.
+Wait once for the site's own sign that the next step is ready, then read what you need in one
+in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no
+repeated `count()` or visibility probes. Read
+everything a step needs, its values and the presence checks its guards make, in one go with
+`readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one
+call; it reads a target in a shadow root or an iframe as missing, so check such a target with a
+separate read. Don't probe for things a page usually lacks, such as an empty-state message; check
+for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog
+elements, never every element on the page. Prefer values the list page already holds,
 in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
@@ -934,7 +943,7 @@ keeps progressing: a loading sign showing, the part of the page you named changi
 request in flight, the URL changing, or the values you read filling in. Values the site fills in
 after its answer get up to 15 s. The runtime's waits (`waitCode`, below) apply these budgets. Give
 every other Playwright call in the code an explicit `timeout`, at least 30 s on a wait for something
-to draw or load, and keep `timeout_sec` within `remainingMs()`.
+the step needs to draw or load, and keep `timeout_sec` within `remainingMs()`.
 Child waits cannot extend the outer deadline. Explicitly name observation conditions.
 `domcontentloaded` is document readiness, not readiness of the requested page or
 control. Prefer opening a page by passing `() => page.goto(url, { waitUntil: "commit", timeout: waitLimits.navigation })`
@@ -951,10 +960,13 @@ challenge. After navigation or any action, wait for a unique operation control o
 before testing absence or choosing a branch or fallback; after an action, prefer the site's own
 reply to the request the action sent over what the page shows, apart from an error the page shows.
 When a click gets an answer from the site, confirm it from that answer instead of waiting a fixed
-time.
+time. To confirm a write, prefer the replies the site's own page already makes, observed passively,
+over reopening a page, and never fetch or send a request yourself to do it.
 After an action, trust the site's own confirmation on the page it leaves you on. Open another page
 to check only when that confirmation is missing or doesn't name what you did. Read each page once,
 after it settles.
+Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain
+write result, wait again and never repeat the click.
 Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of

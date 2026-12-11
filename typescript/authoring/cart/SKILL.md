@@ -98,8 +98,8 @@ quantity, never the number of choices the group offers; check a limit on one cho
 them. Prefer reading
 choices that each carry a quantity control as their group's options, and setting each pick
 through that control. Scroll each choice into view, opening its group when collapsed, before
-picking it. A pick can open groups nested under it, so prefer reading the dialog again after each
-pick. After a group's picks, read what the page shows selected in it; when that differs from the
+picking it. A pick can open groups nested under it, so read the dialog again after a pick that
+redraws it. After a group's picks, read what the page shows selected in it; when that differs from the
 request, throw `InputNotApplied` as the core skill's "Configure, then read" step 3 says, naming
 the group and what the page shows, before the add's commit mark. A list of saved
 addresses or stores can show the same name twice: choose by every part the input gives, such as
@@ -163,7 +163,8 @@ prefer comparing
 skill, output fields), so a line's quantity, new or above one, doesn't read as a price change.
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
-`saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
+`saved_differences` (writes skill). A checkout settles the cart once, and reuses that read for the
+cart's line checks, the plan and the before read. It reads the lines it is about to buy before its
 commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it,
 rather than working around it to pay.
 When the purchase click or its wait fails or shows no outcome, the account's order list or
