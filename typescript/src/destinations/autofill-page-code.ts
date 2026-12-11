@@ -1553,25 +1553,20 @@ export interface ControlIdentity {
 }
 
 /**
- * Page code: `firstShowing(frames, shows)`, the first of the frames `shows` answers true for, in
- * their order, or null. A page's own document is read first and alone, as a plain loop reads it.
- * The frames in it are then read at once, and one the host cannot read within a second, such as
- * an ad's or a bot check's still loading, or that throws, as one that detaches as it is read,
- * shows nothing; every other frame is still read.
+ * Page code: `firstShowing(frames, shows)`, the first of the frames, in their order, that `shows`
+ * answers true for, or null. A frame in the page whose read throws, as one that detaches or
+ * navigates as the host reads it, such as an ad's, shows nothing, and the next frame is read. The
+ * page's own document fails the read as before.
  */
 export const firstShowingCode = `
-const frameReadMs = 1000;
 const firstShowing = async (frames, shows) => {
-  for (const frame of frames) if (frame.parentFrame() === null && (await shows(frame))) return frame;
-  const inner = frames.filter((frame) => frame.parentFrame() !== null);
-  const answers = inner.map((frame) => {
-    let timer;
-    const expiry = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(false), frameReadMs);
-    });
-    return Promise.race([shows(frame).catch(() => false), expiry]).finally(() => clearTimeout(timer));
-  });
-  for (const [index, frame] of inner.entries()) if (await answers[index]) return frame;
+  for (const frame of frames) {
+    try {
+      if (await shows(frame)) return frame;
+    } catch (error) {
+      if (frame.parentFrame() === null) throw error;
+    }
+  }
   return null;
 };`;
 
@@ -1647,23 +1642,24 @@ const stillAsks = async (control, identity) => {
     return false;
   }
 };
-const recordedChallengeVisible = async (fields) =>
-  fields.length > 0 &&
-  (await firstShowing(primary.frames().filter(challengeOrigin), async (frame) => {
+const recordedChallengeVisible = async (fields) => {
+  if (fields.length === 0) return false;
+  for (const frame of primary.frames()) {
     try {
-      if (!(await frameShows(frame))) return false;
+      if (!challengeOrigin(frame) || !(await frameShows(frame))) continue;
       for (const { selector, identity } of fields) {
         const located = frame.locator(selector);
         const count = Math.min(await located.count(), 100);
         for (let index = 0; index < count; index++)
           if (await stillAsks(located.nth(index), identity)) return true;
       }
-      return false;
     } catch {
       // A frame the host cannot read, such as one that detaches during the check, shows nothing.
-      return false;
+      continue;
     }
-  })) !== null;`;
+  }
+  return false;
+};`;
 
 /**
  * One host call: the page URL, whether the indicator is visible in a frame on the site (its host

@@ -60,10 +60,7 @@ const read = (
   );
 
 type Frame = { readonly url: string; readonly visible: readonly boolean[] };
-/**
- * Runs a recorded call's own code, after its tab binding, on a primary tab with these frames, the
- * first its own document.
- */
+/** Runs a recorded call's own code, after its tab binding, on a primary tab with these frames. */
 const runOnFrames = async (code: string, url: string, frames: readonly Frame[]) => {
   const prefix = `${autofillPageCode("target-1", undefined)}\n`;
   expect(code.startsWith(prefix)).toBe(true);
@@ -71,9 +68,8 @@ const runOnFrames = async (code: string, url: string, frames: readonly Frame[]) 
   const primary = {
     url: () => url,
     frames: () =>
-      frames.map((frame, index) => ({
+      frames.map((frame) => ({
         url: () => frame.url,
-        parentFrame: () => (index === 0 ? null : {}),
         locator: (selector: string) => {
           located.push(`${frame.url} ${selector}`);
           return {

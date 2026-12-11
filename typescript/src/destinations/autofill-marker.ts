@@ -31,8 +31,8 @@ const allowedScreenOrigin = (input: ScreenElement) => {
 /**
  * Reads the number a device approval's screen shows in its `matchSelector` element: the first
  * visible match's trimmed text on the screen's allowed frames, returned only when it is 1 to 3
- * digits, so no other page text leaves the page. A frame the host cannot read within a second, or
- * that throws, shows nothing, as `firstShowingCode` reads frames.
+ * digits, so no other page text leaves the page. A frame in the page whose read throws shows
+ * nothing, as `firstShowingCode` reads frames.
  */
 export const autofillApprovalNumber = (input: ScreenElement) => {
   const expected = allowedScreenOrigin(input);
@@ -45,20 +45,19 @@ if (new URL(primary.url()).origin !== expected) return null;
 const origins = ${JSON.stringify([expected, ...input.authenticationOrigins])};
 const number = new RegExp(${JSON.stringify(approvalNumberPattern.source)}, "u");
 ${firstShowingCode}
-const texts = new Map();
-const shown = await firstShowing(primary.frames().filter((frame) => {
+let text = null;
+await firstShowing(primary.frames().filter((frame) => {
   try { return origins.includes(new URL(frame.url()).origin); } catch { return false; }
 }), async (frame) => {
   const element = frame.locator(${JSON.stringify(input.selector)});
   const count = Math.min(await element.count(), 100);
   for (let index = 0; index < count; index++) {
     if (!(await element.nth(index).isVisible())) continue;
-    texts.set(frame, (await element.nth(index).innerText({ timeout: 1000 })).trim());
+    text = (await element.nth(index).innerText({ timeout: 1000 })).trim();
     return true;
   }
   return false;
 });
-const text = shown === null ? null : texts.get(shown);
 return text !== null && number.test(text) ? text : null;`,
       15,
     )
@@ -68,8 +67,8 @@ return text !== null && number.test(text) ? text : null;`,
 /**
  * Reads only whether a recorded rejection marker is visible on its screen's allowed frames, or in
  * an https frame on the site's registrable domain, where the host types a sign-in too: a sign-in
- * can sit in a frame on another host of the site. A frame the host cannot read within a second, or
- * that throws, shows nothing, as `firstShowingCode` reads frames.
+ * can sit in a frame on another host of the site. A frame in the page whose read throws shows
+ * nothing, as `firstShowingCode` reads frames.
  */
 export const autofillMarkerVisible = (input: ScreenElement) => {
   const expected = allowedScreenOrigin(input);
