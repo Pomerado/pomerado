@@ -404,7 +404,13 @@ export const OrderFacts = Schema.Struct({
   discount: Schema.optional(Amount),
   fees: Schema.optional(Schema.Array(OrderFee).pipe(Schema.maxItems(10))),
   shipping: Schema.optional(Amount),
-  delivery: Schema.optional(OrderDelivery),
+  /** One delivery, or one per shipment when the order ships in several. */
+  delivery: Schema.optional(
+    Schema.Union(
+      OrderDelivery,
+      Schema.Array(OrderDelivery).pipe(Schema.minItems(1), Schema.maxItems(10)),
+    ),
+  ),
   tax: Schema.optional(Amount),
   tip: Schema.optional(Amount),
   total: Amount,
@@ -419,8 +425,9 @@ export type OrderFacts = typeof OrderFacts.Type;
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
  * name, and a delivery's method, date and city and state, is quoted, so none reads as the host's
- * words. A line's total is labeled, as in `(line total 14.97 USD)`, so it never reads as a price
- * each. An order with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
+ * words. Each shipment's delivery follows the one before it after a semicolon. A line's total is
+ * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order with none
+ * of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
  * `delivery`, `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
  * called the total.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
@@ -443,19 +450,18 @@ export const orderNotice = (
     ].join(" "),
   );
   const fees = (order.fees ?? []).map((fee) => `${JSON.stringify(fee.name)} ${money(fee.amount)}`);
+  const deliveries = (order.delivery === undefined ? [] : [order.delivery].flat()).map((delivery) =>
+    [delivery.method, delivery.date]
+      .flatMap((part) => (part === undefined ? [] : [JSON.stringify(part)]))
+      .concat(delivery.to === undefined ? [] : [`to ${JSON.stringify(delivery.to)}`])
+      .join(", "),
+  );
   return [
     `Order: ${items.join("; ")}.`,
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),
-    ...(order.delivery === undefined
-      ? []
-      : [
-          `Delivery: ${[order.delivery.method, order.delivery.date]
-            .flatMap((part) => (part === undefined ? [] : [JSON.stringify(part)]))
-            .concat(order.delivery.to === undefined ? [] : [`to ${JSON.stringify(order.delivery.to)}`])
-            .join(", ")}.`,
-        ]),
+    ...(deliveries.length === 0 ? [] : [`Delivery: ${deliveries.join("; ")}.`]),
     ...(order.tax === undefined ? [] : [`Tax: ${money(order.tax)}.`]),
     ...(order.tip === undefined ? [] : [`Tip: ${money(order.tip)}.`]),
     order.noFinalTotal === true

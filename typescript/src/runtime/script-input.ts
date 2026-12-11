@@ -130,22 +130,21 @@ export const ScriptOption = Schema.Struct({
 export type ScriptOption = typeof ScriptOption.Type;
 
 const NameLine = Schema.String.pipe(Schema.pattern(/\S/u));
+const ScriptDelivery = Schema.Struct({
+  method: Schema.optional(NameLine),
+  date: Schema.optional(NameLine),
+  to: Schema.optional(NameLine),
+});
 /**
  * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, and a
  * delivery's method, date and city and state, reach the caller on one line, and a long one
- * shortened (`cutTo`).
+ * shortened (`cutTo`). An order that ships in several gives a list of deliveries, one per shipment.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
   items: Schema.Array(Schema.Struct({ ...OrderItem.fields, name: NameLine })),
   fees: Schema.optional(Schema.Array(Schema.Struct({ ...OrderFee.fields, name: NameLine }))),
-  delivery: Schema.optional(
-    Schema.Struct({
-      method: Schema.optional(NameLine),
-      date: Schema.optional(NameLine),
-      to: Schema.optional(NameLine),
-    }),
-  ),
+  delivery: Schema.optional(Schema.Union(ScriptDelivery, Schema.Array(ScriptDelivery))),
   noFinalTotal: Schema.optional(Schema.Boolean),
 });
 export type ScriptOrder = typeof ScriptOrder.Encoded;
@@ -325,6 +324,11 @@ const ruleOf = (issue: ParseResult.Refinement): string => {
  */
 const plainName = /^[A-Za-z_$][\w$]{0,63}$/u;
 
+/** Whether a member failed on the value's type, before any check its schema adds. */
+const wrongType = (issue: ParseResult.ParseIssue): boolean =>
+  issue._tag === "Type" ||
+  (issue._tag === "Refinement" && issue.kind === "From" && wrongType(issue.issue));
+
 /**
  * Where a decode failed first and the rule it broke, in fixed words. It never holds a given value:
  * only the schema's field names, positions, lengths and counts.
@@ -342,7 +346,7 @@ const brokenRule = (
         (member) => !(member._tag === "Type" && SchemaAST.isUndefinedKeyword(member.ast)),
       );
       // A member that matched the value's type and failed deeper says more than its type does.
-      const deeper = tried.find((member) => member._tag !== "Type");
+      const deeper = tried.find((member) => !wrongType(member));
       return deeper === undefined
         ? { path, rule: `must be ${expected(issue.ast)}` }
         : brokenRule(deeper, path);
@@ -694,23 +698,26 @@ export const makeScriptInput = (
           name: oneLine(line.name),
         });
         const { fees, delivery, noFinalTotal, ...facts } = decoded.right;
+        // Each shipment's method, date and city and state is its own line.
+        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
+          (given) => ({
+            ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
+            ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
+            ...(given.to === undefined ? {} : { to: oneLine(given.to) }),
+          }),
+        );
         orderedBy = id;
         order = {
           ...facts,
           items: facts.items.map(named),
-          // An empty list, or `noFinalTotal` unless true, is left out, so an order of the earlier
-          // shape still decodes on a host that predates it.
+          // An empty list, or `noFinalTotal` unless true, is left out, and a list of one delivery
+          // is sent as that delivery, so an order of the earlier shape still decodes on a host
+          // that predates it.
           ...(fees === undefined || fees.length === 0 ? {} : { fees: fees.map(named) }),
           ...(noFinalTotal === true ? { noFinalTotal } : {}),
-          ...(delivery === undefined
+          ...(shipment === undefined
             ? {}
-            : {
-                delivery: {
-                  ...(delivery.method === undefined ? {} : { method: oneLine(delivery.method) }),
-                  ...(delivery.date === undefined ? {} : { date: oneLine(delivery.date) }),
-                  ...(delivery.to === undefined ? {} : { to: oneLine(delivery.to) }),
-                },
-              }),
+            : { delivery: more.length === 0 ? shipment : [shipment, ...more] }),
         };
       }
       const request = yield* Schema.decodeUnknown(InputRequest)(

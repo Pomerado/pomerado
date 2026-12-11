@@ -249,6 +249,36 @@ describe("a script's purchase confirm", () => {
     expect(asksAsDeclared(request, declared)).toBe(true);
   });
 
+  // Every shipment's delivery together runs past one line's 200 characters, so each gets its own.
+  it("lists each shipment's delivery, each shortened on its own", () => {
+    const shipments = [1, 2, 3, 4].map((shop) => ({
+      method: `Standard shipping from Synthetic shop ${shop}, arrives in 5 to 9 days`,
+      date: `Dec ${10 + shop}`,
+    }));
+    const lamp = {
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+      total: "12.00",
+    };
+    const { result, request } = asked({ ...lamp, delivery: shipments });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    const each = shipments.map(({ method, date }) => `"${method}", "${date}"`).join("; ");
+    expect(request.notice).toBe(
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Delivery: ${each}. Total: 12.00 USD.`,
+    );
+    expect(asksAsDeclared(request, declared)).toBe(true);
+    // One shipment reads, and is sent, as a delivery of the earlier shape.
+    const one = asked({ ...lamp, delivery: [shipments[0]] }).request;
+    expect(one?.order).toEqual(asked({ ...lamp, delivery: shipments[0] }).request?.order);
+    expect(one?.notice).toBe(
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Delivery: "${shipments[0]?.method}", "Dec 11". Total: 12.00 USD.`,
+    );
+    // A refused shipment is named by its place in the list.
+    const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).result;
+    expect(Either.isLeft(zip) && zip.left.message).toContain("order.delivery[4].to must be");
+  });
+
   it("refuses a notice that labels one line's total and leaves another's unlabeled", () => {
     const { request } = asked({
       currency: "USD",
