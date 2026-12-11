@@ -1626,7 +1626,7 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
     "Don't re-wait for a state already proven, such as the answer `waitForOutcome` returned. Keep short caps on waits that may never fire.",
     "2. Set. Set settings and filters, such as a location, store, sort or item option, once, in one visit, before reading results or adding. Apply each input's value through the page's own control, in the order the page's groups depend on each other. Read a chooser or options panel once, plan every pick, then make them, and re-read it only after a pick redraws it, since one choice can change the options of the next.",
     "run independent checks together, merge back-to-back reads of the same controls into one read, and read each value once, reusing it at later steps unless a change would make it wrong. Wait once for the site's own sign that the next step is ready, then read what you need in one in-page read, with no poll loop of your own where a runtime wait fits, no fixed sleeps and no repeated `count()` or visibility probes.",
-    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog elements, never every element on the page.",
+    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state",
     "at least 30 s on a wait for something the step needs to draw or load",
     "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
     "Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain write result, wait again and never repeat the click.",
@@ -1635,6 +1635,23 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
   }
   expect(text("publication")).toContain(
     "After any edit to a read's flow that follows a test run, run its example again from the start before publishing, under the usual read rules: an example proves only the source it ran.",
+  );
+});
+
+// A tool that probed for things a page usually lacks with a count or visibility check of their
+// own, in its code or in a wait's `check`, waited out a host's hold on each probe that found
+// nothing while the page had just loaded. One that tested visibility across the whole page, or
+// read a whole region again for each value, paid for every element there. The core skill has
+// such things named as a wait's answers or read in its one read, and every check scoped to the
+// elements it is about.
+it("has a tool check for what a page usually lacks in its one wait or read, and scope every check", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
+  expect(core).toContain(
+    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state: name them as answers of that wait, or read them in that one in-page read, never with a separate `count()`, `isVisible()` or `all()`, in the tool's code or in a wait's `check`. On a page that just loaded and may still change, a host may hold each such probe that finds nothing for up to 2 s to see whether the thing appears, but never a wait's look at an element you named as its answer.",
+  );
+  expect(core).toContain(
+    "Scope every check to the elements it is about, found by their own selectors, such as a dialog check to the page's dialog elements, never every element on the page; don't test `:visible` or `:not(...)` across the whole page, or read a whole region again for each value.",
   );
 });
 
@@ -2080,7 +2097,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["2b443a9b434c5e6dbb7fc0e16d2348614af71422e06b61181ec8e34172e1b5f1", "core"],
+    ["3f340f628d837ba4a5c9d94273d31da4a5b963c72b8872ec311d1323d63377c0", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
