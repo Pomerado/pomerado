@@ -3074,6 +3074,11 @@ for (const fixture of [
     html: table("invoice_137") + table("invoice_463"),
     reason: "identity_mismatch",
   },
+  {
+    name: "a table whose own role makes it a list",
+    html: '<table role="list" aria-label="Invoices"><tbody><tr data-invoice-id="invoice_510"><td>New layout</td></tr></tbody></table>',
+    ids: ["invoice_510"],
+  },
 ])
   test(`variant example chooses a layout from one observation: ${fixture.name}`, async ({
     page,

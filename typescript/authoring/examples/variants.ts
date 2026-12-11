@@ -43,8 +43,8 @@ export default defineOperation(
         // rather than counted on its own.
         const seen = await table.or(cards).or(loading).evaluateAll((nodes) =>
           nodes.map((node) => ({
-            kind: node.matches('progress, [role="progressbar"]') ? "loading"
-              : node.matches('table, [role="table"]') ? "table" : "list",
+            kind: node.matches('[role="progressbar"], progress:not([role])') ? "loading"
+              : node.matches('[role="table"], table:not([role])') ? "table" : "list",
             ids: [...node.querySelectorAll("[data-invoice-id]")].map((row) => row.getAttribute("data-invoice-id")),
           })),
         );
