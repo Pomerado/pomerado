@@ -77,9 +77,7 @@ export const detailNavigation = defineOperation(
         // The search has finished only when the site shows its answer to this search, once its
         // results stop being busy: its error, its own word that nothing matches, or one matching
         // link. Pressing Enter is the wait's action, so nothing shown before it is the answer.
-        const results = page
-          .getByRole("region", { name: "Search results" })
-          .and(page.locator(':not([aria-busy="true"])'));
+        const results = page.locator('[aria-label="Search results"]:not([aria-busy="true"])');
         const links = results.getByRole("link", { name: recordId, exact: true });
         const searched = await settle({
           failed: page.getByRole("alert"),

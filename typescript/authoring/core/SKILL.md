@@ -892,8 +892,14 @@ everything a step needs, its values and the presence checks its guards make, in 
 `readPageFields` (`visibleTextCode`), which waits once for the page and then reads them all in one
 call; it reads a target in a shadow root or an iframe as missing, so check such a target with a
 separate read. Don't probe for things a page usually lacks, such as an empty-state message; check
-for them in the same wait or read as the expected state. Scope a dialog check to the page's dialog
-elements, never every element on the page. Prefer values the list page already holds,
+for them in the same wait or read as the expected state: name them as answers of that wait, or
+read them in that one in-page read, never with a separate `count()`, `isVisible()`, `isHidden()` or
+`all()`, in the tool's code or in a wait's `check`. On a page that just loaded and may still change,
+a host may hold the probes that find nothing, up to 2 s in all, to see whether the thing appears,
+but never a wait's look at an element you named as its answer. Scope every check to the elements
+it is about, found by their own selectors, such as a dialog check to the page's dialog elements,
+never every element on the page; don't test `:visible` or `:not(...)` across the whole page, or
+read a whole region again for each value. Prefer values the list page already holds,
 in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
