@@ -250,11 +250,21 @@ already asked for, or to solve a CAPTCHA.
      holds for a booking, charging nothing now, such as against a no-show or late
      cancellation fee, passes `total: { amount: "0", currency }` written in the call,
      which reads nothing on the page. So before the fill and again before the press, read
-     what the page says is due now: when any amount is due now, such as a deposit or a
-     prepayment, fill nothing and refuse. An amount payable later at the venue, or a
-     no-show or late cancellation fee, is not due now and is no reason to refuse; for a
-     hold this check takes the place of the final total check above. A step that charges
-     anything now passes the total it shows instead. On a checkout the site opened in a
+     what the page says is due now: a hold fills and presses only when nothing is due now. An
+     amount payable later at the venue, or a no-show or late cancellation fee, is not due
+     now; for a hold this check takes the place of the final total check above. A deposit or
+     prepayment due now is a charge: read the amount due now from the page, have the
+     purchase's final confirm pass it as the `order`'s `total`, its prompt quoting the
+     deposit and the refund or cancellation terms the page shows, then pass that amount as
+     `total`, never a price payable later. A booking that charges the card saved on the
+     site presses after that confirm the same way. Read the amount due now again before the
+     press, and when it changed, press nothing and report it as below. A step that charges
+     anything else now passes the total it shows instead. A write that charges or holds a
+     card only for some inputs, such as a booking that takes a deposit at some venues and
+     asks for no card at others, declares `payment: "optional"` in its `write`, so its
+     caller may leave the payment out. A repair never adds a charge, such as a deposit or
+     prepayment, to a write that only holds a card or charges nothing; only a change the
+     caller asks for adds one. On a checkout the site opened in a
      pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step names it.
      The host fills
      the card and clicks nothing, so the step that calls `fillCard` goes straight on to
