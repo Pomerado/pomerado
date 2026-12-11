@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { approvalNumberPattern, type AutofillPopup } from "./autofill-contracts.js";
-import { autofillPageCode } from "./autofill-page-code.js";
+import { autofillPageCode, firstShowingCode } from "./autofill-page-code.js";
 import type { AutofillPage } from "./autofill-step.js";
 import { hostOnSiteSource, sameSite, siteDomain } from "../runtime/same-site.js";
 
@@ -31,7 +31,8 @@ const allowedScreenOrigin = (input: ScreenElement) => {
 /**
  * Reads the number a device approval's screen shows in its `matchSelector` element: the first
  * visible match's trimmed text on the screen's allowed frames, returned only when it is 1 to 3
- * digits, so no other page text leaves the page.
+ * digits, so no other page text leaves the page. A frame the host cannot read within a second, or
+ * that throws, shows nothing, as `firstShowingCode` reads frames.
  */
 export const autofillApprovalNumber = (input: ScreenElement) => {
   const expected = allowedScreenOrigin(input);
@@ -43,19 +44,22 @@ const expected = ${JSON.stringify(expected)};
 if (new URL(primary.url()).origin !== expected) return null;
 const origins = ${JSON.stringify([expected, ...input.authenticationOrigins])};
 const number = new RegExp(${JSON.stringify(approvalNumberPattern.source)}, "u");
-for (const frame of primary.frames()) {
-  let origin;
-  try { origin = new URL(frame.url()).origin; } catch { continue; }
-  if (!origins.includes(origin)) continue;
+${firstShowingCode}
+const texts = new Map();
+const shown = await firstShowing(primary.frames().filter((frame) => {
+  try { return origins.includes(new URL(frame.url()).origin); } catch { return false; }
+}), async (frame) => {
   const element = frame.locator(${JSON.stringify(input.selector)});
   const count = Math.min(await element.count(), 100);
   for (let index = 0; index < count; index++) {
     if (!(await element.nth(index).isVisible())) continue;
-    const text = (await element.nth(index).innerText({ timeout: 1000 })).trim();
-    return number.test(text) ? text : null;
+    texts.set(frame, (await element.nth(index).innerText({ timeout: 1000 })).trim());
+    return true;
   }
-}
-return null;`,
+  return false;
+});
+const text = shown === null ? null : texts.get(shown);
+return text !== null && number.test(text) ? text : null;`,
       15,
     )
     .pipe(Effect.map((result) => (typeof result === "string" ? result : undefined)));
@@ -64,7 +68,8 @@ return null;`,
 /**
  * Reads only whether a recorded rejection marker is visible on its screen's allowed frames, or in
  * an https frame on the site's registrable domain, where the host types a sign-in too: a sign-in
- * can sit in a frame on another host of the site.
+ * can sit in a frame on another host of the site. A frame the host cannot read within a second, or
+ * that throws, shows nothing, as `firstShowingCode` reads frames.
  */
 export const autofillMarkerVisible = (input: ScreenElement) => {
   const expected = allowedScreenOrigin(input);
@@ -78,17 +83,18 @@ const expected = ${JSON.stringify(expected)};
 if (new URL(primary.url()).origin !== expected) return false;
 const origins = ${JSON.stringify([expected, ...input.authenticationOrigins])};
 const onSiteHost = ${domain === undefined ? "() => false" : hostOnSiteSource(domain)};
-for (const frame of primary.frames()) {
+${firstShowingCode}
+return (await firstShowing(primary.frames().filter((frame) => {
   let url;
-  try { url = new URL(frame.url()); } catch { continue; }
-  if (!origins.includes(url.origin) && !(url.protocol === "https:" && onSiteHost(url.hostname)))
-    continue;
+  try { url = new URL(frame.url()); } catch { return false; }
+  return origins.includes(url.origin) || (url.protocol === "https:" && onSiteHost(url.hostname));
+}), async (frame) => {
   const marker = frame.locator(${JSON.stringify(input.selector)});
   const count = Math.min(await marker.count(), 100);
   for (let index = 0; index < count; index++)
     if (await marker.nth(index).isVisible()) return true;
-}
-return false;`,
+  return false;
+})) !== null;`,
       15,
     )
     .pipe(

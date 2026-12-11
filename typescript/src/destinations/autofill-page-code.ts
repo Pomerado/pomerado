@@ -1552,6 +1552,29 @@ export interface ControlIdentity {
   readonly id: string | null;
 }
 
+/**
+ * Page code: `firstShowing(frames, shows)`, the first of the frames `shows` answers true for, in
+ * their order, or null. A page's own document is read first and alone, as a plain loop reads it.
+ * The frames in it are then read at once, and one the host cannot read within a second, such as
+ * an ad's or a bot check's still loading, or that throws, as one that detaches as it is read,
+ * shows nothing; every other frame is still read.
+ */
+export const firstShowingCode = `
+const frameReadMs = 1000;
+const firstShowing = async (frames, shows) => {
+  for (const frame of frames) if (frame.parentFrame() === null && (await shows(frame))) return frame;
+  const inner = frames.filter((frame) => frame.parentFrame() !== null);
+  const answers = inner.map((frame) => {
+    let timer;
+    const expiry = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(false), frameReadMs);
+    });
+    return Promise.race([shows(frame).catch(() => false), expiry]).finally(() => clearTimeout(timer));
+  });
+  for (const [index, frame] of inner.entries()) if (await answers[index]) return frame;
+  return null;
+};`;
+
 /** What `autofillSignedInCode` answers. */
 export const SignedInPage = Schema.Struct({
   url: Schema.String,
@@ -1624,24 +1647,23 @@ const stillAsks = async (control, identity) => {
     return false;
   }
 };
-const recordedChallengeVisible = async (fields) => {
-  if (fields.length === 0) return false;
-  for (const frame of primary.frames()) {
+const recordedChallengeVisible = async (fields) =>
+  fields.length > 0 &&
+  (await firstShowing(primary.frames().filter(challengeOrigin), async (frame) => {
     try {
-      if (!challengeOrigin(frame) || !(await frameShows(frame))) continue;
+      if (!(await frameShows(frame))) return false;
       for (const { selector, identity } of fields) {
         const located = frame.locator(selector);
         const count = Math.min(await located.count(), 100);
         for (let index = 0; index < count; index++)
           if (await stillAsks(located.nth(index), identity)) return true;
       }
+      return false;
     } catch {
       // A frame the host cannot read, such as one that detaches during the check, shows nothing.
-      continue;
+      return false;
     }
-  }
-  return false;
-};`;
+  })) !== null;`;
 
 /**
  * One host call: the page URL, whether the indicator is visible in a frame on the site (its host
@@ -1692,16 +1714,16 @@ const onSite = (frame) => {
   return onSiteHost(host);
 };
 const authenticationOrigins = ${JSON.stringify(authenticationOrigins)};
+${firstShowingCode}
 // The first of the scopes the selector shows in, or null when it shows in none.
-const shownIn = async (selector, scopes) => {
-  for (const scope of scopes) {
+const shownIn = (selector, scopes) =>
+  firstShowing(scopes, async (scope) => {
     const located = scope.locator(selector);
     const count = Math.min(await located.count(), 100);
     for (let index = 0; index < count; index++)
-      if (await located.nth(index).isVisible()) return scope;
-  }
-  return null;
-};
+      if (await located.nth(index).isVisible()) return true;
+    return false;
+  });
 const visibleIn = async (selector, scopes) => (await shownIn(selector, scopes)) !== null;
 ${signedInChallengeFormCode}
 const password = 'input[type="password"]';
@@ -1723,8 +1745,8 @@ const passwordInForm = (element, matched) => {
     );
   });
 };
-const signInPasswordVisible = async (selectors, frames) => {
-  for (const frame of frames)
+const signInPasswordVisible = async (selectors, frames) =>
+  (await firstShowing(frames, async (frame) => {
     for (const fieldSelector of selectors) {
       const located = frame.locator(fieldSelector);
       const count = Math.min(await located.count(), 100);
@@ -1734,8 +1756,8 @@ const signInPasswordVisible = async (selectors, frames) => {
         if (await field.evaluate(passwordInForm, password)) return true;
       }
     }
-  return false;
-};
+    return false;
+  })) !== null;
 const selector = ${JSON.stringify(selector ?? null)};
 const signInFields = ${JSON.stringify(signInFields)};
 const challengeFields = ${JSON.stringify(challengeFields)};
