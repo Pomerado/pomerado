@@ -1552,6 +1552,24 @@ export interface ControlIdentity {
   readonly id: string | null;
 }
 
+/**
+ * Page code: `firstShowing(frames, shows)`, the first of the frames, in their order, that `shows`
+ * answers true for, or null. A frame in the page whose read throws, as one that detaches or
+ * navigates as the host reads it, such as an ad's, shows nothing, and the next frame is read. The
+ * page's own document fails the read as before.
+ */
+export const firstShowingCode = `
+const firstShowing = async (frames, shows) => {
+  for (const frame of frames) {
+    try {
+      if (await shows(frame)) return frame;
+    } catch (error) {
+      if (frame.parentFrame() === null) throw error;
+    }
+  }
+  return null;
+};`;
+
 /** What `autofillSignedInCode` answers. */
 export const SignedInPage = Schema.Struct({
   url: Schema.String,
@@ -1692,16 +1710,16 @@ const onSite = (frame) => {
   return onSiteHost(host);
 };
 const authenticationOrigins = ${JSON.stringify(authenticationOrigins)};
+${firstShowingCode}
 // The first of the scopes the selector shows in, or null when it shows in none.
-const shownIn = async (selector, scopes) => {
-  for (const scope of scopes) {
+const shownIn = (selector, scopes) =>
+  firstShowing(scopes, async (scope) => {
     const located = scope.locator(selector);
     const count = Math.min(await located.count(), 100);
     for (let index = 0; index < count; index++)
-      if (await located.nth(index).isVisible()) return scope;
-  }
-  return null;
-};
+      if (await located.nth(index).isVisible()) return true;
+    return false;
+  });
 const visibleIn = async (selector, scopes) => (await shownIn(selector, scopes)) !== null;
 ${signedInChallengeFormCode}
 const password = 'input[type="password"]';
@@ -1723,8 +1741,8 @@ const passwordInForm = (element, matched) => {
     );
   });
 };
-const signInPasswordVisible = async (selectors, frames) => {
-  for (const frame of frames)
+const signInPasswordVisible = async (selectors, frames) =>
+  (await firstShowing(frames, async (frame) => {
     for (const fieldSelector of selectors) {
       const located = frame.locator(fieldSelector);
       const count = Math.min(await located.count(), 100);
@@ -1734,8 +1752,8 @@ const signInPasswordVisible = async (selectors, frames) => {
         if (await field.evaluate(passwordInForm, password)) return true;
       }
     }
-  return false;
-};
+    return false;
+  })) !== null;
 const selector = ${JSON.stringify(selector ?? null)};
 const signInFields = ${JSON.stringify(signInFields)};
 const challengeFields = ${JSON.stringify(challengeFields)};

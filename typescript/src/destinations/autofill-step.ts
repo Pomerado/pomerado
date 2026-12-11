@@ -1328,7 +1328,8 @@ export type AutofillScreens = readonly {
  * indicator counts in its frames on the site too. Once the indicator shows on its path, a password
  * field counts only in the page's own document and in the frame the indicator shows in: no other
  * frame is read for one, so the check waits for no frame still loading, such as a bot check's or
- * an ad's.
+ * an ad's. A frame in the page whose read throws, as one that detaches during the check, shows
+ * nothing, and the other frames are still read; the page's own document is read as before.
  */
 export const checkAutofillSignedIn = (input: {
   readonly indicator: AutofillSignedIn;
