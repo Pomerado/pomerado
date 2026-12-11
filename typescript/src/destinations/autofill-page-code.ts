@@ -1665,8 +1665,10 @@ const recordedChallengeVisible = async (fields) => {
  * One host call: the page URL, whether the indicator is visible in a frame on the site (its host
  * `siteHost` or a subdomain of it on the same site, as `hostOnSiteSource` reads it), and whether a
  * password field of the sign-in's own shows in any frame: one of its fields (`signInFields`, by
- * selector), or one in the form of a visible one. Another form's password field, such as a
- * change-password form or an inner service's login,
+ * selector), or one in the form of a visible one. With a `selector`, while the indicator does not
+ * show, only frames on the site or one of `authenticationOrigins` are read for it, as a recorded
+ * challenge is. Another form's password field, such as a change-password form or an inner
+ * service's login,
  * does not count unless one of those selectors matches in it. A hidden match, such as the username
  * a change-password form keeps for password managers, is no sign-in form showing. With no
  * `signInFields`, any visible password field counts. A recorded challenge field
@@ -1795,8 +1797,25 @@ const indicator = selector === null ? null : popupIndicator || markerFrame !== n
 // in, can still show the sign-in's form: no other frame is read for it, so the check waits for
 // none still loading.
 const markerShown = indicator === true && (urlPath === null || new URL(url).pathname === urlPath);
+// Until then, with a marker that has to show, the sign-in's form is read only in frames on the site
+// or a configured sign-in origin, as the challenge is, so the check waits for no other site's frame
+// still loading, such as an ad's, a tracker's or a bot check's. A frame still loading its first
+// document has no address yet, so its frame element's src, against the address above it, says
+// where it loads. A marker with no selector, which nothing has to show for, still has every frame
+// read.
+const formFrame = async (frame) => {
+  if (frame.url() !== "") return challengeOrigin(frame) ? frame : null;
+  try {
+    const address = new URL((await (await frame.frameElement()).getAttribute("src")) ?? "", frameAddress(frame.parentFrame()));
+    return onSiteHost(address.hostname) || authenticationOrigins.includes(address.origin) ? frame : null;
+  } catch {
+    return null;
+  }
+};
 const formFrames = !markerShown
-  ? primary.frames()
+  ? selector === null
+    ? primary.frames()
+    : (await Promise.all(primary.frames().map(formFrame))).filter((frame) => frame !== null)
   : markerFrame === null || markerFrame.parentFrame() === null
     ? [primary.mainFrame()]
     : [primary.mainFrame(), markerFrame];
