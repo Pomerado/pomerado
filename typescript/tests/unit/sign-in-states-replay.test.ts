@@ -754,6 +754,24 @@ it("presses once more a press that typed no secret when the page kept its state"
   const kept = scriptedSite({ start: emailScreen }, () => undefined);
   expect(await replay(kept, branches)).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
   expect(kept.clicks).toEqual(["#continue"]);
+  // Nor a press alone that leads to a code box beside the identifier box the next step types.
+  const send: Screen = { path: "/", boxes: [], buttons: ["#send-code"], texts: ["email me a code"] };
+  const confirm: Screen = {
+    path: "/confirm",
+    boxes: [{ selector: "#email", kind: "identifier" }, { selector: "#code", kind: "code" }],
+    buttons: ["#confirm"],
+  };
+  const sends = libraryOf([
+    { fingerprint: arrival(send), step: stepAt("/", [], "#send-code") },
+    { fingerprint: arrival(confirm), step: stepAt("/confirm", [email], "#confirm") },
+    { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") },
+  ]);
+  let sent = 0;
+  const once = scriptedSite({ start: send, confirm, verify: codeScreen }, (at, clicked) =>
+    clicked === "#send-code" ? (++sent > 1 ? "confirm" : at) : clicked === "#confirm" ? "verify" : "home",
+  );
+  expect(await replay(once, sends)).toMatchObject({ reason: "state_repeated" });
+  expect(once.clicks).toEqual(["#send-code"]);
 });
 
 // A storefront with no box, told by its message and buttons, can show one label otherwise in
@@ -3826,20 +3844,38 @@ it("goes on from an opener whose menu leads to a login-name box named like a cod
   const labels = ["~", "~ in", "~ up", "~ ~", "~ deals", "~ help", "~ language", "~ menu"];
   const here: Screen = { path: "/", boxes: [], buttons: ["#sign-in"], texts: ["welcome"], labels };
   const elsewhere: Screen = { ...here, labels: [...labels.slice(0, 6), "~ ~ language", "~ ~ menu"] };
-  // A login-name box the scan reads as a code box, as one named like a one-time code.
-  const otp: Screen = { path: "/login/otp", boxes: [{ selector: "#email", kind: "code" }], buttons: ["#continue"] };
-  const namedLikeCode = { fingerprint: arrival(otp), step: stepAt("/login/otp", [email], "#continue") };
+  // A login-name box the scan reads as a code box, as one named like a one-time code, and the code
+  // the site emails after the password.
+  const login: Screen = {
+    path: "/login/otp",
+    boxes: [{ selector: "#login", kind: "code", role: "textbox", label: "~ ~ number or e-mail address" }],
+    buttons: ["#continue"],
+  };
+  const emailed: Screen = { ...login, boxes: [{ selector: "#code", kind: "code", role: "textbox", label: "~ code" }], buttons: ["#verify"] };
   const opener = { fingerprint: arrival(here), step: stepAt("/", [], "#sign-in") };
+  const loginName = { selector: "#login", accepts: ["email" as const, "account_number" as const] };
+  const namedLikeCode = { fingerprint: arrival(login), step: stepAt("/login/otp", [loginName], "#continue") };
+  const emailCode = { fingerprint: arrival(emailed), step: stepAt("/login/otp", [code], "#verify") };
+  // The build pressed the opener, then the menu's control as the menu looked then, which the site
+  // no longer draws; a repair went on from the opener through the menu's control as it is now.
+  const builtMenu = { fingerprint: arrival({ ...here, texts: ["log in or join"] }), step: stepAt("/", [], "#menu-log-in") };
+  const built = [opener, builtMenu, namedLikeCode, typedPassword, emailCode];
   const menuControl = { fingerprint: arrival(here), step: stepAt("/", [], "#account-menu") };
   const codeState = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
   // A press alone on a page that shows a code box.
   const sendCode = { fingerprint: arrival({ ...codeScreen, buttons: ["#send"] }), step: stepAt("/verify", [], "#send") };
-  const next: Readonly<Record<string, string>> = { "#sign-in": "menu", "#account-menu": "otp", "#continue": "password", "#go": "home" };
-  const signsIn = ["#sign-in", "#account-menu", "#continue", "#go"];
+  const next: Readonly<Record<string, string>> = {
+    "#sign-in": "menu",
+    "#account-menu": "login",
+    "#continue": "password",
+    "#go": "emailed",
+    "#verify": "home",
+  };
+  const signsIn = ["#sign-in", "#account-menu", "#continue", "#go", "#verify"];
   // The opener opens a menu without changing the page's look, and the menu's own control leads on.
   for (const [walked, start, ended, clicks] of [
-    [[namedLikeCode, typedPassword], here, { outcome: "signed_in" }, signsIn],
-    [[namedLikeCode, typedPassword], elsewhere, { outcome: "signed_in" }, signsIn],
+    [[namedLikeCode, typedPassword, emailCode], here, { outcome: "signed_in" }, signsIn],
+    [[namedLikeCode, typedPassword, emailCode], elsewhere, { outcome: "signed_in" }, signsIn],
     // Where the menu leads to a code, or to a code box whose step types no identifier, the opener's
     // press may have one sent: it is never told by its control, nor pressed once more.
     [[codeState], elsewhere, { outcome: "unsent", reason: "unknown_state" }, []],
@@ -3847,9 +3883,10 @@ it("goes on from an opener whose menu leads to a login-name box named like a cod
     [[sendCode], elsewhere, { outcome: "unsent", reason: "unknown_state" }, []],
     [[sendCode], here, { reason: "state_repeated" }, ["#sign-in"]],
   ] as const) {
-    const pages = { start, menu: { ...start, buttons: ["#sign-in", "#account-menu"] }, otp, password: passwordScreen };
+    const pages = { start, menu: { ...start, buttons: ["#sign-in", "#account-menu"] }, login, password: passwordScreen, emailed };
     const site = scriptedSite(pages, (_at, clicked) => next[clicked]);
-    const replayed = await replayOnClock(site, libraryOf([opener, menuControl, ...walked]));
+    const library = repairedFrom(built, opener, [menuControl, ...walked]);
+    const replayed = await replayOnClock(site, library, undefined, Effect.void, true, true);
     expect(replayed.ended).toMatchObject(ended);
     expect(site.clicks).toEqual(clicks);
   }
