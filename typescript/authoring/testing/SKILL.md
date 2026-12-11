@@ -240,7 +240,8 @@ Write them in `test/cases.json`, as in these four of a first batch:
 `invalid_input` or `error`: a loud refusal the tool throws on purpose, `InputNotApplied`; any
 other throw is a bug and fails the case. Expect `empty`, `invalid_input` or `error` only for an
 input the site really has no results for, does not offer or cannot apply; a value the input schema
-refuses, such as a blank or over-long one, needs no case, since the schema bound is its test. An
+refuses, such as a blank or over-long one, needs no case, since the schema bound is its test,
+except an off-site URL on a URL input (above). An
 input that tailors the answer and that the site won't apply expects `result`, labeled with the
 applied value. Apart from a made-up value in the no-results
 case, use real values the site offers, which you saw while
