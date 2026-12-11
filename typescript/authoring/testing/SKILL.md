@@ -108,7 +108,9 @@ items or a platform's other tenants, and see how they differ from the example:
   - a much larger record, such as hundreds of items, many pages or deep option trees;
   - another country, currency, language, or address, date or number format;
   - another URL shape the site's own links use for the same record, such as a locale prefix,
-    a short link or another host of the site;
+    a short link or another host of the site, including another domain the same business or
+    platform serves it from, such as a storefront, short-link or regional domain its own pages,
+    redirects or sitemap name;
   - names with punctuation, accents or other scripts, and fields the site leaves blank.
 - Choose the batch's samples so that each difference you found has a case, then add samples
   from other listings or regions. Cases that all share the example's template, region and
@@ -204,7 +206,11 @@ A blank or over-long value of a free-text input needs no live case: the input sc
 before the site is touched, so bound every free-text input there, non-empty and with a
 `maxLength` no longer than the site's own field takes (core skill), and
 publication reads that schema. So does a value
-outside an enum input. A free-text value the tool matches against the site's own list, such as
+outside an enum input. An input that takes the site's URLs is the exception: keep one case
+with a URL on a host that is none of the site's, expecting `invalid_input`, even when the
+schema's host pattern refuses it. A later change that accepts more of the site's hosts widens
+that pattern, and then only a kept case shows the tool still refuses every other host.
+A free-text value the tool matches against the site's own list, such as
 a store name, that the site does not list at all (`invalid_input`, with the page's choices
 listed) can be the made-up value of the no-results case. An input is covered by a
 case that uses it, or changes it from its default: its other values, such as each order a sort
