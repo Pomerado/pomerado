@@ -1643,7 +1643,9 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
 // nothing while the page had just loaded. One that tested visibility across the whole page, or
 // read a whole region again for each value, paid for every element there. The core skill has
 // such things named as a wait's answers or read in its one read, and every check scoped to the
-// elements it is about; its navigation reference finds the results region by its own selector.
+// elements it is about; its navigation reference finds the results region by its own selector,
+// and the writes skill's checkout reference names its conditional offer as an answer of each
+// wait for the review, never with a visibility probe of its own.
 it("has a tool check for what a page usually lacks in its one wait or read, and scope every check", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
@@ -1656,6 +1658,9 @@ it("has a tool check for what a page usually lacks in its one wait or read, and 
   const navigation = await readFile("typescript/authoring/examples/navigation.ts", "utf8");
   expect(navigation).toContain(`page.locator('[aria-label="Search results"]:not([aria-busy="true"])')`);
   expect(navigation).not.toMatch(/locator\(\s*['"`]:(?:not|visible)/);
+  const writeSession = await readFile("typescript/authoring/examples/write-session.ts", "utf8");
+  expect(writeSession).not.toMatch(/\.isVisible\(/);
+  expect(writeSession.match(/waitForOutcome\(\s*\{ offer, place \}/g)).toHaveLength(2);
 });
 
 // A tool that waited for its whole section to show no loading placeholders timed out on two the
@@ -2107,7 +2112,7 @@ it("renders the pinned standalone authoring", async () => {
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["499e3627142253ae53f2b2a9e2cbe3ae13571d5ee93892814c49d10432a5a3db", "writes"],
+    ["cf8cbe83855061dc1c9af9f401a238b4583c2af3a958e863212955931aad0aed", "writes"],
     ["9e364b627a479291220634a7d65bd0b16a5da405237316e49b7c348dad6b5f47", "cart"],
     ["a6d79b38d7ebae2e7379be89cc68430b1280bdf696ab5a46d903091764d9922d", "caller-input"],
     ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],
