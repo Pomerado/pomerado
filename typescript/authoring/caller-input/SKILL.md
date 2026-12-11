@@ -262,7 +262,9 @@ already asked for, or to solve a CAPTCHA.
      anything else now passes the total it shows instead. A write that charges or holds a
      card only for some inputs, such as a booking that takes a deposit at some venues and
      asks for no card at others, declares `payment: "optional"` in its `write`, so its
-     caller may leave the payment out. On a checkout the site opened in a
+     caller may leave the payment out. A repair never adds a charge, such as a deposit or
+     prepayment, to a write that only holds a card or charges nothing; only a change the
+     caller asks for adds one. On a checkout the site opened in a
      pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step names it.
      The host fills
      the card and clicks nothing, so the step that calls `fillCard` goes straight on to
