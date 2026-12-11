@@ -300,8 +300,8 @@ already asked for, or to solve a CAPTCHA.
    or account) with `accountSpecific: true`, a `label` that reads in full as the site
    shows the entry, and a `maskedLabel` that keeps it
    recognizable without its numbers or email: a card's brand and last four digits, an
-   address's saved label name without its recipient, street, city or ZIP, or a numbered
-   placeholder for an address with no label name. A host that masks shows the masked
+   address's city and state, with its saved label name if it has one, never its recipient,
+   street, unit or ZIP. A host that masks shows the masked
    label with its own notice; other hosts show the full label. A masked label
    that still shows five or more digits or an email address is replaced by the label's
    last four digits or a numbered placeholder. A question names the entry or value it asks
@@ -317,8 +317,9 @@ already asked for, or to solve a CAPTCHA.
    weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
-   (`method` and `date`) when the checkout shows them, which everyone sees unmasked, so
-   never the address or card. Ask it with one `ask` call that writes the question and its
+   (`method`, `date` and `to`, the address's city and state) when the checkout shows them,
+   which everyone sees unmasked, so never the street, unit, ZIP or card. Ask it with one
+   `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse

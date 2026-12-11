@@ -132,14 +132,19 @@ export type ScriptOption = typeof ScriptOption.Type;
 const NameLine = Schema.String.pipe(Schema.pattern(/\S/u));
 /**
  * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, and a
- * delivery's method and date, reach the caller on one line, and a long one shortened (`cutTo`).
+ * delivery's method, date and city and state, reach the caller on one line, and a long one
+ * shortened (`cutTo`).
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
   items: Schema.Array(Schema.Struct({ ...OrderItem.fields, name: NameLine })),
   fees: Schema.optional(Schema.Array(Schema.Struct({ ...OrderFee.fields, name: NameLine }))),
   delivery: Schema.optional(
-    Schema.Struct({ method: Schema.optional(NameLine), date: Schema.optional(NameLine) }),
+    Schema.Struct({
+      method: Schema.optional(NameLine),
+      date: Schema.optional(NameLine),
+      to: Schema.optional(NameLine),
+    }),
   ),
   noFinalTotal: Schema.optional(Schema.Boolean),
 });
@@ -703,6 +708,7 @@ export const makeScriptInput = (
                 delivery: {
                   ...(delivery.method === undefined ? {} : { method: oneLine(delivery.method) }),
                   ...(delivery.date === undefined ? {} : { date: oneLine(delivery.date) }),
+                  ...(delivery.to === undefined ? {} : { to: oneLine(delivery.to) }),
                 },
               }),
         };
