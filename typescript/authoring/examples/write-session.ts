@@ -146,14 +146,20 @@ const askAndFill = async (context: FillContext, form: string, shown: readonly Fi
 
 // The membership offer shows only to some accounts, so it is conditional: decline it when it
 // shows and go on when it does not. It is outside this tool's purpose, so declining needs no
-// input, and the tool never accepts it. Both calls before the commit mark check for it, so an
-// offer that opens late is declined too.
-const declineOffer = `
+// input, and the tool never accepts it. Declining it is a check before the commit mark, so both
+// calls before the mark name it as an answer of their wait for the review, listed first so it
+// wins when both show, rather than closing it with `waitForReady`'s `dismiss`, which clicks only
+// while it covers the control, or before a later action, which may be the marked click. Neither
+// call probes for it on its own, so an offer that opens after the review loaded is declined too.
+// Paste after `waitCode`.
+const reviewOrOffer = `
   const offer = page.getByRole("dialog", { name: "Membership offer" });
-  if (await offer.isVisible()) {
+  const place = page.getByRole("button", { name: "Place order" });
+  const declineOffer = async (shown) => {
+    if (shown !== "offer") return;
     await offer.getByRole("button", { name: "No thanks" }).click({ timeout: 5000 });
     await offer.waitFor({ state: "hidden", timeout: 30000 });
-  }
+  };
 `;
 
 /** From the site origin page: open the checkout, fill it from the input and stop at the review step. */
@@ -188,13 +194,16 @@ const fillCheckout = async (context: FillContext) => {
   const continued = await kernel.browsers.playwright.execute(sessionId, {
     timeout_sec: 120,
     code: `
+      ${waitCode}
+      ${reviewOrOffer}
       const form = page.getByRole("form", { name: "Checkout" });
       if ((await form.count()) !== 1) return { failure: "checkout_changed" };
-      await form.getByRole("button", { name: "Continue" }).click({ timeout: 5000 });
-      const place = page.getByRole("button", { name: "Place order" });
-      await place.or(page.getByRole("dialog", { name: "Membership offer" })).first().waitFor({ timeout: 30000 });
-      ${declineOffer}
-      await place.waitFor({ timeout: 30000 });
+      const shown = await waitForOutcome(
+        { offer, place },
+        { action: () => form.getByRole("button", { name: "Continue" }).click({ timeout: 5000 }), deadline: Date.now() + 30000 },
+      );
+      await declineOffer(shown);
+      if (shown === "offer") await place.waitFor({ timeout: 30000 });
       return { review_shown: true };
     `,
   });
@@ -225,9 +234,17 @@ export const checkReview = async ({ kernel, sessionId, input, errors }: Context)
   const answer = await kernel.browsers.playwright.execute(sessionId, {
     timeout_sec: 60,
     code: `
-      ${declineOffer}
-      if ((await page.getByRole("button", { name: "Place order" }).count()) !== 1)
-        return { failure: "review_missing" };
+      ${waitCode}
+      ${reviewOrOffer}
+      // The review is already there, so the first look answers; a short cap ends a wait on a page
+      // that shows neither, which is a missing review.
+      const shown = await waitForOutcome({ offer, place }, { deadline: Date.now() + 5000 }).catch((error) => {
+        if (error.name !== "OutcomeWaitFailure") throw error;
+        return undefined;
+      });
+      if (shown === undefined) return { failure: "review_missing" };
+      await declineOffer(shown);
+      if ((await place.count()) !== 1) return { failure: "review_missing" };
       ${readTotal}
       const item = await page.getByLabel("Item").innerText({ timeout: 5000 });
       return { item, total_minor };
