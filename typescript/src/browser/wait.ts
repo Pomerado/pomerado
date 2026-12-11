@@ -1816,8 +1816,8 @@ const waitForChange = async (fields, options = {}) => {
  * controls of screens the site shows only sometimes in front of what they read, such as an offer to
  * add more items on an order's confirmation, a survey or an app prompt, and `dismissLimit` (5). While
  * the wait still lacks a value or row it reads, it clicks one that shows, up to `dismissLimit` times
- * in all, and looks again. Name only a control that closes or declines, never one that accepts, adds
- * or pays.
+ * in all, and looks again. Name only a control that closes or declines, never one that accepts, adds,
+ * removes, cancels or pays.
  *
  * `waitForReady(control, { overlays, expand, dismiss, pending, until, editable, stableMs,
  * dismissLimit, watch, deadline, ...options })` waits before an action until the control's one visible

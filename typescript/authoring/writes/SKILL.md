@@ -632,7 +632,8 @@ The confirmation, or the page the read-back reads, may sit behind a screen the s
 sometimes, such as an offer to add more items or another shop's items, a survey, a rating prompt
 or an app prompt. Handle it as the forms skill's conditional pop-ups: name its own decline or
 close control as `dismiss` of the read's wait (`waitForValues`, `waitForRows` or `waitForReady`),
-so it is closed whenever it shows and never required. When the result shows only on another page,
+so it is closed whenever it shows and never required, never one that accepts, adds, removes,
+cancels or pays. When the result shows only on another page,
 such as the order's own details page or the order history, open that page and read it there.
 Going there, opening the record's own link and closing such screens are reads, part of the
 read-back, never a second write. Pick the record this write made by the number or time the

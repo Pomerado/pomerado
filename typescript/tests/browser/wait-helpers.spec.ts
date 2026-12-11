@@ -1086,10 +1086,12 @@ test("a needed value that never shows fails and names it", async ({ page }) => {
 });
 
 // An order's confirmation that the site sometimes puts behind an offer to add more items: the
-// offer covers the page until its own "No thanks" closes it, and its "Add items" accepts it.
-const offerReceipt = (offer: boolean) => `
-  <main id="receipt" ${offer ? "hidden" : ""}><h1>Order placed</h1><p id="number">Order 4821</p></main>
-  <div id="offer" role="dialog" aria-label="Add more to your order?" ${offer ? "" : "hidden"}>
+// offer covers the page until its own "No thanks" closes it, and its "Add items" accepts it. With
+// `beside`, the offer shows next to the confirmation instead; with `returns`, it opens again each
+// time it is closed and the confirmation never shows.
+const offerReceipt = (offer: boolean | "beside" | "returns") => `
+  <main id="receipt" ${offer === true || offer === "returns" ? "hidden" : ""}><h1>Order placed</h1><p id="number">Order 4821</p></main>
+  <div id="offer" role="dialog" aria-label="Add more to your order?" ${offer === false ? "hidden" : ""}>
     <button id="accept">Add items</button><button id="decline">No thanks</button>
   </div>
   <script>
@@ -1098,7 +1100,9 @@ const offerReceipt = (offer: boolean) => `
       document.getElementById(id).onclick = () => {
         window.clicked.push(id);
         document.getElementById("offer").hidden = true;
-        document.getElementById("receipt").hidden = false;
+        if (${JSON.stringify(offer === "returns")})
+          setTimeout(() => (document.getElementById("offer").hidden = false), 20);
+        else document.getElementById("receipt").hidden = false;
       };
   </script>`;
 
@@ -1129,6 +1133,30 @@ test("a value wait closes an offer in front of the confirmation through its name
   });
   await page.setContent(offerReceipt(true));
   expect((await call(page, receiptRead(""))).result).toEqual({ reason: "page_mismatch", clicked: [] });
+});
+
+test("a value wait clicks no decline control while the value it reads shows beside the offer", async ({
+  page,
+}) => {
+  await page.setContent(offerReceipt("beside"));
+  expect(
+    (await call(page, receiptRead(`dismiss: page.getByRole("button", { name: "No thanks" })`)))
+      .result,
+  ).toEqual({ values: { number: "Order 4821" }, clicked: [] });
+});
+
+test("a value wait stops closing an offer that keeps opening again at its dismissLimit", async ({
+  page,
+}) => {
+  await page.setContent(offerReceipt("returns"));
+  expect(
+    (
+      await call(
+        page,
+        receiptRead(`dismiss: page.getByRole("button", { name: "No thanks" }), dismissLimit: 2`),
+      )
+    ).result,
+  ).toEqual({ reason: "page_mismatch", clicked: ["decline", "decline"] });
 });
 
 // A booking quote: choosing guests shows a spinner for `spinnerMs`, then the total becomes `total`.
