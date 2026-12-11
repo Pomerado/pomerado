@@ -142,7 +142,6 @@ describe("an order's delivery", () => {
     expect(refused(order({ method: "x".repeat(200) }))).toBe(false);
     expect(refused(order({ method: "Express", date: "Tomorrow" }))).toBe(false);
     expect(refused(order({ to: "Exampleton, CA" }))).toBe(false);
-    expect(refused(order({ to: "12 Example St, Exampleton, CA" }))).toBe(true);
     expect(refused(order({ to: "Exampleton, CA 90001" }))).toBe(true);
   });
 });

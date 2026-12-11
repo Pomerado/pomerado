@@ -373,7 +373,7 @@ export const OrderFee = Schema.Struct({ name: ItemName, amount: Amount });
 export const OrderDelivery = Schema.Struct({
   method: Schema.optional(ItemName),
   date: Schema.optional(ItemName),
-  to: Schema.optional(ItemName.pipe(Schema.pattern(/^\D*$/u))),
+  to: Schema.optional(ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u))),
 }).pipe(
   Schema.filter(
     (delivery) =>
