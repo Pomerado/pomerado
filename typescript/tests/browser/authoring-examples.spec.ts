@@ -7,6 +7,7 @@ import { expect, test } from "@playwright/test";
 import type { Page, Route } from "playwright";
 import { Effect, Either, Exit, Schema, Scope } from "effect";
 import authEntry from "../../authoring/examples/auth-entry.js";
+import submitClaim from "../../authoring/examples/browser-handoff.js";
 import chooseAirport from "../../authoring/examples/custom-selection.js";
 import setDeparture, { setStartDate } from "../../authoring/examples/dates-and-dropdowns.js";
 import attachDocument, {
@@ -3082,6 +3083,56 @@ for (const fixture of [
     if (fixture.ids) expect(result).toEqual(Either.right({ ids: fixture.ids }));
     else
       expect(failure(result)).toMatchObject({ _tag: "OperationFailure", message: fixture.reason });
+  });
+
+/**
+ * The claims form the hand-off example was written against. Submit claim shows the site's
+ * confirmation with the claim's reference in place of the form. What the person does while they
+ * hold the browser happens before the hand-off is answered.
+ */
+for (const handOff of [
+  { name: "the person submits the claim", person: "submit", submitted_by: "person" },
+  { name: "the person leaves the form for the tool", person: "leave", submitted_by: "tool" },
+  { name: "the page shows neither the form nor a confirmation", person: "leave_page", submitted_by: undefined },
+] as const)
+  test(`hand-off example reads what the page shows once the browser is back: ${handOff.name}`, async ({ page }) => {
+    const origin = "https://claims.example.invalid";
+    let submissions = 0;
+    await page.exposeFunction("submitted", () => {
+      submissions += 1;
+    });
+    await page.route(`${origin}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<form aria-label="Claim" data-form-id="claim-17">
+          <label>Policy number<input></label><label>Amount<input></label><label>Description<input></label>
+          <button type="button">Submit claim</button></form>
+          <script>
+            document.querySelector("button").onclick = () => {
+              window.submitted();
+              document.body.innerHTML = '<p role="status" aria-label="Claim submitted" data-reference="CLM-' + (Date.now() % 1000) + '">Claim submitted</p>';
+            };
+          </script>`,
+      }),
+    );
+    await page.goto(`${origin}/claim`);
+    const input = { policy_number: "P-100", amount: "120.50", description: "Cracked screen", review_claim_before_submit: true };
+    const { result } = await runExample(page, submitClaim, input, {
+      siteOrigin: origin,
+      deadlineMs: 30_000,
+      answer: async () => {
+        if (handOff.person === "submit") await page.getByRole("button", { name: "Submit claim" }).click();
+        if (handOff.person === "leave_page") await page.setContent("<p>Another page</p>");
+        return { review_claim: { done: true } };
+      },
+    });
+    if (handOff.submitted_by === undefined) {
+      expect(failure(result)).toMatchObject({ _tag: "HandoffStateChanged" });
+      expect(submissions).toBe(0);
+    } else {
+      expect(result).toEqual(Either.right({ reference: expect.stringMatching(/^CLM-/), submitted_by: handOff.submitted_by }));
+      expect(submissions).toBe(1);
+    }
   });
 
 test("calendar example moves to the requested month and reads the committed date", async ({

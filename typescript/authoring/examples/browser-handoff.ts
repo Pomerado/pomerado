@@ -110,11 +110,19 @@ export default defineOperation(
       const after = await kernel.browsers.playwright.execute(sessionId, {
         timeout_sec: 60,
         code: `
+          ${waitCode}
+          // The site's confirmation and the claim form are answers of one wait, the confirmation
+          // first, never a probe of its own. The page is already there, so the first look answers;
+          // a short cap ends a wait on a page that shows neither.
           const confirmation = page.getByRole("status", { name: "Claim submitted" });
-          if (await confirmation.isVisible())
-            return { state: "submitted", reference: (await confirmation.getAttribute("data-reference")) ?? "" };
           const form = page.getByRole("form", { name: "Claim" });
-          const same = (await form.count()) === 1 &&
+          const shown = await waitForOutcome({ confirmation, form }, { deadline: Date.now() + 5000 }).catch((error) => {
+            if (error.name !== "OutcomeWaitFailure") throw error;
+            return undefined;
+          });
+          if (shown === "confirmation")
+            return { state: "submitted", reference: (await confirmation.getAttribute("data-reference")) ?? "" };
+          const same = shown === "form" &&
             (await form.getAttribute("data-form-id")) === ${JSON.stringify(form.formId)};
           return same ? { state: "waiting" } : { state: "changed" };
         `,

@@ -71,8 +71,11 @@ export const runExample = async <Input, EncodedInput, Output, EncodedOutput>(
     readonly files?: FileChannel;
     /** The list position a host checked, as a host that signs cursors passes it. */
     readonly list?: ListHost;
-    /** The caller's answers to the operation's declared questions; absent, nobody answers. */
-    readonly answer?: (request: InputRequest) => InputAnswers;
+    /**
+     * The caller's answers to the operation's declared questions; absent, nobody answers. It may
+     * act on the page first, as a person does during a hand-off, before it answers.
+     */
+    readonly answer?: (request: InputRequest) => InputAnswers | Promise<InputAnswers>;
     /** The run's journal, for a test that reads its marks while a question waits. */
     readonly journal?: EffectJournal;
   } = {},
@@ -110,7 +113,7 @@ export const runExample = async <Input, EncodedInput, Output, EncodedOutput>(
                   run,
                   ScriptInput,
                   makeScriptInput(operation.questions, (request) =>
-                    Effect.sync(() => options.answer?.(request) ?? {}),
+                    Effect.promise(async () => (await options.answer?.(request)) ?? {}),
                   ),
                 ),
           Effect.provideService(ExecutionContext, {

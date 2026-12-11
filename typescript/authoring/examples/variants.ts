@@ -37,20 +37,22 @@ export default defineOperation(
       code: `
         const table = page.getByRole("table", { name: "Invoices" });
         const cards = page.getByRole("list", { name: "Invoices" });
-        const ids = async (container) =>
-          (await container.count()) === 1
-            ? container.locator("[data-invoice-id]").evaluateAll((nodes) =>
-                nodes.map((node) => node.getAttribute("data-invoice-id")),
-              )
-            : [];
+        const loading = page.getByRole("progressbar");
+        // One read observes the layout and reads it: every match of either container, with the
+        // ids it holds, and of a loading sign, which a settled page lacks, so it is read here
+        // rather than counted on its own.
+        const seen = await table.or(cards).or(loading).evaluateAll((nodes) =>
+          nodes.map((node) => ({
+            kind: node.matches('progress, [role="progressbar"]') ? "loading"
+              : node.matches('table, [role="table"]') ? "table" : "list",
+            ids: [...node.querySelectorAll("[data-invoice-id]")].map((row) => row.getAttribute("data-invoice-id")),
+          })),
+        );
+        const of = (kind) => seen.filter((each) => each.kind === kind);
         return {
-          observed: {
-            loading: (await page.getByRole("progressbar").count()) > 0,
-            tables: await table.count(),
-            lists: await cards.count(),
-          },
-          table: await ids(table),
-          cards: await ids(cards),
+          observed: { loading: of("loading").length > 0, tables: of("table").length, lists: of("list").length },
+          table: of("table").length === 1 ? of("table")[0].ids : [],
+          cards: of("list").length === 1 ? of("list")[0].ids : [],
         };
       `,
     });

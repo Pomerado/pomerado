@@ -146,9 +146,12 @@ const askAndFill = async (context: FillContext, form: string, shown: readonly Fi
 
 // The membership offer shows only to some accounts, so it is conditional: decline it when it
 // shows and go on when it does not. It is outside this tool's purpose, so declining needs no
-// input, and the tool never accepts it. Both calls before the commit mark name it as an answer
-// of their wait for the review, listed first so it wins when both show, never with a probe of its
-// own, so an offer that opens late is declined too. Paste after `waitCode`.
+// input, and the tool never accepts it. Declining it is a check before the commit mark, so both
+// calls before the mark name it as an answer of their wait for the review, listed first so it
+// wins when both show, rather than closing it with `waitForReady`'s `dismiss`, which clicks only
+// while it covers the control, or before a later action, which may be the marked click. Neither
+// call probes for it on its own, so an offer that opens after the review loaded is declined too.
+// Paste after `waitCode`.
 const reviewOrOffer = `
   const offer = page.getByRole("dialog", { name: "Membership offer" });
   const place = page.getByRole("button", { name: "Place order" });
@@ -200,7 +203,7 @@ const fillCheckout = async (context: FillContext) => {
         { action: () => form.getByRole("button", { name: "Continue" }).click({ timeout: 5000 }), deadline: Date.now() + 30000 },
       );
       await declineOffer(shown);
-      await place.waitFor({ timeout: 30000 });
+      if (shown === "offer") await place.waitFor({ timeout: 30000 });
       return { review_shown: true };
     `,
   });
@@ -233,7 +236,14 @@ export const checkReview = async ({ kernel, sessionId, input, errors }: Context)
     code: `
       ${waitCode}
       ${reviewOrOffer}
-      await declineOffer(await waitForOutcome({ offer, place }, { deadline: Date.now() + 30000 }));
+      // The review is already there, so the first look answers; a short cap ends a wait on a page
+      // that shows neither, which is a missing review.
+      const shown = await waitForOutcome({ offer, place }, { deadline: Date.now() + 5000 }).catch((error) => {
+        if (error.name !== "OutcomeWaitFailure") throw error;
+        return undefined;
+      });
+      if (shown === undefined) return { failure: "review_missing" };
+      await declineOffer(shown);
       if ((await place.count()) !== 1) return { failure: "review_missing" };
       ${readTotal}
       const item = await page.getByLabel("Item").innerText({ timeout: 5000 });

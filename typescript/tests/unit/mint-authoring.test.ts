@@ -1644,8 +1644,10 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
 // read a whole region again for each value, paid for every element there. The core skill has
 // such things named as a wait's answers or read in its one read, and every check scoped to the
 // elements it is about; its navigation reference finds the results region by its own selector,
-// and the writes skill's checkout reference names its conditional offer as an answer of each
-// wait for the review, never with a visibility probe of its own.
+// the writes skill's checkout reference names its conditional offer as an answer of each wait
+// for the review, the hand-off reference names the confirmation and the form as answers of one
+// wait, and the layout reference reads its loading sign in its one read, none of them with a
+// probe of its own.
 it("has a tool check for what a page usually lacks in its one wait or read, and scope every check", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
@@ -1659,8 +1661,14 @@ it("has a tool check for what a page usually lacks in its one wait or read, and 
   expect(navigation).toContain(`page.locator('[aria-label="Search results"]:not([aria-busy="true"])')`);
   expect(navigation).not.toMatch(/locator\(\s*['"`]:(?:not|visible)/);
   const writeSession = await readFile("typescript/authoring/examples/write-session.ts", "utf8");
-  expect(writeSession).not.toMatch(/\.isVisible\(/);
+  expect(writeSession).not.toMatch(/\.isVisible\(|\.isHidden\(|offer\.(?:count|all)\(/);
   expect(writeSession.match(/waitForOutcome\(\s*\{ offer, place \}/g)).toHaveLength(2);
+  const handOff = await readFile("typescript/authoring/examples/browser-handoff.ts", "utf8");
+  expect(handOff).not.toMatch(/\.isVisible\(|\.isHidden\(|confirmation\.(?:count|all)\(/);
+  expect(handOff).toContain("waitForOutcome({ confirmation, form }");
+  const variants = await readFile("typescript/authoring/examples/variants.ts", "utf8");
+  expect(variants).not.toMatch(/\.count\(|\.isVisible\(|\.isHidden\(|\.all\(/);
+  expect(variants).toContain("table.or(cards).or(loading).evaluateAll(");
 });
 
 // A tool that waited for its whole section to show no loading placeholders timed out on two the
@@ -2112,9 +2120,9 @@ it("renders the pinned standalone authoring", async () => {
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
-    ["cf8cbe83855061dc1c9af9f401a238b4583c2af3a958e863212955931aad0aed", "writes"],
+    ["e1a0567a4e9dc7a9efce065f4e6beb8763b1c5a438f801185b9a9201bf27a4f3", "writes"],
     ["9e364b627a479291220634a7d65bd0b16a5da405237316e49b7c348dad6b5f47", "cart"],
-    ["a6d79b38d7ebae2e7379be89cc68430b1280bdf696ab5a46d903091764d9922d", "caller-input"],
+    ["d76fe425fe6cff089aeb55f4f01cc8ceb30aace091b7e2b4a1a8354b6741bf0b", "caller-input"],
     ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
