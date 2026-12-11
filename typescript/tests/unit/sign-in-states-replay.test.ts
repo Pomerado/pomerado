@@ -3821,6 +3821,40 @@ it("goes on from a cold start in the opener a repair walked from an opener whose
   }
 }, 20_000);
 
+it("goes on from an opener whose menu leads to a login-name box named like a code, by its look or by its control", async () => {
+  // A look keeps eight buttons; another browser words two of them otherwise.
+  const labels = ["~", "~ in", "~ up", "~ ~", "~ deals", "~ help", "~ language", "~ menu"];
+  const here: Screen = { path: "/", boxes: [], buttons: ["#sign-in"], texts: ["welcome"], labels };
+  const elsewhere: Screen = { ...here, labels: [...labels.slice(0, 6), "~ ~ language", "~ ~ menu"] };
+  // A login-name box the scan reads as a code box, as one named like a one-time code.
+  const otp: Screen = { path: "/login/otp", boxes: [{ selector: "#email", kind: "code" }], buttons: ["#continue"] };
+  const namedLikeCode = { fingerprint: arrival(otp), step: stepAt("/login/otp", [email], "#continue") };
+  const opener = { fingerprint: arrival(here), step: stepAt("/", [], "#sign-in") };
+  const menuControl = { fingerprint: arrival(here), step: stepAt("/", [], "#account-menu") };
+  const codeState = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  // A press alone on a page that shows a code box.
+  const sendCode = { fingerprint: arrival({ ...codeScreen, buttons: ["#send"] }), step: stepAt("/verify", [], "#send") };
+  const next: Readonly<Record<string, string>> = { "#sign-in": "menu", "#account-menu": "otp", "#continue": "password", "#go": "home" };
+  const signsIn = ["#sign-in", "#account-menu", "#continue", "#go"];
+  // The opener opens a menu without changing the page's look, and the menu's own control leads on.
+  for (const [walked, start, ended, clicks] of [
+    [[namedLikeCode, typedPassword], here, { outcome: "signed_in" }, signsIn],
+    [[namedLikeCode, typedPassword], elsewhere, { outcome: "signed_in" }, signsIn],
+    // Where the menu leads to a code, or to a code box whose step types no identifier, the opener's
+    // press may have one sent: it is never told by its control, nor pressed once more.
+    [[codeState], elsewhere, { outcome: "unsent", reason: "unknown_state" }, []],
+    [[codeState], here, { reason: "state_repeated" }, ["#sign-in"]],
+    [[sendCode], elsewhere, { outcome: "unsent", reason: "unknown_state" }, []],
+    [[sendCode], here, { reason: "state_repeated" }, ["#sign-in"]],
+  ] as const) {
+    const pages = { start, menu: { ...start, buttons: ["#sign-in", "#account-menu"] }, otp, password: passwordScreen };
+    const site = scriptedSite(pages, (_at, clicked) => next[clicked]);
+    const replayed = await replayOnClock(site, libraryOf([opener, menuControl, ...walked]));
+    expect(replayed.ended).toMatchObject(ended);
+    expect(site.clicks).toEqual(clicks);
+  }
+}, 20_000);
+
 // Two code screens a site serves at random after the same email, in a frame on its sign-in origin,
 // alike but for their boxes' role and labels: the states know the first, recorded before code
 // boxes had either.

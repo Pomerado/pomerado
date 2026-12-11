@@ -919,6 +919,8 @@ const routeNext = <E extends YieldableError, V extends string, L extends Autofil
  * (`routeNext`), as another login's press may lead elsewhere while that state's own may still be
  * under way. After a state that picked no method, so had the site send nothing by a pick, a press
  * alone that leads to a method choice is taken (`learnedNext`), as the choice's own pick sends.
+ * Where none the login may take has the page's look plainly, one with that state's own look is the
+ * page too, as the page was judged that state again by the look it had when taken.
  */
 const learnedAlike = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -933,7 +935,8 @@ const learnedAlike = <E extends YieldableError, V extends string, L extends Auto
     const afterIt = learnedNext(run, after, after.step.methods !== undefined);
     const told = afterIt.some((state) => forLogin(run, state) && plain(state))
       ? plain
-      : (state: StateEntry) => sameFingerprint(fingerprint, state) || inPopup(run, state);
+      : (state: StateEntry) =>
+          sameFingerprint(fingerprint, state) || inPopup(run, state) || sameFingerprint(state, after);
     const learned = afterIt.filter(told);
     for (const next of ranked(run, learned, told, undefined, fingerprint)) {
       const types = resolved(run, next.step).fields.length > 0;
@@ -2674,7 +2677,8 @@ const handOff = <E extends YieldableError, V extends string, L extends AutofillL
 /**
  * Whether a state's press may have the site send a code or link: a state it led to takes one or an
  * approval other than a hand-off, which the site sends nothing for, or shows a code box where the
- * pressed state's page shows none, or one it led to through states that take nothing, as a "code
+ * pressed state's page shows none and its step types no identifier, as a login-name box named like a
+ * one-time code reads as a code box, or one it led to through states that take nothing, as a "code
  * sent" page before the code's box. A press on a page that shows a code box already, as one that
  * dismisses a notice there or opens other ways in, goes through no method choice, whose own pick
  * has the site send.
@@ -2699,7 +2703,7 @@ const sendsOnPress = <E extends YieldableError, V extends string, L extends Auto
       if (
         (next.step.approval !== undefined && next.step.approval !== "handoff") ||
         next.step.fields.some((field) => "slot" in field && field.slot === "code") ||
-        (!onCodePage && showsCode(next.fingerprint))
+        (!onCodePage && showsCode(next.fingerprint) && !next.step.fields.some((field) => "accepts" in field))
       )
         return true;
       const pressOnly =
