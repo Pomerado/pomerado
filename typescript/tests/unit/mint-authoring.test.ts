@@ -1874,11 +1874,12 @@ it("has a read return what it could read over failing for one record or part", a
 });
 
 // A page that showed the same control twice, once per offer, matched both copies, and repairs kept
-// failing on the second match instead of scoping to the requested offer's container.
+// failing on the second match instead of scoping to the requested offer's container. A checkout
+// that also kept a hidden or disabled copy of its submit made tools refuse or act on that copy.
 it("has a tool scope a control the page repeats to the requested item's container", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
-    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible copy when every copy reads the same and belongs to that item or offer, over failing because more than one matched.",
+    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more than one matched.",
   );
 });
 
@@ -2097,7 +2098,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["3f340f628d837ba4a5c9d94273d31da4a5b963c72b8872ec311d1323d63377c0", "core"],
+    ["68e955eb81e890edcac8f1d615a61ce52497b857e3d8256b7bad4662416114ae", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],

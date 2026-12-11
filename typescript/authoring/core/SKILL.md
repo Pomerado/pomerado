@@ -1144,7 +1144,7 @@ then check that exactly one element matches; `waitForOutcome` checks it for the 
 returns unless its visible matches all read the same text, or all came after a commit's click while no other outcome shows. Links that open the same other page count as one match, as `waitForReady` does: act on the first visible one. When several candidates remain, inspect them and choose by evidence such as
 section, accessible name and destination before clicking or waiting. When the page shows a control or item more
 than once, prefer scoping the read and the click to the container of the requested item or offer, else the
-first visible copy when every copy reads the same and belongs to that item or offer, over failing because more
+first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more
 than one matched. A readiness wait targets one specific
 evidenced element or page state.
 
