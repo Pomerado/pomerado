@@ -1968,6 +1968,26 @@ it("has a cart tool refuse an item listed only on a menu served at other hours",
   );
 });
 
+// An add pressed the add control with the purchase type the page preselected, so a plain request
+// went into the cart as a recurring delivery, and its checkout then needed a saved card. The cart
+// skill has an add choose the one-time purchase over an unasked recurring one, a cart read
+// report each line's purchase type, and a checkout refuse an unasked recurring line.
+it("has an add choose the one-time purchase and a checkout refuse an unasked recurring line", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(cart).toContain(
+    "and each group's value, and return them. When the page offers a subscription or recurring delivery the caller didn't ask for, choose the one-time purchase, whatever the page preselects, and read back that it took, or refuse before the add's commit mark when it offers no one-time purchase.",
+  );
+  expect(cart).toContain(
+    "in the site's own words. Return whether each line is one-time or recurring where the page shows it.",
+  );
+  expect(cart).toContain(
+    "A checkout reads the lines it is about to buy before its commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it, rather than working around it to pay.",
+  );
+});
+
 // A read of an item's options left out the choices the page preselects, reported a required
 // group with no minimum and no default, counted a group's controls for its picks, passed on a
 // site's generic refusal for missing choices, and listed a refusal's choices as bare ids. A tool
@@ -2043,7 +2063,7 @@ it("renders the pinned standalone authoring", async () => {
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["3a658a4bc55e1ab723042fde577f48524403d3381a54c5de516bc2da93beaf22", "forms"],
     ["499e3627142253ae53f2b2a9e2cbe3ae13571d5ee93892814c49d10432a5a3db", "writes"],
-    ["533f09e37dc78ee0dafe44cdcd12f929bd8679c881ae34e027343f543f9399d1", "cart"],
+    ["8d98a5235677074c6fd046ac0911f3609bb5259c7ae2e068f70765a99e67b232", "cart"],
     ["20a7ba49c09cf421d75de9e1e92e63cecc7613bbd28187432286cf4be2400975", "caller-input"],
     ["4ede47ed11bdbba2ea8c92f07c20b7f34f821c52bc99c9f8bee851f3f63b05f5", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],

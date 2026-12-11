@@ -52,6 +52,9 @@ an add places no order, and a checkout still chooses its address as below. Set t
 "Configure, then read" in the core skill says before adding the product: a value the product
 does not offer throws `InvalidInput` with `field` and `available`. Then read back the version
 the page selected, its item ID where the page shows one and each group's value, and return them.
+When the page offers a subscription or recurring delivery the caller didn't ask for, choose the
+one-time purchase, whatever the page preselects, and read back that it took, or refuse before the
+add's commit mark when it offers no one-time purchase.
 Prefer reading as an option group's default the choices the site's item data marks as default,
 or the page preselects when the item's options open, not ones it shows selected in a group a
 pick opens. A caller then sends only the options it changes; the writes skill says when an
@@ -127,7 +130,8 @@ or its text; read it there, and change it with its own buttons.
 Open the cart through the site's own cart link in its header or menu, and on to the full cart
 when that link opens a preview panel, never a cart address written into the code: a site can serve more than one cart page, and only its own link opens the
 one the account uses. Return a notice the cart shows about the cart or a line, such as a quantity
-it adjusted, in the site's own words.
+it adjusted, in the site's own words. Return whether each line is one-time or recurring where
+the page shows it.
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
 confirm the add or quantity change from the site's reply to the request that made it, as the
@@ -160,7 +164,8 @@ skill, output fields), so a line's quantity, new or above one, doesn't read as a
 After the tool's final commit, a line that changed to another quantity than expected, such as
 one the site capped, is still the written line: call `verified()` and list it in
 `saved_differences` (writes skill). A checkout reads the lines it is about to buy before its
-commit.
+commit, and refuses for a subscription or recurring line the caller didn't ask for, naming it,
+rather than working around it to pay.
 When the purchase click or its wait fails or shows no outcome, the account's order list or
 receipt can still settle it: an order found there as new, by the writes skill's read-back rules,
 was placed, so call `verified()` and return its details.
