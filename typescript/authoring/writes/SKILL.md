@@ -354,15 +354,17 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   return it only where the declared-refusal rule below says one returned there completes
   the run; otherwise prefer throwing `InvalidInput` with the site's words.
 - Check availability first, and tell a no for now from a lasting one. Before the first commit
-  mark and before asking the caller anything, check that the site takes the request now and that
-  what is requested is available: the store is open and taking orders, and the item, variant,
-  quantity, time slot and delivery or pickup method can be had. When the site shows it takes the
-  request later, such as a store that is closed until it opens, not delivering or taking orders at
-  this hour, an item sold out for today or a time slot that is full for now, return the refusal
-  there: its `reason` code says the no is for now,
-  and `site_message` quotes the page, with the time it takes the request again when shown. A
-  lasting no, such as an item or service the site doesn't offer, an area it doesn't serve or an
-  account that isn't eligible, is the refusal above.
+  mark and before asking the caller anything the page doesn't need first, check, as soon as the
+  page shows it, that the site takes the request now and that what is requested is available:
+  the store is open and taking orders, and the item, variant, quantity, time slot and delivery
+  or pickup method can be had. When the site shows it takes the request later, such as a store
+  that is closed until it opens, not delivering or taking orders at this hour, or a time slot
+  that is full for now, return the refusal above there, with a `reason` code of the tool's own
+  ending in `_for_now` (such as `store_closed_for_now`) and `site_message` quoting the page,
+  including the time it takes the request again when the page shows one. A sold-out item is a
+  no for now only when the page says when it returns, such as "back tomorrow"; otherwise it is
+  the refusal above, as is any lasting no, such as an item or service the site doesn't offer, an
+  area it doesn't serve or an account that isn't eligible.
 - When the site swaps the request for something the caller didn't ask for, such as another
   product, a later date or a higher amount, stop before the step that would confirm it and
   return the refusal as above, with the site's words and its offer, unless the caller's own
