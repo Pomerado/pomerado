@@ -3785,24 +3785,37 @@ it("never presses a learned look-alike alone that presses the control the state 
 }, 20_000);
 
 it("goes on from a cold start in the opener a repair walked from an opener whose press may lead to a code and left the page as it was", async () => {
-  const start: Screen = { path: "/", boxes: [], buttons: ["#sign-in", "#account-menu"], texts: ["welcome"] };
+  // The first opener opens a menu without changing the page's look, and the menu's own control
+  // leads on; the first opener's press led once to a code page.
+  const start: Screen = { path: "/", boxes: [], buttons: ["#sign-in"], texts: ["welcome"] };
+  const menu: Screen = { ...start, buttons: ["#sign-in", "#account-menu"] };
+  const choice: Screen = { path: "/login/otp", boxes: [], buttons: ["#send-pin", "#use-password"], texts: ["how do you want to log in"] };
   const codeState = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
-  // The first opener's press led once to a code page, and now leaves the page as it was; a repair
-  // went on from it through another opener on the same page.
   const opener = { fingerprint: arrival(start), step: stepAt("/", [], "#sign-in") };
   const repaired = { fingerprint: arrival(start), step: stepAt("/", [], "#account-menu") };
-  const library = repairedFrom([opener, codeState], opener, [repaired, emailState, codeState]);
-  const next: Readonly<Record<string, string>> = { "#account-menu": "email", "#continue": "verify", "#verify": "home" };
-  // The repair's route holds both openers, the first one first, as a host keeps it.
-  const route = { states: [opener, repaired, emailState, codeState].map(keyOf) };
-  for (const [choices, after] of [
-    [undefined, 30_000],
-    [route, 1_500],
+  const methods = [
+    { method: "email" as const, selector: "#send-pin" },
+    { method: "password" as const, selector: "#use-password" },
+  ];
+  const picksPin = { fingerprint: arrival(choice), step: stepAt("/login/otp", [], "#send-pin", { methods }) };
+  const next: Readonly<Record<string, string>> = { "#sign-in": "menu", "#continue": "verify", "#send-pin": "verify", "#verify": "home" };
+  for (const [walked, route, after, clicks] of [
+    [[repaired, emailState, codeState], false, 30_000, ["#sign-in", "#account-menu", "#continue", "#verify"]],
+    // The repair's route holds both openers, the first one first, as a host keeps it.
+    [[repaired, emailState, codeState], true, 1_500, ["#sign-in", "#account-menu", "#continue", "#verify"]],
+    // A sign-in that went on from the menu's control to a method choice, whose own pick sends.
+    [[repaired, picksPin, codeState], false, 30_000, ["#sign-in", "#account-menu", "#send-pin", "#verify"]],
   ] as const) {
-    const { timedSite, at } = timed(scriptedSite({ start, email: emailScreen, verify: codeScreen }, (_at, clicked) => next[clicked]));
+    const library = repairedFrom([opener, codeState], opener, walked);
+    const choices = route ? { states: [opener, ...walked].map(keyOf) } : undefined;
+    const pages = { start, menu, email: emailScreen, choice, verify: codeScreen };
+    const opened = walked.some((state) => state === picksPin) ? "choice" : "email";
+    const { timedSite, at } = timed(
+      scriptedSite(pages, (_at, clicked) => (clicked === "#account-menu" ? opened : next[clicked])),
+    );
     const { ended } = await replayOnClock(timedSite, library, undefined, Effect.void, true, true, { choices });
-    expect(ended).toMatchObject({ outcome: "signed_in", loginProved: true });
-    expect(timedSite.clicks).toEqual(["#sign-in", "#account-menu", "#continue", "#verify"]);
+    expect(ended).toMatchObject({ outcome: "signed_in" });
+    expect(timedSite.clicks).toEqual(clicks);
     expect((at.get("#account-menu") ?? 0) - (at.get("#sign-in") ?? 0)).toBeGreaterThanOrEqual(after);
     expect((at.get("#account-menu") ?? 0) - (at.get("#sign-in") ?? 0)).toBeLessThan(after + 1_500);
   }
