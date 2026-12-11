@@ -1328,8 +1328,11 @@ export type AutofillScreens = readonly {
  * indicator counts in its frames on the site too. Once the indicator shows on its path, a password
  * field counts only in the page's own document and in the frame the indicator shows in: no other
  * frame is read for one, so the check waits for no frame still loading, such as a bot check's or
- * an ad's. A frame in the page whose read throws, as one that detaches during the check, shows
- * nothing, and the other frames are still read; the page's own document is read as before.
+ * an ad's. Before it shows, a password field or a recorded challenge field counts only in a frame
+ * whose own address is on the site or one of `authenticationOrigins`: another site's frame, such
+ * as an ad's, a tracker's or a bot check's, and an about:blank or about:srcdoc frame are never
+ * read for one. A frame in the page whose read throws, as one that detaches during the check,
+ * shows nothing, and the other frames are still read; the page's own document is read as before.
  */
 export const checkAutofillSignedIn = (input: {
   readonly indicator: AutofillSignedIn;
@@ -1338,7 +1341,7 @@ export const checkAutofillSignedIn = (input: {
   readonly screens: AutofillScreens;
   /** The current sign-in's screens, whose recorded challenges count; `screens` by default. */
   readonly challengeScreens?: AutofillScreens | undefined;
-  /** The configured sign-in origins off the site, where a recorded challenge also counts. */
+  /** The configured sign-in origins off the site, where the sign-in's form and a recorded challenge also count. */
   readonly authenticationOrigins?: readonly string[] | undefined;
   /**
    * How long the call may first wait for the marker to show on the page as it is, as a page that

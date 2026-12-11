@@ -1582,7 +1582,8 @@ export const SignedInPage = Schema.Struct({
 /**
  * Page code: whether a recorded challenge field still asks. A selector counts only where it
  * matches the same control the host inspected (`sameControl`), one that shows and takes typing, in
- * a frame on the site or a configured sign-in origin whose every frame above it shows. A control
+ * a frame whose own address is on the site or a configured sign-in origin (`formFrame`) and whose
+ * every frame above it shows. A control
  * or frame the host cannot read in time, such as one that detaches during the check, shows nothing.
  */
 const signedInChallengeFormCode = `
@@ -1610,17 +1611,14 @@ const sameControl = async (control, identity) => {
   return ["label", "ariaLabel", "placeholder"].every((key) => found[key] === identity[key]) &&
     ["type", "autocomplete", "name", "id"].every((key) => identity[key] === null || found[key] === identity[key]);
 };
-// A frame's own address, or for an about:blank or about:srcdoc frame, the first one above it with
-// a real address, as locate reads where a control sits.
-const frameAddress = (frame) => {
-  let scope = frame;
-  while (scope !== null && ["about:blank", "about:srcdoc"].includes(scope.url())) scope = scope.parentFrame();
-  return scope === null ? "" : scope.url();
-};
-const challengeOrigin = (frame) => {
+// A frame whose own address is on the site or a configured sign-in origin, the only frames the
+// sign-in's form and its challenges are read in. Another site's frame, such as an ad's, a
+// tracker's or a bot check's, and one with no address of its own, such as an about:blank frame an
+// ad draws in, is never read, so the check waits for none of them still loading.
+const formFrame = (frame) => {
   let url;
   try {
-    url = new URL(frameAddress(frame));
+    url = new URL(frame.url());
   } catch {
     return false;
   }
@@ -1646,7 +1644,7 @@ const recordedChallengeVisible = async (fields) => {
   if (fields.length === 0) return false;
   for (const frame of primary.frames()) {
     try {
-      if (!challengeOrigin(frame) || !(await frameShows(frame))) continue;
+      if (!formFrame(frame) || !(await frameShows(frame))) continue;
       for (const { selector, identity } of fields) {
         const located = frame.locator(selector);
         const count = Math.min(await located.count(), 100);
@@ -1664,8 +1662,9 @@ const recordedChallengeVisible = async (fields) => {
 /**
  * One host call: the page URL, whether the indicator is visible in a frame on the site (its host
  * `siteHost` or a subdomain of it on the same site, as `hostOnSiteSource` reads it), and whether a
- * password field of the sign-in's own shows in any frame: one of its fields (`signInFields`, by
- * selector), or one in the form of a visible one. Another form's password field, such as a
+ * password field of the sign-in's own shows in a frame whose own address is on the site or one of
+ * `authenticationOrigins`: one of its fields (`signInFields`, by selector), or one in the form of a
+ * visible one. Another form's password field, such as a
  * change-password form or an inner service's login,
  * does not count unless one of those selectors matches in it. A hidden match, such as the username
  * a change-password form keeps for password managers, is no sign-in form showing. With no
@@ -1796,7 +1795,7 @@ const indicator = selector === null ? null : popupIndicator || markerFrame !== n
 // none still loading.
 const markerShown = indicator === true && (urlPath === null || new URL(url).pathname === urlPath);
 const formFrames = !markerShown
-  ? primary.frames()
+  ? primary.frames().filter(formFrame)
   : markerFrame === null || markerFrame.parentFrame() === null
     ? [primary.mainFrame()]
     : [primary.mainFrame(), markerFrame];

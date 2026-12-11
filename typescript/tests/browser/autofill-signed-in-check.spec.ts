@@ -262,9 +262,11 @@ test("the signed-in check with the marker shown does not wait for a frame still 
   expect(frameAnswered).toBe(false);
 });
 
-// Without the marker every frame is read for the password field. A frame that detaches as the
-// host reads it, such as an ad's, shows nothing, and the frames after it are still read.
-test("the signed-in check without the marker reads past a frame that detaches as it is read", async ({ page }) => {
+// Without the marker the sign-in's form is read only in frames on the site or a configured sign-in
+// origin. Another site's frame, such as an inner service's login, is never read for it, and the
+// check waits for no frame still loading, such as an ad's.
+test("the signed-in check without the marker reads no frame of another site", async ({ page }) => {
+  let frameAnswered = false;
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -274,17 +276,18 @@ test("the signed-in check without the marker reads past a frame that detaches as
   await page.route(`${site}/session-ended`, (route) =>
     route.fulfill({
       contentType: "text/html",
-      body: `<iframe id="ad" src="${widget}/frame"></iframe><iframe src="${site}/login-frame"></iframe>`,
+      body: `<iframe src="${widget}/ad"></iframe><iframe src="${widget}/login"></iframe>`,
     }),
   );
-  await page.route(`${site}/login-frame`, (route) => route.fulfill({ contentType: "text/html", body: form }));
-  await page.route(`${widget}/frame`, async (route) => {
+  await page.route(`${widget}/login`, (route) => route.fulfill({ contentType: "text/html", body: form }));
+  await page.route(`${widget}/ad`, async (route) => {
     await held;
+    frameAnswered = true;
     return route.fulfill({ contentType: "text/html", body: "<p>Ad</p>" });
   });
   await page.goto(`${site}/session-ended`, { waitUntil: "domcontentloaded" });
   await page.frameLocator("iframe >> nth=1").locator("#password").waitFor();
-  const checking = Effect.runPromise(
+  const checked = await Effect.runPromise(
     checkAutofillSignedIn({
       indicator: { selector: "#identity" },
       page: await hostPage(page),
@@ -292,17 +295,13 @@ test("the signed-in check without the marker reads past a frame that detaches as
       screens,
     }),
   );
-  // The check waits on the frame still loading; the page then removes it.
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  await page.evaluate(() => document.querySelector("#ad")?.remove());
-  const checked = await checking;
   release();
   expect(checked).toEqual({
     signedIn: false,
     failed: "indicator_not_visible",
     url: `${site}/session-ended`,
-    passwordFieldVisible: true,
   });
+  expect(frameAnswered).toBe(false);
 });
 
 // A frame the marker does not show in is not read for the password field even when the marker
