@@ -50,6 +50,12 @@ import { withListHost, type ListHost } from "./list-host.js";
  * shows for some inputs. When the last step of `commits` that is not a setting is one of them, a
  * run whose confirmation came after any earlier step finished its write, whichever later steps it
  * never entered (`confirmedBeforeLastStep`).
+ *
+ * `payment: "optional"` declares a write that charges or holds a card only on some runs, such as a
+ * booking that takes a deposit at some venues, holds a card at others and asks for no card at
+ * most: its caller may leave the payment out, and a run without one stops before it fills a card
+ * or confirms a charge. A host or tool from before it asks a payment of every run of a write that
+ * charges.
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";
@@ -57,6 +63,7 @@ export interface WriteDeclaration {
   readonly commitsUnproven?: readonly string[];
   readonly settings?: readonly string[];
   readonly optional?: readonly string[];
+  readonly payment?: "optional";
 }
 
 /**
