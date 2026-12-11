@@ -128,7 +128,7 @@ describe("an order's delivery", () => {
     );
   });
 
-  it("takes a method, a date or both, each one line of up to 200 characters, never neither", () => {
+  it("takes a method, a date, a city and state or several, each one line of up to 200 characters, never none", () => {
     const order = (delivery: unknown) => ({
       currency: "USD",
       items: [{ name: "Synthetic item", quantity: 1, price: "1.00" }],
@@ -141,6 +141,8 @@ describe("an order's delivery", () => {
     expect(refused(order({ method: "Pickup", window: "9-11" }))).toBe(true);
     expect(refused(order({ method: "x".repeat(200) }))).toBe(false);
     expect(refused(order({ method: "Express", date: "Tomorrow" }))).toBe(false);
+    expect(refused(order({ to: "Exampleton, CA" }))).toBe(false);
+    expect(refused(order({ to: "Exampleton, CA 90001" }))).toBe(true);
   });
 });
 
@@ -227,11 +229,11 @@ describe("a script's purchase confirm", () => {
     expect(asksAsDeclared({ ...request, notice: `${earlier} Extra.` }, declared)).toBe(false);
   });
 
-  it("puts a delivery's method and date on one line and shortens a long one", () => {
+  it("puts a delivery's method, date and city and state on one line and shortens a long one", () => {
     const { result, request } = asked({
       currency: "USD",
       items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
-      delivery: { method: "  Standard\n shipping ", date: "x".repeat(300) },
+      delivery: { method: "  Standard\n shipping ", date: "x".repeat(300), to: " Exampleton,\n CA " },
       total: "12.00",
     });
     expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
@@ -239,9 +241,10 @@ describe("a script's purchase confirm", () => {
     expect(request.order?.delivery).toEqual({
       method: "Standard shipping",
       date: `${"x".repeat(199)}…`,
+      to: "Exampleton, CA",
     });
     expect(request.notice).toBe(
-      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Delivery: "Standard shipping", "${"x".repeat(199)}…". Total: 12.00 USD.`,
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Delivery: "Standard shipping", "${"x".repeat(199)}…", to "Exampleton, CA". Total: 12.00 USD.`,
     );
     expect(asksAsDeclared(request, declared)).toBe(true);
   });

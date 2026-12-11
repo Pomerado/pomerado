@@ -366,19 +366,25 @@ export const OrderItem = Schema.Struct({
 });
 /** A fee the checkout charges, by its name there. */
 export const OrderFee = Schema.Struct({ name: ItemName, amount: Amount });
-/** How and when the order arrives, as the checkout shows them: a method, a date or both. */
+/**
+ * How, when and where the order arrives, as the checkout shows them: a method, a date, the
+ * destination's city and state (`to`), with no digit, so no street, unit or ZIP, or any of them.
+ */
 export const OrderDelivery = Schema.Struct({
   method: Schema.optional(ItemName),
   date: Schema.optional(ItemName),
+  to: Schema.optional(ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u))),
 }).pipe(
-  Schema.filter((delivery) => delivery.method !== undefined || delivery.date !== undefined, {
-    message: () => "a delivery has a method, a date or both",
-  }),
+  Schema.filter(
+    (delivery) =>
+      delivery.method !== undefined || delivery.date !== undefined || delivery.to !== undefined,
+    { message: () => "a delivery has a method, a date, a city and state, or several" },
+  ),
 );
 /**
  * The facts of the order a purchase confirm asks about. Everyone who sees the request sees them,
- * so they hold nothing from the caller's own account, such as an address or a card. Fees, a
- * discount and a tip go in their own fields.
+ * so they hold nothing from the caller's own account but a delivery's city and state, never a
+ * street address or a card. Fees, a discount and a tip go in their own fields.
  */
 export const OrderFacts = Schema.Struct({
   currency: Schema.String.pipe(Schema.pattern(/^[A-Z]{3}$/u)),
@@ -412,10 +418,10 @@ export type OrderFacts = typeof OrderFacts.Type;
 
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
- * name, and a delivery's method and date, is quoted, so none reads as the host's words. A line's
- * total is labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order
- * with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`, `delivery`,
- * `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * name, and a delivery's method, date and city and state, is quoted, so none reads as the host's
+ * words. A line's total is labeled, as in `(line total 14.97 USD)`, so it never reads as a price
+ * each. An order with none of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
+ * `delivery`, `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
  * called the total.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
@@ -447,6 +453,7 @@ export const orderNotice = (
       : [
           `Delivery: ${[order.delivery.method, order.delivery.date]
             .flatMap((part) => (part === undefined ? [] : [JSON.stringify(part)]))
+            .concat(order.delivery.to === undefined ? [] : [`to ${JSON.stringify(order.delivery.to)}`])
             .join(", ")}.`,
         ]),
     ...(order.tax === undefined ? [] : [`Tax: ${money(order.tax)}.`]),
