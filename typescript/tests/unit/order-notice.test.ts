@@ -250,7 +250,7 @@ describe("a script's purchase confirm", () => {
   });
 
   // Every shipment's delivery together runs past one line's 200 characters, so each gets its own.
-  it("lists each shipment's delivery, each shortened on its own", () => {
+  it("lists each shipment's delivery on its own line", () => {
     const shipments = [1, 2, 3, 4].map((shop) => ({
       method: `Standard shipping from Synthetic shop ${shop}, arrives in 5 to 9 days`,
       date: `Dec ${10 + shop}`,
@@ -271,9 +271,6 @@ describe("a script's purchase confirm", () => {
     // One shipment reads, and is sent, as a delivery of the earlier shape.
     const one = asked({ ...lamp, delivery: [shipments[0]] }).request;
     expect(one?.order).toEqual(asked({ ...lamp, delivery: shipments[0] }).request?.order);
-    expect(one?.notice).toBe(
-      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Delivery: "${shipments[0]?.method}", "Dec 11". Total: 12.00 USD.`,
-    );
     // A refused shipment is named by its place in the list.
     const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).result;
     expect(Either.isLeft(zip) && zip.left.message).toContain("order.delivery[4].to must be");

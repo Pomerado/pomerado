@@ -317,9 +317,9 @@ already asked for, or to solve a CAPTCHA.
    weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
-   (`method`, `date` and `to`, the address's city and state) when the checkout shows them,
-   a list of them, one per shipment, when the order ships in several, which everyone sees
-   unmasked, so never the recipient, street, unit, ZIP or card. Ask it
+   (`method`, `date` and `to`, the address's city and state, or a list of them, one per
+   shipment, when the order ships in several) when the checkout shows them,
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP or card. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
