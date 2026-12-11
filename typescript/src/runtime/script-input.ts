@@ -346,7 +346,9 @@ const brokenRule = (
         (member) => !(member._tag === "Type" && SchemaAST.isUndefinedKeyword(member.ast)),
       );
       // A member that matched the value's type and failed deeper says more than its type does.
-      const deeper = tried.find((member) => !wrongType(member));
+      const deeper =
+        tried.find((member) => !wrongType(member)) ??
+        tried.find((member) => member._tag !== "Type");
       return deeper === undefined
         ? { path, rule: `must be ${expected(issue.ast)}` }
         : brokenRule(deeper, path);
