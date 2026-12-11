@@ -1639,20 +1639,23 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
 });
 
 // A tool that probed for things a page usually lacks with a count or visibility check of their
-// own, in its code or in a wait's `check`, waited out a host's hold on each probe that found
+// own, in its code or in a wait's `check`, waited out a host's hold on the probes that found
 // nothing while the page had just loaded. One that tested visibility across the whole page, or
 // read a whole region again for each value, paid for every element there. The core skill has
 // such things named as a wait's answers or read in its one read, and every check scoped to the
-// elements it is about.
+// elements it is about; its navigation reference finds the results region by its own selector.
 it("has a tool check for what a page usually lacks in its one wait or read, and scope every check", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
   expect(core).toContain(
-    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state: name them as answers of that wait, or read them in that one in-page read, never with a separate `count()`, `isVisible()` or `all()`, in the tool's code or in a wait's `check`. On a page that just loaded and may still change, a host may hold each such probe that finds nothing for up to 2 s to see whether the thing appears, but never a wait's look at an element you named as its answer.",
+    "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state: name them as answers of that wait, or read them in that one in-page read, never with a separate `count()`, `isVisible()`, `isHidden()` or `all()`, in the tool's code or in a wait's `check`. On a page that just loaded and may still change, a host may hold the probes that find nothing, up to 2 s in all, to see whether the thing appears, but never a wait's look at an element you named as its answer.",
   );
   expect(core).toContain(
     "Scope every check to the elements it is about, found by their own selectors, such as a dialog check to the page's dialog elements, never every element on the page; don't test `:visible` or `:not(...)` across the whole page, or read a whole region again for each value.",
   );
+  const navigation = await readFile("typescript/authoring/examples/navigation.ts", "utf8");
+  expect(navigation).toContain(`page.locator('[aria-label="Search results"]:not([aria-busy="true"])')`);
+  expect(navigation).not.toMatch(/locator\(\s*['"`]:(?:not|visible)/);
 });
 
 // A tool that waited for its whole section to show no loading placeholders timed out on two the
@@ -2098,7 +2101,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["68e955eb81e890edcac8f1d615a61ce52497b857e3d8256b7bad4662416114ae", "core"],
+    ["55c676ab059fadc79eb538364dd4628dd900c3dda658c739dddacbb99ef45797", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["20456c772c61d293af7ea724dbb94bc3a91c39d7d72a4a2ac9cde42a35c7eef6", "testing"],
