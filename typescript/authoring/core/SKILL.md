@@ -927,8 +927,13 @@ block at run time still fails the call, as the 429 rule above says. In a read th
 choice groups, when each choice's nested options cost their own request, return the groups and
 their choices, and read a choice's nested options only for the choices an input names.
 Prefer the page's own structured data, its embedded JSON or the data response it renders from,
-to its rendered cards when it holds the same fields for the same records, and check on the
-example that it matches what the page shows. Embedded JSON holds the page as first rendered:
+to its rendered cards when it holds the same fields for the same records. Check once, on the
+example while you build, that it matches what the page shows; the tool then reads each value
+once, from that data, with no wait for its rendered copy and no second read of the page to
+confirm it. A data response is whole when it arrives, so `waitForValues` and `waitForRows` are for
+values read from the page. For example, a search whose page loads its results from a JSON request
+returns each name and price from that answer, without also waiting for the result cards and
+reading their prices. Embedded JSON holds the page as first rendered:
 after an in-page change, such as a filter that reloads the list without a navigation, read that
 change's data response or the rendered rows, never the initial JSON. Read the rendered page for
 a value that exists only after client-side rendering, or that the page computes where you see
@@ -972,8 +977,11 @@ over reopening a page, and never fetch or send a request yourself to do it.
 After an action, trust the site's own confirmation on the page it leaves you on. Open another page
 to check only when that confirmation is missing or doesn't name what you did. Read each page once,
 after it settles.
-Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain
-write result, wait again and never repeat the click.
+Speed never removes a refusal, a check, a question or a spending limit, nor a write's fallback. A
+read may drop a fallback its test cases prove unnecessary: a case where the fallback fires, such
+as an empty result or a refused value, shows the main path already gives its answer there. Each
+run that falls back to the browser spends about 30 to 60 s. On an uncertain write result, wait
+again and never repeat the click.
 Use `locator.waitFor` for one expected state, `waitForOutcome`
 (below) when the page can answer more than one way, `waitForRows`, `waitForValues` or
 `waitForChange` (below) for the values you return, or, only where none fits, a bounded loop of
@@ -987,8 +995,8 @@ change or another action inside them. Preserve site/path and account guards whil
 Wait for the values you will return, not for their containers or the rest of the page.
 Wait only for the part of the page you read or act on; a placeholder or changing region
 elsewhere is not a reason to keep waiting.
-A record is ready when each value you return is filled in and reads the same on two looks
-(`waitForValues`): two consecutive identical reads, the first included. Call it after a step
+A record read from the page is ready when each value you return is filled in and reads the same
+on two looks (`waitForValues`): two consecutive identical reads, the first included. Call it after a step
 that changed the page, and never again on a page nothing changed since. A list is ready when
 the rows you return, the first `limit` from the page's
 position (pagination skill), have their identifier and the values the request needs, filled in
