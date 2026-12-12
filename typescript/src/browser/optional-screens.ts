@@ -21,13 +21,17 @@ import { consentBanners } from "./consent-banners.js";
  *   confirming, submitting, signing, sending a payment, transferring, removing or deleting, or
  *   cancelling an order or a subscription, in English, Spanish, French, German, Italian, Portuguese
  *   or Dutch;
- * - a click on the control submits no form, neither through what it holds or the element at its
- *   centre, nor through a label for a submit button; and its label and its visible text are each a
- *   close glyph, or start with a word or phrase that closes or declines in those languages (close,
- *   no, not now, skip, reject, later, continue without and the like), and hold no word that accepts,
- *   buys, saves, cancels,
- *   removes, leaves, decides or otherwise acts, past the one word a "continue without" names as
- *   what it goes without. A control with no name is refused.
+ * - a click on the control submits no form: none of it, what it holds, the element at its centre
+ *   (in open shadow roots too), or what that click bubbles through is a submit button, by the type
+ *   the browser gives it, or a label for one; and its label (what aria-labelledby names, else
+ *   aria-label) and its visible text are each a close glyph, or start with a word or phrase that
+ *   closes or declines in those languages (close, no, not now, skip, reject, later, continue without
+ *   and the like), and hold no word that accepts, buys, saves, cancels, removes, leaves, decides or
+ *   otherwise acts, past the one word a "continue without" names as what it goes without. A control
+ *   with no name is refused.
+ * The submit check reads the elements a click goes through, so it cannot see what the page's own
+ * script does on that click, such as calling requestSubmit() or a form-associated custom element
+ * submitting, nor a frame under the control, nor where a link navigates.
  * A consent platform's banner (`consentBanners`) is known by the platform's own ids and classes: its
  * reject control is clicked unless it submits a form or its name reads as accepting, acting or
  * deciding; the screen's other controls are not read. A name check reads words, so a screen in
@@ -279,15 +283,18 @@ const optionalScreenNameRefusal = (entry, names) => {
 // words of the controls other than it in the dialog or overlay the screen sits in.
 const optionalScreenInPage = (screen, { controls, decides }) => {
   const decision = new RegExp(decides.source, decides.flags);
-  const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
-  // An element's label (aria-label, or what aria-labelledby names) and its visible text, each once.
+  // A name as the checks read it, whole up to a length no control's name reaches.
+  const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 2000);
+  // An element's label (what aria-labelledby names, else aria-label, as an accessible name is
+  // computed) and its visible text, each once.
   const names = (element) => {
-    let label = element.getAttribute("aria-label") ?? "";
+    let label = "";
     const by = element.getAttribute("aria-labelledby");
-    if (label.trim() === "" && by !== null) {
+    if (by !== null) {
       const root = element.getRootNode();
       label = by.split(/\s+/).map((id) => (root.getElementById?.(id) ?? element.ownerDocument.getElementById(id))?.textContent ?? "").join(" ");
     }
+    if (label.trim() === "") label = element.getAttribute("aria-label") ?? "";
     let text = element.localName === "input" ? element.value || element.getAttribute("title") || ""
       : element.innerText ?? element.textContent ?? "";
     if (clean(text) === "" && clean(label) === "")
@@ -315,35 +322,49 @@ const optionalScreenInPage = (screen, { controls, decides }) => {
       const word = names(element).map((name) => decision.exec(name)?.[0]).find((each) => each !== undefined);
       return word === undefined ? [] : [{ element, word: word.toLowerCase() }];
     });
-  // A click on an element submits a form when it is a submit button of a form, or a label of one, or
-  // sits in such a label.
+  // A click on an element submits a form when it is a submit button, by the type the browser gives
+  // it (one with no type, or a type a button doesn't take, is one), or a label of one.
   const submitter = (element) => {
     if (element === null || element === undefined || element.nodeType !== 1) return false;
-    const type = (element.getAttribute("type") ?? "").toLowerCase();
-    if (element.localName === "input") return type === "submit" || type === "image";
-    if (element.localName === "button") return (type === "" || type === "submit") && element.form !== null;
+    if (element.localName === "input") return element.type === "submit" || element.type === "image";
+    if (element.localName === "button") return element.type === "submit" && element.form !== null;
     return false;
   };
   const submits = (element) => submitter(element) || (element.localName === "label" && submitter(element.control));
+  // The kind of control a record names: a widget role, else its element's own name.
+  const kinds = ["button", "link", "menuitem", "tab", "option", "checkbox", "switch", "radio"];
+  const kind = (element) => {
+    const role = element.getAttribute("role");
+    return kinds.includes(role) ? role : /^[a-z][a-z0-9-]{0,30}$/.test(element.localName) ? element.localName : "element";
+  };
   return controls.map((control) => {
     const decisions = [...new Set(deciding.filter(({ element }) => element !== control).map(({ word }) => word))].slice(0, 3);
     // A control in a shadow root is hit-tested in that root, which reports its own elements.
     const box = control.getBoundingClientRect();
     const root = control.getRootNode();
     const at = typeof root.elementFromPoint === "function" ? root : control.ownerDocument;
-    const hit = at.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-    const reached = hit !== null && (control === hit || control.contains(hit));
-    // What a click there reaches: the control, what it holds, the element hit and those between it
-    // and the control, and a label the control sits in.
-    const chain = [];
-    for (let element = hit; reached && element !== null && element !== control; element = element.parentElement) chain.push(element);
-    const wouldSubmit = [control, ...control.querySelectorAll("*"), ...chain].some(submits) ||
-      submits(control.closest("label") ?? control);
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    let hit = at.elementFromPoint(x, y);
+    // Into the open shadow roots under the point, to the element a click there lands on.
+    for (let depth = 0; hit?.shadowRoot && depth < 8; depth += 1) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (inner === null || inner === hit) break;
+      hit = inner;
+    }
+    const within = (element) => element !== null && (control === element || control.contains(element) ||
+      (element.getRootNode() !== root && control.contains(element.getRootNode().host)));
+    const reached = within(hit);
+    // What a click there reaches: the element hit and every element it bubbles through, the
+    // control's own ancestors included; what the control holds; and the labels among them.
+    const path = [];
+    for (let element = reached ? hit : control; element !== null && element !== undefined; element = up(element)) path.push(element);
+    const wouldSubmit = [...path, ...control.querySelectorAll("*")].some(submits);
     return {
       inside: screen.contains(control),
       reached,
       names: names(control),
-      role: control.getAttribute("role") ?? control.localName,
+      role: kind(control),
       submits: wouldSubmit,
       shaped: shape !== null,
       decisions,

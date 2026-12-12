@@ -439,6 +439,18 @@ test("a close control that would submit a form through what it wraps or labels i
       set: `await optionalScreens([]);`,
       record: { outcome: "refused", reason: "submits", screen: "consent banner (OneTrust)", where: "during waitForValues" },
     },
+    // A close control inside a submit button, and buttons whose type is not one a button takes,
+    // which submit as a button with no type does.
+    ...[
+      `<button><span class="no" aria-label="Close">×</span></button>`,
+      `<button type="close" class="no">No thanks</button>`,
+      `<button type="submit " class="no">No thanks</button>`,
+    ].map((control) => ({
+      html: `<form role="dialog" aria-label="Get 10% off" style="position: fixed; inset: 0; background: white">
+        <input type="email" aria-label="Email">${control}</form>`,
+      set: `await optionalScreens([{ name: "promo", screen: page.getByRole("dialog", { name: "Get 10% off" }), close: page.locator(".no") }]);`,
+      record: { outcome: "refused", reason: "submits", screen: "promo", where: "during waitForValues" },
+    })),
   ];
   for (const { html, set, record } of cases) {
     await page.goto("about:blank");
@@ -455,6 +467,8 @@ test("a close control that would submit a form through what it wraps or labels i
 
 test("a close control is judged by its visible name as well as its label", async ({ page }) => {
   for (const [control, reason] of [
+    // What aria-labelledby names is the label, before aria-label.
+    [`<button type="button" id="close" aria-label="Close" aria-labelledby="named">×</button><span id="named">Place order</span>`, "not_a_decline"],
     [`<button type="button" id="close" aria-label="Close">Place order</button>`, "not_a_decline"],
     [`<button type="button" id="close" aria-label="Close">Close and pay</button>`, "acts"],
   ] as const) {
@@ -465,6 +479,16 @@ test("a close control is judged by its visible name as well as its label", async
       records: [{ outcome: "refused", reason, screen: "notice", where: "during waitForValues" }],
     });
   }
+});
+
+test("a record names a control's kind, never a role the page made up", async ({ page }) => {
+  await page.setContent(covering(`<span role="customer jane at main street" id="close" aria-label="Close" tabindex="0">×</span>`));
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "notice", screen: page.getByRole("dialog"), close: page.locator("#close") }]);
+      await page.locator("#next").click({ timeout: 2000 });
+      return waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary);`),
+  ).toEqual(['optionalScreens: closed "notice" before an action: through its close control (span)']);
 });
 
 test("a recognizer for part of a dialog still sees the decision elsewhere in it", async ({ page }) => {

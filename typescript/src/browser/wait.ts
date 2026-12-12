@@ -1917,7 +1917,9 @@ const waitForChange = async (fields, options = {}) => {
  * in those languages (close, no, not now, skip, reject, later, continue without) and holds no word
  * that acts or decides. Every other control is refused, one with no name included. A screen that
  * fails a check stays, and the step goes on or fails as it would without it; it is not read again
- * until something in it changes. Names are read as words, so a decision worded another way is not
+ * until something in it changes. The submit check reads the elements a click goes through, never
+ * what the page's own script does on it (such as requestSubmit()), a frame under the control or
+ * where a link goes. Names are read as words, so a decision worded another way is not
  * seen as one: the recognizer must name the specific screen. The look reads the page's own document,
  * so a screen inside a shadow root may be missed.
  *
