@@ -106,7 +106,8 @@ Publication refuses a tool for any of these:
   applied and read back (core skill, the input schema, and `AGENTS.md`; the search skill for a search). An input
   that tailors the answer, such as a location, store or vehicle, that the site won't apply
   returns what the site showed with the applied value beside the caller's and the site's
-  message, which review accepts in place of a refusal (core skill, "Inputs that tailor the
+  message, which review accepts in place of a refusal; when the registered source throws
+  `InputNotApplied` for it, the tool keeps that error (core skill, "Inputs that tailor the
   answer").
 - **Personal data.** No personal data from the session in source, schemas, examples or metadata:
   names, emails, account numbers, addresses or the owner's answers (the list below).
