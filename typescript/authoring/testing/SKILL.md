@@ -209,7 +209,10 @@ publication reads that schema. So does a value
 outside an enum input. An input that takes the site's URLs is the exception: keep one case
 with a URL on a host that is none of the site's, expecting `invalid_input`, even when the
 schema's host pattern refuses it. A later change that accepts more of the site's hosts widens
-that pattern, and then only a kept case shows the tool still refuses every other host.
+that pattern, and then only a kept case shows the tool still refuses every other host. An
+input that takes more than one domain, such as another domain the same business or platform
+serves it from, keeps such a case for each: a look-alike of it, such as the name with one letter
+swapped or the domain as a subdomain of an unrelated host, expecting `invalid_input`.
 A free-text value the tool matches against the site's own list, such as
 a store name, that the site does not list at all (`invalid_input`, with the page's choices
 listed) can be the made-up value of the no-results case. An input is covered by a
