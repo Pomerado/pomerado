@@ -1,0 +1,138 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "playwright";
+import { screensCode } from "../../src/browser/screens.js";
+import { waitCode } from "../../src/browser/wait.js";
+import {
+  type ScreenRecognizerFields,
+  screenRecognizerEntry,
+} from "../../src/destinations/screen-recognizers.js";
+import { makeLocalKernel } from "../../src/testing/local-kernel.js";
+
+// A site's screen recognizers at run time (`screens`, `screensCheck`), run as a Kernel call body
+// runs them (`page` in scope) on local pages, with the library passed in as a host passes it.
+// Chromium must render the pages: what shows and what covers the middle of the page are what the
+// runtime reads. No screen opens on a clock.
+
+const recognizer = (fields: Partial<ScreenRecognizerFields>) =>
+  screenRecognizerEntry({
+    source: "recorded",
+    name: "survey",
+    match: { landmark: { role: "dialog", name: "Tell us how we did" }, text: ["How likely are you to recommend us?"] },
+    handler: { kind: "decline", control: { role: "button", name: "No thanks" } },
+    where: { any: true },
+    limit: 2,
+    safety: "dismiss_only",
+    ...fields,
+  });
+
+const call = async (page: Page, library: readonly unknown[], body: string) => {
+  const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
+    timeout_sec: 10,
+    code: `${waitCode}\n${screensCode}
+      const screenRecords = () => waitReport().filter((record) => record.wait === "optionalScreens")
+        .map(({ outcome, reason, screen, where }) => ({ outcome, ...(reason === undefined ? {} : { reason }), screen, where }));
+      await screens(${JSON.stringify(library)});
+      ${body}`,
+  });
+  if (!answer.success) throw new Error(String(answer.error));
+  return answer.result;
+};
+
+// A survey over the page, with its decline and a control that takes it.
+const survey = `
+  <button type="button" id="next">Next</button>
+  <div role="dialog" aria-label="Tell us how we did" style="position: fixed; inset: 0; background: white">
+    <p>How likely are you to recommend us?</p>
+    <button type="button" id="take">Take the survey</button><button type="button" id="no">No thanks</button>
+  </div>
+  <script>
+    window.clicked = [];
+    for (const each of document.querySelectorAll("button"))
+      each.onclick = () => {
+        window.clicked.push(each.id);
+        if (each.id !== "next") each.parentElement.hidden = true;
+      };
+  </script>`;
+
+const failure = `
+  try {
+    await screensCheck("review");
+    return { failed: null, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };
+  } catch (error) {
+    return {
+      failed: { reason: error.reason, cause: error.cause, fingerprint: error.fingerprint },
+      clicked: await page.evaluate(() => window.clicked),
+      records: screenRecords(),
+    };
+  }`;
+
+test("a recognized screen is declined after a step, and the flow goes on", async ({ page }) => {
+  await page.setContent(survey);
+  expect(
+    await call(page, [recognizer({ where: { after: ["review"] } })], `
+      await screensCheck("review");
+      await page.locator("#next").click({ timeout: 2000 });
+      return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
+  ).toEqual({ clicked: ["no", "next"], records: [{ outcome: "closed", screen: "survey", where: "after review" }] });
+});
+
+test("a screen that shows where no recognizer allows it is unknown, and never clicked", async ({ page }) => {
+  await page.setContent(survey);
+  expect(await call(page, [recognizer({ where: { after: ["search"] } })], failure)).toEqual({
+    failed: { reason: "unknown_screen", fingerprint: { role: "dialog", modal: false, covers: 1, controls: 2 } },
+    clicked: [],
+    records: [{ outcome: "unknown", reason: "unknown_screen", screen: "unknown", where: "after review" }],
+  });
+});
+
+test("a recognizer that fails the step fails it with its reason, and clicks nothing", async ({ page }) => {
+  await page.setContent(survey);
+  const closed = recognizer({ name: "survey closed", handler: { kind: "fail", reason: "survey_required" } });
+  expect(await call(page, [closed], failure)).toEqual({
+    failed: { reason: "screen_failed", cause: "survey_required" },
+    clicked: [],
+    records: [{ outcome: "failed", reason: "survey_required", screen: "survey closed", where: "after review" }],
+  });
+});
+
+test("a recognized screen its checks keep open is not unknown", async ({ page }) => {
+  // The recognizer names "Take the survey", which does more than decline, so the screen stays.
+  await page.setContent(survey);
+  const unsafe = { ...recognizer({}), handler: { kind: "decline", control: { role: "button", name: "Take the survey" } } };
+  expect(await call(page, [unsafe], failure)).toEqual({
+    failed: null,
+    clicked: [],
+    records: [{ outcome: "refused", reason: "not_a_decline", screen: "survey", where: "after review" }],
+  });
+});
+
+test("a consent platform's banner is declined with no recognizer of the site's", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div id="onetrust-banner-sdk" style="position: fixed; inset: 0; background: white">
+      <button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button>
+      <button type="button" id="onetrust-reject-all-handler">Reject All</button>
+    </div>
+    <script>
+      window.clicked = [];
+      for (const each of document.querySelectorAll("button"))
+        each.onclick = () => {
+          window.clicked.push(each.id);
+          if (each.id !== "next") document.getElementById("onetrust-banner-sdk").hidden = true;
+        };
+    </script>`);
+  expect(await call(page, [], failure)).toEqual({
+    failed: null,
+    clicked: ["onetrust-reject-all-handler"],
+    records: [{ outcome: "closed", screen: "consent banner (OneTrust)", where: "after review" }],
+  });
+});
+
+test("screens refuses what is not a library of recognizers", async ({ page }) => {
+  await page.setContent(`<p>Nothing</p>`);
+  const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
+    timeout_sec: 10,
+    code: `${waitCode}\n${screensCode}\ntry { await screens([{ name: "survey" }]); } catch (error) { return error.message; }`,
+  });
+  expect(answer.result).toBe("screens takes screen recognizers of format 1");
+});

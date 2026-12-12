@@ -88,6 +88,7 @@ export type { ClockDay } from "../runtime/time-zone.js";
 export type { SavedValueDifference } from "../runtime/save-read-back.js";
 export { confirmCommitCode, waitCode } from "./wait.js";
 export { consentBanners } from "./consent-banners.js";
+export { screensCode } from "./screens.js";
 export type { ConsentBanner } from "./consent-banners.js";
 export {
   CursorRefusal,

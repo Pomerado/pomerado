@@ -216,6 +216,11 @@
       "import": "./dist/typescript/src/destinations/sign-in-states.js",
       "default": "./dist/typescript/src/destinations/sign-in-states.js"
     },
+    "./core/destinations/screen-recognizers": {
+      "types": "./dist/typescript/src/destinations/screen-recognizers.d.ts",
+      "import": "./dist/typescript/src/destinations/screen-recognizers.js",
+      "default": "./dist/typescript/src/destinations/screen-recognizers.js"
+    },
     "./core/execution/boundary": {
       "types": "./dist/typescript/src/execution/boundary.d.ts",
       "import": "./dist/typescript/src/execution/boundary.js",
