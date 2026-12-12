@@ -1007,7 +1007,27 @@ Before acting on a control, wait until loading overlays covering it are gone and
 expanded. `waitForReady(control, { overlays, expand, dismiss })` waits for all of it: the control
 enabled, uncovered and still, the overlays you name gone, the section toggle you name opened once,
 and the close controls you name for a tour, a what's-new dialog or a banner that opens on its own
-clicked, now or before a later action. A panel or dialog you opened does not go away by waiting: close it with its own
+clicked, now or before a later action.
+Declare the screens the site shows only sometimes, at any step and in any order, once at the top
+of each call's code, right after `waitCode`, as one set:
+`await optionalScreens([{ name, screen, close }])`, such as
+`{ name: "survey", screen: page.getByRole("dialog", { name: "Tell us how we did" }), close: page.getByRole("button", { name: "No thanks" }) }`.
+`screen` recognizes that one screen, its dialog by role and its own name, never every dialog or
+any fixed element: a recognizer that matches two visible screens closes neither. `close` is its
+own close or decline control, whose name starts with a word that closes or declines, such as
+"Close", "No thanks", "Not now", "Skip" or "Continue without accepting", in English, Spanish,
+French, German, Italian, Portuguese or Dutch, or is a close glyph such as "×" or an `aria-label`
+of that kind; any other name, or none, is refused. Pass each as a function of the page,
+`(p) => p.getByRole(...)`, when the screen can open on a tab the call opens later. The runtime
+closes whichever shows, before each click, fill or press and while any wait is held back, then
+looks again, so the flow is written as if none showed. It closes each at most three times
+(`limit`), knows common consent platforms' banners by itself, and never clicks a control outside
+the screen, or one in a screen that holds what the step reads or acts on or shows a control to
+place, pay, buy, book, confirm or delete: such a screen stays, and the step fails or goes on as it
+would without the set. What the step acts on is what the running wait reads and the control the
+last `waitForReady` waited for; the runtime does not know the target of a bare click or fill, so
+`waitForReady` a control that sits inside a screen the set names before you click it.
+`waitReport()` records each close, and why a screen was kept or refused. A panel or dialog you opened does not go away by waiting: close it with its own
 control or Escape and check it closed. When a pop-up you opened is still open a moment after
 Escape, prefer clicking a neutral spot outside it, such as the page or section heading, and check
 again, since many pickers close only on an outside click; if it still stays open, throw naming it
@@ -1040,9 +1060,9 @@ written before; paste one, never both), paste it once at the top of the call's c
 other shared code block once too, even in code joined from several parts, and wait with `waitForOutcome({ refused, failed, unavailable, empty,
 results }, { action, loading, region })`, one scoped locator per answer, each an element only
 that answer has and the step can cause, such as a results list that holds a
-row. Prefer closing a banner, tour or dialog that opens on its own with `waitForReady`'s
-`dismiss` over naming it as an answer, since `dismiss` also closes one that opens later, before
-the next action. The first listed wins when several show, so list a refusal, error or greyed-out choice
+row. Prefer declaring a banner, tour or dialog that opens on its own in the call's
+`optionalScreens` set (below) over naming it as an answer, since the set closes it whenever it
+shows, before each action and during every wait. The first listed wins when several show, so list a refusal, error or greyed-out choice
 first, then the empty state, then results. Pass the step itself as `action`, such as
 `() => apply.click()`: the wait runs it once, and an answer the page already showed before it counts
 only after staying unchanged for `unchangedMs`, 2 s by default, so a list the step has not yet
@@ -1252,10 +1272,11 @@ See the compiling `references/variants.ts` example.
 Whenever a cookie or tracking consent banner shows, or a privacy notice, consent dialog or survey
 pop-up, dismiss it before you do anything else on the page: in an `explore`, in each sign-in step as
 its `dismiss` (the auth skill), and in the tool's own code, which dismisses it on every run where it
-shows. In the tool's code, close one that opens on its own with a standing handler, `waitForReady`'s
-`dismiss` naming its close control, so one that opens later, after a page change or partway through
-a form, closes too; never with a one-time visibility check at the start, which misses a pop-up that
-opens after it, such as a survey a site shows a minute into a visit. Use its own control, in this
+shows. In the tool's code, declare it in the call's `optionalScreens` set with its close, reject or
+decline control, so one that opens later, after a page change or partway through a form, closes
+too; never with a one-time visibility check at the start, which misses a pop-up that opens after
+it, such as a survey a site shows a minute into a visit. A banner only an accept control closes is
+`waitForReady`'s `dismiss` instead, since the set never accepts. Use its own control, in this
 order: its close or dismiss control, then one that rejects or declines what is not essential in one
 click, then accept. A control such as
 "I understand" or "OK" accepts too, so prefer its close or decline control whenever it has one.
@@ -1275,7 +1296,7 @@ itself, accepting it is the write.
 
 An app-download, open-in-app or location-permission prompt is an obstacle, not a reason to stop.
 Dismiss it with its skip, close, "not now", "continue on the web" or "type address instead"
-control, in the tool's code with `waitForReady`'s `dismiss`. When a path ends at an app-only wall, try the
+control, in the tool's code in the call's `optionalScreens` set. When a path ends at an app-only wall, try the
 page's other routes, such as a web or delivery storefront on the site's own linked domain, before
 you decide the site has no web data.
 

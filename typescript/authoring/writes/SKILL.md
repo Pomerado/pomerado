@@ -650,10 +650,14 @@ the caller asked for, in the form the site saves it.
 
 The confirmation, or the page the read-back reads, may sit behind a screen the site shows only
 sometimes, such as an offer to add more items or another shop's items, a survey, a rating prompt
-or an app prompt. Handle it as the forms skill's conditional pop-ups: name its own decline or
-close control as `dismiss` of the read's wait (`waitForValues`, `waitForRows` or `waitForReady`),
-so it is closed whenever it shows and never required. Never name one that accepts, adds, removes,
-cancels or pays. When the result shows only on another page,
+or an app prompt. Handle it as the forms skill's conditional pop-ups: declare it, with its own
+decline or close control, in the `optionalScreens` set of the call that reads back, so it is
+closed whenever it shows, at the commit's answer or later, and never required. Never name one that
+accepts, adds, removes, cancels, pays, submits or saves. A screen there that asks about the order,
+such as whether to place it, is no optional screen: it is a step or a declared question. A screen
+the script must settle before the commit mark, such as an upsell on the review, stays an answer
+of the review's wait (`references/write-session.ts`), since the set may close it only on the
+commit's own call. When the result shows only on another page,
 such as the order's own details page or the order history, open that page and read it there.
 Going there, opening the record's own link and closing such screens are reads, part of the
 read-back, never a second write. Pick the record this write made by the number or time the

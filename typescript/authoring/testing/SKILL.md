@@ -223,6 +223,17 @@ Whatever you saw this site could break on while exploring, such as a panel that 
 pop-up, a layout that changes with the number of results or a value written differently on
 another page, belongs in the cases above.
 
+An optional screen, such as a promotion, an offer, a survey or a consent banner, opens wherever the
+site decides: at any step, in any order, on any call, so a later run meets it at a step other than
+the one where you did. Give each screen in the `optionalScreens` set a case whose run meets it, and
+name in its `purpose` the step where it opened. Then read the script: every call that runs a step
+where a screen could open lists it in its set, and no step checks for it, waits for it or expects
+it at one point. When a run meets a screen at another step than the session did, or one the set
+lacks, add it to the set of every call that could meet it, never a check at that step. When the
+run's `waitReport()` shows a declared screen kept or refused, its `reason` says why, such as a
+control name that does not decline or a recognizer that matched two screens: fix the recognizer
+or the control, never the check.
+
 Write them in `test/cases.json`, as in these four of a first batch:
 
 ```json
@@ -277,8 +288,8 @@ cases fail at the same step before the part they test, such as setting a locatio
 store, or a pop-up or banner covering a control, fix that step first and run only
 `example-again`, which a host with several browsers still runs cold, until it
 passes, before the whole batch again. A pop-up
-or banner that shows only on some visits is closed whenever it shows, never waited for (forms
-skill). You get every result: its status, what it returned, and a failure's
+or banner that shows only on some visits is declared in the call's `optionalScreens` set, closed
+whenever it shows, never waited for (forms skill). You get every result: its status, what it returned, and a failure's
 error with the source line that threw. Name cases in action `plan` to read their outputs (a large one comes
 as a digest naming the file that holds it), and check what they mean, not just pass or fail: every item matches the filters, the order follows
 the sort, the applied location is the one asked for or labeled as another, page 2 differs from
