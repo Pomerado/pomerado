@@ -278,6 +278,7 @@ test("a close control whose name accepts, acts or says nothing is never clicked"
     [`<button type="button" id="close">Cancel</button>`, "not_a_decline"],
     [`<button type="button" id="close">No, empty my cart</button>`, "acts"],
     [`<button type="button" id="close">Close and accept</button>`, "acts"],
+    [`<button type="button" id="close">Continue without protection and pay</button>`, "acts"],
     [`<button type="button" id="close"><svg width="10" height="10"></svg></button>`, "no_name"],
   ] as const) {
     const answer = await nameCheck(page, control, false);
@@ -295,6 +296,78 @@ test("a screen that asks for a decision in another language is never closed", as
   expect(answer).toEqual({
     clicked: [],
     records: [{ outcome: "refused", reason: "decision", screen: "notice", where: "during waitForValues" }],
+  });
+});
+
+test("a close locator that also matches a decision control never hides that decision", async ({ page }) => {
+  await page.setContent(covering(`
+    <button type="button" id="close">No thanks</button><button type="button" class="close">Place order</button>`));
+  const answer = await result(page, `
+    await optionalScreens([{ name: "notice", screen: page.getByRole("dialog"), close: page.locator("#close, .close") }]);
+    await waitForValues({ next: page.locator("#absent") }, { noProgressMs: 200 }).catch(() => undefined);
+    return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`);
+  expect(answer).toEqual({
+    clicked: [],
+    records: [{ outcome: "refused", reason: "decision", screen: "notice", where: "during waitForValues" }],
+  });
+});
+
+test("a screen holding the control a wait's action clicks stays until that action has run", async ({ page }) => {
+  await page.setContent(`
+    <p id="added" hidden>Protection added</p>
+    <div role="dialog" aria-label="Add protection?" style="position: fixed; inset: 0; background: white">
+      <button type="button" id="add">Add protection</button><button type="button" id="no">No thanks</button>
+    </div>
+    <script>
+      window.clicked = [];
+      for (const id of ["add", "no"])
+        document.getElementById(id).onclick = () => {
+          window.clicked.push(id);
+          document.querySelector("[role=dialog]").hidden = true;
+          if (id === "add") document.getElementById("added").hidden = false;
+        };
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "protection offer", screen: page.getByRole("dialog", { name: "Add protection?" }),
+        close: page.getByRole("button", { name: "No thanks" }) }]);
+      const add = page.locator("#add");
+      await waitForReady(add);
+      await waitForOutcome({ added: page.locator("#added") }, { action: () => add.click({ timeout: 2000 }) });
+      return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
+  ).toEqual({
+    clicked: ["add"],
+    records: [{ outcome: "kept", reason: "holds", screen: "protection offer", where: "before an action" }],
+  });
+});
+
+test("a screen a later optionalScreens declares is closed though an earlier look saw it", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="other" style="position: fixed; top: 0; left: 0">Other</button>
+    <button type="button" id="next" style="position: fixed; bottom: 0; right: 0">Next</button>
+    <div role="dialog" aria-label="Chat with us" style="position: fixed; bottom: 0; right: 0; width: 300px; height: 200px; background: white">
+      <button type="button" id="close-chat" aria-label="Close chat">×</button></div>
+    <script>
+      window.clicked = [];
+      for (const id of ["other", "next", "close-chat"])
+        document.getElementById(id).onclick = (event) => {
+          window.clicked.push(id);
+          if (id === "close-chat") event.currentTarget.parentElement.hidden = true;
+        };
+    </script>`);
+  expect(
+    await result(page, `
+      ${surveySet}
+      // The look before this click finds the chat but no declared screen.
+      await page.locator("#other").click({ timeout: 2000 });
+      await optionalScreens([{ name: "chat", screen: page.getByRole("dialog", { name: "Chat with us" }),
+        close: page.getByRole("button", { name: "Close chat" }) }]);
+      const next = await page.locator("#next").click({ timeout: 2000 }).then(() => "clicked", () => "held");
+      return { next, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
+  ).toEqual({
+    next: "clicked",
+    clicked: ["other", "close-chat", "next"],
+    records: [{ outcome: "closed", screen: "chat", where: "before an action" }],
   });
 });
 
@@ -519,12 +592,43 @@ test("the known consent banners are declined, never accepted", async ({ page }) 
     clicked: ["onetrust-reject-all-handler", "next"],
     records: [{ outcome: "closed", screen: "consent banner (OneTrust)", where: "before an action" }],
   });
-  // A control at the reject control's place that reads as accepting is never clicked.
-  await page.setContent(consent("Allow all"));
-  expect(await result(page, run(500))).toEqual({
-    clicked: [],
-    records: [{ outcome: "refused", reason: "accepts", screen: "consent banner (OneTrust)", where: "before an action" }],
+  // A control at the reject control's place that reads as accepting, or as deciding something, is
+  // never clicked.
+  for (const [name, reason] of [["Allow all", "accepts"], ["Place order", "acts"]] as const) {
+    await page.setContent(consent(name));
+    expect({ name, ...(await result<object>(page, run(500))) }).toEqual({
+      name,
+      clicked: [],
+      records: [{ outcome: "refused", reason, screen: "consent banner (OneTrust)", where: "before an action" }],
+    });
+  }
+  // A platform whose banner has a class and no id is found as well.
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div><div class="cky-consent-container cky-box-bottom" style="position: fixed; inset: 0; background: white">
+      <button type="button" class="cky-btn-accept">Accept All</button><button type="button" class="cky-btn-reject">Reject All</button>
+    </div></div>
+    <script>
+      window.clicked = [];
+      document.querySelector(".cky-btn-reject").onclick = () => {
+        window.clicked.push("reject");
+        document.querySelector(".cky-consent-container").hidden = true;
+      };
+      document.getElementById("next").onclick = () => window.clicked.push("next");
+    </script>`);
+  expect(await result(page, run(2000))).toEqual({
+    clicked: ["reject", "next"],
+    records: [{ outcome: "closed", screen: "consent banner (CookieYes)", where: "before an action" }],
   });
+  // One that goes on without accepting, in any of the languages read, is the reject control.
+  for (const name of ["Continuer sans accepter", "Continuar sin aceptar", "Continuar sem aceitar"]) {
+    await page.setContent(consent(name));
+    expect({ name, ...(await result<object>(page, run(2000))) }).toEqual({
+      name,
+      clicked: ["onetrust-reject-all-handler", "next"],
+      records: [{ outcome: "closed", screen: "consent banner (OneTrust)", where: "before an action" }],
+    });
+  }
 });
 
 test("optionalScreens and a wait's dismiss refuse what is not a locator", async ({ page }) => {

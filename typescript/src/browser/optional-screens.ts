@@ -12,22 +12,31 @@ import { consentBanners } from "./consent-banners.js";
  * - that element, or one around it, is a dialog, an alert dialog, a modal, a `<dialog>` or a fixed
  *   or sticky element;
  * - it holds none of the elements the running wait reads (its locators), nor the control the last
- *   `waitForReady` of the call waited for: it cannot see the target of a raw click or fill;
+ *   `waitForReady` of the call waited for, until a wait's action has run: it cannot see the target
+ *   of a raw click or fill;
  * - none of its other visible controls reads as a decision: placing, paying, buying, booking,
  *   confirming, submitting, signing, sending a payment, transferring, removing or deleting, or
  *   cancelling an order or a subscription, in English, Spanish, French, German, Italian, Portuguese
  *   or Dutch;
  * - the control does not submit a form, and its accessible name is a close glyph, or starts with a
  *   word or phrase that closes or declines in those languages (close, no, not now, skip, reject,
- *   later, continue without and the like) and holds no word that accepts, buys, saves, cancels,
- *   removes, leaves or otherwise acts, unless it starts by continuing without. A control with no name
- *   is refused.
- * A consent platform's banner (`consentBanners`) is known by the platform's own ids: its reject
- * control is clicked unless its name reads as accepting, and the decision and name checks above do
- * not apply. A name check reads words, so a screen in another language, or a decision worded
- * another way, is not recognized as one: the recognizer must name the specific screen. The look
- * reads the page's own document (a mutation observer and its dialogs and fixed or sticky elements),
- * so a screen inside a shadow root may be missed.
+ *   later, continue without and the like), and holds no word that accepts, buys, saves, cancels,
+ *   removes, leaves, decides or otherwise acts, past the one word a "continue without" names as
+ *   what it goes without. A control with no name is refused.
+ * A consent platform's banner (`consentBanners`) is known by the platform's own ids and classes: its
+ * reject control is clicked unless it submits a form or its name reads as accepting, acting or
+ * deciding; the screen's other controls are not read. A name check reads words, so a screen in
+ * another language, or a decision worded another way, is not recognized as one: the recognizer must
+ * name the specific screen.
+ *
+ * What a look costs: the page's own look runs first and reads no element's style but those that may
+ * be a screen. A look that closed nothing settles the page, kept and refused screens included, and
+ * until something changes inside what may be a screen, a new one shows, the set grows or what the
+ * step reads or acts on changes, the next looks end there. It reads the page's own document, so a
+ * screen inside a shadow root may be missed, and one that shows without the document changing is
+ * seen within two seconds. Before each action Playwright reads one XPath: dialogs anywhere, consent
+ * banners by id, and by class within three levels under the body, so a banner known only by its
+ * class and nested deeper is closed by the waits but not before an action.
  */
 const optionalScreenRegExps = {
   // A close glyph alone.
@@ -35,9 +44,11 @@ const optionalScreenRegExps = {
   // The start of a name that closes or declines.
   decline:
     /^\s*(?:close|dismiss|no|not|skip|decline|reject|refuse|deny|later|maybe later|hide|minimi[sz]e|continue without|continue (?:on|in|to|with) (?:the )?(?:web|website|site|browser)|stay on (?:the )?(?:web|website|site|browser)|cerrar|ahora no|omitir|saltar|rechazar|denegar|m[aá]s tarde|ocultar|continuar sin|seguir sin|fermer|non|pas maintenant|ignorer|passer|refuser|plus tard|masquer|continuer sans|schlie(?:ß|ss)en|nein|nicht jetzt|überspringen|ablehnen|verweigern|später|ausblenden|weiter ohne|fortfahren ohne|chiudi|non ora|salta|ignora|rifiuta|nega|più tardi|nascondi|continua senza|fechar|n[aã]o|agora n[aã]o|pular|ignorar|recusar|rejeitar|negar|mais tarde|continuar sem|sluiten|sluit|nee|niet nu|overslaan|weigeren|afwijzen|verbergen|doorgaan zonder|ga verder zonder)(?![\p{L}\p{N}])/iu,
-  // The start of a name that goes on without something, which may then name what it goes without.
+  // The start of a name that goes on without something, and the one word naming what it goes
+  // without, which the name checks then skip: "Continue without accepting" declines, while
+  // "Continue without protection and pay" still pays.
   without:
-    /^\s*(?:continue without|continuar sin|seguir sin|continuer sans|weiter ohne|fortfahren ohne|continua senza|continuar sem|doorgaan zonder|ga verder zonder)(?![\p{L}\p{N}])/iu,
+    /^\s*(?:continue without|continuar sin|seguir sin|continuer sans|weiter ohne|fortfahren ohne|continua senza|continuar sem|doorgaan zonder|ga verder zonder)(?![\p{L}\p{N}])(?:\s+[\p{L}\p{N}'’-]+)?/iu,
   // A word anywhere in a name that does more than close or decline.
   acts: /(?<![\p{L}\p{N}])(?:accept|agree|allow|buy|purchase|pay|place|order|checkout|check out|submit|save|confirm|subscribe|sign up|add|remove|delete|cancel|book|reserve|discard|log ?out|sign out|leave|unsubscribe|opt out|empty|clear|reset|deactivate|akzeptieren|zustimmen|erlauben|kaufen|bezahlen|zahlen|bestellen|bestätigen|absenden|speichern|abonnieren|hinzufügen|entfernen|löschen|abbrechen|stornieren|kündigen|buchen|abmelden|verlassen|aceptar|permitir|comprar|pagar|pedir|confirmar|enviar|guardar|suscribirse|añadir|agregar|eliminar|borrar|cancelar|reservar|salir|accepter|autoriser|acheter|payer|commander|confirmer|envoyer|enregistrer|abonner|ajouter|supprimer|annuler|réserver|quitter|accetta|accetto|consenti|acquista|compra|paga|ordina|conferma|invia|salva|iscriviti|aggiungi|rimuovi|elimina|annulla|prenota|esci|aceitar|salvar|assinar|adicionar|remover|excluir|sair|accepteren|toestaan|kopen|betalen|bevestigen|verzenden|opslaan|abonneren|toevoegen|verwijderen|annuleren|boeken|reserveren|afmelden|verlaten)(?![\p{L}\p{N}])/iu,
   // A name of a consent platform's control that accepts.
@@ -48,21 +59,27 @@ const optionalScreenRegExps = {
     /(?<![\p{L}\p{N}])(?:place|pay|buy|purchase|checkout|check out|confirm|delete|transfer|book|reserve|submit|remove|discard|sign(?! ?(?:up|in|on)(?![\p{L}\p{N}]))|cancel (?:(?:my|the|your) )?(?:order|subscription|membership|booking|reservation|plan|account)|send (?:the )?(?:payment|money|order|request|application|transfer)|accept (?:the )?(?:terms|conditions|agreement)|agree (?:to |with )?(?:the )?(?:terms|conditions)|i agree|leave (?:this )?(?:page|site)|save changes|close (?:my |the )?account|bestellen|bestellung aufgeben|kaufen|jetzt kaufen|kostenpflichtig|zahlungspflichtig|bezahlen|zahlen|bestätigen|buchen|reservieren|löschen|entfernen|überweisen|absenden|kündigen|stornieren|unterschreiben|unterzeichnen|comprar|pagar|confirmar|reservar|eliminar|borrar|transferir|realizar pedido|hacer pedido|finalizar compra|tramitar pedido|firmar|cancelar (?:el |la |mi |o |a )?(?:pedido|suscripción|reserva|assinatura)|acheter|payer|commander|confirmer|réserver|supprimer|valider (?:la |ma )?commande|passer (?:la )?commande|signer|annuler (?:la |ma |mon |l')?(?:commande|réservation|abonnement)|acquista|compra|paga|conferma|prenota|elimina|ordina|firma|annulla (?:l'|il |la )?(?:ordine|abbonamento|prenotazione)|excluir|fazer pedido|assinar|kopen|betalen|bevestigen|boeken|reserveren|verwijderen|afrekenen|ondertekenen|opzeggen)(?![\p{L}\p{N}])/iu,
 };
 
-// Each consent platform's banner as an XPath test of one element, by the id or the last class its
-// selector names: a test that matches at least every element the selector does.
-const bannerTest = (selector: string) => {
+// The id or the last class each consent platform's banner selector names.
+const bannerKey = (selector: string) => {
   const last = selector.trim().split(/\s+/).at(-1) ?? "";
-  if (/^#[\w-]+$/.test(last)) return `@id='${last.slice(1)}'`;
-  if (/^\.[\w-]+$/.test(last)) return `contains(@class, '${last.slice(1)}')`;
+  if (/^#[\w-]+$/.test(last)) return { id: last.slice(1) };
+  if (/^\.[\w-]+$/.test(last)) return { className: last.slice(1) };
   throw new Error(`A consent banner selector must end in an id or a class: ${selector}`);
 };
+const bannerIds = consentBanners.flatMap((banner) => bannerKey(banner.banner).id ?? []);
+const bannerClasses = consentBanners.flatMap((banner) => bannerKey(banner.banner).className ?? []);
 
-// Elements a dialog recognizer may match, and every consent platform's banner, as one XPath:
-// Playwright's handler reads it before each action, and the browser evaluates an XPath natively.
-const triggerXPath = (known: boolean) =>
-  `xpath=//*[@role='dialog' or @role='alertdialog' or @aria-modal='true' or self::dialog${
-    known ? consentBanners.map((banner) => ` or ${bannerTest(banner.banner)}`).join("") : ""
-  }]`;
+// Elements a dialog recognizer may match, and every consent platform's banner, as one XPath that
+// Playwright's handler reads before each action. The browser's XPath reads every element only for
+// what is cheap to test: a role, aria-modal or a dialog element. A banner is found by its id, or by
+// its class among the first three levels under the body, where the platforms add their banners.
+const triggerXPath = (known: boolean) => {
+  const dialogs = "//*[@role][@role='dialog' or @role='alertdialog'] | //*[@aria-modal][@aria-modal='true'] | //dialog";
+  if (!known) return `xpath=${dialogs}`;
+  const classes = `[@class][${bannerClasses.map((name) => `contains(@class, '${name}')`).join(" or ")}]`;
+  const shallow = [1, 2, 3].map((depth) => `/html/body${"/*".repeat(depth)}${classes}`).join(" | ");
+  return `xpath=${dialogs} | id('${bannerIds.join(" ")}') | ${shallow}`;
+};
 
 // A regular expression as JavaScript source, for page code that builds it again.
 const regExpSource = (pattern: RegExp) => `new RegExp(${JSON.stringify(pattern.source)}, ${JSON.stringify(pattern.flags)})`;
@@ -82,6 +99,9 @@ const optionalScreenSet = {
   listener: undefined,
   context: undefined,
   known: false,
+  // Grows each time the set does, so a look that found no declared screen is not trusted after.
+  version: 0,
+  unsettled: false,
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
   releasing: undefined,
@@ -93,6 +113,7 @@ const optionalScreenPatterns = {
   without: ${regExpSource(optionalScreenRegExps.without)},
   acts: ${regExpSource(optionalScreenRegExps.acts)},
   accepts: ${regExpSource(optionalScreenRegExps.accepts)},
+  decides: ${regExpSource(optionalScreenRegExps.decides)},
 };
 const optionalScreenDecides = { source: ${JSON.stringify(optionalScreenRegExps.decides.source)}, flags: ${JSON.stringify(optionalScreenRegExps.decides.flags)} };
 const optionalScreenLive = (set = optionalScreenSet) => !set.expired && Date.now() <= set.ends;
@@ -115,84 +136,140 @@ const optionalScreenDialogs = '[role="dialog"], [role="alertdialog"], [aria-moda
 const optionalScreenDialogLike = (locator) => /^getByRole\('(?:alert)?dialog'/.test(String(locator));
 // One locator that matches every element any declared screen may show as, so Playwright's handler
 // looks once before each action: dialogs, the consent platforms' banners, and each other recognizer.
+// A recognizer by an id alone joins the XPath, as id('...'), which the browser looks up at once.
 const optionalScreenTrigger = (p) => {
   const others = optionalScreenSet.entries.filter((entry) => !entry.known)
     .map((entry) => optionalScreenOn(entry.screen, p))
     .filter((each) => each !== undefined && !optionalScreenDialogLike(each));
-  const trigger = p.locator(optionalScreenSet.known ? ${JSON.stringify(triggerXPath(true))} : ${JSON.stringify(triggerXPath(false))});
-  return others.reduce((any, each) => any.or(each), trigger);
+  const byId = (locator) => /^locator\('#([A-Za-z][\w-]*)'\)$/.exec(String(locator))?.[1];
+  const ids = others.flatMap((each) => byId(each) ?? []);
+  const xpath = (optionalScreenSet.known ? ${JSON.stringify(triggerXPath(true))} : ${JSON.stringify(triggerXPath(false))}) +
+    (ids.length === 0 ? "" : " | id('" + ids.join(" ") + "')");
+  return others.filter((each) => byId(each) === undefined).reduce((any, each) => any.or(each), p.locator(xpath));
 };
-// A cheap look in the page, before any recognizer is read: whether anything a screen may be shows,
-// a dialog, a modal, an open dialog element or a fixed or sticky element, that the last look did not
-// already find holding no declared screen and that nothing has changed in or around since. A mutation
-// observer the first look installs notes what changed. It returns "none" or "check".
-const optionalScreenGateInPage = ({ lastNone, dialogs }) => {
+// A cheap look in the page, before any recognizer is read: whether anything a screen may be shows, a
+// dialog, a modal, an open dialog element, a consent platform's banner or a fixed or sticky element,
+// that the last look did not already settle: one that found no declared screen, or only screens it
+// kept or refused. A mutation observer the first look installs notes what changed since. Nothing
+// changed answers at once. Otherwise the look finds what may be a screen without reading every
+// element's style: dialogs by selector, the elements added or changed since, and the topmost element
+// at points across the viewport, each with its fixed or sticky ancestor. A change counts only inside
+// such an element: a page appending scripts, pixels or rows to its body does not. It returns "none"
+// or "check".
+const optionalScreenGateInPage = ({ settled, dialogs }) => {
   const key = Symbol.for("pomerado.optionalScreens.gate");
   let state = globalThis[key];
   if (state === undefined || state.document !== document) {
-    state = { document, targets: [], overflow: true, roots: [], clean: [] };
+    state = { document, dirty: true, overflow: true, targets: new Set(), added: [], candidates: new Set(), roots: [], at: 0 };
     globalThis[key] = state;
     new MutationObserver((records) => {
+      state.dirty = true;
       for (const record of records) {
-        if (state.targets.length >= 500) {
+        if (state.targets.size >= 1000 || state.added.length >= 1000) {
           state.overflow = true;
           break;
         }
-        state.targets.push(record.target);
+        state.targets.add(record.target);
+        for (const node of record.addedNodes) if (node.nodeType === 1) state.added.push(node);
       }
-    }).observe(document, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["class", "style", "hidden", "open", "role", "aria-modal", "aria-hidden"],
-    });
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   }
-  state.clean = lastNone ? state.roots : [];
+  // A page can show a screen without changing its document, such as through an animation, so a look
+  // reads the page again at least every two seconds.
+  if (settled && !state.dirty && Date.now() - state.at < 2000) return "none";
+  const page = new Set([document.documentElement, document.body]);
+  const styles = new Map();
+  const position = (element) => {
+    if (!styles.has(element)) styles.set(element, getComputedStyle(element).position);
+    return styles.get(element);
+  };
+  const rootLike = (element) =>
+    !page.has(element) && (element.matches(dialogs) || position(element) === "fixed" || position(element) === "sticky");
   const visible = (element) => {
+    if (!element.isConnected) return false;
     const box = element.getBoundingClientRect();
     if (box.width === 0 || box.height === 0) return false;
     const style = getComputedStyle(element);
     return style.visibility !== "hidden" && style.display !== "none";
   };
-  const roots = [...document.querySelectorAll(dialogs)].filter(visible);
-  for (const element of document.querySelectorAll("body *")) {
-    const position = getComputedStyle(element).position;
-    if ((position === "fixed" || position === "sticky") && !roots.includes(element) && visible(element)) roots.push(element);
+  const candidates = state.candidates;
+  // Each added element and up to a few hundred elements inside it, and each changed element.
+  let budget = 400;
+  for (const node of state.added) {
+    if (budget <= 0) break;
+    if (!node.isConnected) continue;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+    for (let element = node; element !== null && budget > 0; element = walker.nextNode(), budget -= 1)
+      if (rootLike(element)) candidates.add(element);
   }
-  const touched = state.overflow ||
-    state.targets.some((target) => roots.some((root) => root === target || root.contains(target) || target.contains(root)));
-  state.targets = [];
+  for (const target of state.targets) {
+    if (budget <= 0) break;
+    budget -= 1;
+    if (target.nodeType === 1 && target.isConnected && rootLike(target)) candidates.add(target);
+  }
+  for (const element of document.querySelectorAll(dialogs)) if (!page.has(element)) candidates.add(element);
+  // The topmost element at points across the viewport, near its edges and corners too, and its
+  // nearest fixed or sticky ancestor, the shadow hosts it sits in included.
+  const width = innerWidth;
+  const height = innerHeight;
+  for (const x of [0.03, 0.25, 0.5, 0.75, 0.96])
+    for (const y of [0.03, 0.25, 0.5, 0.75, 0.96]) {
+      for (let element = document.elementFromPoint(x * width, y * height); element !== null && !page.has(element);
+        element = element.parentElement ?? element.getRootNode()?.host ?? null)
+        if (rootLike(element)) {
+          candidates.add(element);
+          break;
+        }
+    }
+  for (const element of [...candidates]) if (!element.isConnected) candidates.delete(element);
+  const roots = [...candidates].filter(visible);
+  const touched = [...state.targets].some((target) =>
+    roots.some((root) => root === target || root.contains(target)));
+  const known = settled && !state.overflow && !touched && roots.every((root) => state.roots.includes(root));
+  state.targets = new Set();
+  state.added = [];
   state.overflow = false;
+  state.dirty = false;
   state.roots = roots;
-  return roots.length === 0 || (!touched && roots.every((root) => state.clean.includes(root))) ? "none" : "check";
+  state.at = Date.now();
+  return roots.length === 0 || known ? "none" : "check";
 };
-// Whether the last full look on each page found no declared screen showing.
-const optionalScreenNone = new WeakMap();
-const optionalScreenGate = (p) =>
+// For each page, the key of the last full look that settled it: it found no declared screen, or only
+// screens it kept or refused. The key names the set's version and what the step reads or acts on, so
+// a grown set, or a step that reads or acts on something else, looks again.
+const optionalScreenSettled = new WeakMap();
+const optionalScreenSettleKey = (holds) =>
+  optionalScreenSet.version + "\n" + holds.map((held) => String(held)).join("\n");
+const optionalScreenGate = (p, holds) =>
   p.evaluate(optionalScreenGateInPage, {
-    lastNone: optionalScreenNone.get(p) === true,
+    settled: optionalScreenSettled.get(p) === optionalScreenSettleKey(holds),
     dialogs: optionalScreenDialogs + (optionalScreenSet.known ? ", " + optionalScreenKnownBanners : ""),
   })
     .catch((error) => {
       if (waitContextLost(error)) return "none";
       throw error;
     });
-// Why a close control's name may not be clicked, if it may not: it must be a close glyph, or start by
-// closing or declining and hold no word that acts, unless it starts by going on without something.
-// A known consent platform's reject control only must not read as accepting.
+// Why a close control's name may not be clicked, if it may not. In every case its name must not
+// act or decide, past what a "continue without" names as what it goes without. A declared screen's
+// control must then be a close glyph or start by closing or declining; a known consent platform's
+// reject control, which its platform names, must not read as accepting.
 const optionalScreenNameRefusal = (entry, name) => {
-  if (entry.known) return optionalScreenPatterns.accepts.test(name) ? "accepts" : undefined;
   if (name === "") return "no_name";
-  if (optionalScreenPatterns.glyph.test(name)) return undefined;
-  if (!optionalScreenPatterns.decline.test(name)) return "not_a_decline";
-  if (!optionalScreenPatterns.without.test(name) && optionalScreenPatterns.acts.test(name)) return "acts";
+  const rest = name.replace(optionalScreenPatterns.without, "");
+  if (entry.known) {
+    if (optionalScreenPatterns.accepts.test(rest)) return "accepts";
+  } else {
+    if (optionalScreenPatterns.glyph.test(name)) return undefined;
+    if (!optionalScreenPatterns.decline.test(name)) return "not_a_decline";
+  }
+  if (optionalScreenPatterns.acts.test(rest) || optionalScreenPatterns.decides.test(rest)) return "acts";
   return undefined;
 };
 // For each visible match of the close control: whether it sits inside the screen, whether a click at
 // its centre would reach it (another screen may lie over this one), its name, whether it submits a
 // form, whether the screen is a dialog, a modal or a fixed overlay, and the names of the screen's
-// other controls that read as a decision.
-const optionalScreenInPage = (controls, { screen, decides }) => {
+// controls other than it that read as a decision.
+const optionalScreenInPage = (screen, { controls, decides }) => {
   const decision = new RegExp(decides.source, decides.flags);
   const named = (element) => {
     const label = element.getAttribute("aria-label");
@@ -222,12 +299,12 @@ const optionalScreenInPage = (controls, { screen, decides }) => {
     shaped = role === "dialog" || role === "alertdialog" || element.getAttribute("aria-modal") === "true" ||
       element.localName === "dialog" || position === "fixed" || position === "sticky";
   }
-  const decisions = [...screen.querySelectorAll('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')]
-    .filter((element) => visible(element) && !controls.includes(element))
-    .map((element) => clean(named(element)))
-    .filter((name) => decision.test(name))
-    .slice(0, 3);
+  const deciding = [...screen.querySelectorAll('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')]
+    .filter((element) => visible(element))
+    .map((element) => ({ element, name: clean(named(element)) }))
+    .filter(({ name }) => decision.test(name));
   return controls.map((control) => {
+    const decisions = deciding.filter(({ element }) => element !== control).map(({ name }) => name).slice(0, 3);
     const type = (control.getAttribute("type") ?? "").toLowerCase();
     const submits = control.localName === "input" ? type === "submit" || type === "image"
       : control.localName === "button" ? (type === "" || type === "submit") && control.form !== null
@@ -310,35 +387,60 @@ const optionalScreenClose = async (entry, p, count, holds, until, where, loud) =
         : "showed again once the call's budget of " + optionalScreenSet.budget + " closes was spent";
       optionalScreenNote(entry, "loop", where, reason, why);
       if (loud) throw optionalScreenFailure("optional_screen_loop", ': "' + entry.name + '" ' + why, { screen: entry.name });
+      // A wait still fails on it: the page is not settled.
+      optionalScreenSet.unsettled = true;
       return false;
     }
-    const read = await controls.filter({ visible: true }).evaluateAll(optionalScreenInPage, { screen: handle, decides: optionalScreenDecides });
-    const index = read.findIndex((each) => each.inside);
-    if (index < 0) {
-      optionalScreenNote(entry, "kept", where, "outside", optionalScreenWhy.outside());
-      return false;
+    // The elements checked are the ones clicked: handles, so a control the page swaps in between is
+    // never clicked unchecked.
+    const handles = await controls.filter({ visible: true }).elementHandles().catch(() => []);
+    try {
+      return await optionalScreenCloseThrough(entry, handle, handles, shown, left, where);
+    } finally {
+      await Promise.all(handles.map((each) => each.dispose().catch(() => undefined)));
     }
-    const control = read[index];
-    const reason = !control.shaped ? "not_overlay"
-      : !entry.known && control.decisions.length > 0 ? "decision"
-      : !entry.known && control.submits ? "submits"
-      : optionalScreenNameRefusal(entry, control.name);
-    if (reason !== undefined) {
-      optionalScreenNote(entry, "refused", where, reason,
-        optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.name));
-      return false;
-    }
-    // Another screen over this one is closed first: this one waits for a later pass.
-    if (!control.reached) return false;
-    entry.closed += 1;
-    optionalScreenSet.used += 1;
-    await controls.filter({ visible: true }).nth(index).click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
-    const gone = await shown.first().waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).then(() => true, () => false);
-    optionalScreenNote(entry, gone ? "closed" : "tried", where, undefined, control.name === "" ? "" : 'through "' + control.name + '"');
-    return true;
   } finally {
     await handle.dispose().catch(() => undefined);
   }
+};
+// Checks each of the close control's elements in the screen, and clicks the first inside it unless a
+// check refuses it.
+const optionalScreenCloseThrough = async (entry, handle, handles, shown, left, where) => {
+  if (handles.length === 0) {
+    optionalScreenNote(entry, "kept", where, "outside", optionalScreenWhy.outside());
+    return false;
+  }
+  let read;
+  try {
+    read = await handle.evaluate(optionalScreenInPage, { controls: handles, decides: optionalScreenDecides });
+  } catch (error) {
+    if (waitContextLost(error)) return false;
+    // A control in another frame than the screen is not inside it.
+    read = handles.map(() => ({ inside: false }));
+  }
+  const index = read.findIndex((each) => each.inside);
+  if (index < 0) {
+    optionalScreenNote(entry, "kept", where, "outside", optionalScreenWhy.outside());
+    return false;
+  }
+  const control = read[index];
+  const reason = !control.shaped ? "not_overlay"
+    : !entry.known && control.decisions.length > 0 ? "decision"
+    : control.submits ? "submits"
+    : optionalScreenNameRefusal(entry, control.name);
+  if (reason !== undefined) {
+    optionalScreenNote(entry, "refused", where, reason,
+      optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.name));
+    return false;
+  }
+  // Another screen over this one is closed first: this one waits for a later pass.
+  if (!control.reached) return false;
+  entry.closed += 1;
+  optionalScreenSet.used += 1;
+  await handles[index].click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
+  const gone = await shown.first().waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).then(() => true, () => false);
+  optionalScreenNote(entry, gone ? "closed" : "tried", where, undefined, control.name === "" ? "" : 'through "' + control.name + '"');
+  return true;
 };
 // How many visible elements each declared screen's recognizer matches on page p, all read at once.
 // A consent platform's banner is looked for by itself only when one of them shows.
@@ -360,7 +462,10 @@ const optionalScreensPass = async (p, holds, until, where, loud, first) => {
     let closedNow = 0;
     const counts = pass === 0 ? first : await optionalScreenCounts(p);
     for (const [index, entry] of optionalScreenSet.entries.entries()) {
-      if (Date.now() >= until) break;
+      if (Date.now() >= until) {
+        optionalScreenSet.unsettled = true;
+        break;
+      }
       if (await optionalScreenClose(entry, p, counts[index], holds, until, where, loud)) closedNow += 1;
     }
     closed += closedNow;
@@ -370,18 +475,34 @@ const optionalScreensPass = async (p, holds, until, where, loud, first) => {
 };
 // The waits call it while what they read or act on is held back, and the handler before an action;
 // holds are the locators of what the step reads or acts on. The page's own cheap look comes first,
-// then every recognizer at once, and either ends it when no declared screen shows.
+// then every recognizer at once, and either ends it when no declared screen shows. A look that
+// closes nothing settles the page: until something changes in or around what may be a screen, or
+// the set or what the step reads or acts on changes, the cheap look ends the next ones.
 const optionalScreensClear = async (p, holds, until, where, loud = true) => {
   if (optionalScreenSet.entries.length === 0 || optionalScreenSet.closing || !optionalScreenLive()) return 0;
-  if ((await optionalScreenGate(p)) === "none") return 0;
+  if ((await optionalScreenGate(p, holds)) === "none") return 0;
+  const key = optionalScreenSettleKey(holds);
+  optionalScreenSettled.delete(p);
   optionalScreenSet.closing = true;
+  optionalScreenSet.unsettled = false;
   try {
     const counts = await optionalScreenCounts(p);
-    optionalScreenNone.set(p, counts.every((count) => count === 0));
-    if (counts.every((count) => count === 0)) return 0;
-    return await optionalScreensPass(p, holds, until, where, loud, counts);
+    const closed = counts.every((count) => count === 0) ? 0 : await optionalScreensPass(p, holds, until, where, loud, counts);
+    if (closed === 0 && !optionalScreenSet.unsettled) optionalScreenSettled.set(p, key);
+    return closed;
   } finally {
     optionalScreenSet.closing = false;
+  }
+};
+// Runs a wait's action with what the wait reads added to what the step acts on, so the look before
+// the action's own click keeps a screen holding either; once the action ran, nothing a waitForReady
+// waited for before is what the next action acts on.
+const optionalScreensActing = async (holds, action) => {
+  optionalScreenSet.focus = [...optionalScreenSet.focus, ...holds];
+  try {
+    return await action();
+  } finally {
+    optionalScreenSet.focus = [];
   }
 };
 // Runs click, a wait's click of a dismiss control of its own, with the set's handlers held off.
@@ -453,6 +574,7 @@ const optionalScreens = async (screens, options = {}) => {
     added.push(...optionalScreenKnown);
   }
   for (const entry of added) optionalScreenSet.entries.push({ ...entry, closed: 0, noted: new Set() });
+  optionalScreenSet.version += 1;
   const context = page.context();
   context[optionalScreenKey] = optionalScreenSet;
   optionalScreenSet.context = context;

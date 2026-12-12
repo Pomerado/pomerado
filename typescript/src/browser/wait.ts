@@ -782,8 +782,6 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     typeof __pomeradoCommitting !== "undefined" && __pomeradoCommitting === true;
   outcomeWaitBegun = true;
   const progress = waitProgress({ ...options, noProgressMs, whileSending: true });
-  // Nothing a waitForReady waited for before is what this wait's action acts on.
-  optionalScreenSet.focus = [];
   const events = outcomeWaitEvents(candidates);
   const state = {
     goneSeen: new Set(),
@@ -861,12 +859,15 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // A click whose handler opens a native dialog does not return until the dialog is handled,
       // and the wait's dialog listener keeps Playwright from dismissing it: with a dialog outcome,
       // the wait goes on once the action returns or a dialog opens.
+      // The action's own click keeps a screen holding what the wait reads, or what the last
+      // waitForReady waited for (optionalScreens).
+      const holds = candidates.flatMap((candidate) => (candidate.locator === undefined ? [] : [candidate.locator]));
       if (candidates.some((candidate) => candidate.kind === "dialog")) {
-        const acting = Promise.resolve().then(() => options.action());
+        const acting = Promise.resolve().then(() => optionalScreensActing(holds, options.action));
         acting.catch(() => undefined);
         const first = await Promise.race([acting.then(() => "acted"), events.dialogSignal.then(() => "dialog")]);
         if (first === "acted") await acting;
-      } else await options.action();
+      } else await optionalScreensActing(holds, options.action);
     }
     progress.begin();
     begun = Date.now();
@@ -1385,8 +1386,6 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
     if (control === null || typeof control !== "object" || typeof control.filter !== "function" || typeof control.click !== "function")
       throw new TypeError(wait + "'s dismiss takes the close or decline controls' Playwright locators");
   const progress = waitProgress({ ...options, noProgressMs });
-  // Nothing a waitForReady waited for before is what this wait reads or its action acts on.
-  optionalScreenSet.focus = [];
   const dismissLimit = options.dismissLimit ?? 5;
   let dismissed = 0;
   let looks = 0;
@@ -1423,7 +1422,9 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
     await options.prepare?.();
     if (options.action !== undefined) {
       await progress.baseline();
-      await options.action();
+      // The action's own click keeps a screen holding what the wait reads, or what the last
+      // waitForReady waited for (optionalScreens).
+      await optionalScreensActing(holds, options.action);
     }
     progress.begin();
     begun = Date.now();
@@ -1907,18 +1908,21 @@ const waitForChange = async (fields, options = {}) => {
  * Before it clicks, the runtime checks only this, and guarantees nothing more: the recognizer matches
  * exactly one visible element and the control is inside it; it is, or sits in, a dialog, a modal or a
  * fixed or sticky element; it holds none of the running wait's locators, nor the control the last
- * `waitForReady` waited for (the target of a raw click or fill is not known to it); none of its other
+ * `waitForReady` waited for until a wait's action has run (the target of a raw click or fill is not
+ * known to it); none of its other
  * controls reads as a decision (place, pay, buy, book, confirm, submit, sign, transfer, remove,
  * delete, cancel an order, in English, Spanish, French, German, Italian, Portuguese or Dutch); and the
  * control submits no form and its name is a close glyph, or starts with a word that closes or declines
  * in those languages (close, no, not now, skip, reject, later, continue without) and holds no word
- * that acts. Every other control is refused, one with no name included. A screen that fails a check
- * stays, and the step goes on or fails as it would without it. Names are read as words, so a decision
- * worded another way is not seen as one: the recognizer must name the specific screen. The look
- * reads the page's own document, so a screen inside a shadow root may be missed.
+ * that acts or decides. Every other control is refused, one with no name included. A screen that
+ * fails a check stays, and the step goes on or fails as it would without it; it is not read again
+ * until something in it changes. Names are read as words, so a decision worded another way is not
+ * seen as one: the recognizer must name the specific screen. The look reads the page's own document,
+ * so a screen inside a shadow root may be missed.
  *
  * With `known` (default true) the set also holds the banners of common consent platforms
- * (`consentBanners`), each closed only through its reject control, never one whose name accepts.
+ * (`consentBanners`), each closed only through its reject control, never one that submits a form or
+ * whose name accepts, acts or decides.
  * `waitReport()` has a record (`wait: "optionalScreens"`, with `outcome`, `reason`, `screen` and
  * `where`) for each close, and for the first time a screen was kept, refused or ended the wait. It
  * returns `{ release, closed }`: `release()` removes the handlers and empties the set, and `closed()`
