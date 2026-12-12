@@ -28,8 +28,9 @@ caller means to view, change or check out in a later call is not such a tool, ev
 the cart's lines and totals.
 
 A read that only opens the session's own empty cart or order for a store and a delivery or pickup
-mode, because the site shows prices or stock only there, adds nothing to it and needs no sign-in:
-that step is part of the read, and the tool is no cart tool. Keep it as a step of the read, and say
+mode, because the site shows prices or stock only there, adds nothing to it, changes nothing the
+account or an earlier visit already holds, such as items already in a cart or a saved store, and
+needs no sign-in: that step is part of the read, and the tool is no cart tool. Keep it as a step of the read, and say
 in the description that it opens an empty cart and adds nothing.
 
 A tool that fills the cart and places the order in the same run may use the site's guest

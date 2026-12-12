@@ -51,7 +51,9 @@ quote, which is part of a read (.agents/cart/SKILL.md). A step that only starts 
 session's own state is part of a read too, such as opening or initializing an empty cart or order
 for a store, or choosing its store or delivery or pickup mode, to read what the site shows only
 there, such as prices or stock, when it adds nothing, creates no order, booking, message or account
-change, and leaves nothing that lasts as a commitment. Never click a control that can add to a cart in an explore to see what it opens; that click is a write. Read the item's options from the page or the item's own page instead;
+change, changes nothing the account or an earlier visit already holds, such as items already in a
+cart or a saved store, address or preference, and leaves nothing that lasts as a commitment.
+Reserving a pickup or delivery time slot is a hold, a write. Never click a control that can add to a cart in an explore to see what it opens; that click is a write. Read the item's options from the page or the item's own page instead;
 opening an item's details or options from its own card, name or picture, not a control labelled
 add or plus, is a read.
 

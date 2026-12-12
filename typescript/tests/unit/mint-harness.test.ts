@@ -3538,7 +3538,7 @@ it("asks only one read-or-write effect question, refusing every other shape and 
         expect(JSON.parse(turn.input)).toMatchObject({
           effectQuestion: {
             instruction: expect.stringContaining(
-              "counts as a change, while searching, filtering, opening a checkout only to read it, filling a guest cart that places no hold and lives only inside one run to return its quote, or a step that only starts or sets the session's own state and commits nothing, such as opening an empty cart for a store and pickup to read its prices, does not.",
+              "counts as a change, while searching, filtering, opening a checkout only to read it, filling a guest cart that places no hold and lives only inside one run to return its quote, or a step that only starts or sets the session's own state and commits nothing, such as opening an empty guest cart for a store and pickup to read its prices, does not.",
             ),
           },
         });
