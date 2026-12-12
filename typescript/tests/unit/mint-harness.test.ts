@@ -3532,12 +3532,13 @@ it("asks only one read-or-write effect question, refusing every other shape and 
     (turn) =>
       Effect.gen(function* () {
         expect(turn.effectQuestion).toBe(true);
-        // Opening a checkout only to read it, or filling a guest cart that places no hold and lives
-        // only inside one run to return its quote, is no change, as every rule on what a read may do says.
+        // Opening a checkout only to read it, filling a guest cart that places no hold and lives
+        // only inside one run to return its quote, or a step that only starts the session's own
+        // state, is no change, as every rule on what a read may do says.
         expect(JSON.parse(turn.input)).toMatchObject({
           effectQuestion: {
             instruction: expect.stringContaining(
-              "counts as a change, while searching, filtering, opening a checkout only to read it or filling a guest cart that places no hold and lives only inside one run to return its quote does not.",
+              "counts as a change, while searching, filtering, opening a checkout only to read it, filling a guest cart that places no hold and lives only inside one run to return its quote, or a step that only starts or sets the session's own state and commits nothing, such as opening an empty cart for a store and pickup to read its prices, does not.",
             ),
           },
         });

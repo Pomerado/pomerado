@@ -27,6 +27,11 @@ no hold, such a tool is a read, and filling that cart is part of the read. A too
 caller means to view, change or check out in a later call is not such a tool, even when it returns
 the cart's lines and totals.
 
+A read that only opens the session's own empty cart or order for a store and a delivery or pickup
+mode, because the site shows prices or stock only there, adds nothing to it and needs no sign-in:
+that step is part of the read, and the tool is no cart tool. Keep it as a step of the read, and say
+in the description that it opens an empty cart and adds nothing.
+
 A tool that fills the cart and places the order in the same run may use the site's guest
 checkout when the site offers one and the build holds no login. Prefer either to creating an
 account. Before acting on a notice, find its container in the page's structure (its form or
