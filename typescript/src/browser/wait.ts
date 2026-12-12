@@ -782,6 +782,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     typeof __pomeradoCommitting !== "undefined" && __pomeradoCommitting === true;
   outcomeWaitBegun = true;
   const progress = waitProgress({ ...options, noProgressMs, whileSending: true });
+  // Nothing a waitForReady waited for before is what this wait's action acts on.
+  optionalScreenSet.focus = [];
   const events = outcomeWaitEvents(candidates);
   const state = {
     goneSeen: new Set(),
@@ -1383,6 +1385,8 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
     if (control === null || typeof control !== "object" || typeof control.filter !== "function" || typeof control.click !== "function")
       throw new TypeError(wait + "'s dismiss takes the close or decline controls' Playwright locators");
   const progress = waitProgress({ ...options, noProgressMs });
+  // Nothing a waitForReady waited for before is what this wait reads or its action acts on.
+  optionalScreenSet.focus = [];
   const dismissLimit = options.dismissLimit ?? 5;
   let dismissed = 0;
   let looks = 0;
@@ -1400,7 +1404,7 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
       dismissed += 1;
       clicked = true;
       const left = Math.max(1, until - Date.now());
-      await shown.click({ timeout: Math.min(waitLimits.action, left) }).catch(() => undefined);
+      await optionalScreensHeld(() => shown.click({ timeout: Math.min(waitLimits.action, left) }).catch(() => undefined));
       await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left) }).catch(() => undefined);
     }
     return clicked;
@@ -1444,6 +1448,10 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
           if (dismiss.length > 0 && dismissed < dismissLimit) closed = await close(begun + timeout);
           if ((await optionalScreensClear(holds[0]?.page() ?? page, holds, begun + timeout, "during " + wait)) > 0) closed = true;
         } catch (error) {
+          if (error?.name === "OptionalScreenFailure") {
+            finish({ reason: error.reason }, error.message);
+            throw error;
+          }
           if (!waitContextLost(error)) throw error;
         }
         if (closed) changes.push("panel closed");
@@ -1885,27 +1893,37 @@ const waitForChange = async (fields, options = {}) => {
  *
  * `await optionalScreens([{ name, screen, close, limit }], { budget, known })` declares, once at the
  * top of a call's code, the screens the site shows only sometimes, at any point of the flow and in any
- * order: a consent banner, a promotion, an offer to add more items or another store's, an app prompt,
- * a survey, a chat widget. `screen` recognizes one and `close` names its close or decline control,
- * each a Playwright locator on its own page, or a function of a page that gives one on every page of
- * the browser context, new tabs included. Wherever one shows, the runtime closes it through that
- * control: before each action on its page (a Playwright locator handler, so before a click, a fill
- * or a press), and while `waitForReady`, `waitForOutcome`, `waitForRows`, `waitForValues` or
- * `waitForChange` is held back, which then looks again at what it uncovered. Each screen is closed at
- * most `limit` (3) times and the call at most `budget` (20) times; a screen that shows again after
- * that while a wait is held back fails it as an `OptionalScreenFailure`, `optional_screen_loop`. It
- * never clicks a control outside the screen, and never closes a screen that holds what the step
- * reads or acts on (the wait's own locators, or the last `waitForReady`'s control), that is no
- * dialog, modal or fixed overlay, that shows a control to place, pay, buy, book, confirm, transfer or
- * delete (a decision the caller or the code makes), or whose control does more than close or decline:
- * a name that accepts, agrees, buys, pays, places, orders, submits, saves, confirms, subscribes,
- * adds, removes, cancels or books, or a control that submits a form. Such a screen stays, and the
- * step goes on or fails as it would without it. With `known` (default true) the set also holds the
- * banners of common consent platforms, each closed through its decline control. `waitReport()` has
- * a record (`wait: "optionalScreens"`) for each close, and for the first time a screen was kept or
- * refused. It returns `{ release, closed }`: `release()` removes the handlers and empties the set,
- * and `closed()` counts the closes by screen name. A set declared in an earlier call stops when the
- * next call declares its own.
+ * order: a consent banner, a promotion, an offer to add more items, an app prompt, a survey, a chat
+ * widget. `screen` recognizes one specific screen (a role and its name, not every dialog) and `close`
+ * names its close or decline control, each a Playwright locator on its own page, or a function of a
+ * page that gives one on every page of the browser context, new tabs included. Wherever one shows,
+ * the runtime closes it through that control: before each action on its page (a Playwright locator
+ * handler, so before a click, a fill or a press), and while `waitForReady`, `waitForOutcome`,
+ * `waitForRows`, `waitForValues` or `waitForChange` is held back, which then looks again at what it
+ * uncovered. Screens stacked over each other close top first. Each screen is closed at most `limit`
+ * (3) times and the call at most `budget` (20) times; a screen that shows again after that while a
+ * wait is held back fails it as an `OptionalScreenFailure`, `optional_screen_loop`.
+ *
+ * Before it clicks, the runtime checks only this, and guarantees nothing more: the recognizer matches
+ * exactly one visible element and the control is inside it; it is, or sits in, a dialog, a modal or a
+ * fixed or sticky element; it holds none of the running wait's locators, nor the control the last
+ * `waitForReady` waited for (the target of a raw click or fill is not known to it); none of its other
+ * controls reads as a decision (place, pay, buy, book, confirm, submit, sign, transfer, remove,
+ * delete, cancel an order, in English, Spanish, French, German, Italian, Portuguese or Dutch); and the
+ * control submits no form and its name is a close glyph, or starts with a word that closes or declines
+ * in those languages (close, no, not now, skip, reject, later, continue without) and holds no word
+ * that acts. Every other control is refused, one with no name included. A screen that fails a check
+ * stays, and the step goes on or fails as it would without it. Names are read as words, so a decision
+ * worded another way is not seen as one: the recognizer must name the specific screen. The look
+ * reads the page's own document, so a screen inside a shadow root may be missed.
+ *
+ * With `known` (default true) the set also holds the banners of common consent platforms
+ * (`consentBanners`), each closed only through its reject control, never one whose name accepts.
+ * `waitReport()` has a record (`wait: "optionalScreens"`, with `outcome`, `reason`, `screen` and
+ * `where`) for each close, and for the first time a screen was kept, refused or ended the wait. It
+ * returns `{ release, closed }`: `release()` removes the handlers and empties the set, and `closed()`
+ * counts the closes by screen name. A set stops when its call's time is up, or when a later call
+ * pastes `waitCode` on the same browser context.
  */
 export const waitCode = `${progressCode}${optionalScreensCode}${outcomeKindsCode}${outcomeCode}${valueCode}${readyWaitCode}`;
 

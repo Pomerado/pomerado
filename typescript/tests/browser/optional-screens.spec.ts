@@ -8,12 +8,30 @@ import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 // shows are what the runtime reads. No pop-up opens on a clock: each opens when the flow reaches a
 // point, so every order and point is covered without waiting, and each test ends in under 3 s. Only
 // the survey that keeps opening again comes back a moment after each close.
-const call = async (page: Page, body: string) => {
+const call = async (page: Page, body: string, before = "") => {
   const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
     timeout_sec: 10,
-    code: `${waitCode}\n${body}`,
+    code: `${before}\n${waitCode}\n${recordsCode}\n${body}`,
   });
   return answer.success ? { result: answer.result } : { error: String(answer.error) };
+};
+
+// The set's records in waitReport(), without their sentences.
+const recordsCode = `
+  const screenRecords = () => waitReport().filter((record) => record.wait === "optionalScreens")
+    .map(({ outcome, reason, screen, where }) => ({ outcome, ...(reason === undefined ? {} : { reason }), screen, where }));`;
+
+interface ScreenRecord {
+  readonly outcome: string;
+  readonly reason?: string;
+  readonly screen: string;
+  readonly where: string;
+}
+
+const result = async <T,>(page: Page, body: string, before = "") => {
+  const answer = await call(page, body, before);
+  if (answer.error !== undefined) throw new Error(answer.error);
+  return answer.result as T;
 };
 
 type Point = "start" | "typing" | "results" | "review" | "receipt";
@@ -112,10 +130,7 @@ const declared = `
 // The tool's flow, written once with no pop-up in it: the declared set closes them wherever they open.
 const placeOrder = (screens = declared) => `
   ${screens}
-  const done = async () => ({
-    clicked: await page.evaluate(() => window.clicked),
-    report: waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary),
-  });
+  const done = async () => ({ clicked: await page.evaluate(() => window.clicked), records: screenRecords() });
   try {
     await page.getByRole("searchbox", { name: "Room" }).fill("Garden");
     await waitForOutcome({ results: page.getByRole("list", { name: "Rooms" }) },
@@ -135,14 +150,12 @@ interface FlowAnswer {
   readonly reason?: string;
   readonly message?: string;
   readonly clicked: readonly string[];
-  readonly report: readonly string[];
+  readonly records: readonly ScreenRecord[];
 }
 
 const flow = async (page: Page, plan: Plan, body = placeOrder()) => {
   await page.setContent(shop(plan));
-  const answer = await call(page, body);
-  if (answer.error !== undefined) throw new Error(answer.error);
-  return answer.result as FlowAnswer;
+  return result<FlowAnswer>(page, body);
 };
 
 const plans: readonly (readonly [string, Plan])[] = [
@@ -172,8 +185,8 @@ for (const [when, plan] of plans)
         ...(plan.survey === undefined ? [] : ["survey-close"]),
       ].sort(),
     );
-    expect(answer.report.filter((summary) => summary.startsWith("optionalScreens: closed"))).toHaveLength(
-      (plan.offer === undefined ? 0 : 1) + (plan.survey === undefined ? 0 : 1),
+    expect(answer.records.filter((record) => record.outcome === "closed").map((record) => record.screen).sort()).toEqual(
+      [...(plan.offer === undefined ? [] : ["offer"]), ...(plan.survey === undefined ? [] : ["survey"])].sort(),
     );
   });
 
@@ -202,13 +215,87 @@ test("an order's confirmation is never closed, even by a set that names every di
       held,
       open: await page.getByRole("dialog", { name: "Place order?" }).isVisible(),
       clicked: await page.evaluate(() => window.clicked),
-      report: waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary),
+      records: screenRecords(),
     };`);
   expect(answer).toMatchObject({ reason: "page_mismatch", held: "held", open: true });
   expect(answer.clicked).toEqual(["offer-decline", "go", "room", "place"]);
-  expect(answer.report).toContain(
-    'optionalScreens: refused "any dialog" during waitForValues: it asks for a decision ("Place order")',
-  );
+  expect(answer.records).toEqual([
+    { outcome: "closed", screen: "any dialog", where: "before an action" },
+    { outcome: "refused", reason: "decision", screen: "any dialog", where: "before an action" },
+    { outcome: "refused", reason: "decision", screen: "any dialog", where: "during waitForValues" },
+  ]);
+});
+
+// A dialog over a "Next" button with one control, for the name checks: a click of Next closes the
+// dialog through that control first when its name may be clicked. One that may not is read by a
+// short wait, which records the refusal without waiting out a click's timeout.
+const covering = (control: string) => `
+  <button type="button" id="next">Next</button>
+  <div role="dialog" aria-label="Notice" style="position: fixed; inset: 0; background: white">${control}</div>
+  <script>
+    window.clicked = [];
+    document.getElementById("next").onclick = () => window.clicked.push("next");
+    document.getElementById("close").onclick = (event) => {
+      window.clicked.push("close");
+      event.currentTarget.parentElement.hidden = true;
+    };
+  </script>`;
+
+const nameCheck = async (page: Page, control: string, closes: boolean) => {
+  await page.setContent(covering(control));
+  const step = closes
+    ? `await page.locator("#next").click({ timeout: 2000 })`
+    : `await waitForValues({ next: page.locator("#absent") }, { noProgressMs: 200 }).catch(() => undefined);`;
+  return result<{ readonly clicked: readonly string[]; readonly records: readonly ScreenRecord[] }>(page, `
+    await optionalScreens([{ name: "notice", screen: page.getByRole("dialog"), close: page.locator("#close") }]);
+    ${step}
+    return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`);
+};
+
+test("a close control that closes or declines in any of the languages read is clicked", async ({ page }) => {
+  for (const name of ["No thanks", "Nein, danke", "Ahora no", "Fermer", "Chiudi", "Agora não", "Niet nu", "Schließen",
+    "Continue without accepting", "Weiter ohne Akzeptieren"]) {
+    const answer = await nameCheck(page, `<button type="button" id="close">${name}</button>`, true);
+    expect({ name, ...answer }).toEqual({
+      name,
+      clicked: ["close", "next"],
+      records: [{ outcome: "closed", screen: "notice", where: "before an action" }],
+    });
+  }
+  const glyph = await nameCheck(page, `<button type="button" id="close">×</button>`, true);
+  expect(glyph.clicked).toEqual(["close", "next"]);
+  const labelled = await nameCheck(page, `<button type="button" id="close" aria-label="Close"><svg width="10" height="10"></svg></button>`, true);
+  expect(labelled.clicked).toEqual(["close", "next"]);
+});
+
+test("a close control whose name accepts, acts or says nothing is never clicked", async ({ page }) => {
+  for (const [control, reason] of [
+    [`<button type="button" id="close">Akzeptieren</button>`, "not_a_decline"],
+    [`<button type="button" id="close">Bestätigen</button>`, "not_a_decline"],
+    [`<button type="button" id="close">Aceptar</button>`, "not_a_decline"],
+    [`<button type="button" id="close">Weiter</button>`, "not_a_decline"],
+    [`<button type="button" id="close">Got it</button>`, "not_a_decline"],
+    [`<button type="button" id="close">Cancel</button>`, "not_a_decline"],
+    [`<button type="button" id="close">No, empty my cart</button>`, "acts"],
+    [`<button type="button" id="close">Close and accept</button>`, "acts"],
+    [`<button type="button" id="close"><svg width="10" height="10"></svg></button>`, "no_name"],
+  ] as const) {
+    const answer = await nameCheck(page, control, false);
+    expect({ control, ...answer }).toEqual({
+      control,
+      clicked: [],
+      records: [{ outcome: "refused", reason, screen: "notice", where: "during waitForValues" }],
+    });
+  }
+});
+
+test("a screen that asks for a decision in another language is never closed", async ({ page }) => {
+  const answer = await nameCheck(page, `
+    <p>Bestellung aufgeben?</p><button type="button">Jetzt kaufen</button><button type="button" id="close">Nicht jetzt</button>`, false);
+  expect(answer).toEqual({
+    clicked: [],
+    records: [{ outcome: "refused", reason: "decision", screen: "notice", where: "during waitForValues" }],
+  });
 });
 
 test("a screen whose only control accepts, or submits a form, is left open", async ({ page }) => {
@@ -225,11 +312,11 @@ test("a screen whose only control accepts, or submits a form, is left open", asy
     try {
       await waitForValues({ total: page.locator("#total") }, { noProgressMs: 300 });
     } catch (error) {
-      return { reason: error.reason, report: waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary) };
+      return { reason: error.reason, records: screenRecords() };
     }`;
   expect((await call(page, read("offer"))).result).toEqual({
     reason: "page_mismatch",
-    report: ['optionalScreens: refused "offer" during waitForValues: its close control "Add items" does more than close or decline'],
+    records: [{ outcome: "refused", reason: "not_a_decline", screen: "offer", where: "during waitForValues" }],
   });
   await page.evaluate(() => {
     document.getElementById("offer")!.hidden = true;
@@ -237,34 +324,127 @@ test("a screen whose only control accepts, or submits a form, is left open", asy
   });
   expect((await call(page, read("promo"))).result).toEqual({
     reason: "page_mismatch",
-    report: ['optionalScreens: refused "promo" during waitForValues: its close control "No thanks" submits a form'],
+    records: [{ outcome: "refused", reason: "submits", screen: "promo", where: "during waitForValues" }],
   });
 });
 
-test("a screen that holds a value the wait reads is kept", async ({ page }) => {
+test("a screen that holds a value the wait reads, or the control waitForReady waited for, is kept", async ({ page }) => {
   await page.setContent(`
     <div role="dialog" aria-label="Your total" style="position: fixed; inset: 0">
-      <p id="total">$120</p><button type="button" id="close" aria-label="Close">×</button>
+      <p id="total">$120</p><button type="button" id="use">Use this total</button>
+      <button type="button" id="close" aria-label="Close">×</button>
     </div>
-    <script>window.closed = false; document.getElementById("close").onclick = () => (window.closed = true);</script>`);
+    <script>
+      window.clicked = [];
+      for (const id of ["use", "close"]) document.getElementById(id).onclick = () => window.clicked.push(id);
+    </script>`);
   expect(
-    (
-      await call(page, `
-        await optionalScreens([{ name: "total", screen: page.getByRole("dialog"), close: page.getByRole("button", { name: "Close" }) }]);
-        let reason;
-        try {
-          await waitForValues({ total: page.locator("#total"), fee: page.locator("#fee") }, { noProgressMs: 300 });
-        } catch (error) {
-          reason = error.reason;
-        }
-        return { reason, closed: await page.evaluate(() => window.closed),
-          report: waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary) };`)
-    ).result,
+    await result(page, `
+      await optionalScreens([{ name: "total", screen: page.getByRole("dialog"), close: page.getByRole("button", { name: "Close" }) }]);
+      let reason;
+      try {
+        await waitForValues({ total: page.locator("#total"), fee: page.locator("#fee") }, { noProgressMs: 300 });
+      } catch (error) {
+        reason = error.reason;
+      }
+      await waitForReady(page.locator("#use"));
+      await page.locator("#use").click();
+      return { reason, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
   ).toEqual({
     reason: "page_mismatch",
-    closed: false,
-    report: ['optionalScreens: kept "total" during waitForValues: it holds what the step reads or acts on'],
+    clicked: ["use"],
+    records: [
+      { outcome: "kept", reason: "holds", screen: "total", where: "during waitForValues" },
+      { outcome: "kept", reason: "holds", screen: "total", where: "before an action" },
+    ],
   });
+});
+
+test("a recognizer that matches more than one visible screen closes none", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div role="dialog" aria-label="Offer" style="position: fixed; inset: 0 50% 0 0"><button type="button">No thanks</button></div>
+    <div role="dialog" aria-label="Survey" style="position: fixed; inset: 0 0 0 50%"><button type="button">No thanks</button></div>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "dialog", screen: page.getByRole("dialog"), close: page.getByRole("button", { name: "No thanks" }) }]);
+      const next = await page.locator("#next").click({ timeout: 500 }).then(() => "clicked", () => "held");
+      return { next, records: screenRecords() };`),
+  ).toEqual({ next: "held", records: [{ outcome: "refused", reason: "ambiguous", screen: "dialog", where: "before an action" }] });
+});
+
+test("screens stacked by z-index close top first, whatever their order in the page", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div role="dialog" aria-label="Survey" style="position: fixed; inset: 0; z-index: 20; background: white">
+      <button type="button" id="survey">Not now</button></div>
+    <div role="dialog" aria-label="Offer" style="position: fixed; inset: 0; z-index: 10; background: white">
+      <button type="button" id="offer">No thanks</button></div>
+    <script>
+      window.clicked = [];
+      for (const id of ["next", "survey", "offer"])
+        document.getElementById(id).onclick = (event) => {
+          window.clicked.push(id);
+          if (id !== "next") event.target.parentElement.hidden = true;
+        };
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([
+        { name: "offer", screen: page.getByRole("dialog", { name: "Offer" }), close: page.locator("#offer") },
+        { name: "survey", screen: page.getByRole("dialog", { name: "Survey" }), close: page.locator("#survey") },
+      ]);
+      await page.locator("#next").click({ timeout: 2000 });
+      return page.evaluate(() => window.clicked);`),
+  ).toEqual(["survey", "offer", "next"]);
+});
+
+// A list and a total that show once a survey covering them is closed.
+const behindSurvey = `
+  <ul aria-label="Rooms" hidden><li><span class="name">Garden room</span></li></ul>
+  <p id="total" hidden>$120</p>
+  <button type="button" id="next">Next</button>
+  <div role="dialog" aria-label="Tell us how we did" style="position: fixed; inset: 0; background: white">
+    <button type="button" id="close" aria-label="Close survey">×</button></div>
+  <script>
+    document.getElementById("close").onclick = () => {
+      document.querySelector("[role=dialog]").hidden = true;
+      document.querySelector("ul").hidden = false;
+      document.getElementById("total").hidden = false;
+    };
+  </script>`;
+const surveySet = `
+  await optionalScreens([{ name: "survey", screen: page.getByRole("dialog", { name: "Tell us how we did" }),
+    close: page.getByRole("button", { name: "Close survey" }) }]);`;
+
+test("waitForReady, waitForRows and waitForChange close a declared screen that holds them back", async ({ page }) => {
+  for (const [wait, body] of [
+    ["waitForReady", `await waitForReady(page.locator("#next"), { noProgressMs: 300 }); return "ready";`],
+    ["waitForRows", `const { rows } = await waitForRows(page.getByRole("list", { name: "Rooms" }).getByRole("listitem"),
+      { name: ".name" }, { key: ".name", count: 1, noProgressMs: 300 }); return rows.map((row) => row.name);`],
+    ["waitForChange", `const { values, changed } = await waitForChange({ total: page.locator("#total") },
+      { before: { total: null }, noProgressMs: 300 }); return { values, changed };`],
+  ] as const) {
+    await page.setContent(behindSurvey);
+    const answer = await result<{ readonly read: unknown; readonly records: readonly ScreenRecord[] }>(
+      page, `${surveySet} const read = await (async () => { ${body} })(); return { read, records: screenRecords() };`);
+    expect(answer.records).toEqual([{ outcome: "closed", screen: "survey", where: "during " + wait }]);
+  }
+});
+
+test("release() stops the set, and a later call that declares none closes nothing", async ({ page }) => {
+  await page.setContent(behindSurvey);
+  // A click held by the survey times out quickly; one the set clears the way for has time to.
+  const next = (ms: number) => `return page.locator("#next").click({ timeout: ${ms} }).then(() => "clicked", () => "held");`;
+  const held = next(300);
+  const declaredSet = surveySet.replace("await optionalScreens", "const set = await optionalScreens");
+  expect(await result(page, `${declaredSet} await set.release(); ${held}`)).toBe("held");
+  // The set one call declares stops when the next call's code starts.
+  expect(await result(page, `${surveySet} return "declared";`)).toBe("declared");
+  expect(await result(page, held)).toBe("held");
+  // And a set whose call has ended closes nothing.
+  expect(await result(page, `${surveySet} ${held}`, "const __pomeradoCallEnds = Date.now() - 1;")).toBe("held");
+  expect(await result(page, `${surveySet} ${next(2000)}`)).toBe("clicked");
 });
 
 test("a screen that opens again after its limit fails the wait it holds as optional_screen_loop", async ({ page }) => {
@@ -278,6 +458,19 @@ test("a screen that opens again after its limit fails the wait it holds as optio
   expect(answer.reason).toBe("optional_screen_loop");
   expect(answer.message).toBe('optional_screen_loop: "survey" showed again after 2 closes, its limit');
   expect(answer.clicked.filter((id) => id === "survey-close")).toHaveLength(2);
+  expect(answer.records.at(-1)).toEqual({ outcome: "loop", reason: "limit", screen: "survey", where: "during waitForValues" });
+});
+
+test("a call's budget of closes ends a screen that keeps opening", async ({ page }) => {
+  const answer = await flow(
+    page,
+    { survey: "receipt", reopens: true },
+    placeOrder(`
+      const screens = await optionalScreens([{ name: "survey", screen: page.getByRole("dialog", { name: "Tell us how we did" }),
+        close: page.getByRole("button", { name: "Close survey" }), limit: 10 }], { budget: 1 });`),
+  );
+  expect(answer.reason).toBe("optional_screen_loop");
+  expect(answer.records.at(-1)).toEqual({ outcome: "loop", reason: "budget", screen: "survey", where: "during waitForValues" });
 });
 
 test("a screen declared as a function of the page is closed on a tab the flow opens later", async ({ page }) => {
@@ -299,27 +492,39 @@ test("a screen declared as a function of the page is closed on a tab the flow op
   expect(answer).toEqual({ result: 1 });
 });
 
+// A consent platform's banner over a button, with its accept and reject controls.
+const consent = (reject: string) => `
+  <button type="button" id="next">Next</button>
+  <div id="onetrust-banner-sdk" style="position: fixed; inset: 0; background: white">
+    <button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button>
+    <button type="button" id="onetrust-reject-all-handler">${reject}</button>
+  </div>
+  <script>
+    window.clicked = [];
+    for (const id of ["onetrust-accept-btn-handler", "onetrust-reject-all-handler"])
+      document.getElementById(id).onclick = () => {
+        window.clicked.push(id);
+        document.getElementById("onetrust-banner-sdk").hidden = true;
+      };
+    document.getElementById("next").onclick = () => window.clicked.push("next");
+  </script>`;
+
 test("the known consent banners are declined, never accepted", async ({ page }) => {
-  await page.setContent(`
-    <button type="button" id="next">Next</button>
-    <div id="onetrust-banner-sdk" style="position: fixed; inset: 0; background: white">
-      <button type="button" id="onetrust-accept-btn-handler">Accept All Cookies</button>
-      <button type="button" id="onetrust-reject-all-handler">Reject All</button>
-    </div>
-    <script>
-      window.clicked = [];
-      for (const id of ["onetrust-accept-btn-handler", "onetrust-reject-all-handler"])
-        document.getElementById(id).onclick = () => {
-          window.clicked.push(id);
-          document.getElementById("onetrust-banner-sdk").hidden = true;
-        };
-      document.getElementById("next").onclick = () => window.clicked.push("next");
-    </script>`);
-  const answer = await call(page, `
+  const run = (ms: number) => `
     await optionalScreens([]);
-    await page.locator("#next").click({ timeout: 2000 });
-    return page.evaluate(() => window.clicked);`);
-  expect(answer).toEqual({ result: ["onetrust-reject-all-handler", "next"] });
+    await page.locator("#next").click({ timeout: ${ms} }).catch(() => undefined);
+    return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`;
+  await page.setContent(consent("Reject All"));
+  expect(await result(page, run(2000))).toEqual({
+    clicked: ["onetrust-reject-all-handler", "next"],
+    records: [{ outcome: "closed", screen: "consent banner (OneTrust)", where: "before an action" }],
+  });
+  // A control at the reject control's place that reads as accepting is never clicked.
+  await page.setContent(consent("Allow all"));
+  expect(await result(page, run(500))).toEqual({
+    clicked: [],
+    records: [{ outcome: "refused", reason: "accepts", screen: "consent banner (OneTrust)", where: "before an action" }],
+  });
 });
 
 test("optionalScreens and a wait's dismiss refuse what is not a locator", async ({ page }) => {

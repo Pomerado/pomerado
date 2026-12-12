@@ -87,6 +87,8 @@ export { browserTimeZoneCode, todayIn, zonedClock, zonedTime, zonedWindow } from
 export type { ClockDay } from "../runtime/time-zone.js";
 export type { SavedValueDifference } from "../runtime/save-read-back.js";
 export { confirmCommitCode, waitCode } from "./wait.js";
+export { consentBanners } from "./consent-banners.js";
+export type { ConsentBanner } from "./consent-banners.js";
 export {
   CursorRefusal,
   finishList,

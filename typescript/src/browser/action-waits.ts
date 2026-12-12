@@ -662,7 +662,7 @@ const waitForReady = async (target, options = {}) => {
             const shown = close.filter({ visible: true }).first();
             if ((await close.filter({ visible: true }).count()) === 0) continue;
             dismissed += 1;
-            await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
+            await optionalScreensHeld(() => shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined));
             await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
           }
           screensClosed += await optionalScreensClear(target.page(), [target], until + readyWaitLateMs, "during waitForReady");
@@ -695,6 +695,10 @@ const waitForReady = async (target, options = {}) => {
         reading.catch(() => undefined);
         state = (await waitBounded(reading, left())) ?? { blockers: ["absent"] };
       } catch (error) {
+        if (error?.name === "OptionalScreenFailure") {
+          finish({ reason: error.reason }, error.message);
+          throw error;
+        }
         if (!waitContextLost(error)) throw error;
         state = { blockers: ["absent"] };
       }

@@ -226,7 +226,10 @@ the one where you did. Give each screen in the `optionalScreens` set a case whos
 name in its `purpose` the step where it opened. Then read the script: every call that runs a step
 where a screen could open lists it in its set, and no step checks for it, waits for it or expects
 it at one point. When a run meets a screen at another step than the session did, or one the set
-lacks, add it to the set of every call that could meet it, never a check at that step.
+lacks, add it to the set of every call that could meet it, never a check at that step. When the
+run's `waitReport()` shows a declared screen kept or refused, its `reason` says why, such as a
+control name that does not decline or a recognizer that matched two screens: fix the recognizer
+or the control, never the check.
 
 Write them in `test/cases.json`, as in these four of a first batch:
 

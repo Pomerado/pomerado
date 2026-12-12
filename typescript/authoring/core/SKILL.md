@@ -1012,15 +1012,22 @@ Declare the screens the site shows only sometimes, at any step and in any order,
 of each call's code, right after `waitCode`, as one set:
 `await optionalScreens([{ name, screen, close }])`, such as
 `{ name: "survey", screen: page.getByRole("dialog", { name: "Tell us how we did" }), close: page.getByRole("button", { name: "No thanks" }) }`.
-`screen` recognizes the screen, such as its dialog by role and name, and `close` is its own close
-or decline control; pass each as a function of the page, `(p) => p.getByRole(...)`, when the
-screen can open on a tab the call opens later. The runtime closes whichever shows, before each
-click, fill or press and while any wait is held back, then looks again, so the flow is written as
-if none showed. It closes each at most three times (`limit`), knows common consent platforms'
-banners by itself, and never clicks a control outside the screen, one that does more than close
-or decline, or one in a screen that holds what the step reads or acts on or shows a control to
+`screen` recognizes that one screen, its dialog by role and its own name, never every dialog or
+any fixed element: a recognizer that matches two visible screens closes neither. `close` is its
+own close or decline control, whose name starts with a word that closes or declines, such as
+"Close", "No thanks", "Not now", "Skip" or "Continue without accepting", in English, Spanish,
+French, German, Italian, Portuguese or Dutch, or is a close glyph such as "×" or an `aria-label`
+of that kind; any other name, or none, is refused. Pass each as a function of the page,
+`(p) => p.getByRole(...)`, when the screen can open on a tab the call opens later. The runtime
+closes whichever shows, before each click, fill or press and while any wait is held back, then
+looks again, so the flow is written as if none showed. It closes each at most three times
+(`limit`), knows common consent platforms' banners by itself, and never clicks a control outside
+the screen, or one in a screen that holds what the step reads or acts on or shows a control to
 place, pay, buy, book, confirm or delete: such a screen stays, and the step fails or goes on as it
-would without the set. `waitReport()` records each close. A panel or dialog you opened does not go away by waiting: close it with its own
+would without the set. What the step acts on is what the running wait reads and the control the
+last `waitForReady` waited for; the runtime does not know the target of a bare click or fill, so
+`waitForReady` a control that sits inside a screen the set names before you click it.
+`waitReport()` records each close, and why a screen was kept or refused. A panel or dialog you opened does not go away by waiting: close it with its own
 control or Escape and check it closed. When a pop-up you opened is still open a moment after
 Escape, prefer clicking a neutral spot outside it, such as the page or section heading, and check
 again, since many pickers close only on an outside click; if it still stays open, throw naming it

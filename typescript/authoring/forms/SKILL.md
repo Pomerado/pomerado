@@ -176,15 +176,16 @@ conditional one shows only for some accounts, states or visits, such as a cookie
 one-time promotion, an offer to add more items or another store's, an app-download or location
 prompt, a survey, a chat widget or a membership upsell shown only to non-members. Declare every
 conditional screen the session met as one set, at the top of each call's code, with
-`optionalScreens` (core skill): each screen by its own recognizer, such as its dialog's role and
-name, and its own decline or close control. The runtime closes whichever of them shows, wherever
+`optionalScreens` (core skill): each screen by a recognizer of that one screen, its dialog's role
+and its own name, never every dialog, and its own decline or close control. The runtime closes whichever of them shows, wherever
 and whenever it opens and in any order: before each click, fill or press, and while any wait is
 held back, the read-back after a write included. So the script never lists them as steps in an
 order, never checks for one at one point, never waits for one and never requires one. List each
 in every call that runs a step where it could open, not only the call where you met it, since
 another run meets it at another step. A decline only turns down an offer, survey or prompt: name
-its decline or close control, never one that accepts, adds, removes, cancels, pays, submits or
-saves, which the runtime refuses, leaving the screen open. A screen that asks about the order,
+its decline or close control, whose name starts by closing or declining (core skill), never one
+that accepts, adds, removes, cancels, pays, submits or saves, which the runtime refuses, leaving
+the screen open. A screen that asks about the order,
 account or request goes to the caller as a declared question, never into the set. One the page
 always opens in answer to an action, such as a confirmation dialog a button always opens, is a
 step, not an optional screen: the script expects it, and accepts it when it only restates what
