@@ -47,7 +47,7 @@ import { consentBanners } from "./consent-banners.js";
  * banners by id, and by class within three levels under the body, so a banner known only by its
  * class and nested deeper is closed by the waits but not before an action.
  */
-const optionalScreenRegExps = {
+export const optionalScreenRegExps = {
   // A close glyph alone.
   glyph: /^\s*[×✕✖✗✘╳⨯xX]\s*$/u,
   // The start of a name that closes or declines.

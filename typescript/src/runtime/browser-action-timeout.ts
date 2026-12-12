@@ -36,6 +36,10 @@ export const pageWaitReasons = {
   pager_page_unreachable: false,
   // A declared optional screen that opened again past its limit held a wait back (optionalScreens).
   optional_screen_loop: false,
+  // A screen a site's recognizer fails the step on showed, or a screen no recognizer recognizes
+  // covered the page (screensCheck).
+  screen_failed: false,
+  unknown_screen: false,
 } as const;
 
 const nativeTimeout =
