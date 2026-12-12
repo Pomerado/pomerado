@@ -919,12 +919,21 @@ const routeNext = <E extends YieldableError, V extends string, L extends Autofil
  * (`routeNext`), as another login's press may lead elsewhere while that state's own may still be
  * under way. After a state that picked no method, so had the site send nothing by a pick, a press
  * alone that leads to a method choice is taken (`learnedNext`), as the choice's own pick sends.
+ * With `again`, given only where the page was judged that state again by its look, never for a state
+ * in a pop-up judged by its boxes alone, a look-alike with that state's own recorded look is the page
+ * too where none the login may take has the page's look plainly, as the look the page had when that
+ * state was taken, such as by its control alone, may differ from it.
  */
 const learnedAlike = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
   after: StateEntry,
   fingerprint: StateFingerprint,
-  allowed: { readonly typing: boolean; readonly pressing: boolean | "routed"; readonly sent: boolean },
+  allowed: {
+    readonly typing: boolean;
+    readonly pressing: boolean | "routed";
+    readonly sent: boolean;
+    readonly again?: true;
+  },
 ) =>
   Effect.gen(function* () {
     const plain = (state: StateEntry) => plainly(state, fingerprint) || inPopup(run, state);
@@ -933,7 +942,10 @@ const learnedAlike = <E extends YieldableError, V extends string, L extends Auto
     const afterIt = learnedNext(run, after, after.step.methods !== undefined);
     const told = afterIt.some((state) => forLogin(run, state) && plain(state))
       ? plain
-      : (state: StateEntry) => sameFingerprint(fingerprint, state) || inPopup(run, state);
+      : (state: StateEntry) =>
+          sameFingerprint(fingerprint, state) ||
+          inPopup(run, state) ||
+          (allowed.again === true && sameFingerprint(state, after));
     const learned = afterIt.filter(told);
     for (const next of ranked(run, learned, told, undefined, fingerprint)) {
       const types = resolved(run, next.step).fields.length > 0;
@@ -2288,6 +2300,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
               typing: settledHere,
               pressing: pressedAlone ? capped || "routed" : false,
               sent: acted.sends === true || sendsOnPress(run, state, true),
+              again: true,
             });
             const gate = challenged ? undefined : run.input.hooks.challenge;
             const challenge =
@@ -2674,10 +2687,11 @@ const handOff = <E extends YieldableError, V extends string, L extends AutofillL
 /**
  * Whether a state's press may have the site send a code or link: a state it led to takes one or an
  * approval other than a hand-off, which the site sends nothing for, or shows a code box where the
- * pressed state's page shows none, or one it led to through states that take nothing, as a "code
- * sent" page before the code's box. A press on a page that shows a code box already, as one that
- * dismisses a notice there or opens other ways in, goes through no method choice, whose own pick
- * has the site send.
+ * pressed state's page shows none, unless its step types an identifier and no fewer fields than the
+ * boxes it shows, so it types each, as a login-name box named like a one-time code reads as a code
+ * box; or one it led to through states that take nothing, as a "code sent" page before the code's
+ * box. A press on a page that shows a code box already, as one that dismisses a notice there or
+ * opens other ways in, goes through no method choice, whose own pick has the site send.
  * With `alone`, never through a state with its look, which is another press on its page, such as
  * one another sign-in learned there. Without `throughChoice`, through no method choice either.
  */
@@ -2699,7 +2713,9 @@ const sendsOnPress = <E extends YieldableError, V extends string, L extends Auto
       if (
         (next.step.approval !== undefined && next.step.approval !== "handoff") ||
         next.step.fields.some((field) => "slot" in field && field.slot === "code") ||
-        (!onCodePage && showsCode(next.fingerprint))
+        (!onCodePage &&
+          showsCode(next.fingerprint) &&
+          !(next.step.fields.some((field) => "accepts" in field) && next.fingerprint.boxes.length <= next.step.fields.length))
       )
         return true;
       const pressOnly =
