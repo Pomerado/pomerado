@@ -860,7 +860,7 @@ it("has the minter read back a write, accept recent-search saves and look before
   );
   // A read-back against a piece the script cut from a picked option refuses a correct pick.
   expect(text("writes")).toContain(
-    "Never read back a field filled with a secret handle. Prefer confirming a pick from the site's own selected state, or from a shorter display read as the whole-word start of the whole option, over comparing it with a piece the script cut from the option. - Read each typed value back",
+    "Never read back a field filled with a secret handle. Prefer confirming a pick from the site's own selected state, or from a shorter display read as the whole-word start of the whole option, over comparing it with a piece the script cut from the option. A read-back that finds no value, or several, where the page shows one is the tool's own reader missing this layout, not a value that differs. Accounts see different layouts of the same page, such as an extra toggle, a wallet or another saved card beside the payment method. So never let a read that found nothing stand in as empty text that a later `includes` or equality check then fails. Read the choice from the site's own selected state inside the section that holds it, such as its checked radio or its `aria-checked` or `aria-selected` option, or from the page's own data the tool already reads, before any display text. When none of them reads, pick it once more as for a mismatch. If it still reads nothing, throw `InputNotApplied` naming the value it could not read. Never throw a bare `OperationFailure` saying the choice is not selected. - Read each typed value back",
   );
   expect(text("core")).toContain(
     "Telemetry, analytics and bot-sensor POSTs are normal and need no change. So is an anonymous recent-search, prefill or search-state save the site fires when you submit a search.",
@@ -2121,7 +2121,7 @@ it("renders the pinned standalone authoring", async () => {
     ["acf2952d9b6ffa86854c0a03ad1394d63aa8d9e4992e93ec1bc2bb0edac4b994", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["f4457af4f5de0dbf37d81c3bd90df364fedc5cd03e7c339d7dec3a3074ada509", "forms"],
-    ["9e2af06da93492c53f0f8698fa931fd5b0c3c0bdb0321672dad9471111fdcb34", "writes"],
+    ["bf6981fb8a9fded1740f7b6bf0f937c7ae087836d38fcb42d8232a6c69f7363b", "writes"],
     ["a2f076fc3a8360b10925f3f8a4c45d1ba5d9bcf10576c2ab3bf623dd26ee2ee5", "cart"],
     ["bd3d0b4751569010b3c477f52eaf5b0b55df6cae7688222c768da24a1bdf44f9", "caller-input"],
     ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],

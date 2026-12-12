@@ -245,6 +245,16 @@ During the session:
   Prefer confirming a pick from the site's own selected state, or from a shorter display read as
   the whole-word start of the whole option, over comparing it with a piece the script cut from
   the option.
+  A read-back that finds no value, or several, where the page shows one is the tool's own reader
+  missing this layout, not a value that differs. Accounts see different layouts of the same page,
+  such as an extra toggle, a wallet or another saved card beside the payment method. So never let
+  a read that found nothing stand in as empty text that a later `includes` or equality check then
+  fails. Read the choice from the site's own selected state inside the section that holds it,
+  such as its checked radio or its `aria-checked` or `aria-selected` option, or from the page's
+  own data the tool already reads, before any display text. When none of them reads, pick it
+  once more as for a mismatch. If it still reads nothing, throw `InputNotApplied` naming the
+  value it could not read. Never throw a bare `OperationFailure` saying the choice is not
+  selected.
 - Read each typed value back once its field settles, before the step's commit. When the site
   rewrote it as it was typed or on leaving the field, such as an address it standardized, or
   offered exactly one suggestion for it that matches it cleanly (for an address, pickup or
