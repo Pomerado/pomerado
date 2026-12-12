@@ -192,8 +192,8 @@ say under `notTested` why it does not apply to this tool:
   another kind;
 - for other reads, another route or date range; a location or other tailoring input the site
   won't apply (`result`, with the applied value beside the requested one and the site's message,
-  never presented as the requested one's results, or `error` when the registered source throws an
-  error for it); an option the page lists but greys out, such
+  never presented as the requested one's results; `error` when the registered source throws
+  `InputNotApplied` for it); an option the page lists but greys out, such
   as a sold-out size, which a read returns as unavailable data.
 
 Find each value on the site, in a listing or picker you opened; never invent it. Then read your
@@ -258,7 +258,7 @@ input the site really has no results for, does not offer or cannot apply; a valu
 refuses, such as a blank or over-long one, needs no case, since the schema bound is its test,
 except an off-site URL on a URL input (above). An
 input that tailors the answer and that the site won't apply expects `result`, labeled with the
-applied value, or `error` when the registered source throws an error for it. Apart from a made-up value in the no-results
+applied value, or `error` when the registered source throws `InputNotApplied` for it. Apart from a made-up value in the no-results
 case, use real values the site offers, which you saw while
 exploring: listed options, places, dates, counts, records and retailers the site lists. Never use
 a person's or account's name, number or code, or a private record's, such as an order number,

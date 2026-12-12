@@ -439,9 +439,9 @@ exception: it is optional unless the task can't run without it (below).
     did show, with the value it actually applied (`applied_<input>`, null only when the page
     shows none) beside the one the caller asked for, and the site's message in an optional
     output field, `<input>_note`, such as `zip_note`, set only on this fallback, which also says
-    why when the applied value is null. Never present it as the answer for the caller's value.
-    When the registered source throws an error for it, keep that error instead. A location the site says it
-    does not serve is such a case: return the site's own answer with its message. A write throws
+    why when the applied value is null. Never present it as the answer for the caller's value. A location the site says it
+    does not serve is such a case: return the site's own answer with its message. When the
+    registered source throws `InputNotApplied` for the input, keep that error. A write throws
     `InputNotApplied` (above) before its first commit step instead; for a location the site
     says it does not serve, it prefers the writes skill's refusal quoting the site.
   - Inputs that narrow the results (filters, sort, dates) stay strict: a value the page ignores
