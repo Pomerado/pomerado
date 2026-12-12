@@ -1909,10 +1909,11 @@ const waitForChange = async (fields, options = {}) => {
  * exactly one visible element and the control is inside it; it is, or sits in, a dialog, a modal or a
  * fixed or sticky element; it holds none of the running wait's locators, nor the control the last
  * `waitForReady` waited for until a wait's action has run (the target of a raw click or fill is not
- * known to it); none of its other
- * controls reads as a decision (place, pay, buy, book, confirm, submit, sign, transfer, remove,
- * delete, cancel an order, in English, Spanish, French, German, Italian, Portuguese or Dutch); and the
- * control submits no form and its name is a close glyph, or starts with a word that closes or declines
+ * known to it); none of the other controls in the dialog or overlay it is, or sits in, reads as a
+ * decision (place, pay, buy, book, confirm, submit, sign, transfer, remove, delete, cancel an order,
+ * in English, Spanish, French, German, Italian, Portuguese or Dutch); and a click on the control
+ * submits no form, through what it holds or labels either, and its label and its visible text are
+ * each a close glyph, or start with a word that closes or declines
  * in those languages (close, no, not now, skip, reject, later, continue without) and holds no word
  * that acts or decides. Every other control is refused, one with no name included. A screen that
  * fails a check stays, and the step goes on or fails as it would without it; it is not read again

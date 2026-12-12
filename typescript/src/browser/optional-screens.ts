@@ -17,13 +17,15 @@ import { consentBanners } from "./consent-banners.js";
  * - it holds none of the elements the running wait reads (its locators), nor the control the last
  *   `waitForReady` of the call waited for, until a wait's action has run: it cannot see the target
  *   of a raw click or fill;
- * - none of its other visible controls reads as a decision: placing, paying, buying, booking,
+ * - none of the other visible controls in the dialog or overlay it is, or sits in, reads as a decision: placing, paying, buying, booking,
  *   confirming, submitting, signing, sending a payment, transferring, removing or deleting, or
  *   cancelling an order or a subscription, in English, Spanish, French, German, Italian, Portuguese
  *   or Dutch;
- * - the control does not submit a form, and its accessible name is a close glyph, or starts with a
- *   word or phrase that closes or declines in those languages (close, no, not now, skip, reject,
- *   later, continue without and the like), and holds no word that accepts, buys, saves, cancels,
+ * - a click on the control submits no form, neither through what it holds or the element at its
+ *   centre, nor through a label for a submit button; and its label and its visible text are each a
+ *   close glyph, or start with a word or phrase that closes or declines in those languages (close,
+ *   no, not now, skip, reject, later, continue without and the like), and hold no word that accepts,
+ *   buys, saves, cancels,
  *   removes, leaves, decides or otherwise acts, past the one word a "continue without" names as
  *   what it goes without. A control with no name is refused.
  * A consent platform's banner (`consentBanners`) is known by the platform's own ids and classes: its
@@ -255,70 +257,97 @@ const optionalScreenGate = (p, holds) =>
 // Why a close control's name may not be clicked, if it may not. In every case its name must not
 // act or decide, past what a "continue without" names as what it goes without. A declared screen's
 // control must then be a close glyph or start by closing or declining; a known consent platform's
-// reject control, which its platform names, must not read as accepting.
-const optionalScreenNameRefusal = (entry, name) => {
-  if (name === "") return "no_name";
-  const rest = name.replace(optionalScreenPatterns.without, "");
-  if (entry.known) {
-    if (optionalScreenPatterns.accepts.test(rest)) return "accepts";
-  } else {
-    if (optionalScreenPatterns.glyph.test(name)) return undefined;
-    if (!optionalScreenPatterns.decline.test(name)) return "not_a_decline";
+// reject control, which its platform names, must not read as accepting. A control's label and its
+// visible text are each such a name, and both must pass.
+const optionalScreenNameRefusal = (entry, names) => {
+  if (names.length === 0) return "no_name";
+  for (const name of names) {
+    const rest = name.replace(optionalScreenPatterns.without, "");
+    if (entry.known) {
+      if (optionalScreenPatterns.accepts.test(rest)) return "accepts";
+    } else if (!optionalScreenPatterns.glyph.test(name)) {
+      if (!optionalScreenPatterns.decline.test(name)) return "not_a_decline";
+    }
+    if (!optionalScreenPatterns.glyph.test(name) &&
+      (optionalScreenPatterns.acts.test(rest) || optionalScreenPatterns.decides.test(rest))) return "acts";
   }
-  if (optionalScreenPatterns.acts.test(rest) || optionalScreenPatterns.decides.test(rest)) return "acts";
   return undefined;
 };
 // For each visible match of the close control: whether it sits inside the screen, whether a click at
-// its centre would reach it (another screen may lie over this one), its name, whether it submits a
-// form, whether the screen is a dialog, a modal or a fixed overlay, and the names of the screen's
-// controls other than it that read as a decision.
+// its centre would reach it (another screen may lie over this one), its names, whether a click there
+// would submit a form, whether the screen is a dialog, a modal or a fixed overlay, and the decision
+// words of the controls other than it in the dialog or overlay the screen sits in.
 const optionalScreenInPage = (screen, { controls, decides }) => {
   const decision = new RegExp(decides.source, decides.flags);
-  const named = (element) => {
-    const label = element.getAttribute("aria-label");
-    if (label !== null && label.trim() !== "") return label;
+  const clean = (text) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  // An element's label (aria-label, or what aria-labelledby names) and its visible text, each once.
+  const names = (element) => {
+    let label = element.getAttribute("aria-label") ?? "";
     const by = element.getAttribute("aria-labelledby");
-    if (by !== null) {
+    if (label.trim() === "" && by !== null) {
       const root = element.getRootNode();
-      const text = by.split(/\s+/).map((id) => (root.getElementById?.(id) ?? element.ownerDocument.getElementById(id))?.textContent ?? "").join(" ");
-      if (text.trim() !== "") return text;
+      label = by.split(/\s+/).map((id) => (root.getElementById?.(id) ?? element.ownerDocument.getElementById(id))?.textContent ?? "").join(" ");
     }
-    if (element.localName === "input") return element.value || element.getAttribute("title") || "";
-    const text = element.innerText ?? element.textContent ?? "";
-    if (text.trim() !== "") return text;
-    return element.getAttribute("title") ?? element.querySelector("img[alt]")?.getAttribute("alt") ?? "";
+    let text = element.localName === "input" ? element.value || element.getAttribute("title") || ""
+      : element.innerText ?? element.textContent ?? "";
+    if (clean(text) === "" && clean(label) === "")
+      text = element.getAttribute("title") ?? element.querySelector("img[alt]")?.getAttribute("alt") ?? "";
+    return [...new Set([clean(label), clean(text)].filter((name) => name !== ""))];
   };
-  const clean = (text) => String(text).replace(/\s+/g, " ").trim().slice(0, 120);
   const visible = (element) => {
     const box = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
   };
-  let shaped = false;
-  for (let element = screen; element !== null && element !== undefined && !shaped;
-    element = element.parentElement ?? element.getRootNode()?.host ?? null) {
+  const up = (element) => element.parentElement ?? element.getRootNode()?.host ?? null;
+  // The dialog, modal or fixed or sticky element the screen is, or sits in.
+  let shape = null;
+  for (let element = screen; element !== null && element !== undefined && shape === null; element = up(element)) {
     const role = element.getAttribute("role");
     const position = getComputedStyle(element).position;
-    shaped = role === "dialog" || role === "alertdialog" || element.getAttribute("aria-modal") === "true" ||
-      element.localName === "dialog" || position === "fixed" || position === "sticky";
+    if (role === "dialog" || role === "alertdialog" || element.getAttribute("aria-modal") === "true" ||
+      element.localName === "dialog" || position === "fixed" || position === "sticky") shape = element;
   }
-  const deciding = [...screen.querySelectorAll('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')]
+  const clickable = 'button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]';
+  const deciding = [...new Set([...screen.querySelectorAll(clickable), ...(shape?.querySelectorAll(clickable) ?? [])])]
     .filter((element) => visible(element))
-    .map((element) => ({ element, name: clean(named(element)) }))
-    .filter(({ name }) => decision.test(name));
+    .flatMap((element) => {
+      const word = names(element).map((name) => decision.exec(name)?.[0]).find((each) => each !== undefined);
+      return word === undefined ? [] : [{ element, word: word.toLowerCase() }];
+    });
+  // A click on an element submits a form when it is a submit button of a form, or a label of one, or
+  // sits in such a label.
+  const submitter = (element) => {
+    if (element === null || element === undefined || element.nodeType !== 1) return false;
+    const type = (element.getAttribute("type") ?? "").toLowerCase();
+    if (element.localName === "input") return type === "submit" || type === "image";
+    if (element.localName === "button") return (type === "" || type === "submit") && element.form !== null;
+    return false;
+  };
+  const submits = (element) => submitter(element) || (element.localName === "label" && submitter(element.control));
   return controls.map((control) => {
-    const decisions = deciding.filter(({ element }) => element !== control).map(({ name }) => name).slice(0, 3);
-    const type = (control.getAttribute("type") ?? "").toLowerCase();
-    const submits = control.localName === "input" ? type === "submit" || type === "image"
-      : control.localName === "button" ? (type === "" || type === "submit") && control.form !== null
-      : false;
+    const decisions = [...new Set(deciding.filter(({ element }) => element !== control).map(({ word }) => word))].slice(0, 3);
     // A control in a shadow root is hit-tested in that root, which reports its own elements.
     const box = control.getBoundingClientRect();
     const root = control.getRootNode();
     const at = typeof root.elementFromPoint === "function" ? root : control.ownerDocument;
     const hit = at.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     const reached = hit !== null && (control === hit || control.contains(hit));
-    return { inside: screen.contains(control), reached, name: clean(named(control)), submits, shaped, decisions };
+    // What a click there reaches: the control, what it holds, the element hit and those between it
+    // and the control, and a label the control sits in.
+    const chain = [];
+    for (let element = hit; reached && element !== null && element !== control; element = element.parentElement) chain.push(element);
+    const wouldSubmit = [control, ...control.querySelectorAll("*"), ...chain].some(submits) ||
+      submits(control.closest("label") ?? control);
+    return {
+      inside: screen.contains(control),
+      reached,
+      names: names(control),
+      role: control.getAttribute("role") ?? control.localName,
+      submits: wouldSubmit,
+      shaped: shape !== null,
+      decisions,
+    };
   });
 };
 const optionalScreenFailure = (reason, message, details) =>
@@ -341,17 +370,18 @@ const optionalScreenNote = (entry, outcome, where, reason, why) => {
     summary: "optionalScreens: " + outcome + ' "' + entry.name + '" ' + where + (why === "" ? "" : ": " + why),
   });
 };
+// Why a screen was kept or refused, value-free: the kind of thing found, never the page's own text.
 const optionalScreenWhy = {
   ambiguous: (count) => "its recognizer matches " + count + " visible elements",
   holds: () => "it holds what the step reads or acts on",
   outside: () => "its close control does not show inside it",
   not_overlay: () => "it is no dialog, modal or fixed overlay",
-  decision: (names) => "it asks for a decision (" + names.map((name) => '"' + name + '"').join(", ") + ")",
-  submits: (name) => 'its close control "' + name + '" submits a form',
-  no_name: () => "its close control has no name",
-  not_a_decline: (name) => 'its close control "' + name + '" does not read as closing or declining',
-  acts: (name) => 'its close control "' + name + '" does more than close or decline',
-  accepts: (name) => 'its reject control "' + name + '" reads as accepting',
+  decision: (words) => "it asks for a decision (" + words.join(", ") + ")",
+  submits: (role) => "its close control (" + role + ") would submit a form",
+  no_name: (role) => "its close control (" + role + ") has no name",
+  not_a_decline: (role) => "its close control's (" + role + ") name does not read as closing or declining",
+  acts: (role) => "its close control's (" + role + ") name does more than close or decline",
+  accepts: (role) => "its reject control's (" + role + ") name reads as accepting",
 };
 // Closes entry's screen when it shows on page p, through its own close control, unless a check above
 // refuses it. A screen that shows again once its limit or the call's budget is spent throws
@@ -430,10 +460,10 @@ const optionalScreenCloseThrough = async (entry, handle, handles, shown, left, w
   const reason = !control.shaped ? "not_overlay"
     : !entry.known && control.decisions.length > 0 ? "decision"
     : control.submits ? "submits"
-    : optionalScreenNameRefusal(entry, control.name);
+    : optionalScreenNameRefusal(entry, control.names);
   if (reason !== undefined) {
     optionalScreenNote(entry, "refused", where, reason,
-      optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.name));
+      optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.role));
     return false;
   }
   // Another screen over this one is closed first: this one waits for a later pass.
@@ -442,7 +472,7 @@ const optionalScreenCloseThrough = async (entry, handle, handles, shown, left, w
   optionalScreenSet.used += 1;
   await handles[index].click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
   const gone = await shown.first().waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).then(() => true, () => false);
-  optionalScreenNote(entry, gone ? "closed" : "tried", where, undefined, control.name === "" ? "" : 'through "' + control.name + '"');
+  optionalScreenNote(entry, gone ? "closed" : "tried", where, undefined, "through its close control (" + control.role + ")");
   return true;
 };
 // How many visible elements each declared screen's recognizer matches on page p, all read at once.
@@ -530,11 +560,9 @@ const optionalScreenWatch = async (p) => {
   // Playwright reads a handler's locator strictly: its first visible match stands for all of them.
   const any = optionalScreenTrigger(p).filter({ visible: true }).first();
   await p.addLocatorHandler(any, async () => {
-    try {
-      await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before an action", false);
-    } catch (error) {
-      if (!waitContextLost(error)) throw error;
-    }
+    // A best effort: the action goes on whatever happens here, such as the page closing midway.
+    await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before an action", false)
+      .catch(() => undefined);
   }, { noWaitAfter: true });
   optionalScreenSet.handlers.set(p, any);
 };

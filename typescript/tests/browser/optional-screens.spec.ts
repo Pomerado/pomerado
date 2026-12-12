@@ -422,6 +422,75 @@ test("a screen whose only control accepts, or submits a form, is left open", asy
   });
 });
 
+test("a close control that would submit a form through what it wraps or labels is never clicked", async ({ page }) => {
+  // A declared close locator naming a wrapper around a form's submit button, and a consent
+  // platform's reject id on a label for a submit button outside the banner.
+  const cases = [
+    {
+      html: `<form role="dialog" aria-label="Get 10% off" style="position: fixed; inset: 0; background: white">
+        <input type="email" aria-label="Email"><span class="no"><button>No thanks</button></span></form>`,
+      set: `await optionalScreens([{ name: "promo", screen: page.getByRole("dialog", { name: "Get 10% off" }), close: page.locator(".no") }]);`,
+      record: { outcome: "refused", reason: "submits", screen: "promo", where: "during waitForValues" },
+    },
+    {
+      html: `<form id="order"><button id="buy">Buy now</button></form>
+        <div id="onetrust-banner-sdk" style="position: fixed; inset: 0; background: white">
+          <label id="onetrust-reject-all-handler" for="buy">Continue</label></div>`,
+      set: `await optionalScreens([]);`,
+      record: { outcome: "refused", reason: "submits", screen: "consent banner (OneTrust)", where: "during waitForValues" },
+    },
+  ];
+  for (const { html, set, record } of cases) {
+    await page.goto("about:blank");
+    await page.setContent(`${html}
+      <script>window.submitted = 0; document.addEventListener("submit", (event) => { event.preventDefault(); window.submitted += 1; });</script>`);
+    expect(
+      await result(page, `
+        ${set}
+        await waitForValues({ total: page.locator("#absent") }, { noProgressMs: 300 }).catch(() => undefined);
+        return { submitted: await page.evaluate(() => window.submitted), records: screenRecords() };`),
+    ).toEqual({ submitted: 0, records: [record] });
+  }
+});
+
+test("a close control is judged by its visible name as well as its label", async ({ page }) => {
+  for (const [control, reason] of [
+    [`<button type="button" id="close" aria-label="Close">Place order</button>`, "not_a_decline"],
+    [`<button type="button" id="close" aria-label="Close">Close and pay</button>`, "acts"],
+  ] as const) {
+    const answer = await nameCheck(page, control, false);
+    expect({ control, ...answer }).toEqual({
+      control,
+      clicked: [],
+      records: [{ outcome: "refused", reason, screen: "notice", where: "during waitForValues" }],
+    });
+  }
+});
+
+test("a recognizer for part of a dialog still sees the decision elsewhere in it", async ({ page }) => {
+  await page.setContent(`
+    <div role="dialog" aria-label="Place order?" style="position: fixed; inset: 0; background: white">
+      <div class="head"><h2>Review your order</h2><button type="button" id="close" aria-label="Close">×</button></div>
+      <button type="button">Place order</button>
+    </div>
+    <script>window.clicked = []; document.getElementById("close").onclick = () => window.clicked.push("close");</script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "header", screen: page.locator(".head"), close: page.locator("#close") }]);
+      await waitForValues({ total: page.locator("#absent") }, { noProgressMs: 300 }).catch(() => undefined);
+      return {
+        clicked: await page.evaluate(() => window.clicked),
+        records: screenRecords(),
+        // The record names the kind of decision, never the page's own text.
+        summaries: waitReport().filter((record) => record.wait === "optionalScreens").map((record) => record.summary),
+      };`),
+  ).toEqual({
+    clicked: [],
+    records: [{ outcome: "refused", reason: "decision", screen: "header", where: "during waitForValues" }],
+    summaries: ['optionalScreens: refused "header" during waitForValues: it asks for a decision (place)'],
+  });
+});
+
 test("a screen that holds a value the wait reads, or the control waitForReady waited for, is kept", async ({ page }) => {
   await page.setContent(`
     <div role="dialog" aria-label="Your total" style="position: fixed; inset: 0">
