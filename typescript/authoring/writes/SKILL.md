@@ -245,6 +245,20 @@ During the session:
   Prefer confirming a pick from the site's own selected state, or from a shorter display read as
   the whole-word start of the whole option, over comparing it with a piece the script cut from
   the option.
+  A read-back that finds no value, or several, where the page shows one means the tool's reader
+  missed the page's layout, not that the value differs. Accounts see different layouts of the
+  same page, such as an extra toggle, a wallet or another saved card beside the payment method.
+  Never let a read that found nothing, or a join of several, pass or fail an `includes` or
+  equality check as if it were the page's value. Read the choice from the site's own selected
+  state inside the section that holds it, such as its checked radio or its `aria-checked` or
+  `aria-selected` option, or from the page's own data the tool already reads, before any display
+  text. When that still finds no value or several, pick again only before the step's commit mark
+  and only where picking is idempotent, such as selecting a radio or an option, never a toggle, a
+  checkbox, a wallet or account switch or anything that adds a line, then read again. Otherwise,
+  or when it still can't read one value, stop and throw `OperationFailure` naming what it could
+  not read, such as "could not read which payment method is selected", which is a control the
+  tool could not read (caller-input skill), never `InputNotApplied`, which is for a page that
+  shows another value.
 - Read each typed value back once its field settles, before the step's commit. When the site
   rewrote it as it was typed or on leaving the field, such as an address it standardized, or
   offered exactly one suggestion for it that matches it cleanly (for an address, pickup or

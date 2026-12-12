@@ -860,7 +860,7 @@ it("has the minter read back a write, accept recent-search saves and look before
   );
   // A read-back against a piece the script cut from a picked option refuses a correct pick.
   expect(text("writes")).toContain(
-    "Never read back a field filled with a secret handle. Prefer confirming a pick from the site's own selected state, or from a shorter display read as the whole-word start of the whole option, over comparing it with a piece the script cut from the option. - Read each typed value back",
+    "Never read back a field filled with a secret handle. Prefer confirming a pick from the site's own selected state, or from a shorter display read as the whole-word start of the whole option, over comparing it with a piece the script cut from the option. A read-back that finds no value, or several, where the page shows one means the tool's reader missed the page's layout, not that the value differs. Accounts see different layouts of the same page, such as an extra toggle, a wallet or another saved card beside the payment method. Never let a read that found nothing, or a join of several, pass or fail an `includes` or equality check as if it were the page's value. Read the choice from the site's own selected state inside the section that holds it, such as its checked radio or its `aria-checked` or `aria-selected` option, or from the page's own data the tool already reads, before any display text. When that still finds no value or several, pick again only before the step's commit mark and only where picking is idempotent, such as selecting a radio or an option, never a toggle, a checkbox, a wallet or account switch or anything that adds a line, then read again. Otherwise, or when it still can't read one value, stop and throw `OperationFailure` naming what it could not read, such as \"could not read which payment method is selected\", which is a control the tool could not read (caller-input skill), never `InputNotApplied`, which is for a page that shows another value. - Read each typed value back",
   );
   expect(text("core")).toContain(
     "Telemetry, analytics and bot-sensor POSTs are normal and need no change. So is an anonymous recent-search, prefill or search-state save the site fires when you submit a search.",
@@ -2121,7 +2121,7 @@ it("renders the pinned standalone authoring", async () => {
     ["d3930886faeed1f76be6bb7eb23184a7ed03855487779b347a11937f26c213c4", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
-    ["0702ff606cdc3468294531c5d341333e3f47eb53ddfc8cac9350396af5733fce", "writes"],
+    ["859b702ac9096387b8151d58b74b1eb63eba3d4df4b598a053ecc92dab9ed711", "writes"],
     ["a2f076fc3a8360b10925f3f8a4c45d1ba5d9bcf10576c2ab3bf623dd26ee2ee5", "cart"],
     ["bd3d0b4751569010b3c477f52eaf5b0b55df6cae7688222c768da24a1bdf44f9", "caller-input"],
     ["0a21dcdf670226e0241ee6db9df693d2ca9b42ffa5ca49f19ffb4629159222a5", "publication"],
