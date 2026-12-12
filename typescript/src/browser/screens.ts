@@ -14,12 +14,15 @@ import { consentBanners } from "./consent-banners.js";
  * - `await screensCheck(step, { unknown, settleMs })` checks the page after a step: it names the
  *   step a recognizer's `where` reads, closes what the set recognizes, fails the step as
  *   `screen_failed` when a fail recognizer's screen shows, and as `unknown_screen` when a screen no
- *   recognizer recognizes covers the middle of the page and hides page content under it, still
- *   after `settleMs` (500): a modal dialog, a dialog covering a quarter of the page or a fixed
- *   element covering half. Never one that shows it is loading (aria-busy), nor an app shell fixed
- *   over the whole page with only its own content under it. `unknown` false skips that. An unknown screen is never clicked: its failure holds
- *   a value-free fingerprint (its role, whether modal, how much of the page it covers and how many
- *   controls it shows), which a host gives a repair to add a recognizer.
+ *   recognizer recognizes covers the middle of the page and blocks page content, still after
+ *   `settleMs` (500): a modal dialog, a dialog covering a quarter of the page or over a backdrop of
+ *   its own, or a fixed element covering half, with content showing under it or made inert or
+ *   unclickable by the page. Never one that is loading (aria-busy on it or what holds it), nor an
+ *   app shell fixed over the whole page with only its own content under it, nor a screen over a
+ *   page with nothing under it, such as a full-page interstitial on an empty page. `unknown` false
+ *   skips that. An unknown screen is never clicked: its failure holds a value-free fingerprint (its
+ *   role, whether modal, how much of the page it covers and how many controls it shows), which a
+ *   host gives a repair to add a recognizer.
  *
  * Every automatic action and failure has a record in `waitReport()` (`wait: "optionalScreens"`):
  * `closed`, `tried`, `kept` and `refused` as `optionalScreens` writes them, and `failed` or
@@ -56,13 +59,17 @@ const screenMayShow = (entry, p) => {
   }
   return at.origin === url.origin && (url.path === undefined || at.pathname.startsWith(url.path));
 };
+// A landmark's name as recognizers compare it (screenPhrase): its words in order, spaces folded,
+// case ignored.
+const screenName = (name) =>
+  new RegExp("^" + name.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("\\s+") + "$", "i");
 // A recognizer's screen on page p, where it may show: its platform's banner, its landmark, or any
 // dialog, holding each of its phrases.
 const screenLocator = (entry, p) => {
   if (!screenMayShow(entry, p)) return undefined;
   const banner = screenBanners.find((each) => each.provider === entry.match.vendor);
   let located = banner !== undefined ? p.locator(banner.banner)
-    : entry.match.landmark !== undefined ? p.getByRole(entry.match.landmark.role, { name: entry.match.landmark.name, exact: true })
+    : entry.match.landmark !== undefined ? p.getByRole(entry.match.landmark.role, { name: screenName(entry.match.landmark.name) })
     : p.getByRole("dialog").or(p.getByRole("alertdialog"));
   for (const phrase of entry.match.text ?? []) located = located.filter({ hasText: phrase });
   return located;
@@ -87,35 +94,55 @@ const screens = async (library, options = {}) => {
     { known: options.known },
   );
 };
-// What covers the middle of the page and hides page content under it: a modal dialog, a dialog
-// covering at least a quarter of the page, or a fixed element covering at least half, with its
-// value-free fingerprint. None when nothing does, when it shows it is loading (aria-busy), when the
-// only content under it is its own, as with an app shell fixed over the whole page, or when it is,
-// holds or sits in an element the set recognizes (recognized).
+// What covers the middle of the page and blocks page content under it: a modal dialog, a dialog
+// covering at least a quarter of the page or over a backdrop of its own (an empty fixed element
+// covering half, right under it), or a fixed element covering at least half, with its value-free
+// fingerprint. Content is blocked when the screen is modal, when content shows under it, or when
+// the page made content it covers inert or took its pointer events. None when nothing does, when it
+// shows it is loading (it or what holds it is aria-busy), when the only content under it is its
+// own, as with an app shell fixed over the whole page, or when it is, holds or sits in an element
+// the set recognizes (recognized).
 const screenCoveringInPage = (recognized) => {
   const page = new Set([document.documentElement, document.body]);
   const up = (element) => element.parentElement ?? element.getRootNode()?.host ?? null;
   const related = (a, b) => a === b || a.contains(b) || b.contains(a);
+  const coverOf = (box) => Math.min(1, (box.width * box.height) / Math.max(1, innerWidth * innerHeight));
+  const fixed = (element) => ["fixed", "sticky"].includes(getComputedStyle(element).position);
+  // What lies right under element at a point of its box, other than its own content and the page.
+  const under = (element, box, fx, fy) => {
+    const x = box.left + fx * box.width;
+    const y = box.top + fy * box.height;
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return [];
+    const stack = document.elementsFromPoint(x, y);
+    const at = stack.indexOf(element);
+    return at < 0 ? [] : stack.slice(at + 1).filter((each) => !page.has(each) && !related(each, element));
+  };
+  const overlaps = (other, box) => {
+    const its = other.getBoundingClientRect();
+    return its.width > 0 && its.height > 0 && its.left < box.right && its.right > box.left && its.top < box.bottom && its.bottom > box.top;
+  };
   for (let element = document.elementFromPoint(innerWidth / 2, innerHeight / 2); element !== null && !page.has(element);
     element = up(element)) {
     const role = element.getAttribute("role");
     const modal = element.getAttribute("aria-modal") === "true" || (element.localName === "dialog" && element.matches(":modal"));
     const box = element.getBoundingClientRect();
-    const covers = Math.min(1, (box.width * box.height) / Math.max(1, innerWidth * innerHeight));
+    const covers = coverOf(box);
     const dialog = role === "dialog" || role === "alertdialog" || element.localName === "dialog" || modal;
-    const position = getComputedStyle(element).position;
-    if (dialog ? !modal && covers < 0.25 : !((position === "fixed" || position === "sticky") && covers >= 0.5)) continue;
-    if (element.closest('[aria-busy="true"]') !== null || element.querySelector('[aria-busy="true"]') !== null) return null;
-    // Content under it that is neither its own nor around it, at its middle and its quarters.
-    const hides = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].some(([fx, fy]) => {
-      const x = box.left + fx * box.width;
-      const y = box.top + fy * box.height;
-      if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
-      const stack = document.elementsFromPoint(x, y);
-      const at = stack.indexOf(element);
-      return at >= 0 && stack.slice(at + 1).some((under) => !page.has(under) && !related(under, element));
-    });
-    if (!hides) continue;
+    const backdrop = dialog && !modal && covers < 0.25 && (() => {
+      const next = under(element, box, 0.5, 0.5)[0];
+      return next !== undefined && fixed(next) && coverOf(next.getBoundingClientRect()) >= 0.5 && next.textContent.trim() === "";
+    })();
+    if (dialog ? !modal && covers < 0.25 && !backdrop : !(fixed(element) && covers >= 0.5)) continue;
+    if (element.closest('[aria-busy="true"]') !== null) return null;
+    const blocks = modal || backdrop ||
+      // Content under it at its middle and its quarters.
+      [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].some(([fx, fy]) => under(element, box, fx, fy).length > 0) ||
+      // Content it covers that the page made inert, or whose pointer events it took (a layer of its
+      // own fixed with none, such as a toast container, blocks nothing).
+      [...document.querySelectorAll("[inert], body > *, body > * > *, body > * > * > *")].some((other) =>
+        !related(other, element) && overlaps(other, box) && (other.closest("[inert]") !== null ||
+          (getComputedStyle(other).pointerEvents === "none" && !fixed(other) && other.textContent.trim() !== "")));
+    if (!blocks) continue;
     if ((recognized ?? []).some((each) => related(each, element))) return null;
     const controls = [...element.querySelectorAll('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')]
       .filter((each) => each.getBoundingClientRect().width > 0).length;

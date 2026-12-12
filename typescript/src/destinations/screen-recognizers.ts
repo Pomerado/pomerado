@@ -27,7 +27,11 @@ export type ScreenLandmarkRole = typeof ScreenLandmarkRole.Type;
 export const ScreenLandmark = Schema.Struct({ role: ScreenLandmarkRole, name: Schema.String });
 export type ScreenLandmark = typeof ScreenLandmark.Type;
 
-/** A page address a screen shows on: its origin alone, and a bare path it starts with. */
+/**
+ * A page address a screen shows on: its origin alone, matched exactly, and a bare path it starts
+ * with. A site that gives each account its own subdomain needs a recognizer per subdomain, or one
+ * told by its landmark and phrases with no address.
+ */
 export const ScreenUrl = Schema.Struct({ origin: Schema.String, path: Schema.optional(Schema.String) });
 export type ScreenUrl = typeof ScreenUrl.Type;
 
@@ -111,17 +115,36 @@ const keyOf = (content: unknown) => createHash("sha256").update(canonical(conten
 /** A phrase as recognizers compare it: spaces folded, case ignored. */
 export const screenPhrase = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
-/** The entry for a recognizer, keyed by its content. */
+/**
+ * The entry for a recognizer, keyed by its content: built from its named fields only, so nothing
+ * else a caller's object holds is keyed or stored.
+ */
 export const screenRecognizerEntry = (fields: ScreenRecognizerFields): ScreenRecognizerEntry => {
+  const { url, landmark, vendor } = fields.match;
   const text = fields.match.text?.map(screenPhrase).filter((phrase) => phrase !== "");
   const match: ScreenMatch = {
-    ...(fields.match.url === undefined ? {} : { url: fields.match.url }),
-    ...(fields.match.landmark === undefined ? {} : { landmark: fields.match.landmark }),
+    ...(url === undefined ? {} : { url: { origin: url.origin, ...(url.path === undefined ? {} : { path: url.path }) } }),
+    ...(landmark === undefined ? {} : { landmark: { role: landmark.role, name: landmark.name } }),
     ...(text === undefined || text.length === 0 ? {} : { text: [...new Set(text)].sort(byCodeUnit) }),
-    ...(fields.match.vendor === undefined ? {} : { vendor: fields.match.vendor }),
+    ...(vendor === undefined ? {} : { vendor }),
   };
-  const where: ScreenWhere = "after" in fields.where ? { after: [...new Set(fields.where.after)].sort(byCodeUnit) } : fields.where;
-  const content = { ...fields, match, where };
+  const { handler: given } = fields;
+  const handler: ScreenHandler =
+    given.kind === "fail"
+      ? { kind: given.kind, reason: given.reason }
+      : {
+          kind: given.kind,
+          control: "vendor" in given.control ? { vendor: given.control.vendor } : { role: given.control.role, name: given.control.name },
+        };
+  const content = {
+    source: fields.source,
+    name: fields.name,
+    match,
+    handler,
+    where: "after" in fields.where ? { after: [...new Set(fields.where.after)].sort(byCodeUnit) } : { any: true as const },
+    limit: fields.limit,
+    safety: fields.safety,
+  } satisfies ScreenRecognizerFields;
   return { format: 1, kind: "screen", key: keyOf(content), ...content };
 };
 
@@ -232,12 +255,14 @@ export const appendScreenRecognizers = (
       readonly retired: readonly string[];
     }
   | { readonly refused: ScreenRecognizerRefusal; readonly key: string } => {
-  for (const entry of incoming) {
+  // Each rebuilt from its named fields, keyed by its content.
+  const entries = incoming.map(({ format: _format, kind: _kind, key: _key, ...fields }) => screenRecognizerEntry(fields));
+  for (const entry of entries) {
     const refused = checkScreenRecognizer(entry);
     if (refused !== undefined) return { refused, key: entry.key };
   }
   const known = new Set(library.map((entry) => entry.key));
-  const added = incoming.filter((entry) => !known.has(entry.key) && known.add(entry.key));
+  const added = entries.filter((entry) => !known.has(entry.key) && known.add(entry.key));
   const over = library.length + added.length - maximumScreenRecognizers;
   const retired =
     over <= 0

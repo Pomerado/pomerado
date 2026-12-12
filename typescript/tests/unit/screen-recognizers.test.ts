@@ -42,6 +42,20 @@ describe("a screen recognizer's entry", () => {
     expect(screenRecognizerEntry(survey).key).not.toBe(one.key);
   });
 
+  it("keys and stores only its named fields, whatever else the object it is made from holds", () => {
+    const extra = {
+      ...survey,
+      seen: "a value",
+      match: { ...survey.match, page: "a value", landmark: { role: "dialog", name: "Tell us how we did", html: "a value" } },
+      handler: { kind: "decline", control: { role: "button", name: "No thanks", selector: "a value" } },
+    } as ScreenRecognizerFields;
+    const entry = screenRecognizerEntry(extra);
+    expect(entry).toEqual(screenRecognizerEntry(survey));
+    expect(screenRecognizerEntryText(entry)).not.toContain("a value");
+    const appended = appendScreenRecognizers([], [{ ...entry, seen: "a value" } as typeof entry]);
+    expect(appended).toEqual({ library: [entry], added: [entry], retired: [] });
+  });
+
   it("reads back from its stored bytes, and never with a key that is not its content's", () => {
     const entry = screenRecognizerEntry(survey);
     expect(decodeScreenRecognizerEntry(screenRecognizerEntryText(entry))).toEqual(entry);

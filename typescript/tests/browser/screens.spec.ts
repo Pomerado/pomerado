@@ -101,6 +101,12 @@ test("an app shell, a loading overlay, one on its way out or a small dialog the 
       `${content}<div role="dialog" aria-label="Filters" style="position: fixed; top: 45%; left: 45%; width: 120px; height: 60px; background: white">
         <button type="button">Apply</button></div>`,
     ],
+    [
+      "small dialog over an app shell",
+      `<div id="root" style="position: fixed; inset: 0; overflow: auto">${content}</div>
+        <div role="dialog" aria-label="Filters" style="position: fixed; top: 45%; left: 45%; width: 120px; height: 60px; background: white">
+        <button type="button">Apply</button></div>`,
+    ],
   ] as const) {
     await page.goto("about:blank");
     await page.setContent(`${html}<script>window.clicked = [];</script>`);
@@ -112,6 +118,63 @@ test("an app shell, a loading overlay, one on its way out or a small dialog the 
         return { failed: error.reason, records: screenRecords() };
       }`)) as object }).toEqual({ name, failed: null, records: [] });
   }
+});
+
+test("a screen that blocks the page is unknown however it blocks it", async ({ page }) => {
+  const content = `<main style="min-height: 100vh"><h1>Your orders</h1><p>Recent orders show here.</p></main>`;
+  const cover = "position: fixed; inset: 0; background: white";
+  const small = "position: fixed; top: 40%; left: 40%; width: 20%; height: 20%; background: white";
+  for (const [name, html, fingerprint] of [
+    [
+      "native modal dialog",
+      `${content}<dialog id="modal" aria-label="Before you go"><p>Stay a while.</p><button type="button">Close</button></dialog>
+        <script>document.getElementById("modal").showModal();</script>`,
+      { role: "dialog", modal: true, covers: 0, controls: 1 },
+    ],
+    [
+      "page content made inert",
+      `<main inert style="min-height: 100vh"><h1>Your orders</h1></main>
+        <div role="dialog" aria-label="Before you go" style="${cover}"><button type="button">Close</button></div>`,
+      { role: "dialog", modal: false, covers: 1, controls: 1 },
+    ],
+    [
+      "page content taking no pointer events",
+      `<main style="min-height: 100vh; pointer-events: none"><h1>Your orders</h1></main>
+        <div role="dialog" aria-label="Before you go" style="${cover}"><button type="button">Close</button></div>`,
+      { role: "dialog", modal: false, covers: 1, controls: 1 },
+    ],
+    [
+      "small dialog over a backdrop of its own",
+      `${content}<div style="position: fixed; inset: 0; background: rgb(0 0 0 / 50%)"></div>
+        <div role="dialog" aria-label="Before you go" style="${small}"><button type="button">Close</button></div>`,
+      { role: "dialog", modal: false, covers: 0, controls: 1 },
+    ],
+    [
+      "interstitial with a busy spinner",
+      `${content}<div style="${cover}"><p>Checking your browser</p><div aria-busy="true" role="progressbar"></div></div>`,
+      { role: "overlay", modal: false, covers: 1, controls: 0 },
+    ],
+  ] as const) {
+    await page.goto("about:blank");
+    await page.setContent(`${html}<script>window.clicked = [];</script>`);
+    expect.soft({ name, ...(await call(page, [], `
+      try {
+        await screensCheck("review", { settleMs: 50 });
+        return { failed: null };
+      } catch (error) {
+        return { failed: error.reason, fingerprint: error.fingerprint };
+      }`)) as object }).toEqual({ name, failed: "unknown_screen", fingerprint });
+  }
+});
+
+test("a recognizer's landmark is found whatever its case and spacing, as recognizers compare it", async ({ page }) => {
+  await page.setContent(survey);
+  const landmark = { role: "dialog", name: "tell us  how WE did" } as const;
+  expect(await call(page, [recognizer({ match: { landmark, text: ["How likely are you to recommend us?"] } })], failure)).toEqual({
+    failed: null,
+    clicked: ["no"],
+    records: [{ outcome: "closed", screen: "survey", where: "after review" }],
+  });
 });
 
 test("a recognizer that fails the step fails it with its reason, and clicks nothing", async ({ page }) => {
