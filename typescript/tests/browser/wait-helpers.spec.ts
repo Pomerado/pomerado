@@ -1085,6 +1085,80 @@ test("a needed value that never shows fails and names it", async ({ page }) => {
   expect(answer.error).toMatch(/^page_mismatch after \d+ ms, 300 ms without progress: price missing; no progress seen$/u);
 });
 
+// An order's confirmation that the site sometimes puts behind an offer to add more items: the
+// offer covers the page until its own "No thanks" closes it, and its "Add items" accepts it. With
+// `beside`, the offer shows next to the confirmation instead; with `returns`, it opens again each
+// time it is closed and the confirmation never shows.
+const offerReceipt = (offer: boolean | "beside" | "returns") => `
+  <main id="receipt" ${offer === true || offer === "returns" ? "hidden" : ""}><h1>Order placed</h1><p id="number">Order 4821</p></main>
+  <div id="offer" role="dialog" aria-label="Add more to your order?" ${offer === false ? "hidden" : ""}>
+    <button id="accept">Add items</button><button id="decline">No thanks</button>
+  </div>
+  <script>
+    window.clicked = [];
+    for (const id of ["accept", "decline"])
+      document.getElementById(id).onclick = () => {
+        window.clicked.push(id);
+        document.getElementById("offer").hidden = true;
+        if (${JSON.stringify(offer === "returns")})
+          setTimeout(() => (document.getElementById("offer").hidden = false), 20);
+        else document.getElementById("receipt").hidden = false;
+      };
+  </script>`;
+
+const receiptRead = (dismiss: string) => `
+  try {
+    const { values } = await waitForValues({ number: page.locator("#number") }, {
+      noProgressMs: 300, ${dismiss}
+    });
+    return { values, clicked: await page.evaluate(() => window.clicked) };
+  } catch (error) {
+    return { reason: error.reason, clicked: await page.evaluate(() => window.clicked) };
+  }`;
+
+test("a value wait closes an offer in front of the confirmation through its named decline control, and reads what it uncovered", async ({
+  page,
+}) => {
+  const decline = `dismiss: page.getByRole("dialog").getByRole("button", { name: "No thanks" })`;
+  await page.setContent(offerReceipt(true));
+  expect((await call(page, receiptRead(decline))).result).toEqual({
+    values: { number: "Order 4821" },
+    clicked: ["decline"],
+  });
+  // Without the offer, the same code clicks nothing; without dismiss, the offer keeps the value away.
+  await page.setContent(offerReceipt(false));
+  expect((await call(page, receiptRead(decline))).result).toEqual({
+    values: { number: "Order 4821" },
+    clicked: [],
+  });
+  await page.setContent(offerReceipt(true));
+  expect((await call(page, receiptRead(""))).result).toEqual({ reason: "page_mismatch", clicked: [] });
+});
+
+test("a value wait clicks no decline control while the value it reads shows beside the offer", async ({
+  page,
+}) => {
+  await page.setContent(offerReceipt("beside"));
+  expect(
+    (await call(page, receiptRead(`dismiss: page.getByRole("button", { name: "No thanks" })`)))
+      .result,
+  ).toEqual({ values: { number: "Order 4821" }, clicked: [] });
+});
+
+test("a value wait stops closing an offer that keeps opening again at its dismissLimit", async ({
+  page,
+}) => {
+  await page.setContent(offerReceipt("returns"));
+  expect(
+    (
+      await call(
+        page,
+        receiptRead(`dismiss: page.getByRole("button", { name: "No thanks" }), dismissLimit: 2`),
+      )
+    ).result,
+  ).toEqual({ reason: "page_mismatch", clicked: ["decline", "decline"] });
+});
+
 // A booking quote: choosing guests shows a spinner for `spinnerMs`, then the total becomes `total`.
 const quotePage = (page: Page, total: string, spinnerMs: number | null) =>
   page.setContent(`

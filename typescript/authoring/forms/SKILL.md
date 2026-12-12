@@ -173,12 +173,15 @@ Decide whether each pop-up, banner or interstitial is conditional or always trig
 conditional one shows only for some accounts, states or visits, such as a cookie banner, a
 one-time promotion, an app-download or location prompt, or a membership upsell shown only to
 non-members: name its close control as
-`dismiss` of `waitForReady` (core skill), which closes it whenever it opens, rather than checking
-for it at one point. Never wait for it or require it. One the page always opens in answer to an action,
-such as a confirmation dialog a button always opens, may be expected, and the script accepts it
-when it only restates what this run entered or acts on. One that shows something new, such as a
-fee, a consequence beyond the request, another record or a warning about this input, goes to the
-caller as a declared question. A pop-up the session met once is conditional unless the page
+`dismiss` of `waitForReady` (core skill), or of the value wait that reads behind it
+(`waitForValues`, `waitForRows`), which closes it whenever it opens, rather than checking
+for it at one point. Never wait for it or require it. Handle each step's screens in turn this
+way, the read after a write included. Decline an offer with its own decline or close control,
+never one that accepts, adds, removes, cancels or pays. One the page always opens in answer to an
+action, such as a confirmation dialog a button always opens, may be expected, and the script
+accepts it when it only restates what this run entered or acts on. One that shows something new,
+such as a fee, a consequence beyond the request, another record or a warning about this input, goes
+to the caller as a declared question. A pop-up the session met once is conditional unless the page
 shows it always follows that action. When a click times out, read the page for a pop-up or
 dialog covering its control before trying it again; a commit or pay click follows the writes
 skill.

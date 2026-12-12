@@ -1345,20 +1345,43 @@ const valueWaitRows = (list) =>
 // Runs the shared loop for a value wait: look, note progress, return once ready on two agreeing
 // looks, fail once quiet or past the cap. evaluate() returns { ready, snapshot, filled, problems,
 // result, settleMs }.
+// evaluate's blocked says the wait still lacks what it reads, so a dismiss control may be clicked.
 const valueWaitLoop = async (wait, options, evaluate, timeoutDefault) => {
   const timeout = options.timeout ?? timeoutDefault;
   const noProgressMs = options.noProgressMs ?? waitLimits.answer;
   const progress = waitProgress({ ...options, noProgressMs });
+  const dismiss = options.dismiss === undefined ? [] : [options.dismiss].flat();
+  const dismissLimit = options.dismissLimit ?? 5;
+  let dismissed = 0;
   let looks = 0;
   let begun = Date.now();
+  // A screen the site shows only sometimes in front of what the wait reads, such as an offer, a
+  // survey or an app prompt, is closed through the close or decline control the code names in
+  // dismiss: only while the wait still lacks its values, up to dismissLimit clicks in all, each
+  // given a moment to close. A click is progress, so the wait looks again at what it uncovered.
+  const close = async (until) => {
+    let clicked = false;
+    for (const control of dismiss) {
+      if (dismissed >= dismissLimit) break;
+      if ((await control.filter({ visible: true }).count()) === 0) continue;
+      const shown = control.filter({ visible: true }).first();
+      dismissed += 1;
+      clicked = true;
+      const left = Math.max(1, until - Date.now());
+      await shown.click({ timeout: Math.min(waitLimits.action, left) }).catch(() => undefined);
+      await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left) }).catch(() => undefined);
+    }
+    return clicked;
+  };
   const finish = (fields, summary) =>
     waitRecord({
       wait,
       ...fields,
       elapsedMs: Date.now() - begun,
       looks,
+      ...(dismissed > 0 ? { dismissed } : {}),
       progress: progress.describe(),
-      summary: wait + ": " + summary + "; " + progress.describe(),
+      summary: wait + ": " + summary + (dismissed > 0 ? ", " + dismissed + " closed through dismiss" : "") + "; " + progress.describe(),
     });
   try {
     await options.prepare?.();
@@ -1383,6 +1406,15 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault) => {
       }
       looks += 1;
       const changes = [];
+      if (dismiss.length > 0 && dismissed < dismissLimit && (state === undefined || state.blocked === true)) {
+        let closed = false;
+        try {
+          closed = await close(begun + timeout);
+        } catch (error) {
+          if (!waitContextLost(error)) throw error;
+        }
+        if (closed) changes.push("panel closed");
+      }
       if (state === undefined) changes.push("page replaced");
       else if (state.signs) changes.push("loading sign");
       else if (candidate !== undefined && state.snapshot !== candidate) {
@@ -1502,6 +1534,7 @@ const waitForRows = async (rows, fields, options = {}) => {
       // No identified row is never an answer: an empty list is waitForOutcome's to decide. Fewer
       // rows than asked are an answer only once nothing shows the list is still loading.
       ready: () => complete && taken.length > 0 && (!few || (!listLoading && !progress.busy(false))),
+      blocked: !complete || taken.length === 0,
       signs: listLoading,
       settleMs: few ? fewSettle : settle,
       filled: taken.length * 1000 + filledCount,
@@ -1565,6 +1598,7 @@ const waitForValues = async (fields, options = {}) => {
     const state = valueWaitState(specs, await valueWaitRead(specs));
     return {
       ready: state.complete,
+      blocked: !state.complete,
       settleMs: settle,
       filled: state.filled,
       snapshot: JSON.stringify(state.values),
@@ -1601,6 +1635,7 @@ const waitForChange = async (fields, options = {}) => {
     // reacting and then going quiet for the settle window, they count then. An unchangedMs the code
     // passed always holds in full.
     return {
+      blocked: !state.complete,
       ready: () => state.complete && (changed || progress.quietMs() >= quietFor ||
         (answered = options.unchangedMs === undefined && progress.answered(Math.min(quietFor, waitLimits.settle)))),
       settleMs: changed ? settle : 0,
@@ -1776,6 +1811,13 @@ const waitForChange = async (fields, options = {}) => {
  * `action`, and without an `unchangedMs` of the code's own, the same values count sooner once the
  * page answered the choice as `waitForOutcome` reads an answer: it reacted, then showed no progress
  * for `settle` (0.5 s), at least 1 s after the action returned.
+ *
+ * `waitForRows`, `waitForValues` and `waitForChange` also take `dismiss`, the close or decline
+ * controls of screens the site shows only sometimes in front of what they read, such as an offer to
+ * add more items on an order's confirmation, a survey or an app prompt, and `dismissLimit` (5). While
+ * the wait still lacks a value or row it reads, it clicks one that shows, up to `dismissLimit` times
+ * in all, and looks again. Name only a control that closes or declines, never one that accepts, adds,
+ * removes, cancels or pays.
  *
  * `waitForReady(control, { overlays, expand, dismiss, pending, until, editable, stableMs,
  * dismissLimit, watch, deadline, ...options })` waits before an action until the control's one visible
