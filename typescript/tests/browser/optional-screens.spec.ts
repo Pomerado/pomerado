@@ -371,6 +371,27 @@ test("a screen a later optionalScreens declares is closed though an earlier look
   });
 });
 
+test("an overlay no declared screen and no consent platform names is never clicked", async ({ page }) => {
+  // A dialog the set does not declare, and a notice with a consent platform's class but outside that
+  // platform's own banner, each over the button.
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div role="dialog" aria-label="Store hours" style="position: fixed; inset: 0 50% 0 0; background: white">
+      <button type="button" id="hours">Close</button></div>
+    <div class="cookie-notice" style="position: fixed; inset: 0 0 0 50%; background: white">
+      <button type="button" class="cn-decline">Decline</button></div>
+    <script>
+      window.clicked = [];
+      for (const each of document.querySelectorAll("button")) each.onclick = () => window.clicked.push(each.id || each.className);
+    </script>`);
+  expect(
+    await result(page, `
+      ${surveySet}
+      const next = await page.locator("#next").click({ timeout: 500 }).then(() => "clicked", () => "held");
+      return { next, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
+  ).toEqual({ next: "held", clicked: [], records: [] });
+});
+
 test("a screen whose only control accepts, or submits a form, is left open", async ({ page }) => {
   await page.setContent(`
     <p id="total" hidden>$120</p>

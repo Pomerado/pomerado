@@ -1921,7 +1921,8 @@ const waitForChange = async (fields, options = {}) => {
  * so a screen inside a shadow root may be missed.
  *
  * With `known` (default true) the set also holds the banners of common consent platforms
- * (`consentBanners`), each closed only through its reject control, never one that submits a form or
+ * (`consentBanners`), found only by each platform's own ids and selectors, never by how an overlay
+ * looks, and closed only through its reject control, never one that submits a form or
  * whose name accepts, acts or decides.
  * `waitReport()` has a record (`wait: "optionalScreens"`, with `outcome`, `reason`, `screen` and
  * `where`) for each close, and for the first time a screen was kept, refused or ended the wait. It

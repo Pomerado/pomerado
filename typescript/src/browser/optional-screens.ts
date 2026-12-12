@@ -6,6 +6,9 @@ import { consentBanners } from "./consent-banners.js";
  * to add more items, an app prompt, a survey or a chat widget. Each has a recognizer (`screen`) and a
  * close or decline control (`close`). Wherever one shows, before an action or while a wait is held
  * back, the runtime closes it, in whatever order the screens come, through its own control only.
+ * Nothing else is clicked on its own: besides the screens a call declares, the runtime closes only
+ * the banners of consent platforms it knows by their platforms' own ids and selectors
+ * (`consentBanners`). Any other overlay stays, however it looks, until a call declares it.
  *
  * What the runtime checks before it clicks, which is all it guarantees:
  * - the recognizer matches exactly one visible element, and the control is inside it;
