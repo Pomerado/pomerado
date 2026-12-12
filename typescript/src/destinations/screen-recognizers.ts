@@ -242,11 +242,13 @@ export const maximumScreenRecognizers = 32;
  * those it added (`added`), none when it knew them all. A library that would pass
  * `maximumScreenRecognizers` drops its least recently used recognizers (`lastUsed`, by key; one
  * never used is oldest), never one it adds now, and names their keys (`retired`) for a host to drop
- * from what it stores. Refused: an entry `checkScreenRecognizer` refuses, with its key.
+ * from what it stores. Refused: an entry that is no recognizer of format 1 (`malformed`, with its
+ * key when it holds one as text), or one `checkScreenRecognizer` refuses, with its key. Each is
+ * read as stored entries are and rebuilt from its named fields, so the library holds nothing else.
  */
 export const appendScreenRecognizers = (
   library: readonly ScreenRecognizerEntry[],
-  incoming: readonly ScreenRecognizerEntry[],
+  incoming: readonly unknown[],
   lastUsed: ReadonlyMap<string, number> = new Map(),
 ):
   | {
@@ -254,12 +256,19 @@ export const appendScreenRecognizers = (
       readonly added: readonly ScreenRecognizerEntry[];
       readonly retired: readonly string[];
     }
-  | { readonly refused: ScreenRecognizerRefusal; readonly key: string } => {
-  // Each rebuilt from its named fields, keyed by its content.
-  const entries = incoming.map(({ format: _format, kind: _kind, key: _key, ...fields }) => screenRecognizerEntry(fields));
-  for (const entry of entries) {
+  | { readonly refused: ScreenRecognizerRefusal | "malformed"; readonly key: string } => {
+  const entries: ScreenRecognizerEntry[] = [];
+  for (const given of incoming) {
+    const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(ScreenRecognizerEntry)(given));
+    if (decoded === undefined) {
+      const key = given !== null && typeof given === "object" && "key" in given ? given.key : undefined;
+      return { refused: "malformed", key: typeof key === "string" ? key : "" };
+    }
+    const { format: _format, kind: _kind, key: _key, ...fields } = decoded;
+    const entry = screenRecognizerEntry(fields);
     const refused = checkScreenRecognizer(entry);
     if (refused !== undefined) return { refused, key: entry.key };
+    entries.push(entry);
   }
   const known = new Set(library.map((entry) => entry.key));
   const added = entries.filter((entry) => !known.has(entry.key) && known.add(entry.key));

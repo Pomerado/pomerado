@@ -134,6 +134,10 @@ describe("a library of screen recognizers", () => {
   it("refuses a batch holding a recognizer it may not store", () => {
     const unsafe = screenRecognizerEntry({ ...survey, handler: { kind: "decline", control: { role: "button", name: "Buy now" } } });
     expect(appendScreenRecognizers([], [screenRecognizerEntry(survey), unsafe])).toEqual({ refused: "unsafe_control", key: unsafe.key });
+    const entry = screenRecognizerEntry(survey);
+    expect(appendScreenRecognizers([], [entry, { name: "survey" }])).toEqual({ refused: "malformed", key: "" });
+    expect(appendScreenRecognizers([], [null])).toEqual({ refused: "malformed", key: "" });
+    expect(appendScreenRecognizers([], [{ ...entry, limit: 9 }])).toEqual({ refused: "malformed", key: entry.key });
   });
 });
 

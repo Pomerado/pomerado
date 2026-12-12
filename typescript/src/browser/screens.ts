@@ -16,8 +16,8 @@ import { consentBanners } from "./consent-banners.js";
  *   `screen_failed` when a fail recognizer's screen shows, and as `unknown_screen` when a screen no
  *   recognizer recognizes covers the middle of the page and blocks page content, still after
  *   `settleMs` (500): a modal dialog, a dialog covering a quarter of the page or over a backdrop of
- *   its own, or a fixed element covering half, with content showing under it or made inert or
- *   unclickable by the page. Never one that is loading (aria-busy on it or what holds it), nor an
+ *   its own, or a fixed element covering half, with content showing under it, or page content in
+ *   its flow, shown and before it, that the page made inert or unclickable. Never one that is loading (aria-busy on it or what holds it), nor an
  *   app shell fixed over the whole page with only its own content under it, nor a screen over a
  *   page with nothing under it, such as a full-page interstitial on an empty page. `unknown` false
  *   skips that. An unknown screen is never clicked: its failure holds a value-free fingerprint (its
@@ -60,9 +60,9 @@ const screenMayShow = (entry, p) => {
   return at.origin === url.origin && (url.path === undefined || at.pathname.startsWith(url.path));
 };
 // A landmark's name as recognizers compare it (screenPhrase): its words in order, spaces folded,
-// case ignored.
+// case ignored, in any script.
 const screenName = (name) =>
-  new RegExp("^" + name.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("\\s+") + "$", "i");
+  new RegExp("^" + name.trim().split(/\s+/).map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("\\s+") + "$", "iu");
 // A recognizer's screen on page p, where it may show: its platform's banner, its landmark, or any
 // dialog, holding each of its phrases.
 const screenLocator = (entry, p) => {
@@ -98,7 +98,7 @@ const screens = async (library, options = {}) => {
 // covering at least a quarter of the page or over a backdrop of its own (an empty fixed element
 // covering half, right under it), or a fixed element covering at least half, with its value-free
 // fingerprint. Content is blocked when the screen is modal, when content shows under it, or when
-// the page made content it covers inert or took its pointer events. None when nothing does, when it
+// the page made content it covers and paints over inert or took its pointer events. None when nothing does, when it
 // shows it is loading (it or what holds it is aria-busy), when the only content under it is its
 // own, as with an app shell fixed over the whole page, or when it is, holds or sits in an element
 // the set recognizes (recognized).
@@ -121,6 +121,20 @@ const screenCoveringInPage = (recognized) => {
     const its = other.getBoundingClientRect();
     return its.width > 0 && its.height > 0 && its.left < box.right && its.right > box.left && its.top < box.bottom && its.bottom > box.top;
   };
+  // Whether other is page content painted under element: it shows, comes before element in the
+  // page, and neither it nor what holds it is lifted out of the page's flow (fixed, sticky or
+  // absolute, or given a z-index), as a hidden menu, a tooltip, a badge drawn over the page or a
+  // toast layer is.
+  const beneath = (other, element) => {
+    if (!(other.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    if (typeof other.checkVisibility === "function" && !other.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
+      return false;
+    for (let at = other; at !== null && !page.has(at); at = up(at)) {
+      const style = getComputedStyle(at);
+      if (!["static", "relative"].includes(style.position) || style.zIndex !== "auto") return false;
+    }
+    return true;
+  };
   for (let element = document.elementFromPoint(innerWidth / 2, innerHeight / 2); element !== null && !page.has(element);
     element = up(element)) {
     const role = element.getAttribute("role");
@@ -137,11 +151,10 @@ const screenCoveringInPage = (recognized) => {
     const blocks = modal || backdrop ||
       // Content under it at its middle and its quarters.
       [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].some(([fx, fy]) => under(element, box, fx, fy).length > 0) ||
-      // Content it covers that the page made inert, or whose pointer events it took (a layer of its
-      // own fixed with none, such as a toast container, blocks nothing).
+      // Page content it covers that the page made inert or took pointer events from.
       [...document.querySelectorAll("[inert], body > *, body > * > *, body > * > * > *")].some((other) =>
-        !related(other, element) && overlaps(other, box) && (other.closest("[inert]") !== null ||
-          (getComputedStyle(other).pointerEvents === "none" && !fixed(other) && other.textContent.trim() !== "")));
+        !related(other, element) && overlaps(other, box) && beneath(other, element) &&
+        (other.closest("[inert]") !== null || (getComputedStyle(other).pointerEvents === "none" && other.textContent.trim() !== "")));
     if (!blocks) continue;
     if ((recognized ?? []).some((each) => related(each, element))) return null;
     const controls = [...element.querySelectorAll('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')]

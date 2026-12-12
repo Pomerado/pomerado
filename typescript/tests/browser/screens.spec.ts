@@ -107,10 +107,31 @@ test("an app shell, a loading overlay, one on its way out or a small dialog the 
         <div role="dialog" aria-label="Filters" style="position: fixed; top: 45%; left: 45%; width: 120px; height: 60px; background: white">
         <button type="button">Apply</button></div>`,
     ],
+    // An app shell beside page layers that take no pointer events or are inert but paint nothing
+    // under it: a hidden menu, a hidden tooltip, a badge drawn over the page, a toast in a fixed
+    // layer, a hidden inert portal, and a map's label layer.
+    ...([
+      ["hidden menu", `<nav style="position: absolute; inset: 0; opacity: 0; visibility: hidden; pointer-events: none"><a href="#">Account</a></nav>`],
+      ["hidden tooltip", `<div role="tooltip" style="opacity: 0; pointer-events: none">Opens your account</div>`],
+      ["badge over the page", `<div style="position: absolute; inset: 0; z-index: 99; pointer-events: none">Preview</div>`],
+      [
+        "toast in a fixed layer",
+        `<div style="position: fixed; inset: 0; pointer-events: none"><p>Saved</p></div>`,
+      ],
+      ["hidden inert portal", `<div inert style="visibility: hidden; min-height: 50vh">Menu</div>`],
+    ] as const).map(([name, layer]) => [
+      `app shell beside a ${name}`,
+      `${layer}<div id="root" style="position: fixed; inset: 0; overflow: auto">${content}</div>`,
+    ] as const),
+    [
+      "map with a label layer",
+      `<div id="map" style="position: fixed; inset: 0; background: rgb(200 220 200)"></div>
+        <div style="position: absolute; inset: 0; pointer-events: none"><span>Main Street</span></div>`,
+    ],
   ] as const) {
     await page.goto("about:blank");
     await page.setContent(`${html}<script>window.clicked = [];</script>`);
-    expect({ name, ...(await call(page, [], `
+    expect.soft({ name, ...(await call(page, [], `
       try {
         await screensCheck("review", { settleMs: 300 });
         return { failed: null, records: screenRecords() };
@@ -168,13 +189,20 @@ test("a screen that blocks the page is unknown however it blocks it", async ({ p
 });
 
 test("a recognizer's landmark is found whatever its case and spacing, as recognizers compare it", async ({ page }) => {
-  await page.setContent(survey);
-  const landmark = { role: "dialog", name: "tell us  how WE did" } as const;
-  expect(await call(page, [recognizer({ match: { landmark, text: ["How likely are you to recommend us?"] } })], failure)).toEqual({
-    failed: null,
-    clicked: ["no"],
-    records: [{ outcome: "closed", screen: "survey", where: "after review" }],
-  });
+  // The second name's letters lie outside the basic plane, which case-folds only with Unicode on.
+  for (const [shown, name] of [
+    ["Tell us how we did", "tell us  how WE did"],
+    ["\u{10414}\u{10414} Tell us how we did", "\u{1043C}\u{1043C} tell us how we did"],
+  ] as const) {
+    await page.goto("about:blank");
+    await page.setContent(survey.replace('aria-label="Tell us how we did"', `aria-label="${shown}"`));
+    const landmark = { role: "dialog", name } as const;
+    expect.soft(await call(page, [recognizer({ match: { landmark, text: ["How likely are you to recommend us?"] } })], failure)).toEqual({
+      failed: null,
+      clicked: ["no"],
+      records: [{ outcome: "closed", screen: "survey", where: "after review" }],
+    });
+  }
 });
 
 test("a recognizer that fails the step fails it with its reason, and clicks nothing", async ({ page }) => {
