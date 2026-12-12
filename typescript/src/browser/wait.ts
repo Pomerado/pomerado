@@ -1,6 +1,7 @@
 import { timeoutDefaults } from "../runtime/deadline.js";
 import { outcomeKindsCode, readyWaitCode } from "./action-waits.js";
 import { formControlMessageWords } from "./form-controls.js";
+import { optionalScreensCode } from "./optional-screens.js";
 
 /**
  * What one outcome's locator matched at the last look: all its matches and the visible ones, and
@@ -29,11 +30,17 @@ export interface WaitProgress {
   readonly ignoredRepeats: number;
 }
 
-/** One entry of `waitReport()`: a wait this call ran and how it ended, in words and numbers. */
+/**
+ * One entry of `waitReport()`: a wait this call ran and how it ended, in words and numbers, or an
+ * optional screen (`optionalScreens`) the runtime closed, kept or refused to close, with its `screen`
+ * and `where` it showed.
+ */
 export interface WaitRecord {
-  readonly wait: "waitForOutcome" | "waitForRows" | "waitForValues" | "waitForChange" | "waitForReady";
+  readonly wait: "waitForOutcome" | "waitForRows" | "waitForValues" | "waitForChange" | "waitForReady" | "optionalScreens";
   readonly outcome?: string;
   readonly reason?: string;
+  readonly screen?: string;
+  readonly where?: string;
   readonly elapsedMs: number;
   readonly looks: number;
   readonly progress: string;
@@ -360,12 +367,13 @@ const waitProgress = (options = {}) => {
     if (waitClosedLosses > closedAtSample) changes = changes.filter((kind) => kind !== "page replaced");
     else waitClosedLosses = 0;
     closedAtSample = waitClosedLosses;
-    // Every kind shows the page reacting but a site request still in flight and the responses a
-    // response outcome saw, which count any response the page got, a beacon's or a poll's included.
+    // Every kind shows the page reacting but a site request still in flight, the responses a
+    // response outcome saw, which count any response the page got, a beacon's or a poll's included,
+    // and a panel the wait closed itself, which is the runtime's own click.
     const note = (kind) => {
       if (baseline) return;
       mark(kind, now);
-      if (kind !== "site request" && kind !== "responses seen") react(now);
+      if (kind !== "site request" && kind !== "responses seen" && kind !== "panel closed") react(now);
     };
     for (const kind of changes) note(kind);
     if (page.url() !== url) {
@@ -1151,6 +1159,25 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         signature = current;
         pageSignature = reads;
       }
+      // A declared optional screen that shows while no outcome does is closed, unless it holds an
+      // outcome's element, and the next look reads what it uncovered.
+      if (!blocked && observations !== undefined && held === undefined && now < until && optionalScreenSet.entries.length > 0) {
+        let closed = 0;
+        try {
+          closed = await optionalScreensClear(page, candidates.flatMap((candidate) => (candidate.locator === undefined ? [] : [candidate.locator])),
+            until, "during waitForOutcome");
+        } catch (error) {
+          if (!waitContextLost(error)) {
+            finish({ reason: error.reason ?? "optional_screen_loop" }, error.message);
+            throw error;
+          }
+        }
+        if (closed > 0) {
+          quietBefore = false;
+          await unblocked(progress.sample(["panel closed"]));
+          continue;
+        }
+      }
       if (now >= until && held !== undefined) {
         const evidence = await waitBounded(
           outcomeWaitEvidence(held, observations[held.name], state, events, now),
@@ -1345,12 +1372,17 @@ const valueWaitRows = (list) =>
 // Runs the shared loop for a value wait: look, note progress, return once ready on two agreeing
 // looks, fail once quiet or past the cap. evaluate() returns { ready, snapshot, filled, problems,
 // result, settleMs }.
-// evaluate's blocked says the wait still lacks what it reads, so a dismiss control may be clicked.
-const valueWaitLoop = async (wait, options, evaluate, timeoutDefault) => {
+// evaluate's blocked says the wait still lacks what it reads, so a dismiss control may be clicked,
+// and a declared optional screen (optionalScreens) closed unless it holds one of holds, the
+// locators the wait reads.
+const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []) => {
   const timeout = options.timeout ?? timeoutDefault;
   const noProgressMs = options.noProgressMs ?? waitLimits.answer;
-  const progress = waitProgress({ ...options, noProgressMs });
   const dismiss = options.dismiss === undefined ? [] : [options.dismiss].flat();
+  for (const control of dismiss)
+    if (control === null || typeof control !== "object" || typeof control.filter !== "function" || typeof control.click !== "function")
+      throw new TypeError(wait + "'s dismiss takes the close or decline controls' Playwright locators");
+  const progress = waitProgress({ ...options, noProgressMs });
   const dismissLimit = options.dismissLimit ?? 5;
   let dismissed = 0;
   let looks = 0;
@@ -1406,10 +1438,11 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault) => {
       }
       looks += 1;
       const changes = [];
-      if (dismiss.length > 0 && dismissed < dismissLimit && (state === undefined || state.blocked === true)) {
+      if (state === undefined || state.blocked === true) {
         let closed = false;
         try {
-          closed = await close(begun + timeout);
+          if (dismiss.length > 0 && dismissed < dismissLimit) closed = await close(begun + timeout);
+          if ((await optionalScreensClear(holds[0]?.page() ?? page, holds, begun + timeout, "during " + wait)) > 0) closed = true;
         } catch (error) {
           if (!waitContextLost(error)) throw error;
         }
@@ -1559,7 +1592,7 @@ const waitForRows = async (rows, fields, options = {}) => {
         more: identified.length > count,
       },
     };
-  }, waitLimits.lateFillCap);
+  }, waitLimits.lateFillCap, typeof rows?.page === "function" ? [rows] : []);
 };
 // Reads each named field once: its value, or that it is absent, ambiguous or still loading.
 const valueWaitRead = async (specs) => {
@@ -1607,7 +1640,7 @@ const waitForValues = async (fields, options = {}) => {
       summary: (elapsed, looks) => Object.keys(specs).length + " values filled and holding after " + elapsed + " ms (" + looks + " looks)",
       result: { values: state.values },
     };
-  }, waitLimits.lateFillCap);
+  }, waitLimits.lateFillCap, Object.values(specs).map((spec) => spec.locator));
 };
 const waitForChange = async (fields, options = {}) => {
   const specs = valueWaitSpecs(fields, "waitForChange");
@@ -1650,7 +1683,7 @@ const waitForChange = async (fields, options = {}) => {
         ", after " + elapsed + " ms (" + looks + " looks)",
       result: { values: state.values, changed },
     };
-  }, waitLimits.answerCap);
+  }, waitLimits.answerCap, Object.values(specs).map((spec) => spec.locator));
 };
 `;
 
@@ -1817,7 +1850,8 @@ const waitForChange = async (fields, options = {}) => {
  * add more items on an order's confirmation, a survey or an app prompt, and `dismissLimit` (5). While
  * the wait still lacks a value or row it reads, it clicks one that shows, up to `dismissLimit` times
  * in all, and looks again. Name only a control that closes or declines, never one that accepts, adds,
- * removes, cancels or pays.
+ * removes, cancels, pays, submits or saves. Prefer declaring such a screen in `optionalScreens`,
+ * which also closes it before actions and in every other wait.
  *
  * `waitForReady(control, { overlays, expand, dismiss, pending, until, editable, stableMs,
  * dismissLimit, watch, deadline, ...options })` waits before an action until the control's one visible
@@ -1848,8 +1882,32 @@ const waitForChange = async (fields, options = {}) => {
  * one missing then, when only missing ones held the wait back, with `page_mismatch`;
  * `change_unknown` when waitForChange's fields are missing; `values_timeout` at the cap. Each is a
  * `ValueWaitFailure`.
+ *
+ * `await optionalScreens([{ name, screen, close, limit }], { budget, known })` declares, once at the
+ * top of a call's code, the screens the site shows only sometimes, at any point of the flow and in any
+ * order: a consent banner, a promotion, an offer to add more items or another store's, an app prompt,
+ * a survey, a chat widget. `screen` recognizes one and `close` names its close or decline control,
+ * each a Playwright locator on its own page, or a function of a page that gives one on every page of
+ * the browser context, new tabs included. Wherever one shows, the runtime closes it through that
+ * control: before each action on its page (a Playwright locator handler, so before a click, a fill
+ * or a press), and while `waitForReady`, `waitForOutcome`, `waitForRows`, `waitForValues` or
+ * `waitForChange` is held back, which then looks again at what it uncovered. Each screen is closed at
+ * most `limit` (3) times and the call at most `budget` (20) times; a screen that shows again after
+ * that while a wait is held back fails it as an `OptionalScreenFailure`, `optional_screen_loop`. It
+ * never clicks a control outside the screen, and never closes a screen that holds what the step
+ * reads or acts on (the wait's own locators, or the last `waitForReady`'s control), that is no
+ * dialog, modal or fixed overlay, that shows a control to place, pay, buy, book, confirm, transfer or
+ * delete (a decision the caller or the code makes), or whose control does more than close or decline:
+ * a name that accepts, agrees, buys, pays, places, orders, submits, saves, confirms, subscribes,
+ * adds, removes, cancels or books, or a control that submits a form. Such a screen stays, and the
+ * step goes on or fails as it would without it. With `known` (default true) the set also holds the
+ * banners of common consent platforms, each closed through its decline control. `waitReport()` has
+ * a record (`wait: "optionalScreens"`) for each close, and for the first time a screen was kept or
+ * refused. It returns `{ release, closed }`: `release()` removes the handlers and empties the set,
+ * and `closed()` counts the closes by screen name. A set declared in an earlier call stops when the
+ * next call declares its own.
  */
-export const waitCode = `${progressCode}${outcomeKindsCode}${outcomeCode}${valueCode}${readyWaitCode}`;
+export const waitCode = `${progressCode}${optionalScreensCode}${outcomeKindsCode}${outcomeCode}${valueCode}${readyWaitCode}`;
 
 /**
  * `waitForOutcome` alone, for code written against the first release of it: it declares only the
@@ -1859,7 +1917,7 @@ export const waitCode = `${progressCode}${outcomeKindsCode}${outcomeCode}${value
  */
 export const outcomeOnlyWaitCode = `
 const { outcomeWaitFailure, outcomeWaitNote, outcomeWaitChanged, outcomeWaitObserve, waitForOutcome } = (() => {
-${progressCode}${outcomeKindsCode}${outcomeCode}
+${progressCode}${optionalScreensCode}${outcomeKindsCode}${outcomeCode}
 return { outcomeWaitFailure, outcomeWaitNote, outcomeWaitChanged, outcomeWaitObserve, waitForOutcome };
 })();
 `;

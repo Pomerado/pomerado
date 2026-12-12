@@ -589,6 +589,9 @@ const waitForReady = async (target, options = {}) => {
     throw new TypeError("waitForReady needs the control's Playwright locator");
   const overlays = options.overlays === undefined ? [] : [options.overlays].flat();
   const dismiss = options.dismiss === undefined ? [] : [options.dismiss].flat();
+  for (const control of dismiss)
+    if (control === null || typeof control !== "object" || typeof control.filter !== "function" || typeof control.click !== "function")
+      throw new TypeError("waitForReady's dismiss takes the close controls' Playwright locators");
   const timeout = options.timeout ?? waitLimits.answerCap;
   const noProgressMs = options.noProgressMs ?? waitLimits.answer;
   const holdMs = options.stableMs ?? waitLimits.settle;
@@ -600,9 +603,13 @@ const waitForReady = async (target, options = {}) => {
   const waitedFor = new Set();
   let looks = 0;
   let dismissed = 0;
+  let screensClosed = 0;
   let expanded = false;
   let expandTried = false;
   const begun = Date.now();
+  // The control is what the next action acts on: a declared optional screen that holds it is never
+  // closed before that action (optionalScreens).
+  optionalScreenSet.focus = [target];
   const finish = (fields, summary) =>
     waitRecord({
       wait: "waitForReady",
@@ -647,7 +654,9 @@ const waitForReady = async (target, options = {}) => {
         // covered, as a gate or panel, or a second match inside one, may keep it, so a control ready
         // at once never reads for one. After a click, the panel gets a moment to close before it is
         // clicked again. After the loop, whose reads may have waited, the control is read again.
-        if (dismiss.length > 0 && ["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker))) {
+        // A declared optional screen that shows is closed the same way, unless the control is in it.
+        if ((dismiss.length > 0 || optionalScreenSet.entries.length > 0) &&
+            ["absent", "hidden", "ambiguous", "covered"].some((blocker) => state.blockers.includes(blocker))) {
           for (const close of dismiss) {
             if (dismissed >= dismissLimit) break;
             const shown = close.filter({ visible: true }).first();
@@ -656,6 +665,7 @@ const waitForReady = async (target, options = {}) => {
             await shown.click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
             await shown.waitFor({ state: "hidden", timeout: Math.min(1000, left()) }).catch(() => undefined);
           }
+          screensClosed += await optionalScreensClear(target.page(), [target], until + readyWaitLateMs, "during waitForReady");
           state = await target.evaluateAll(readyWaitInPage, spec);
         }
         // Expand only a section that holds the control hidden, and only once, through a toggle
@@ -700,7 +710,7 @@ const waitForReady = async (target, options = {}) => {
       // Ready once nothing holds it back on two looks with the same box. After anything held it
       // back, or a panel was closed, that must hold for stableMs too, so a spinner that flickers off
       // for a moment does not count as gone.
-      if (readySince !== undefined && looks >= 2 && ((waitedFor.size === 0 && dismissed === 0) || now - readySince >= holdMs)) {
+      if (readySince !== undefined && looks >= 2 && ((waitedFor.size === 0 && dismissed === 0 && screensClosed === 0) || now - readySince >= holdMs)) {
         const result = {
           afterMs: now - begun,
           looks,
