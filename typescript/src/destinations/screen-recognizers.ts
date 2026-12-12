@@ -9,6 +9,12 @@ import { optionalScreenRegExps } from "../browser/optional-screens.js";
 // and no entry is ever changed; an entry is removed only to keep a library within its cap
 // (`appendScreenRecognizers`). A run closes, or fails on, only the screens its library recognizes;
 // a screen it doesn't recognize is never clicked (`screensCode`, `unknown_screen`).
+//
+// A recognizer is the site's, never a person's: whoever records one stores only what every visit
+// shows, never a name, an address, an account or order number, an email or any other personal or
+// account text the screen holds. `checkScreenRecognizer` refuses what it can tell holds a value (a
+// digit, an at sign, a currency sign, a query, text past its length), but cannot tell a person's
+// name from other words.
 
 /**
  * The roles a recognizer's landmark may name: a dialog's, which the runtime's look before each
@@ -21,7 +27,7 @@ export type ScreenLandmarkRole = typeof ScreenLandmarkRole.Type;
 export const ScreenLandmark = Schema.Struct({ role: ScreenLandmarkRole, name: Schema.String });
 export type ScreenLandmark = typeof ScreenLandmark.Type;
 
-/** A page address a screen shows on: its origin, and a path it starts with. */
+/** A page address a screen shows on: its origin alone, and a bare path it starts with. */
 export const ScreenUrl = Schema.Struct({ origin: Schema.String, path: Schema.optional(Schema.String) });
 export type ScreenUrl = typeof ScreenUrl.Type;
 
@@ -119,17 +125,22 @@ export const screenRecognizerEntry = (fields: ScreenRecognizerFields): ScreenRec
   return { format: 1, kind: "screen", key: keyOf(content), ...content };
 };
 
+/** The longest name, phrase or step a recognizer holds, and the most phrases and steps. */
+export const screenRecognizerLimits = { text: 120, phrases: 8, steps: 16 } as const;
+
 /**
  * Why a recognizer may not be stored, if it may not:
  * - `too_few_signals`: a site's recognizer tells its screen by fewer than two of its address, its
  *   landmark and its phrases, or names a vendor;
  * - `unknown_vendor`: a shared one names no consent platform `consentBanners` holds, or a control
  *   is the vendor's reject control on a screen not told by its vendor;
- * - `not_value_free`: a phrase or a name holds a digit, an at sign or a currency sign, which may be
- *   a person's or an order's own value;
+ * - `not_value_free`: a name, a phrase, a step, its path or its reason holds a digit, an at sign or
+ *   a currency sign, which may be a person's or an order's own value; its origin is not an origin
+ *   alone, or its path not a bare path; or it holds more phrases or steps, or longer text, than
+ *   `screenRecognizerLimits` allows;
  * - `unsafe_control`: a dismiss or decline control whose name does not start by closing or
  *   declining, or acts or decides (`optionalScreens`'s name checks);
- * - `bad_reason`: a fail reason that is no lowercase code.
+ * - `bad_reason`: a fail reason that is no lowercase code of letters and underscores.
  */
 export type ScreenRecognizerRefusal =
   | "too_few_signals"
@@ -138,7 +149,16 @@ export type ScreenRecognizerRefusal =
   | "unsafe_control"
   | "bad_reason";
 
-const valueFree = (text: string) => !/[\p{N}@\p{Sc}]/u.test(text);
+const valueFree = (text: string) => text.length <= screenRecognizerLimits.text && !/[\p{N}@\p{Sc}]/u.test(text);
+// An origin alone, as the URL standard writes it, and a bare path with no query or fragment.
+const originAlone = (origin: string) => {
+  try {
+    return new URL(origin).origin === origin;
+  } catch {
+    return false;
+  }
+};
+const barePath = (path: string) => /^\/[^?#\s]*$/.test(path) && valueFree(path);
 const declines = (name: string) => {
   if (optionalScreenRegExps.glyph.test(name)) return true;
   const rest = name.replace(optionalScreenRegExps.without, "");
@@ -153,10 +173,18 @@ export const checkScreenRecognizer = (entry: ScreenRecognizerEntry): ScreenRecog
   if (entry.source === "shared") {
     if (match.vendor === undefined || !consentBanners.some((banner) => banner.provider === match.vendor)) return "unknown_vendor";
   } else if (match.vendor !== undefined || signals < 2) return "too_few_signals";
-  const names = [entry.name, match.landmark?.name ?? "", ...(match.text ?? [])];
+  const steps = "after" in entry.where ? entry.where.after : [];
+  const names = [entry.name, match.landmark?.name ?? "", ...(match.text ?? []), ...steps];
   if (handler.kind !== "fail" && "name" in handler.control) names.push(handler.control.name);
-  if (!names.every(valueFree)) return "not_value_free";
-  if (handler.kind === "fail") return /^[a-z][a-z0-9_]{2,47}$/.test(handler.reason) ? undefined : "bad_reason";
+  if (handler.kind === "fail") names.push(handler.reason);
+  if (
+    !names.every(valueFree) ||
+    (match.text?.length ?? 0) > screenRecognizerLimits.phrases ||
+    steps.length > screenRecognizerLimits.steps ||
+    (match.url !== undefined && (!originAlone(match.url.origin) || (match.url.path !== undefined && !barePath(match.url.path))))
+  )
+    return "not_value_free";
+  if (handler.kind === "fail") return /^[a-z][a-z_]{2,47}$/.test(handler.reason) ? undefined : "bad_reason";
   if ("vendor" in handler.control) return match.vendor === undefined ? "unknown_vendor" : undefined;
   return declines(handler.control.name) ? undefined : "unsafe_control";
 };

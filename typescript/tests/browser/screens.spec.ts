@@ -40,7 +40,8 @@ const call = async (page: Page, library: readonly unknown[], body: string) => {
 
 // A survey over the page, with its decline and a control that takes it.
 const survey = `
-  <button type="button" id="next">Next</button>
+  <main style="min-height: 100vh"><h1>Your orders</h1><p>Recent orders show here.</p>
+    <button type="button" id="next">Next</button></main>
   <div role="dialog" aria-label="Tell us how we did" style="position: fixed; inset: 0; background: white">
     <p>How likely are you to recommend us?</p>
     <button type="button" id="take">Take the survey</button><button type="button" id="no">No thanks</button>
@@ -56,7 +57,7 @@ const survey = `
 
 const failure = `
   try {
-    await screensCheck("review");
+    await screensCheck("review", { settleMs: 50 });
     return { failed: null, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };
   } catch (error) {
     return {
@@ -83,6 +84,34 @@ test("a screen that shows where no recognizer allows it is unknown, and never cl
     clicked: [],
     records: [{ outcome: "unknown", reason: "unknown_screen", screen: "unknown", where: "after review" }],
   });
+});
+
+test("an app shell, a loading overlay, one on its way out or a small dialog the step opened is no unknown screen", async ({ page }) => {
+  const content = `<main style="min-height: 100vh"><h1>Your orders</h1><p>Recent orders show here.</p></main>`;
+  for (const [name, html] of [
+    ["app shell", `<div id="root" style="position: fixed; inset: 0; overflow: auto">${content}</div>`],
+    ["loading overlay", `${content}<div aria-busy="true" style="position: fixed; inset: 0; background: white">Loading</div>`],
+    [
+      "overlay on its way out",
+      `${content}<div id="fade" style="position: fixed; inset: 0; background: white">Saving</div>
+        <script>setTimeout(() => document.getElementById("fade").remove(), 30);</script>`,
+    ],
+    [
+      "small dialog",
+      `${content}<div role="dialog" aria-label="Filters" style="position: fixed; top: 45%; left: 45%; width: 120px; height: 60px; background: white">
+        <button type="button">Apply</button></div>`,
+    ],
+  ] as const) {
+    await page.goto("about:blank");
+    await page.setContent(`${html}<script>window.clicked = [];</script>`);
+    expect({ name, ...(await call(page, [], `
+      try {
+        await screensCheck("review", { settleMs: 300 });
+        return { failed: null, records: screenRecords() };
+      } catch (error) {
+        return { failed: error.reason, records: screenRecords() };
+      }`)) as object }).toEqual({ name, failed: null, records: [] });
+  }
 });
 
 test("a recognizer that fails the step fails it with its reason, and clicks nothing", async ({ page }) => {
