@@ -1617,8 +1617,10 @@ it("has a step read everything in one go and confirm a click from the site's ans
 
 // A tool that probed a page with a count or visibility check over and over before it read it, set a
 // choice twice or read a cart three times paid each round trip on every run; one made faster that
-// dropped a re-wait on an uncertain write result failed its first real run. The core skill has a
-// tool wait once and read once, set each choice once and keep every guard, and the publication
+// dropped a re-wait on an uncertain write result failed its first real run. A read that kept a
+// browser fallback its cases never needed, or read a data response's values again from the
+// rendered page, paid for it on every run that took that path. The core skill has a tool wait once
+// and read once, set each choice once and keep every guard a write needs, and the publication
 // skill has an example run again after an edit. The cart skill's checkout is checked below.
 it("has a tool wait once, read once, set each choice once and keep its guards when made faster", async () => {
   const texts = await renderedTexts("typescript/authoring");
@@ -1630,7 +1632,8 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
     "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state",
     "at least 30 s on a wait for something the step needs to draw or load",
     "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
-    "Speed never removes a refusal, a check, a question, a spending limit or a fallback. On an uncertain write result, wait again and never repeat the click.",
+    "Speed never removes a refusal, a check, a question or a spending limit, nor a write's fallback. A read may drop a fallback its test cases prove unnecessary: a case where the fallback fires, such as an empty result or a refused value, shows the main path already gives its answer there. Each run that falls back to the browser spends about 30 to 60 s. On an uncertain write result, wait again and never repeat the click.",
+    "Check once, on the example while you build, that it matches what the page shows; the tool then reads each value once, from that data, with no wait for its rendered copy and no second read of the page to confirm it. A data response is whole when it arrives, so `waitForValues` and `waitForRows` are for values read from the page.",
   ]) {
     expect(text("core")).toContain(sentence);
   }
@@ -2115,7 +2118,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["7950f94300f51f1821ad7069401a8c52e6eca04c5530aff4e93ee741fd31aefa", "core"],
+    ["345dbe96c17d910031fa21d5f71861fcdb0a402dd7276709b661b331380d8aa5", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
