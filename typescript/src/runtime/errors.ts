@@ -101,32 +101,49 @@ const issuePath = (ast: SchemaAST.AST, path: readonly PropertyKey[]) => {
 export const inputIssues = (
   schema: Schema.Schema.Any,
   error: ParseResult.ParseError,
-  /** How each path reads, such as with a list's indexes folded into one path. */
-  pathOf: (path: string) => string = (path) => path,
 ): readonly InputIssue[] => {
   const issues = new Map<string, InputIssue["issue"]>();
   for (const { _tag, path } of ParseResult.ArrayFormatter.formatErrorSync(error)) {
-    const at = pathOf(issuePath(schema.ast, path));
+    const at = issuePath(schema.ast, path);
     if (issues.get(at) !== "missing") issues.set(at, _tag === "Missing" ? "missing" : "invalid");
   }
   return [...issues].slice(0, maximumInputIssues).map(([path, issue]) => ({ path, issue }));
 };
 
 /**
- * The rejected paths of a validation of an output against `schema`, as `inputIssues` reads them,
- * with each list's records sharing one path (`results[].city`): one record's mismatch is usually
- * every record's, and the paths stay few enough to list them all.
+ * Where a validation of an output against `schema` rejected it: each path once per kind, so a
+ * value missing in some records and invalid in others shows both, with each list's records
+ * sharing one path (`results[].city`), since one record's mismatch is usually every record's.
+ * `issues` holds at most `maximumInputIssues`, as `inputIssues` reads each path; `more` counts
+ * the rest.
  */
-export const outputIssues = (schema: Schema.Schema.Any, error: ParseResult.ParseError) =>
-  inputIssues(schema, error, (path) => path.replaceAll(/\[\d+\]/gu, "[]"));
+export const outputIssues = (
+  schema: Schema.Schema.Any,
+  error: ParseResult.ParseError,
+): { readonly issues: readonly InputIssue[]; readonly more: number } => {
+  const found = new Map<string, InputIssue>();
+  for (const { _tag, path } of ParseResult.ArrayFormatter.formatErrorSync(error)) {
+    const at = issuePath(schema.ast, path).replaceAll(/\[\d+\]/gu, "[]");
+    const issue = _tag === "Missing" ? "missing" : "invalid";
+    found.set(`${issue} ${at}`, { path: at, issue });
+  }
+  const issues = [...found.values()];
+  return {
+    issues: issues.slice(0, maximumInputIssues),
+    more: Math.max(0, issues.length - maximumInputIssues),
+  };
+};
 
-/** An output's mismatches with its schema in words, every one of them, or `""` with none. */
-export const outputIssuesMessage = (issues: readonly InputIssue[]) =>
+/**
+ * An output's mismatches with its schema in words, each one `issues` holds and how many more
+ * there are, or `""` with none.
+ */
+export const outputIssuesMessage = (issues: readonly InputIssue[], more = 0) =>
   issues.length === 0
     ? ""
     : `The output does not match the tool's output schema at ${issues
         .map(({ path, issue }) => `${path === "" ? "the output itself" : path} (${issue})`)
-        .join(", ")}.`;
+        .join(", ")}${more === 0 ? "" : `, and ${more} more place${more === 1 ? "" : "s"}`}.`;
 
 export class InvalidInput extends Data.TaggedError("InvalidInput")<{
   readonly operation: string;
@@ -146,15 +163,18 @@ export class InvalidOutput extends Data.TaggedError("InvalidOutput")<{
   readonly output?: unknown;
   /** Where the schema rejected the output (`outputIssues`), when the validation said so. */
   readonly issues?: readonly InputIssue[];
+  /** How many more places it rejected than `issues` holds. */
+  readonly moreIssues?: number;
 }> {
   constructor(args: {
     readonly operation: string;
     readonly cause?: unknown;
     readonly output?: unknown;
     readonly issues?: readonly InputIssue[];
+    readonly moreIssues?: number;
   }) {
     super(args);
-    const message = outputIssuesMessage(args.issues ?? []);
+    const message = outputIssuesMessage(args.issues ?? [], args.moreIssues);
     if (message !== "") this.message = message;
   }
 }
@@ -168,7 +188,16 @@ export const invalidOutput = (
   schema: Schema.Schema.Any,
   output: unknown,
   cause: ParseResult.ParseError,
-) => new InvalidOutput({ operation, cause, output, issues: outputIssues(schema, cause) });
+) => {
+  const { issues, more } = outputIssues(schema, cause);
+  return new InvalidOutput({
+    operation,
+    cause,
+    output,
+    issues,
+    ...(more === 0 ? {} : { moreIssues: more }),
+  });
+};
 
 /** A write declared `unverifiable` recorded a confirmation; its declaration and its code disagree. */
 export class WriteConfirmationRefused extends Data.TaggedError("WriteConfirmationRefused")<{

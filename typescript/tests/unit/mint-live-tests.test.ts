@@ -14,7 +14,7 @@ import {
   type PublicationDecision,
 } from "../../src/mint/contracts.js";
 import type { ReviewedLiveTestBatch } from "../../src/guardian/review.js";
-import type { LiveTestOutcome } from "../../src/mint/live-tests.js";
+import { publicationReviewReserveMs, type LiveTestOutcome } from "../../src/mint/live-tests.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
 import type { MintAgentSnapshot, MintRecoveryFactory } from "../../src/mint/recovery-contracts.js";
 import { Deadline } from "../../src/runtime/deadline.js";
@@ -1861,8 +1861,8 @@ it("runs nothing when Guardian denies the batch, and says why", async () => {
   const root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
   await f.run();
-  // The minter's batch, then the host's own try at the unrun cases before the review.
-  expect(batches).toHaveLength(2);
+  // The host never sends Guardian the cases it denied again, before the review either.
+  expect(batches).toHaveLength(1);
   expect(resultOf(f.requests[1], "run")).toMatchObject({
     status: "review_denied",
     rationale: "Case repeat-1 guesses an order number.",
@@ -2556,10 +2556,13 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
     "every-filter": "pass",
     "other-sort": "pass",
   });
+  // Before the review the host runs again only other-sort, stale after the fix: an input the
+  // build already ran. The cases whose inputs never ran would spend the account's few.
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
     ["every-filter", "other-sort"],
     ["every-filter"],
     ["every-filter", "other-sort"],
+    ["other-sort"],
   ]);
   expect(batches.every((batch) => batch.signedIn === true && batch.workers === 1)).toBe(true);
   // Page two runs within the combined case, through the cursor page one returned.
@@ -2579,9 +2582,9 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
       ]),
     ),
   ).toEqual({
-    // other-sort ran on the source before the fix.
+    // other-sort ran on the source before the fix, and the host ran it again on the fixed one.
     "every-filter": ["pass", "pass"],
-    "other-sort": ["stale", "pass"],
+    "other-sort": ["pass", "pass"],
     third: ["not_run", "not_run"],
     fourth: ["not_run", "not_run"],
     fifth: ["not_run", "not_run"],
@@ -4287,6 +4290,64 @@ it("holds the review on a stale case that fails when it runs again", async () =>
   });
 });
 
+// The host's reruns run as batches of at most 50 cases, with the host's parallelism.
+it("splits the host's reruns into batches of at most 50 cases", async () => {
+  const { file } = scoredBatch({ pass: 60, fail: 0 });
+  const { host, batches } = liveTestHost({});
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [call("execute", example, "example"), call("finish_build", finish, "finish")][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  expect(batches.map((batch) => batch.cases.length)).toEqual([50, 10]);
+  expect(batches.every((batch) => batch.workers === host.maxWorkers)).toBe(true);
+  expect(published.seen[0]?.coverage).toContain("60 pass, 0 fail, 0 inconclusive;");
+});
+
+// The reruns never take the time the publication review and a round of fixes need: with less
+// than that and one case left before the attempt ends, the review judges the record as it is.
+it("leaves stale cases as they are when a rerun would eat the review's time", async () => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const { host, batches } = liveTestHost({});
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      // A batch still fits, but not beside the review's reserve.
+      deadline: Deadline.after(publicationReviewReserveMs + 30_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  expect(batches).toHaveLength(1);
+  expect(published.seen[0]?.coverage).toContain("0 pass, 0 fail, 0 inconclusive, 4 stale");
+});
+
 // A host can hold publication review while a counted case fails on the source being published
 // (`LiveTestHost.holdReviewOnFailingCases`). The review would deny such a build on that case
 // anyway, as a schema mismatch at the line it threw from, after minutes of review time. So
@@ -4444,13 +4505,18 @@ it.each([
   const outcome = await f.run();
   expect(guardian.events).toEqual([]);
   expect(outcome.build).not.toBe("published");
-  expect(resultOf(f.requests[3], "finish")).toMatchObject({
+  const finished = resultOf(f.requests[3], "finish");
+  expect(finished).toMatchObject({
     status: "not_published",
     code: "PublicationUnavailable",
     reason: "output_schema_mismatch",
     userInputRequired: false,
-    instruction: `Publication review not started: 3 live test cases return output that does not match the tool's output schema, so the tool fails on them. Every mismatch, with the cases that showed it: on src/tool.ts, ${cityMismatch} (case-2 and case-9) ${otherMismatch} (case-5) Fix them all together, in the code that fills each field or in the output schema where the site's own value is right, then run every case again and call finish_build.`,
   });
+  // One answer names every case and every place, each group with its own cases.
+  const instruction = String(finished["instruction"]);
+  expect(instruction).toContain("3 live test cases");
+  expect(instruction).toContain(`${cityMismatch} (case-2 and case-9)`);
+  expect(instruction).toContain(`${otherMismatch} (case-5)`);
 });
 
 // A host that does not hold the review sends the same build to it, as before: the review starts

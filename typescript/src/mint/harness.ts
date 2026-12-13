@@ -158,15 +158,19 @@ import {
   liveTestVersion,
   LiveTestOutputChecks,
   maximumBatchCases,
+  maximumRerunMs,
   outputExcerpt,
   outputSchemaMismatches,
   outputSchemaMismatchRefusal,
   pendingFailureCases,
   primaryListOf,
+  publicationReviewReserveMs,
   reviewPassPercent,
   signedInTestInputLimit,
   signedInTestInputRefusal,
+  testInputKey,
   uncountedTestInputs,
+  type LiveTestCase,
   type LiveTestCasesFile,
   type LiveTestRecord,
   type LiveTestVersion,
@@ -6083,6 +6087,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         };
       });
       /**
+       * Each case Guardian denied in a live test batch, by version and case digest: the host's own
+       * reruns never send it again until the case changes.
+       */
+      const deniedLiveTestCases = new Set<string>();
+      const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
+        `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
+      /**
        * Whether a batch ending at `deadlineAt` has time for one case on `host`, as long as one case
        * may take there (`LiveTestHost.caseTimeoutMs`). A host that caps its batches raises that
        * limit past any deadline once its last batch ran, so no batch fits from then on.
@@ -6173,7 +6184,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           .filter((testCase) => failedHere.has(caseDigest(testCase)))
           .map((testCase) => testCase.id);
       };
-      const runLiveTests = (request: LiveTestsRequest) =>
+      /**
+       * Runs a batch of live tests. `rerun` marks the host's own batch before a publication review
+       * (`rerunUnsettledCases`): it ends by `rerun.deadlineAt` at the latest, and it leaves the
+       * minter's own state as it was, apart from the results it records: a refusal or a denial of
+       * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
+       * the batch history Guardian reads keeps only the minter's batches, and a batch the host
+       * stopped by its own deadline never marks the attempt out of time.
+       */
+      const runLiveTests = (
+        request: LiveTestsRequest,
+        rerun?: { readonly deadlineAt: number },
+      ) =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
           if (host === undefined) return yield* new MintFailure({ code: "Unavailable" });
@@ -6241,10 +6263,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               status: "source_unreadable",
               instruction: `The host could not read ${request.entrypoint} and its imports. Nothing was executed.`,
             });
-          const { deadlineAt, attemptBound } = yield* liveTestDeadline;
+          const batchDeadline = yield* liveTestDeadline;
+          const deadlineAt =
+            rerun === undefined
+              ? batchDeadline.deadlineAt
+              : Math.min(batchDeadline.deadlineAt, rerun.deadlineAt);
+          // A host rerun ended by its own deadline, not the attempt's, leaves time for others.
+          const attemptBound =
+            batchDeadline.attemptBound && deadlineAt === batchDeadline.deadlineAt;
           // A batch with less time left than one case may take could only end every case
           // inconclusive, so it runs nothing. A host's reserve past its batch cap still runs the
           // cases a failure is pending on, so the review sees them on the source it judges.
+          if (rerun !== undefined && !(yield* liveTestBatchFits(host, deadlineAt)))
+            return JSON.stringify({ kind: "host_live_tests", status: "no_time" });
           if (!(yield* liveTestBatchFits(host, deadlineAt))) {
             // No regular batch fits from here on, whether or not the reserve runs this one.
             liveTestsOutOfTime = true;
@@ -6305,12 +6336,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }).pipe(
             // The host's gate refused the batch, such as a cap on live runs.
             Effect.tapError((error) =>
-              error.recoveryGate === undefined
+              error.recoveryGate === undefined || rerun !== undefined
                 ? Effect.void
                 : recordHostRefusal("live_tests", error.code, error.recoveryGate.reason),
             ),
           );
           if (result.status === "review_denied") {
+            // A case Guardian denied as written is not sent to it again until the case changes.
+            for (const testCase of selected)
+              deniedLiveTestCases.add(deniedCaseKey(request.entrypoint, testCase));
+            if (rerun !== undefined)
+              return JSON.stringify({ kind: "host_live_tests", status: "review_denied" });
             const rationale = yield* screenRationale(result.rationale);
             yield* recordDenial({
               review: "live_tests",
@@ -6327,8 +6363,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             });
           }
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
-          readStepDenied = false;
-          ownRuleDenial = undefined;
+          if (rerun === undefined) {
+            readStepDenied = false;
+            ownRuleDenial = undefined;
+          }
           if (signedInBatch)
             signedInTestInputs.push(
               ...uncountedTestInputs(
@@ -6529,6 +6567,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(testCase.noMatch === true ? { noMatch: true } : {}),
               ...(file.resultsList === undefined ? {} : { resultsList: file.resultsList }),
               ...(signedInBatch ? { signedIn: true as const } : {}),
+              // The longer limit the batch asked for each case, so a rerun asks for it again.
+              ...(caseMs === undefined ? {} : { caseSeconds: caseMs / 1_000 }),
               // A failure in a blocked batch, unless this case already failed on this source in a
               // batch that was not: that failure would have been flaky.
               ...(judged.verdict === "fail" &&
@@ -6539,19 +6579,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             });
           }
           batchesJudged += 1;
-          recordBatch({
-            batchId: result.reviewId ?? `live-tests-${batchesJudged}`,
-            entrypoint: request.entrypoint,
-            sourceDigest,
-            cases: judgedRuns.map(({ run, judged }) => ({
-              id: run.id,
-              verdict: judged.verdict,
-              ...(run.start === undefined ? {} : { start: run.start }),
-            })),
-          });
-          testBrowserBlocked = blockedBatch;
+          if (rerun === undefined) {
+            recordBatch({
+              batchId: result.reviewId ?? `live-tests-${batchesJudged}`,
+              entrypoint: request.entrypoint,
+              sourceDigest,
+              cases: judgedRuns.map(({ run, judged }) => ({
+                id: run.id,
+                verdict: judged.verdict,
+                ...(run.start === undefined ? {} : { start: run.start }),
+              })),
+            });
+            testBrowserBlocked = blockedBatch;
+          }
           yield* reportBestEffort(
             dependencies.diagnostics?.emit("mint.live_tests", {
+              ...(rerun === undefined ? {} : { hostRerun: true }),
               cases: selected.length,
               lanes: result.lanes,
               challengeStops: result.challengeStops ?? 0,
@@ -6687,43 +6730,105 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         );
       /**
        * Runs again, before a read's publication review, every case whose latest result on a
-       * version that ships is stale or that never ran there, on that version's current source, in
-       * batches of at most `maximumBatchCases`, while a batch fits: a stale or unrun case tests
-       * nothing on the source being published, so publication never rests on one. Each batch is a
-       * live test batch like the minter's, Guardian's review included; one that does not run, such
-       * as one Guardian denies or one past the time left, ends the reruns and leaves the record as
-       * it is. A failure here is the host's own and never stops the publication.
+       * version that ships is stale or that never ran there, on that version's current source: a
+       * stale or unrun case tests nothing on the source being published, so publication never
+       * rests on one while time remains. It runs batches of at most `maximumBatchCases` with the
+       * host's parallelism, grouped by the longer limit a case last ran with (`caseSeconds`), and
+       * keeps `publicationReviewReserveMs` of the attempt for the review and a round of fixes,
+       * taking at most `maximumRerunMs` in all. It leaves out a case Guardian denied as written, a
+       * next-page case while the tool's schemas name no cursor, and, on a signed-in read, an input
+       * its batches have not run yet, which would spend the account's few. A batch Guardian denies
+       * is not sent again; one that does not run for any other reason ends the reruns. Each batch
+       * leaves the minter's own state as it was (`runLiveTests`'s `rerun`). A failure is reported
+       * and never stops the publication.
        */
       const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
-          if (host === undefined || buildEffect !== "read" || liveTestsOutOfTime) return;
+          if (host === undefined || buildEffect !== "read" || liveTestsOutOfTime) return undefined;
           const evidence = yield* liveTestsForPublication(entrypoint, httpRuledOut);
-          if (evidence === undefined) return;
-          const { versions, cases } = evidence.record;
-          for (const { version, entrypoint: versionEntrypoint } of versions) {
+          const read = yield* readCasesFile;
+          if (evidence === undefined || Either.isLeft(read)) return undefined;
+          const file = read.right;
+          const now = yield* Clock.currentTimeMillis;
+          const attemptLeft = dependencies.deadline?.remainingMs() ?? Number.POSITIVE_INFINITY;
+          const deadlineAt = Math.min(
+            now + maximumRerunMs,
+            now + attemptLeft - publicationReviewReserveMs,
+          );
+          const signedInRead = signedIn();
+          const ran = { batches: 0, cases: 0, denied: 0 };
+          for (const { version, entrypoint: versionEntrypoint } of evidence.record.versions) {
             if (versionEntrypoint === undefined) continue;
-            const unsettled = cases
-              .filter((testCase) => {
-                const status: unknown = Reflect.get(testCase.results, version)?.status;
-                return status === "stale" || status === "not_run";
-              })
-              .map((testCase) => testCase.id);
-            for (let start = 0; start < unsettled.length; start += maximumBatchCases) {
-              if (!(yield* liveTestBatchFits(host, (yield* liveTestDeadline).deadlineAt))) return;
-              const answer = yield* runLiveTests({
-                action: "run",
-                entrypoint: versionEntrypoint,
-                cases: unsettled.slice(start, start + maximumBatchCases),
-                maxWorkers: null,
-              });
-              const status: unknown = Reflect.get(Object(JSON.parse(answer)), "status");
-              if (status !== "ran") return;
+            const shape = yield* liveTestShape(versionEntrypoint, file.resultsList);
+            const pages = "cursor" in shape && shape.cursor !== undefined;
+            const records = recordsFor(versionEntrypoint);
+            const statusOf = (id: string): unknown =>
+              Reflect.get(
+                evidence.record.cases.find((testCase) => testCase.id === id)?.results ?? {},
+                version,
+              )?.status;
+            const unsettled = file.cases.filter(
+              (testCase) =>
+                (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
+                !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
+                (testCase.next_page !== true || pages) &&
+                (!signedInRead || signedInTestInputs.includes(testInputKey(testCase.input))),
+            );
+            // Cases that last ran with the same longer limit share a batch, which asks for it.
+            const byLimit = new Map<number | null, LiveTestCase[]>();
+            for (const testCase of unsettled) {
+              const limit = records.get(testCase.id)?.caseSeconds ?? null;
+              byLimit.set(limit, [...(byLimit.get(limit) ?? []), testCase]);
             }
+            for (const [caseSeconds, group] of byLimit)
+              for (let start = 0; start < group.length; start += maximumBatchCases) {
+                const batch = group.slice(start, start + maximumBatchCases);
+                const answer = yield* runLiveTests(
+                  {
+                    action: "run",
+                    entrypoint: versionEntrypoint,
+                    cases: batch.map((testCase) => testCase.id),
+                    maxWorkers: null,
+                    caseSeconds,
+                  },
+                  { deadlineAt },
+                );
+                const status: unknown = Reflect.get(Object(JSON.parse(answer)), "status");
+                if (status === "review_denied") {
+                  ran.denied += batch.length;
+                  continue;
+                }
+                if (status !== "ran") return { ...ran, stopped: String(status) };
+                ran.batches += 1;
+                ran.cases += batch.length;
+              }
           }
+          return { ...ran, stopped: null };
         }).pipe(
           Effect.catchAllCause((cause) =>
-            Cause.isInterruptedOnly(cause) ? Effect.failCause(cause) : Effect.void,
+            Cause.isInterruptedOnly(cause)
+              ? Effect.failCause(cause)
+              : Effect.succeed({
+                  batches: 0,
+                  cases: 0,
+                  denied: 0,
+                  stopped: "failed",
+                  failure: Reflect.get(Object(Cause.squash(cause)), "_tag") ?? "unknown",
+                }),
+          ),
+          Effect.tap((summary) =>
+            summary === undefined || (summary.batches === 0 && summary.stopped === null)
+              ? Effect.void
+              : reportBestEffort(
+                  dependencies.diagnostics?.emit("mint.live_tests_rerun", summary) ?? Effect.void,
+                  {
+                    component: "mint",
+                    operation: "diagnostics.emit",
+                    phase: "mint.live_tests_rerun",
+                    correlation: dependencies.reportCorrelation ?? "process",
+                  },
+                ),
           ),
         );
       /** Captures retained in this attempt, as evidence a later submission may rest on. */
@@ -7582,18 +7687,21 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         Effect.map((reason) => ({ ...override, reason })),
                       ),
                     );
+              // Stale and unrun cases run again first, so the record below holds results on the
+              // source being published wherever time allows.
+              yield* rerunUnsettledCases(
+                proposed.entrypoint,
+                proposed.httpVersion?.outcome === "ruled_out",
+              );
               // The host's own record of a read's live tests on this source goes to the review
               // as evidence, and its line to coverage. It refuses publication by itself only
+              // when a case's output misses the tool's output schema on a version that ships,
               // when the published version's cases pass below the bar on its source, or, on a
               // host that holds the review for it, when any of them fails there: the review
               // would hold it back on those failures anyway, so it is not started. Once the
               // attempt ran out of time for live tests, or no further batch fits, as after a
               // host's batch cap, no case can run again, so the review decides on the record as
               // it is.
-              yield* rerunUnsettledCases(
-                proposed.entrypoint,
-                proposed.httpVersion?.outcome === "ruled_out",
-              );
               const liveTests = yield* liveTestsForPublication(
                 proposed.entrypoint,
                 proposed.httpVersion?.outcome === "ruled_out",

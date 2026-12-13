@@ -145,8 +145,8 @@ describe("operation host", () => {
   });
 
   // An output that misses its schema in several places names every place in one failure, so one
-  // correction can fix them all. The records of a list share one path, and a missing value there
-  // reads missing.
+  // correction can fix them all. The records of a list share one path, and a value missing in one
+  // record and invalid in another shows both.
   it("names every place an output misses its schema", async () => {
     const context = await Effect.runPromise(makeContext());
     const operation = defineOperation({
@@ -175,13 +175,35 @@ describe("operation host", () => {
       _tag: "InvalidOutput",
       issues: [
         { path: "total", issue: "invalid" },
+        { path: "results[].city", issue: "invalid" },
         { path: "results[].city", issue: "missing" },
         { path: "results[].name", issue: "invalid" },
       ],
     });
     expect(failure.message).toBe(
-      "The output does not match the tool's output schema at total (invalid), results[].city (missing), results[].name (invalid).",
+      "The output does not match the tool's output schema at total (invalid), results[].city (invalid), results[].city (missing), results[].name (invalid).",
     );
+  });
+
+  // Past the bound on what goes back, the message still says how many more places there are.
+  it("counts the places past the ones an output's failure names", async () => {
+    const context = await Effect.runPromise(makeContext());
+    const fields = Array.from({ length: maximumInputIssues + 3 }, (_unused, index) => `f${index}`);
+    const operation = defineOperation({
+      name: "read_record",
+      input: Schema.Void,
+      output: Schema.Struct(Object.fromEntries(fields.map((field) => [field, Schema.String]))),
+      run: () => Effect.succeed(Schema.decodeUnknownSync(Schema.Any)({})),
+    });
+    const result = await Effect.runPromise(
+      Effect.scoped(executeOperation(operation, undefined)).pipe(
+        Effect.provide(Layer.succeed(ExecutionContext, context)),
+        Effect.either,
+      ),
+    );
+    const failure = leftOf(result);
+    expect(failure).toMatchObject({ _tag: "InvalidOutput", moreIssues: 3 });
+    expect(failure.message).toMatch(/f19 \(missing\), and 3 more places\.$/u);
   });
 
   // The frozen deadline clock leaves the test clock to end the window. A slow observation keeps
