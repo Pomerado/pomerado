@@ -291,12 +291,24 @@ describe("the card branch of the typing guard", () => {
     ).toMatchObject({ outcome: "refused", reason: "credential_target_refused" });
   });
 
-  it("takes a select only for a split expiry's month or year", () => {
-    const select = { ...target(stripeFrame), editable: false, control: "select" as const };
-    const judged = (slot: FillSlot) => untrustedTarget({ fields: [select], submit: null }, step(slot), trust, 0);
-    expect(judged("card_expiry_month")).toBeUndefined();
-    expect(judged("card_expiry_year")).toBeUndefined();
-    expect(judged("card_expiry")).toMatchObject({ outcome: "refused", reason: "not_editable" });
+  it("takes a select only for a split expiry's month or year, or a billing country, region or postal code", () => {
+    const select = { ...target(stripeFrame), editable: false, control: "select" as "select" | "combobox" };
+    const judged = (slot: FillSlot, control = select) =>
+      untrustedTarget({ fields: [control], submit: null }, step(slot), trust, 0);
+    for (const slot of [
+      "card_expiry_month",
+      "card_expiry_year",
+      "billing_country",
+      "billing_country_name",
+      "billing_region",
+      "billing_postal_code",
+    ] as const)
+      expect(judged(slot)).toBeUndefined();
+    for (const slot of ["card_expiry", "cardholder_name", "billing_city", "billing_address_line1"] as const)
+      expect(judged(slot)).toMatchObject({ outcome: "refused", reason: "not_editable" });
+    // A custom dropdown takes no option from core.
+    const combobox = { ...select, control: "combobox" as const };
+    expect(judged("billing_region", combobox)).toMatchObject({ outcome: "refused", reason: "not_editable" });
   });
 
   it("refuses a card step whose page's top document is off the site", async () => {
@@ -777,18 +789,18 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect([onCvc.calls, onCvc.reviews, onCvc.typed, filledBy]).toEqual([[], [], [], []]);
   });
 
-  it("refuses a billing detail whose field is a select before the host fills the card", async () => {
+  it("refuses a billing detail that takes typing whose field is a select before the host fills the card", async () => {
     const { filledBy, fillVia } = hostFill();
     const { outcome, typed, reviews } = run({
       step: () => ({
         fields: [
           { selector: "#payment-numberInput", slot: "card_number" as const },
-          { selector: "#payment-expiryInput", slot: "billing_country" as const },
+          { selector: "#payment-expiryInput", slot: "billing_city" as const },
         ],
         total,
       }),
       fillVia,
-      billing: { billing_country: "US" },
+      billing: { billing_city: "Springfield" },
       inspected: (answer) => {
         const { fields } = answer as { fields: { target: object; described: object }[] };
         return {
