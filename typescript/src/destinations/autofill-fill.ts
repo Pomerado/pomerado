@@ -500,6 +500,12 @@ interface FillInput extends CallInput {
    */
   readonly picks?: readonly (OptionPick | undefined)[];
   /**
+   * Choose and type nothing: each field must be a native select with a pick that still holds the
+   * option the pick names, else it fails as `reverted` (`recheckOption`). For a step's selects once
+   * the fields after them went in, since a later field's handler may change one.
+   */
+  readonly recheck?: boolean;
+  /**
    * How each value is typed; `paste` by default. `keyboard` presses a trusted key per character
    * (`InsertionOptions.trustedKeys`), the retype below included, for every slot but the
    * `pastedSlots`: a one-time code too, each key held as a person's press (`held`), the code of a
@@ -925,8 +931,12 @@ const fillField = (
   Effect.gen(function* () {
     const field = input.step.fields[index];
     const pick = input.picks?.[index];
-    if (pick !== undefined && progress.judged.fields[index]?.control === "select")
-      return yield* chooseOption(input, progress, index, pick);
+    const select = progress.judged.fields[index]?.control === "select";
+    if (input.recheck === true)
+      return pick !== undefined && select
+        ? yield* recheckOption(input, progress, index, pick)
+        : unchosen(input, progress, index, "reverted", input.inspection.url ?? "", false);
+    if (pick !== undefined && select) return yield* chooseOption(input, progress, index, pick);
     const value = input.values[index] ?? "";
     const bindingKey = `__pomerado_autofill_${randomUUID()}`;
     const format =
@@ -1088,6 +1098,39 @@ const chooseOption = (
       progress.check = [index];
       return undefined;
     }
+  });
+
+/**
+ * A select the host chose an option in earlier: it lists its options once and must still hold the
+ * option of the value the pick names, else it fails as `reverted`, with nothing chosen. A list that
+ * no longer names one option fails the same way.
+ */
+const recheckOption = (
+  input: FillInput,
+  progress: FillProgress,
+  index: number,
+  pick: OptionPick,
+): Effect.Effect<AutofillStepReport | undefined> =>
+  Effect.gen(function* () {
+    const slot = input.step.fields[index]?.slot;
+    const listing = yield* fillCall(input, progress, { count: 0 })({ kind: "option", index });
+    if (listing._tag === "Left")
+      return failedCall(progress, listing.left, { mayMutate: false, kind: "option", slot });
+    const listed = listing.right;
+    if ("refusal" in listed || "checked" in listed)
+      return stopped(input.step, progress, listed, "field");
+    if (!("listed" in listed) || "option" in listed) return refused("page_unavailable");
+    progress.check = [];
+    const options = listed.listed;
+    const picked = options === null ? undefined : pickOption(options.options, pick);
+    const held =
+      options !== null &&
+      picked !== undefined &&
+      "at" in picked &&
+      options.options[options.selected]?.value === options.options[picked.at]?.value;
+    if (!held) return unchosen(input, progress, index, "reverted", listed.url, false);
+    progress.statuses.push("filled");
+    return undefined;
   });
 
 /**
@@ -1404,7 +1447,8 @@ const afterFieldCall = (
  * the page shows them (`untickChoices`), and a click again of its screen clicks nothing: the screen
  * is filled again. A field with a pick (`picks`) that the inspection found to be a native select
  * gets the one option the pick names instead of typing (`chooseOption`): its call holds only the
- * option's place in the list the page gave.
+ * option's place in the list the page gave. With `recheck` it chooses and types nothing, and only
+ * checks each such select still holds that option (`recheckOption`).
  * It reports per-field outcomes and never a
  * value. Once anything was typed, a call that fails or finds a control refused can no longer say
  * nothing reached the site: a lost answer is `uncertain`, a control refused before a field's typing

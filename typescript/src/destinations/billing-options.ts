@@ -17,12 +17,14 @@ export interface ListedOption {
 
 /**
  * The texts any of which names the option to choose, and the kind of list the select must be: a
- * country's only among countries, a region's only among regions, so a state never takes a
- * country's name or code, or the other way round (Georgia; CA, California or Canada).
+ * country's only among countries, a region's only among its country's regions, so a state never
+ * takes a country's name or code, or the other way round (Georgia; CA, California or Canada). A
+ * region outside the US and Canada, or of no known country, is `abroad`: see `pickOption`.
  */
 export interface OptionPick {
   readonly texts: readonly string[];
   readonly list?: "country" | "region" | undefined;
+  readonly abroad?: boolean | undefined;
 }
 
 /**
@@ -88,7 +90,10 @@ export const selectableBillingSlots: ReadonlySet<string | undefined> = new Set<B
   "billing_postal_code",
 ]);
 
-/** The US states, federal district and inhabited territories, and Canada's provinces and territories. */
+/**
+ * The US states, federal district, inhabited territories and armed forces' postal regions, and
+ * Canada's provinces and territories.
+ */
 const regions: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   US: {
     AL: "Alabama",
@@ -147,6 +152,9 @@ const regions: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     MP: "Northern Mariana Islands",
     PR: "Puerto Rico",
     VI: "U.S. Virgin Islands",
+    AA: "Armed Forces Americas",
+    AE: "Armed Forces Europe",
+    AP: "Armed Forces Pacific",
   },
   CA: {
     AB: "Alberta",
@@ -168,6 +176,21 @@ const regions: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 const regionNames: ReadonlySet<string> = new Set(
   Object.values(regions).flatMap((forms) => Object.values(forms).map(optionText)),
 );
+const regionCodes: ReadonlySet<string> = new Set(
+  Object.values(regions).flatMap((forms) => Object.keys(forms)),
+);
+
+/** Whether an option is a US state or Canadian province, by its code or its name. */
+const namesUsOrCanadaRegion = (option: ListedOption) =>
+  regionCodes.has(option.value.trim().toUpperCase()) ||
+  regionCodes.has(option.label.trim().toUpperCase()) ||
+  regionNames.has(optionText(option.label));
+
+/**
+ * A text that reads as a code rather than a name: three letters or digits or fewer, all capitals,
+ * once its dots and spaces are gone (WA, NSW, N.T.). Many countries' regions share such codes.
+ */
+const codeLike = (text: string) => /^[\p{Lu}\p{N}]{1,3}$/u.test(text.replace(/[.\s]/gu, ""));
 
 /**
  * A country's English name that no US state or Canadian province shares: Georgia is both, so it
@@ -185,6 +208,21 @@ const coded = (text: string) => countryCodes.has(text.trim().toUpperCase());
 const namesCountry = (option: ListedOption) =>
   tellsCountry(option.label) || coded(option.label) || coded(option.value);
 
+/** The options but the first, when it is no option of the kind `names` tells, as a prompt is. */
+const withoutPrompt = (
+  usable: readonly ListedOption[],
+  names: (option: ListedOption) => boolean,
+) => {
+  const [first, ...rest] = usable;
+  return first !== undefined && rest.length > 0 && !names(first) ? rest : usable;
+};
+
+/** The share of the options that are US states or Canadian provinces, a prompt left out. */
+const usOrCanadaShare = (usable: readonly ListedOption[]) => {
+  const counted = withoutPrompt(usable, namesUsOrCanadaRegion);
+  return counted.length === 0 ? 0 : counted.filter(namesUsOrCanadaRegion).length / counted.length;
+};
+
 /**
  * Whether the options are a list of countries, of regions, or can't be told. A list's first
  * option may be its own prompt, such as "Select a country", so one that names no country is left
@@ -196,8 +234,7 @@ const namesCountry = (option: ListedOption) =>
  * names is neither.
  */
 const listKind = (usable: readonly ListedOption[]): "country" | "region" | undefined => {
-  const [first, ...rest] = usable;
-  const counted = first !== undefined && rest.length > 0 && !namesCountry(first) ? rest : usable;
+  const counted = withoutPrompt(usable, namesCountry);
   if (counted.length === 0) return undefined;
   const share = (test: (option: ListedOption) => boolean) =>
     counted.filter(test).length / counted.length;
@@ -214,6 +251,13 @@ const listKind = (usable: readonly ListedOption[]): "country" | "region" | undef
  * could choose with a value, so never a list's prompt. Options that share one value are one
  * choice, as a list that repeats its most common countries at its top does; options of two
  * values or more are `ambiguous`. A pick with a `list` first needs a list of its kind.
+ *
+ * A region's list must also be its country's, as many countries' regions share codes (WA is
+ * Washington and Western Australia, NT a territory of Canada's and of Australia's). A US or
+ * Canadian payer's needs at least 80% of its options to be US states or Canadian provinces, whose
+ * codes and names the two countries never share. An `abroad` payer's must be no more than half
+ * those, and only an option's full name matches the payer's full name, never a code (`codeLike`)
+ * in either, and never an option's value.
  */
 export const pickOption = (
   options: readonly ListedOption[],
@@ -224,10 +268,18 @@ export const pickOption = (
   );
   if (pick.list !== undefined && listKind(usable) !== pick.list)
     return { refusal: pick.list === "country" ? "not_country_list" : "not_region_list" };
-  const texts = pick.texts.map((text) => text.trim()).filter((text) => text !== "");
+  if (pick.list === "region") {
+    const share = usOrCanadaShare(usable);
+    if (pick.abroad === true ? share > 0.5 : share < 0.8) return { refusal: "not_region_list" };
+  }
+  const texts = pick.texts
+    .map((text) => text.trim())
+    .filter((text) => text !== "" && !(pick.abroad === true && codeLike(text)));
   const read = new Set(texts.map(optionText));
-  const named = usable.filter(
-    (option) => texts.includes(option.value) || read.has(optionText(option.label)),
+  const named = usable.filter((option) =>
+    pick.abroad === true
+      ? !codeLike(option.label) && read.has(optionText(option.label))
+      : texts.includes(option.value) || read.has(optionText(option.label)),
   );
   const values = new Set(named.map((option) => option.value));
   const [chosen] = named;
@@ -236,24 +288,24 @@ export const pickOption = (
 };
 
 /**
- * A US or Canadian region's other form: a state's or province's name for its postal code, or its
- * code for its name. None for another country's region or a region the list holds no form of.
+ * A US or Canadian region's code and name, from either, in any case. None for a region the
+ * country's table doesn't hold.
  */
-const otherForm = (country: string | undefined, region: string) => {
-  const forms = country === undefined ? undefined : regions[country];
-  if (forms === undefined) return undefined;
+const bothForms = (forms: Readonly<Record<string, string>>, region: string) => {
   const code = region.trim().toUpperCase();
   const name = forms[code];
-  if (name !== undefined) return name;
+  if (name !== undefined) return [code, name];
   const read = optionText(region);
-  return Object.entries(forms).find(([, candidate]) => optionText(candidate) === read)?.[0];
+  return Object.entries(forms).find(([, candidate]) => optionText(candidate) === read) ?? [];
 };
 
 /**
  * The pick for a billing field that is a native select, from the payer's details by slot: a
- * country by its code, its name or the code's English name, only among countries; a region as the
- * payer's details hold it and, in the US and Canada, its other form, only among regions; a postal
- * code as held. Undefined for any other slot, which only takes typing.
+ * country by its code, its name or the code's English name, only among countries; a region only
+ * among its country's regions, in the US and Canada by its code and its name, both found from
+ * either in the country's table and nothing when the table holds neither, elsewhere by its full
+ * name as held (`abroad`); a postal code as held. Undefined for any other slot, which only takes
+ * typing.
  */
 export const billingOptionPick = (
   slot: BillingSlot,
@@ -272,11 +324,11 @@ export const billingOptionPick = (
       list: "country",
     };
   if (slot === "billing_region") {
-    const region = detail("billing_region");
-    return {
-      texts: held(region, region === undefined ? undefined : otherForm(country, region)),
-      list: "region",
-    };
+    const region = detail("billing_region") ?? "";
+    const forms = country === undefined ? undefined : regions[country];
+    return forms === undefined
+      ? { texts: held(region), list: "region", abroad: true }
+      : { texts: bothForms(forms, region), list: "region" };
   }
   if (slot === "billing_postal_code") return { texts: held(detail("billing_postal_code")) };
   return undefined;

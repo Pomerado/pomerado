@@ -146,9 +146,9 @@ describe("a billing select's option", () => {
       ["TO", "Torino"],
       ["VE", "Venezia"],
     ].map(([value = "", label = ""]) => option(value, label));
-    expect(pickOption(provinces, pick("billing_region", { billing_country: "IT", billing_region: "MI" }))).toEqual({
-      at: at(provinces, "MI"),
-    });
+    expect(
+      pickOption(provinces, pick("billing_region", { billing_country: "IT", billing_region: "Milano" })),
+    ).toEqual({ at: at(provinces, "MI") });
     expect(pickOption(provinces, pick("billing_country", { billing_country: "CA" }))).toEqual({
       refusal: "not_country_list",
     });
@@ -184,11 +184,86 @@ describe("a billing select's option", () => {
     expect(pickOption(provinces, pick("billing_region", { billing_country: "CA", billing_region: "QC" }))).toEqual({
       at: 1,
     });
-    // Another country's region, or one with no country, is matched only as held.
+    // Another country's region, or one with no country, never goes into a US list.
     expect(pickOption(named, pick("billing_region", { billing_country: "GB", billing_region: "NY" }))).toEqual({
+      refusal: "not_region_list",
+    });
+    expect(pickOption(named, pick("billing_region", { billing_region: "NY" }))).toEqual({
+      refusal: "not_region_list",
+    });
+    // A US or Canadian region the country's table doesn't hold is never matched as held.
+    expect(pickOption(codes, pick("billing_region", { billing_country: "US", billing_region: "ON" }))).toEqual({
       refusal: "unmatched",
     });
-    expect(pickOption(named, pick("billing_region", { billing_region: "NY" }))).toEqual({ refusal: "unmatched" });
+  });
+
+  it("takes a region only from its own country's list, since countries share region codes", () => {
+    const usStates = [
+      option("", "State"),
+      ...[
+        ["MI", "Michigan"],
+        ["MP", "Northern Mariana Islands"],
+        ["NY", "New York"],
+        ["PA", "Pennsylvania"],
+        ["TX", "Texas"],
+        ["WA", "Washington"],
+      ].map(([value = "", label = ""]) => option(value, label)),
+    ];
+    const canadian = [
+      option("", "Province"),
+      ...[
+        ["NT", "Northwest Territories"],
+        ["ON", "Ontario"],
+        ["QC", "Quebec"],
+      ].map(([value = "", label = ""]) => option(value, label)),
+    ];
+    // Western Australia, Pará, Milan, Madhya Pradesh and Australia's Northern Territory share
+    // their codes with US states and a Canadian territory.
+    for (const [list, billing_country, billing_region] of [
+      [usStates, "AU", "WA"],
+      [usStates, "BR", "PA"],
+      [usStates, "IT", "MI"],
+      [usStates, "IN", "MP"],
+      [canadian, "AU", "NT"],
+      [usStates, "AU", "Western Australia"],
+    ] as const)
+      expect(pickOption(list, pick("billing_region", { billing_country, billing_region }))).toEqual({
+        refusal: "not_region_list",
+      });
+    // A US payer never takes a state from another country's list.
+    const australian = [
+      option("", "State"),
+      ...[
+        ["NSW", "New South Wales"],
+        ["NT", "Northern Territory"],
+        ["QLD", "Queensland"],
+        ["VIC", "Victoria"],
+        ["WA", "Western Australia"],
+      ].map(([value = "", label = ""]) => option(value, label)),
+    ];
+    expect(
+      pickOption(australian, pick("billing_region", { billing_country: "US", billing_region: "WA" })),
+    ).toEqual({ refusal: "not_region_list" });
+    // Abroad, only a full name matches a full name: never a code, the payer's or the option's.
+    expect(
+      pickOption(australian, pick("billing_region", { billing_country: "AU", billing_region: "western australia" })),
+    ).toEqual({ at: at(australian, "WA") });
+    for (const region of ["WA", "N.T.", "QLD"])
+      expect(
+        pickOption(australian, pick("billing_region", { billing_country: "AU", billing_region: region })),
+      ).toEqual({ refusal: "unmatched" });
+    const coded = australian.map((state) => (state.value === "" ? state : option(state.value, state.value)));
+    expect(pickOption(coded, pick("billing_region", { billing_country: "AU", billing_region: "wa" }))).toEqual({
+      refusal: "unmatched",
+    });
+    // A list of US states and Canadian provinces together still takes either country's own.
+    const both = [...usStates, ...canadian.slice(1)];
+    expect(pickOption(both, pick("billing_region", { billing_country: "CA", billing_region: "NT" }))).toEqual({
+      at: at(both, "NT"),
+    });
+    expect(pickOption(both, pick("billing_region", { billing_country: "US", billing_region: "wa" }))).toEqual({
+      at: at(both, "WA"),
+    });
   });
 
   it("chooses a postal code as held, in any list", () => {

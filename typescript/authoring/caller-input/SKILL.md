@@ -304,8 +304,8 @@ already asked for, or to solve a CAPTCHA.
      A billing country, state or postal code that is a native `<select>` takes its slot
      too, in the payment processor's frame as on the page: the host chooses the one
      option that names the payer's detail, a country only in a list of countries and a
-     state only in a list of states, and the fill fails naming the field when no one
-     option does. A billing country or state that is a combobox or another custom
+     state only in its own country's list of states, and the fill fails naming the field
+     when no one option does. A billing country or state that is a combobox or another custom
      dropdown takes no slot, and neither does a billing address field outside the card
      form: set those in the tool's own code before the card fill, from the tool's own
      input for that detail (on a host that fills inputs from the payer's profile, a payer

@@ -396,12 +396,10 @@ export const runCardFill = <E>(input: {
       slot === "billing_country" || slot === "billing_country_name";
     const phases = [toType.filter(country), toType.filter((field) => !country(field))];
     let reported = { ...report, fields: [...report.fields] };
-    for (const [place, phase] of phases.entries()) {
-      if (phase.length === 0) continue;
-      const billingStep = { ...step, fields: phase };
-      // The page now holds a card, so the fields are found and checked again before the details go in.
-      const found = yield* inspectAutofillStep({
-        step: billingStep,
+    // The page now holds a card, so the fields are found and checked again before the details go in.
+    const inspect = (fields: typeof toType) =>
+      inspectAutofillStep({
+        step: { ...step, fields },
         page: input.page,
         siteOrigin: input.siteOrigin,
         authenticationOrigins: [],
@@ -409,6 +407,12 @@ export const runCardFill = <E>(input: {
         checkoutOrigins: input.checkoutOrigins,
         judgedBeforeTyping: input.judgedBeforeTyping ?? origins,
       });
+    // The selects the host chose an option in, which a later field's handler may change.
+    const chosen: (typeof toType)[number][] = [];
+    for (const [place, phase] of phases.entries()) {
+      if (phase.length === 0) continue;
+      const billingStep = { ...step, fields: phase };
+      const found = yield* inspect(phase);
       const typed =
         "outcome" in found
           ? found
@@ -422,6 +426,14 @@ export const runCardFill = <E>(input: {
               ...(input.typing === undefined ? {} : { typing: input.typing }),
               settleMs: 0,
             });
+      if (!("outcome" in found))
+        chosen.push(
+          ...phase.filter(
+            ({ slot }, index) =>
+              found.targets.fields[index]?.control === "select" &&
+              billingOptionPick(slot, detail) !== undefined,
+          ),
+        );
       reported = {
         ...reported,
         fields: [
@@ -447,7 +459,40 @@ export const runCardFill = <E>(input: {
         origins,
       );
     }
-    return filled(reported, origins);
+    if (chosen.length === 0) return filled(reported, origins);
+    // Each chosen option is read back once all went in: a later field, such as a postal code that
+    // looks up its state, may have changed it, and the field then fails as `reverted`.
+    const found = yield* inspect(chosen);
+    const checked =
+      "outcome" in found
+        ? found
+        : yield* fillAutofillStep({
+            step: { ...step, fields: chosen },
+            values: chosen.map(() => ""),
+            picks: chosen.map(({ slot }) => billingOptionPick(slot, detail)),
+            recheck: true,
+            inspection: found,
+            page: input.page,
+            keyboard: input.keyboard,
+            settleMs: 0,
+          });
+    const held = new Set(
+      checked.outcome === "filled"
+        ? checked.fields.flatMap(({ slot, status }) => (status === "filled" ? [slot] : []))
+        : [],
+    );
+    return filled(
+      {
+        ...reported,
+        fields: reported.fields.map((field) =>
+          chosen.some(({ slot }) => slot === field.slot) && !held.has(field.slot)
+            ? { ...field, status: "failed" as const }
+            : field,
+        ),
+        ...(checked.failureDetail === undefined ? {} : { failureDetail: checked.failureDetail }),
+      },
+      origins,
+    );
   });
 
 /**

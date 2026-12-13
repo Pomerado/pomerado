@@ -253,6 +253,36 @@ state.addEventListener("change", () => setTimeout(() => { state.value = "TX"; },
   expect(await page.locator("#state").inputValue()).toBe("TX");
 });
 
+test("fails a billing select that a later field's handler changes before the fill ends", async ({ page }) => {
+  // The postal code looks up its own state, and the page sets the state the host chose again.
+  await ownPage(
+    page,
+    `${select("state", "State", states)}<label for="zip">ZIP code</label><input id="zip" name="zip" autocomplete="billing postal-code"><script>
+document.querySelector("#zip").addEventListener("input", () => setTimeout(() => { document.querySelector("#state").value = "TX"; }, 0));
+</script>`,
+  );
+  const { outcome, observed } = await fillBilling(
+    page,
+    [
+      { selector: "#state", slot: "billing_region" },
+      { selector: "#zip", slot: "billing_postal_code" },
+    ],
+    { billing_country: "US", billing_region: "NY", billing_postal_code: "10001" },
+  );
+  expect(outcome.status).toBe("failed");
+  expect(observed).toMatchObject({
+    fields: [
+      { slot: "card_number", status: "filled" },
+      { slot: "card_expiry", status: "filled" },
+      { slot: "billing_region", status: "failed" },
+      { slot: "billing_postal_code", status: "filled" },
+    ],
+    option: { slot: "billing_region", reason: "reverted" },
+  });
+  expect(await page.locator("#zip").inputValue()).toBe("10001");
+  expect(await page.locator("#state").inputValue()).toBe("TX");
+});
+
 test("chooses a billing postal code from a select of codes", async ({ page }) => {
   await ownPage(
     page,
