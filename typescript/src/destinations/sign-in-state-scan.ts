@@ -111,6 +111,17 @@ const scanFrame = `({ deep, dismissed }) => {
     const own = attribute(element, "name") + " " + attribute(element, "id");
     return words.some((word) => own.includes(word));
   };
+  const loginWords = ["email", "user", "login", "phone", "mobile"];
+  const oneTimeCodeWords = ["otp", "totp", "2fa", "mfa"];
+  // A one-time code's word in a box's name or id names a code box, unless it sits inside a word, split
+  // at a character other than a letter or digit, with a login's word after it in that word, as a box
+  // named xotploginId holds "otp". So mobileotpcode, smsOtp and otpLogin still name code boxes.
+  const namesCodeWord = (element) => (attribute(element, "name") + " " + attribute(element, "id"))
+    .split(/[^a-z0-9]+/)
+    .some((part) => oneTimeCodeWords.some((word) => {
+      const at = part.indexOf(word);
+      return at === 0 || (at > 0 && !loginWords.some((login) => part.includes(login, at + word.length)));
+    }));
   const formOf = (element) => element.form ?? element.closest("form");
   const roots = [document];
   if (deep)
@@ -158,7 +169,7 @@ const scanFrame = `({ deep, dismissed }) => {
     const auto = attribute(element, "autocomplete").split(/\\s+/);
     const numeric = attribute(element, "inputmode") === "numeric" || type === "number" || type === "tel";
     if (type === "password") return "password";
-    if (auto.includes("one-time-code") || named(element, ["otp", "totp", "2fa", "mfa"])) return "code";
+    if (auto.includes("one-time-code") || namesCodeWord(element)) return "code";
     if (auto.some((token) => token.startsWith("bday")) || type === "date") return "date_of_birth";
     // Before a code by its name, as a postal_code or zipcode box is named for a code too.
     if (auto.includes("postal-code") || named(element, ["zip", "postal"])) return "zip";
@@ -168,7 +179,7 @@ const scanFrame = `({ deep, dismissed }) => {
     const asks = (attribute(element, "name") + " " + attribute(element, "id") + " " + labelOf(element)).toLowerCase();
     if (asks.includes("code") && /one.?time|verification|authenticator/.test(asks)) return "code";
     if (type === "email" || type === "tel" || auto.some((token) => /^(username|email|tel)/.test(token)) ||
-      named(element, ["email", "user", "login", "phone", "mobile"])) return "identifier";
+      named(element, loginWords)) return "identifier";
     return undefined;
   };
   const takesOf = (element) => {
