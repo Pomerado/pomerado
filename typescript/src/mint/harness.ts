@@ -7681,6 +7681,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (yield* Effect.exists(hostRefusedSubmissions, (kept) =>
                   sameSubmission(kept, proposed),
                 ));
+              // A repeat counts toward no host_refused ending, so its decision says so.
+              if (hostRefusalRepeated)
+                pendingDecision = { ...pendingDecision, hostChecksRefused: false };
               if (refusedSubmission !== undefined)
                 hostRefusedSubmissions = [...hostRefusedSubmissions, refusedSubmission].slice(
                   -rememberedRefusedSubmissions,
