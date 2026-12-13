@@ -4778,6 +4778,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // And its refusal to fill a card again once a purchase may already have charged.
         const cardRefillRefused =
           reason === "host_refused" && dependencies.cardRefillRefused?.() === true;
+        // And its refusal of a card form whose required fields no slot of the step covers.
+        const cardFieldsRefused =
+          reason === "host_refused" && dependencies.cardFieldsUnfillable?.() === true;
         const hostCheckRefusing =
           hostRefused ||
           refillRefused ||
@@ -4785,7 +4788,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           challengeRefused ||
           signInCheckRefused ||
           signInCodeRefused ||
-          cardRefillRefused;
+          cardRefillRefused ||
+          cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
@@ -4929,7 +4933,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !challengeRefused &&
           !signInCheckRefused &&
           !signInCodeRefused &&
-          !cardRefillRefused
+          !cardRefillRefused &&
+          !cardFieldsRefused
         ) {
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
@@ -4977,6 +4982,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ...(signInCheckRefused ? [{ source: "sign_in_check" as const }] : []),
           ...(signInCodeRefused ? [{ source: "sign_in_code" as const }] : []),
           ...(cardRefillRefused ? [{ source: "card_refill" as const }] : []),
+          ...(cardFieldsRefused ? [{ source: "card_fields" as const }] : []),
           ...(liveTestsSpent ? [{ source: "live_tests_spent" as const }] : []),
           ...(challengeRefused ? [{ source: "challenge" as const }] : []),
         ];
