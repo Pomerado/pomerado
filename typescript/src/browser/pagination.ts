@@ -576,6 +576,9 @@ const listPager = (spec) => {
   // page and a segment carries it as its link.
   let urlPaged = false;
   let lastStepStalled = false;
+  // Whether this pager acted on the page (a click, a scroll, a navigation, a page size) since its
+  // last read ended. Its controls may still be redrawing after such a step.
+  let stepped = false;
   // How far from the list its own "Load more" sits, once a look found it.
   let reach = {};
   // What the URL's page parameter adds to give the page number: 1 when it counts from 0, 0 when
@@ -684,6 +687,7 @@ const listPager = (spec) => {
   // The page indicator, the URL, the site's requests and the region's changes are progress, never
   // the answer. A step that changed nothing once the page went quiet stalled.
   const awaitStep = async (action, before, growing) => {
+    stepped = true;
     const progress = waitProgress({ ...waitOptions });
     try {
       await progress.baseline();
@@ -752,10 +756,19 @@ const listPager = (spec) => {
           (seen.relNextHref !== null && seen.relNextHref !== seen.url && !seen.next.present);
     }
   };
+  // Everything a look reads of the list and its controls, to tell whether two looks agree.
+  const shownOf = (seen) => JSON.stringify([
+    seen.url, seen.keys, seen.duplicates, seen.empty, seen.end, seen.loading, seen.next, seen.previous, seen.numbers,
+    seen.current, seen.currentText, seen.relNextHref, seen.loadMore, seen.summary, seen.pagerText,
+  ]);
   // Reads the controls until what they say held for stableMs with no request in flight. A list
   // whose control says it ended while the page says more rows follow, such as a Next that stays
   // disabled a moment after its rows arrived, gets unchangedMs to say otherwise.
-  const holdControls = async (mechanism, rows) => {
+  // settled: a look from before the rows were read, with no step by this pager since, and the
+  // progress tracker that has watched the page from that look on. When the first look here reads
+  // the same, and the tracker saw no request, URL change, loading sign or region change, the
+  // controls held through the row wait: they are the answer, with no window to wait out.
+  const holdControls = async (mechanism, rows, settled) => {
     const progress = waitProgress({ ...waitOptions });
     const begun = Date.now();
     let signature;
@@ -763,6 +776,13 @@ const listPager = (spec) => {
     try {
       while (true) {
         const seen = await safeLook();
+        if (settled !== undefined && seen !== undefined) {
+          await settled.progress.sample([]);
+          const quiet = Object.keys(settled.progress.diagnostics().signs).length === 0 && !settled.progress.busy(false);
+          if (quiet && !seen.loading && shownOf(seen) === shownOf(settled.seen))
+            return { seen, hasNext: hasNextOf(seen, mechanism) };
+        }
+        settled = undefined;
         await progress.sample(seen === undefined ? ["page replaced"] : []);
         const now = Date.now();
         if (seen !== undefined) {
@@ -851,22 +871,33 @@ const listPager = (spec) => {
         throw outcomeWaitFailure("outcome_ambiguous", ": " + outcomeWaitSeen(observations), observations, { outcome: "results" });
       if (shown === "empty") {
         const seen = await look();
+        stepped = false;
         return echoOf(segmentOf(seen, mechanismOf(seen), [], false, false, options));
       }
     }
-    // How many rows the page likely shows, from its summary's range or the caller's guess (such
-    // as the previous page's size): a shortcut past the wait for a short page's count to hold,
-    // never a cap, since a page with more rows than that reads them all.
-    const first = options.seen ?? (await safeLook());
-    const range = first?.parsed;
-    const fromSummary = range?.from !== undefined && range.to !== undefined && range.from > 0
-      ? (pagerGrowing(mechanismOf(first)) ? range.to : range.to - range.from + 1)
-      : undefined;
-    const guesses = [fromSummary, options.expect].filter((guess) => Number.isInteger(guess) && guess >= 1);
-    const { rows, more } = await readRows(count, guesses.length === 0 ? undefined : Math.min(...guesses));
-    const mechanism = mechanismOf(first ?? (await look()));
-    const { seen, hasNext } = await holdControls(mechanism, rows.length);
-    return echoOf(segmentOf(seen, mechanism, rows, more, hasNext, options));
+    // With no step by this pager since its last read, a tracker watches the page from the first
+    // look on, so the controls need no window of their own when nothing changed meanwhile.
+    const steady = stepped ? undefined : waitProgress({ ...waitOptions });
+    try {
+      // How many rows the page likely shows, from its summary's range or the caller's guess (such
+      // as the previous page's size): a shortcut past the wait for a short page's count to hold,
+      // never a cap, since a page with more rows than that reads them all.
+      const first = options.seen ?? (await safeLook());
+      await steady?.sample(first === undefined ? ["page replaced"] : []);
+      const range = first?.parsed;
+      const fromSummary = range?.from !== undefined && range.to !== undefined && range.from > 0
+        ? (pagerGrowing(mechanismOf(first)) ? range.to : range.to - range.from + 1)
+        : undefined;
+      const guesses = [fromSummary, options.expect].filter((guess) => Number.isInteger(guess) && guess >= 1);
+      const { rows, more } = await readRows(count, guesses.length === 0 ? undefined : Math.min(...guesses));
+      const mechanism = mechanismOf(first ?? (await look()));
+      const settled = steady === undefined || first === undefined ? undefined : { seen: first, progress: steady };
+      const { seen, hasNext } = await holdControls(mechanism, rows.length, settled);
+      stepped = false;
+      return echoOf(segmentOf(seen, mechanism, rows, more, hasNext, options));
+    } finally {
+      await steady?.stop();
+    }
   };
   // One step on from the list as it stands, then the first count rows: for a growing list, of
   // the whole list.
@@ -1182,8 +1213,11 @@ const listPager = (spec) => {
  * a growing step once new keys arrived. The page indicator, the URL, the site's requests and DOM
  * changes keep the wait alive. A step that changed nothing once the page went quiet stalled. A
  * control that says the list ended while the page says more follow gets `unchangedMs` to change
- * its mind. A segment's `totalResults` is the summary's exact total only when the page agrees with
- * it; an approximate or contradicted total is null.
+ * its mind. A read with no step by the pager since its last read needs no such window when the
+ * list and its controls read as they did before the rows were read and nothing showed progress
+ * meanwhile: no request, URL change, loading sign or change in the named `list`. A segment's
+ * `totalResults` is the summary's exact total only when the page agrees with it; an approximate
+ * or contradicted total is null.
  *
  * The pager's methods: `read(count)`, `next(count)`, `goToPage(n, count)` and `replay(steps,
  * count)` return a segment `{ mechanism, rows, more, hasNext, totalResults, page?, range?, href?,

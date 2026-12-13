@@ -312,6 +312,31 @@ return await pager.read(3);`,
   });
 });
 
+// Page code for a pager whose controls locator counts the pager's looks: each look reads every
+// locator the author named once.
+const countedLooks = `let looks = 0;
+const bottom = page.locator("#bottom");
+const controls = { evaluateAll: (read, arg) => { looks += 1; return bottom.evaluateAll(read, arg); } };`;
+
+test.describe("reading a list that has settled", () => {
+  test("a list and pager that read the same as before the row wait return without resampling", async ({ page }) => {
+    // One page whose Next is off while its summary counts more rows: the controls' longest hold.
+    await openTable(page, { style: "datatables", total: 10, pageSize: 10, totalOffset: 5 });
+    const result = await runPager(
+      page,
+      `${countedLooks}\nconst pager = listPager({ ${tableSpec("controls")} });\nconst segment = await pager.read(10);\nreturn { segment, looks };`,
+    );
+    // One look before the rows are read and one after them, which reads the same.
+    expect(result).toMatchObject({ segment: { rows: records(10), hasNext: false }, looks: 2 });
+  });
+
+  test("a pager whose Next comes on a moment after a click is still waited for", async ({ page }) => {
+    await openTable(page, { style: "mui", total: 30, pageSize: 10, nextLagMs: 280 });
+    const segment = await runPager(page, `const pager = listPager({ ${tableSpec()} });\nreturn await pager.goToPage(2, 10);`);
+    expect(segment).toMatchObject({ rows: records(10, 11), hasNext: true, totalResults: 30 });
+  });
+});
+
 /** A server-rendered page per URL, built by `render` from the URL's own parameters. */
 const serverList = (
   page: Page,
