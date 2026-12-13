@@ -309,7 +309,10 @@ already asked for, or to solve a CAPTCHA.
      from the tool's own input; throw `OperationFailure` naming it only when the tool's
      code can't set it. Use a slot for each billing field in the card form that takes
      typing, and the tool's own input only for the rest, never both for one field: the
-     host types its slots after the tool's code and replaces what that code set.
+     host types its slots after the tool's code and replaces what that code set. Prefer
+     returning, from a tool that reaches the payment step, `card_on_file`: whether the
+     account already has a card saved on the site, as a boolean, never any of its digits;
+     and `card_form_fields`: the labels of the card form's fields the page shows.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs
