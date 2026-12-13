@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { InvalidInput, InvalidOutput, inputIssues } from "./errors.js";
+import { InvalidInput, inputIssues, invalidOutput } from "./errors.js";
 import type { KernelOperation } from "./kernel-operation.js";
 
 /** Contract validation for a Kernel script run: its input decoded, its output validated. */
@@ -22,6 +22,7 @@ export const validateKernelOperationOutput = <Input, EncodedInput, Output, Encod
   operation: KernelOperation<Input, EncodedInput, Output, EncodedOutput>,
   output: unknown,
 ) =>
-  Schema.validate(operation.output)(output).pipe(
-    Effect.mapError((cause) => new InvalidOutput({ operation: operation.name, cause, output })),
+  // Every mismatch, not only the first, so one correction can fix them all.
+  Schema.validate(operation.output, { errors: "all" })(output).pipe(
+    Effect.mapError((cause) => invalidOutput(operation.name, operation.output, output, cause)),
   );

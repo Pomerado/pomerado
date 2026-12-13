@@ -1557,6 +1557,83 @@ export const failingLiveTestCases = (
   };
 };
 
+/** The cases of one shipping version whose output missed its schema in the same places. */
+export interface OutputSchemaMismatch {
+  readonly version: LiveTestVersion;
+  readonly entrypoint?: string;
+  /** The runtime's `InvalidOutput` message, which names every place, or undefined without one. */
+  readonly message?: string;
+  /** The cases, in the cases file's order. */
+  readonly ids: readonly string[];
+}
+
+/**
+ * Every case of every shipping version in the publication record whose latest result on that
+ * version's published source failed with the runtime's `InvalidOutput`: its output missed the
+ * tool's own output schema. Cases that missed it in the same places, as the message names them,
+ * are grouped. Empty when none did.
+ */
+export const outputSchemaMismatches = (record: {
+  readonly versions: readonly { readonly version: LiveTestVersion; readonly entrypoint?: string }[];
+  readonly cases: readonly {
+    readonly id: string;
+    readonly results: Readonly<
+      Record<
+        string,
+        { readonly status: string; readonly errorClass?: string; readonly message?: string }
+      >
+    >;
+  }[];
+}): readonly OutputSchemaMismatch[] =>
+  record.versions.flatMap(({ version, entrypoint }) => {
+    const groups = new Map<string, { message?: string; ids: string[] }>();
+    for (const testCase of record.cases) {
+      const result = testCase.results[version];
+      if (result?.status !== "fail" || result.errorClass !== "InvalidOutput") continue;
+      const key = result.message ?? "";
+      const group = groups.get(key) ?? {
+        ...(result.message === undefined ? {} : { message: result.message }),
+        ids: [],
+      };
+      group.ids.push(testCase.id);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map((group) => ({
+      version,
+      ...(entrypoint === undefined ? {} : { entrypoint }),
+      ...group,
+    }));
+  });
+
+/** `ids` as words: `a`, `a and b`, `a, b and c`. */
+const listed = (ids: readonly string[]) =>
+  ids.length <= 1 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1) ?? ""}`;
+
+/** The most mismatch groups `outputSchemaMismatchRefusal` spells out; it counts the rest. */
+export const maximumNamedMismatches = 10;
+
+/**
+ * What the minter is told when `finish_build` lists output schema mismatches instead of starting
+ * review: every one, with the cases that showed it, so one fix clears them all.
+ */
+export const outputSchemaMismatchRefusal = (mismatches: readonly OutputSchemaMismatch[]): string => {
+  const cases = mismatches.reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  const shown = mismatches.slice(0, maximumNamedMismatches);
+  const hidden = mismatches.slice(shown.length).reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  let at: string | undefined;
+  const every = shown
+    .map((mismatch) => {
+      const where = mismatch.entrypoint ?? mismatch.version;
+      const prefix = where === at ? "" : `on ${where}, `;
+      at = where;
+      return `${prefix}${mismatch.message ?? "The output does not match the tool's output schema."} (${listed(mismatch.ids)})`;
+    })
+    .join(" ");
+  const more = hidden === 0 ? "" : ` ${hidden} more case${hidden === 1 ? "" : "s"} too.`;
+  const one = cases === 1;
+  return `Publication review not started: ${cases} live test case${one ? "" : "s"} return${one ? "s" : ""} output that does not match the tool's output schema, so the tool fails on ${one ? "it" : "them"}. Every mismatch, with the cases that showed it: ${every}${more} Fix them all together, in the code that fills each field or in the output schema where the site's own value is right, then run every case again and call finish_build.`;
+};
+
 /** The most failing cases `failingCasesRefusal` names; it counts the rest. */
 export const maximumNamedFailingCases = 10;
 

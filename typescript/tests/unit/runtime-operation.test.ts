@@ -144,6 +144,46 @@ describe("operation host", () => {
     });
   });
 
+  // An output that misses its schema in several places names every place in one failure, so one
+  // correction can fix them all. The records of a list share one path, and a missing value there
+  // reads missing.
+  it("names every place an output misses its schema", async () => {
+    const context = await Effect.runPromise(makeContext());
+    const operation = defineOperation({
+      name: "search_catalog",
+      input: Schema.Void,
+      output: Schema.Struct({
+        total: Schema.Number,
+        results: Schema.Array(Schema.Struct({ name: Schema.String, city: Schema.String })),
+      }),
+      run: () =>
+        Effect.succeed(
+          Schema.decodeUnknownSync(Schema.Any)({
+            total: "2",
+            results: [{ name: "Lamp", city: 7 }, { name: "Desk" }, { name: 3, city: "Oslo" }],
+          }),
+        ),
+    });
+    const result = await Effect.runPromise(
+      Effect.scoped(executeOperation(operation, undefined)).pipe(
+        Effect.provide(Layer.succeed(ExecutionContext, context)),
+        Effect.either,
+      ),
+    );
+    const failure = leftOf(result);
+    expect(failure).toMatchObject({
+      _tag: "InvalidOutput",
+      issues: [
+        { path: "total", issue: "invalid" },
+        { path: "results[].city", issue: "missing" },
+        { path: "results[].name", issue: "invalid" },
+      ],
+    });
+    expect(failure.message).toBe(
+      "The output does not match the tool's output schema at total (invalid), results[].city (missing), results[].name (invalid).",
+    );
+  });
+
   // The frozen deadline clock leaves the test clock to end the window. A slow observation keeps
   // the number of polls the test clock must step through small.
 

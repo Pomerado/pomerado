@@ -159,6 +159,8 @@ import {
   LiveTestOutputChecks,
   maximumBatchCases,
   outputExcerpt,
+  outputSchemaMismatches,
+  outputSchemaMismatchRefusal,
   pendingFailureCases,
   primaryListOf,
   reviewPassPercent,
@@ -579,6 +581,8 @@ const newObservationReasons: ReadonlySet<string> = new Set([
   "live_tests_below_threshold",
   // A counted case fails on the published source: fix the code and run the cases again, or retire it.
   "live_test_cases_failing",
+  // A case's output misses the tool's own output schema: fix every mismatch, then run the cases again.
+  "output_schema_mismatch",
 ]);
 /**
  * Publication refusals the host asks about only once in an attempt: finishing again publishes.
@@ -6681,6 +6685,47 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ),
           ),
         );
+      /**
+       * Runs again, before a read's publication review, every case whose latest result on a
+       * version that ships is stale or that never ran there, on that version's current source, in
+       * batches of at most `maximumBatchCases`, while a batch fits: a stale or unrun case tests
+       * nothing on the source being published, so publication never rests on one. Each batch is a
+       * live test batch like the minter's, Guardian's review included; one that does not run, such
+       * as one Guardian denies or one past the time left, ends the reruns and leaves the record as
+       * it is. A failure here is the host's own and never stops the publication.
+       */
+      const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) =>
+        Effect.gen(function* () {
+          const host = dependencies.liveTests;
+          if (host === undefined || buildEffect !== "read" || liveTestsOutOfTime) return;
+          const evidence = yield* liveTestsForPublication(entrypoint, httpRuledOut);
+          if (evidence === undefined) return;
+          const { versions, cases } = evidence.record;
+          for (const { version, entrypoint: versionEntrypoint } of versions) {
+            if (versionEntrypoint === undefined) continue;
+            const unsettled = cases
+              .filter((testCase) => {
+                const status: unknown = Reflect.get(testCase.results, version)?.status;
+                return status === "stale" || status === "not_run";
+              })
+              .map((testCase) => testCase.id);
+            for (let start = 0; start < unsettled.length; start += maximumBatchCases) {
+              if (!(yield* liveTestBatchFits(host, (yield* liveTestDeadline).deadlineAt))) return;
+              const answer = yield* runLiveTests({
+                action: "run",
+                entrypoint: versionEntrypoint,
+                cases: unsettled.slice(start, start + maximumBatchCases),
+                maxWorkers: null,
+              });
+              const status: unknown = Reflect.get(Object(JSON.parse(answer)), "status");
+              if (status !== "ran") return;
+            }
+          }
+        }).pipe(
+          Effect.catchAllCause((cause) =>
+            Cause.isInterruptedOnly(cause) ? Effect.failCause(cause) : Effect.void,
+          ),
+        );
       /** Captures retained in this attempt, as evidence a later submission may rest on. */
       let capturesRetained = 0;
       /** Where Guardian's latest publication denial found an unsupported claim: file and bytes. */
@@ -7545,6 +7590,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               // attempt ran out of time for live tests, or no further batch fits, as after a
               // host's batch cap, no case can run again, so the review decides on the record as
               // it is.
+              yield* rerunUnsettledCases(
+                proposed.entrypoint,
+                proposed.httpVersion?.outcome === "ruled_out",
+              );
               const liveTests = yield* liveTestsForPublication(
                 proposed.entrypoint,
                 proposed.httpVersion?.outcome === "ruled_out",
@@ -7557,6 +7606,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   dependencies.liveTests,
                   (yield* liveTestDeadline).deadlineAt,
                 ));
+              // A case whose output missed the tool's own output schema fails the same way on
+              // every call like it, and code decides it: every such mismatch on every version
+              // that ships goes back at once, before any review, on every host.
+              const mismatches =
+                liveTests === undefined || !testsCanRunAgain
+                  ? []
+                  : outputSchemaMismatches(liveTests.record);
+              if (mismatches.length > 0) {
+                const reason = "output_schema_mismatch";
+                pendingDecision = hostRefusalDecision(reason, evidence.executionId, write);
+                yield* diagnose({ phase: "publication", code: "PublicationUnavailable", reason });
+                return JSON.stringify({
+                  status: "not_published",
+                  code: "PublicationUnavailable",
+                  reason,
+                  userInputRequired: false,
+                  instruction: outputSchemaMismatchRefusal(mismatches),
+                  executionContext: yield* executionContext(),
+                });
+              }
               const shortfall =
                 liveTests === undefined || !testsCanRunAgain
                   ? undefined

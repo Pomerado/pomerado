@@ -1155,6 +1155,54 @@ describe("reviewPublication", () => {
     expect(failure.review?.findings?.[1]?.explanation).not.toContain('"items[].name"');
   });
 
+  // The host's own check of the requested names needs no model, so a denial carries its findings
+  // too: the minter fixes them in the same round instead of after the next review allows.
+  it("adds the requested names the schemas lack to Guardian's denial of the same candidate", async () => {
+    const guardianFinding = {
+      path: "operation/src/tool.mjs",
+      byteStart: 0,
+      byteEnd: 5,
+      category: "unsupported_claim" as const,
+      explanation: "The description claims a filter the code never applies.",
+    };
+    const denial = new MintFailure({
+      code: "ReviewDenied",
+      review: {
+        outcome: "deny",
+        reason: "evidence",
+        reviewId: "review_x",
+        rationale: "A claim is unsupported.",
+        findings: [guardianFinding],
+      },
+    });
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        reviewPublication(() => Effect.fail(denial), {
+          ...candidate,
+          outputSchema: { type: "object", properties: { status: { type: "string" } } },
+          requested: { outputs: ["status", "city"] },
+        }),
+      ),
+    );
+    const outputAt = Buffer.byteLength(definition.slice(0, definition.indexOf('"outputSchema"')));
+    expect(failure.review).toMatchObject({
+      outcome: "deny",
+      reason: "evidence",
+      reviewId: "review_x",
+      findings: [
+        guardianFinding,
+        {
+          path: "publication/definition.json",
+          byteStart: outputAt,
+          byteEnd: outputAt + '"outputSchema"'.length,
+          category: "schema_mismatch",
+        },
+      ],
+    });
+    expect(failure.review?.rationale).toContain("A claim is unsupported.");
+    expect(failure.review?.findings?.[1]?.explanation).toContain('"city"');
+  });
+
   it("publishes when every requested name is in the schemas", async () => {
     expect(
       await Effect.runPromise(
