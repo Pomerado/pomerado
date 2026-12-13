@@ -78,7 +78,10 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
     ),
   );
 
-/** What a script sends: one to five card fields with a card handle each, or a slot each and the total. */
+/**
+ * What a script sends: one to five card fields with a card handle each, or one field per card slot,
+ * at least one a part of the card besides the payer's billing details, with the total.
+ */
 export const ScriptCardFillRequest = cardFillFields(
   Schema.Struct({ selector: Selector, handle: Schema.String.pipe(Schema.pattern(runCardHandlePattern)) }),
 );

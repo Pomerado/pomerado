@@ -301,6 +301,13 @@ already asked for, or to solve a CAPTCHA.
      (state or province), `billing_country` (a two-letter code such as `US`) or
      `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
      checkout requires: a step that names one the payer's profile lacks fills nothing.
+     A billing country or state that is a select or combobox takes no slot, and neither
+     does a billing address field outside the card form: set those in the tool's own code
+     before the card fill, from the tool's own input for that detail (on a host that
+     fills inputs from the payer's profile, a payer input). Use a slot for each billing
+     field in the card form that takes typing, and the tool's own input only for the
+     rest, never both for one field: the host types its slots after the tool's code and
+     replaces what that code set.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs

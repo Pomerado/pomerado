@@ -4,6 +4,7 @@ import { accessibleNames } from "./accessible-name.js";
 import {
   digitNames,
   maximumCodeBoxes,
+  phoneSlots,
   type AutofillPopup,
   type DateOfBirthFormat,
 } from "./autofill-contracts.js";
@@ -1489,7 +1490,7 @@ const codeSlots = ${JSON.stringify(step.fields.map((field) => field.slot === "co
 // letter or digit, such as "______" for a code or "__ / __" for a card expiry, which a mask script
 // may write once the field takes the focus and which holds no earlier value ("mask"). A mask with
 // letters, such as "mm/yy", counts as a value.
-const emptiedFields = ${JSON.stringify(step.fields.map((field) => (field.slot === "phone" ? null : strictSlots.has(field.slot ?? "") ? "any" : "mask")))};
+const emptiedFields = ${JSON.stringify(step.fields.map((field) => (phoneSlots.has(field.slot) ? null : strictSlots.has(field.slot ?? "") ? "any" : "mask")))};
 const submitSelector = ${JSON.stringify(step.submit ?? null)};
 const submitKey = ${JSON.stringify(step.codeKey ?? step.submitKey ?? null)};
 const submitVia = ${JSON.stringify(step.submitVia ?? null)};

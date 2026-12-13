@@ -275,6 +275,9 @@ export const runCardFill = <E>(input: {
       field: F,
     ): field is F & { readonly slot: BillingSlot } => isBillingSlot(field.slot);
     const billingFields = input.step.fields.filter(billed);
+    // The billing details go in only once the host filled a card, so a step names a part of one.
+    if (slotted && billingFields.length === input.step.fields.length)
+      return refusedWith("The host typed nothing: name a card slot besides the billing details.");
     // Never a blank: a field the payer's details leave empty stops the step, naming the field.
     const missing = billingFields.find(({ slot }) => (detail(slot)?.trim() ?? "") === "");
     if (missing !== undefined)

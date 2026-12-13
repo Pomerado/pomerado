@@ -845,7 +845,7 @@ const scriptFillCard =
     });
     if (Either.isLeft(request))
       throw new OperationFailure(
-        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots, each once, with the checkout's total",
+        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total",
         { dispatch: "not_sent" },
       );
     const resume = options.deadline.suspend();
