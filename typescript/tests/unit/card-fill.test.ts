@@ -79,6 +79,8 @@ const scriptedPage = (
     readonly fields?: number;
     /** The inspection's answer in place of the one the page gives. */
     readonly inspected?: (answer: object) => object;
+    /** The call, by its number, that the page never answers. */
+    readonly unansweredAt?: number;
   } = {},
 ) => {
   const calls: string[] = [];
@@ -128,7 +130,12 @@ const scriptedPage = (
           return calls.length <= 1 + stripeFields.length
             ? { focused: true, url: topUrl }
             : { submit: "none", url: topUrl };
-        }),
+        }).pipe(
+          Effect.filterOrFail(
+            () => calls.length !== options.unansweredAt,
+            () => new Error("The frame did not answer"),
+          ),
+        ),
     },
   };
 };
@@ -186,6 +193,8 @@ const run = (
     readonly reviewDenies?: boolean;
     readonly checkoutOrigins?: readonly string[];
     readonly inspected?: (answer: object) => object;
+    readonly unansweredAt?: number;
+    readonly unfillableCheck?: true;
     /** What a phone field keeps once typed and read back, when not the number typed. */
     readonly phoneKept?: "changed" | "cut_short";
   } = {},
@@ -219,6 +228,7 @@ const run = (
       billingPostalCode: options.billingPostalCode,
       billing: options.billing,
       ...(options.checkoutOrigins === undefined ? {} : { checkoutOrigins: options.checkoutOrigins }),
+      ...(options.unfillableCheck === undefined ? {} : { unfillableCheck: options.unfillableCheck }),
       page,
       keyboard: {
         insertText: (into, text, insertion) =>
@@ -574,6 +584,46 @@ describe("a card-fill step on a checkout the site opened in a pop-up", () => {
       framesSearched: 3,
     });
   });
+
+  it("names the call, the field's slot and its frame's kind when the page doesn't answer, never an origin", async () => {
+    // The card frame takes no focus: the field's own call goes unanswered before anything is typed.
+    const focus = run({ unansweredAt: 2 });
+    expect(JSON.parse((await focus.outcome).observations)).toEqual({
+      cardFill: "refused",
+      reason: "page_unavailable",
+      call: "focus",
+      slot: "card_number",
+      frame: "payment_frame",
+    });
+    expect(focus.typed).toEqual([]);
+
+    // A field on the site's own page, in its top document or in a frame on the page's origin.
+    const ownPage = (topFrame: boolean) =>
+      run({
+        unansweredAt: 2,
+        frameUrl: checkout,
+        inspected: (answer) =>
+          topFrame
+            ? {
+                ...answer,
+                fields: Reflect.get(answer, "fields").map((field: { target: object }) => ({
+                  ...field,
+                  target: { ...field.target, topFrame: true },
+                })),
+              }
+            : answer,
+      });
+    expect(JSON.parse((await ownPage(true).outcome).observations).frame).toBe("top_document");
+    expect(JSON.parse((await ownPage(false).outcome).observations).frame).toBe("same_origin_frame");
+
+    // The inspection itself went unanswered: no field or frame is known yet.
+    const inspection = run({ unansweredAt: 1 });
+    expect(JSON.parse((await inspection.outcome).observations)).toEqual({
+      cardFill: "refused",
+      reason: "page_unavailable",
+      call: "inspect",
+    });
+  });
 });
 
 describe("a card-fill step the host fills from a payment method", () => {
@@ -605,6 +655,35 @@ describe("a card-fill step the host fills from a payment method", () => {
       });
     return { filledBy, fillVia };
   };
+
+  // A card form that requires a field no slot covers, such as a company name, can't be filled whole.
+  // With the check on, the step stops before its review and typing, naming those fields, typed so a
+  // host can let its build end on it; the page code reads which are left only then.
+  it("refuses a card form that requires fields the step names none of, before review, naming them", async () => {
+    const { filledBy, fillVia } = hostFill();
+    const inspected = (answer: object) => ({ ...answer, requiredLeft: ["Company name", "Tax ID"] });
+    const checked = run({ step: slotStep, fillVia, inspected, unfillableCheck: true });
+    const result = await checked.outcome;
+    expect(result).toMatchObject({
+      status: "refused",
+      stop: { reason: "fields_unfillable", fields: ["Company name", "Tax ID"] },
+    });
+    expect(JSON.parse(result.observations)).toEqual({
+      cardFill: "refused",
+      reason: "fields_unfillable",
+      fields: ["Company name", "Tax ID"],
+      message:
+        "The host can't fill this checkout's required fields: Company name, Tax ID. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.",
+    });
+    expect([checked.reviews, checked.typed, filledBy]).toEqual([[], [], []]);
+    expect(checked.calls).toHaveLength(1);
+    expect(checked.calls[0]).toContain("requiredLeft");
+
+    // Without the check, the page code reads none and the step fills as before.
+    const unchecked = run({ step: slotStep, fillVia, inspected });
+    expect((await unchecked.outcome).status).toBe("filled");
+    expect(unchecked.calls[0]).not.toContain("requiredLeft");
+  });
 
   it("hands the checked fields and the total to the host after review, reading no card answer", async () => {
     const { filledBy, fillVia } = hostFill();
@@ -690,9 +769,9 @@ describe("a card-fill step the host fills from a payment method", () => {
     // A postal code the payer's details lack, or hold blank, is never typed.
     for (const billingPostalCode of [undefined, "", "  "]) {
       const unsaved = run({ step: withPostal, fillVia, ...(billingPostalCode === undefined ? {} : { billingPostalCode }) });
-      expect(JSON.parse((await unsaved.outcome).observations).message).toBe(
-        "The host typed nothing: it has no billing postal code to fill.",
-      );
+      const result = await unsaved.outcome;
+      expect(JSON.parse(result.observations).message).toBe("The host typed nothing: it has no billing postal code to fill.");
+      expect(result).toMatchObject({ stop: { reason: "payer_detail_missing", slot: "billing_postal_code" } });
       expect([unsaved.calls, unsaved.reviews, filledBy.length]).toEqual([[], [], 1]);
     }
 
@@ -751,12 +830,18 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect(both.calls).toHaveLength(5);
     expect(JSON.stringify([both.reviews, both.calls])).not.toMatch(/Pat Example|1 Main St/u);
 
-    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it.
+    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it,
+    // with the reason and slot a host reads to tell the payer's gap from a broken step.
     for (const lacking of [{ cardholder_name: "Pat Example" }, { ...billing, billing_address_line1: "  " }]) {
       const missing = run({ step: billed, fillVia, billing: lacking });
-      expect(JSON.parse((await missing.outcome).observations).message).toBe(
-        "The host typed nothing: it has no billing address line1 to fill.",
-      );
+      const result = await missing.outcome;
+      expect(result).toMatchObject({ status: "refused", stop: { reason: "payer_detail_missing", slot: "billing_address_line1" } });
+      expect(JSON.parse(result.observations)).toEqual({
+        cardFill: "refused",
+        reason: "payer_detail_missing",
+        slot: "billing_address_line1",
+        message: "The host typed nothing: it has no billing address line1 to fill.",
+      });
       expect([missing.calls, missing.reviews]).toEqual([[], []]);
     }
     expect(filledBy).toHaveLength(billingSlots.length + 1);
