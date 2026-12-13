@@ -194,6 +194,7 @@ const run = (
     readonly checkoutOrigins?: readonly string[];
     readonly inspected?: (answer: object) => object;
     readonly unansweredAt?: number;
+    readonly unfillableCheck?: true;
     /** What a phone field keeps once typed and read back, when not the number typed. */
     readonly phoneKept?: "changed" | "cut_short";
   } = {},
@@ -227,6 +228,7 @@ const run = (
       billingPostalCode: options.billingPostalCode,
       billing: options.billing,
       ...(options.checkoutOrigins === undefined ? {} : { checkoutOrigins: options.checkoutOrigins }),
+      ...(options.unfillableCheck === undefined ? {} : { unfillableCheck: options.unfillableCheck }),
       page,
       keyboard: {
         insertText: (into, text, insertion) =>
@@ -641,6 +643,35 @@ describe("a card-fill step the host fills from a payment method", () => {
       });
     return { filledBy, fillVia };
   };
+
+  // A card form that requires a field no slot covers, such as a company name, can't be filled whole.
+  // With the check on, the step stops before its review and typing, naming those fields, typed so a
+  // host can let its build end on it; the page code reads which are left only then.
+  it("refuses a card form that requires fields the step names none of, before review, naming them", async () => {
+    const { filledBy, fillVia } = hostFill();
+    const inspected = (answer: object) => ({ ...answer, requiredLeft: ["Company name", "Tax ID"] });
+    const checked = run({ step: slotStep, fillVia, inspected, unfillableCheck: true });
+    const result = await checked.outcome;
+    expect(result).toMatchObject({
+      status: "refused",
+      stop: { reason: "fields_unfillable", fields: ["Company name", "Tax ID"] },
+    });
+    expect(JSON.parse(result.observations)).toEqual({
+      cardFill: "refused",
+      reason: "fields_unfillable",
+      fields: ["Company name", "Tax ID"],
+      message:
+        "The host can't fill this checkout's required fields: Company name, Tax ID. No card was typed. Fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.",
+    });
+    expect([checked.reviews, checked.typed, filledBy]).toEqual([[], [], []]);
+    expect(checked.calls).toHaveLength(1);
+    expect(checked.calls[0]).toContain("requiredLeft");
+
+    // Without the check, the page code reads none and the step fills as before.
+    const unchecked = run({ step: slotStep, fillVia, inspected });
+    expect((await unchecked.outcome).status).toBe("filled");
+    expect(unchecked.calls[0]).not.toContain("requiredLeft");
+  });
 
   it("hands the checked fields and the total to the host after review, reading no card answer", async () => {
     const { filledBy, fillVia } = hostFill();

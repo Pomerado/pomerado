@@ -294,7 +294,7 @@ const controlReadCode = `(element) => {
  * Page code: the form a control belongs to, as `controlReadCode` reads it: its form owner, which a
  * `form` attribute sets, else the form around it, for a control with no form owner of its own.
  */
-const ownFormCode = `(element) =>
+export const ownFormCode = `(element) =>
   "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form")`;
 
 /**
