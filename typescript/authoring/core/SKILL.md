@@ -619,6 +619,10 @@ of no use to a caller.
   not show it.
 - Never declare a field the code does not read. A field that is always null, empty or fixed is
   not a disclosed limit: read it from the page, or leave the field out.
+- Return facts about the records, never about how the browser reached the page, such as the URL
+  its navigation ended on or the steps it took. Such a field ties every later
+  version of the tool to that route, so a faster version that reads the same records another way,
+  such as the site's own data request, can't return it.
 - Prefer returning both a unit price and a line total for each line with a quantity, such as a
   cart's or an order's, as `unit_price_minor` and `line_total_minor` in the money form above,
   each read as the site shows it. When the site shows only one, keep both fields anyway, an

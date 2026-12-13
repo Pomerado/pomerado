@@ -2118,8 +2118,8 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["345dbe96c17d910031fa21d5f71861fcdb0a402dd7276709b661b331380d8aa5", "core"],
-    ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
+    ["b0d0b4333957ddf3bf27a475489d80f5989082523c5d357c4bb624557606441d", "core"],
+    ["c5596529d22f83c20c6983ac749b3cafd29ab3943ee323000180c358ff5977c5", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
@@ -2176,27 +2176,41 @@ unreliable (testing skill), never by filtering the returned rows, then read it b
     off: `what its inputs need.
 
 Try the fast path first. While exploring, check whether the page's own data request or embedded
-data carries the result fields. When it does, the default design is: reach the results through
-the page's controls, then read that data in the same session, reading the applied location back
-from the page or that answer. Read rendered rows only when it doesn't. For a data request, prefer
-catching the page's own answer in the same call as the step that sends it
-(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Fetching it in the page
-(\`page.evaluate(() => fetch(...))\`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+data carries the result fields. When the page's data request does, the default design is: open the
+site's page once, then send that request from the page (\`page.evaluate(() => fetch(...))\`) with
+the caller's values, built the way the page builds it, and read the results and each input's
+applied value back from its answer. A request sent from a page that has already loaded often
+answers in well under a second, where filling the form and waiting for the results takes many
+seconds. Use the page's controls only for an input the request can't carry, such as a value the
+site resolves only through a control on the page, and then catch the page's own answer in the same
+call as the step that sends it (\`Promise.all([page.waitForResponse(...), button.click()])\`, core
+skill). Prefer the data request over a results URL that encodes the caller's values: such a URL
+breaks whenever the site changes its encoding, while the request names or places each value the
+way the build saw the page send it. Read rendered rows only when neither a data request nor
+embedded data carries the result fields. Send the data request once per call, never several at
+once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
     on: `what its inputs need.
 
-Try the fast path first. While exploring, check whether the results page loads directly by URL
-with the inputs encoded (\`AGENTS.md\`, "Work through the page's own controls"), and whether the
-page's own data request or embedded data carries the result fields. When both hold, the default
-design is: set a location or store through the page's controls first if the URL cannot carry it,
-load the results URL, then read that data in the same session, reading the applied location back
-from the page or that answer. Drive the search form and read rendered rows only when they don't.
-For a data request, prefer catching the page's own answer in the same call as the step that sends
-it (\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Fetching it in the
-page (\`page.evaluate(() => fetch(...))\`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+Try the fast path first. While exploring, check whether the page's own data request or embedded
+data carries the result fields, and whether the results page loads directly by URL with the
+inputs encoded (\`AGENTS.md\`, "Work through the page's own controls"). When the page's data
+request does, the default design is: open the site's page once, then send that request from the
+page (\`page.evaluate(() => fetch(...))\`) with the caller's values, built the way the page builds
+it, and read the results and each input's applied value back from its answer. A request sent
+from a page that has already loaded often answers in well under a second, where filling the form
+and waiting for the results takes many seconds. Use the page's controls only for an input the
+request can't carry, such as a value the site resolves only through a control on the page, and
+then catch the page's own answer in the same call as the step that sends it
+(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Prefer the data request
+over a results URL that encodes the caller's values: such a URL breaks whenever the site changes
+its encoding, while the request names or places each value the way the build saw the page send
+it. When no data request carries the result fields but the results page loads by URL, set a
+location or store through the page's controls first if the URL cannot carry it, load the results
+URL, then read the page's data in the same session. Drive the search form and read rendered rows
+only when neither holds. Send the data request once per call, never several at once to the same
+endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
   },
@@ -2223,7 +2237,7 @@ const loadAuthoring = async (
  * renders the same either way.
  */
 const dataRequestSentence =
-  "For a data request, prefer catching the page's own answer in the same call as the step that sends it (`Promise.all([page.waitForResponse(...), button.click()])`, core skill). Fetching it in the page (`page.evaluate(() => fetch(...))`) is fine to speed things up or when that answer can't be caught, once the page itself has reached the results, not as the only step.";
+  "Send the data request once per call, never several at once to the same endpoint: a site may throttle a browser that sends a burst.";
 
 it("renders the search URL fast path only when a host turns it on", async () => {
   const omitted = await loadAuthoring("typescript/authoring");
@@ -2248,7 +2262,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["4b04d639b73356e5908aba7ccd94b0684e320942b547cd1e899eabbefb038621", "search"],
+    ["d2efd201d0275695384657f7fd0abf11b3d416163051cf8d4e809cf211e51bcc", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(

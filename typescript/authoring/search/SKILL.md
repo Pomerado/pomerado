@@ -78,6 +78,11 @@ for that change with `waitForChange`, then read the rows you return with `waitFo
 passes at once on a settled page (core skill). Skip another `waitForChange` or settle when no step
 changed the results since the last one.
 
+When the tool sends the page's own data request (Answer quickly, below), each input that request
+carries goes in it instead of through a control, and is read back from its answer, such as the
+query, filters, sort and location the answer echoes as the site worked them out. The rules above
+hold: an input the answer doesn't show applied throws `InputNotApplied`.
+
 ## Location
 
 When the results, prices or availability depend on a location or store, offer it as an optional
@@ -149,13 +154,19 @@ A search should answer in seconds. Every click and wait runs on every call, so a
 what its inputs need.
 
 Try the fast path first. While exploring, check whether the page's own data request or embedded
-data carries the result fields. When it does, the default design is: reach the results through
-the page's controls, then read that data in the same session, reading the applied location back
-from the page or that answer. Read rendered rows only when it doesn't. For a data request, prefer
-catching the page's own answer in the same call as the step that sends it
-(`Promise.all([page.waitForResponse(...), button.click()])`, core skill). Fetching it in the page
-(`page.evaluate(() => fetch(...))`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+data carries the result fields. When the page's data request does, the default design is: open the
+site's page once, then send that request from the page (`page.evaluate(() => fetch(...))`) with
+the caller's values, built the way the page builds it, and read the results and each input's
+applied value back from its answer. A request sent from a page that has already loaded often
+answers in well under a second, where filling the form and waiting for the results takes many
+seconds. Use the page's controls only for an input the request can't carry, such as a value the
+site resolves only through a control on the page, and then catch the page's own answer in the same
+call as the step that sends it (`Promise.all([page.waitForResponse(...), button.click()])`, core
+skill). Prefer the data request over a results URL that encodes the caller's values: such a URL
+breaks whenever the site changes its encoding, while the request names or places each value the
+way the build saw the page send it. Read rendered rows only when neither a data request nor
+embedded data carries the result fields. Send the data request once per call, never several at
+once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path visits only the controls an input sets: a filter, sort, quick switch or other
   optional control the caller left unset is never opened, clicked or waited on, so a run with
