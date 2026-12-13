@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import type { BrowserExecute } from "../runtime/browser-execution.js";
 import { Deadline } from "../runtime/deadline.js";
-import type { InputAsker } from "../runtime/input-request.js";
+import type { InputAsker, InputRequest } from "../runtime/input-request.js";
 import type { DialogDecider } from "../runtime/kernel-operation.js";
 import type { WriteDeclaration } from "../runtime/operation.js";
 import type { CommitMark } from "../runtime/context.js";
@@ -236,6 +236,12 @@ export const answerSessionSignIn = (
 const siteCardConfirmedRefusal =
   "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one.";
 
+/** Why a purchase confirm naming a card saved on the site isn't asked once the host typed a card. */
+const typedCardMisnamed = (request: InputRequest) => {
+  const ids = request.questions.map((question) => question.id);
+  return `Script ${ids.length === 1 ? "question" : "questions"} ${ids.join(", ")} could not be asked because its order names a card saved on the site after the host typed a card; name that card host_filled.`;
+};
+
 const handleRequest = (
   options: LocalOperationOptions,
   deadline: Deadline,
@@ -323,6 +329,11 @@ const handleRequest = (
             code: "Undeclared",
           }),
         );
+      // A confirm naming the site's saved card once the host typed a card misstates what pays.
+      if (cardHandles.misnamesTypedCard(message.request))
+        return Effect.fail(
+          Object.assign(new Error(typedCardMisnamed(message.request)), { code: "InvalidOptions" }),
+        );
       // The child marks a browser hand-off's commit steps sent once the asker opens it.
       const commitsUnsent =
         journal.effect === "not_sent" || commitEvidenceOf(journal.commits) === "not_entered";
@@ -357,7 +368,11 @@ const handleRequest = (
           message: siteCardConfirmedRefusal,
         } satisfies ScriptCardFillAnswer);
       return suspended(deadline, cardFill({ step: message.step, handles: cardHandles })).pipe(
-        Effect.map(scriptCardFillAnswer),
+        Effect.map((outcome) => {
+          const answer = scriptCardFillAnswer(outcome);
+          if (answer.outcome === "filled" || answer.typed) cardHandles.typed();
+          return answer;
+        }),
       );
     }
     return options.decideDialog === undefined

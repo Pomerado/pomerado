@@ -278,6 +278,40 @@ describe("a script's card questions and fillCard", () => {
     }).toEqual(expected);
   });
 
+  // Once the host typed a card, a confirm naming a card saved on the site would misstate in the
+  // host's words the card that pays, so it reaches nobody and the tool's code is at fault.
+  it.each<[string, unknown]>([
+    [
+      "site_saved",
+      {
+        code: "InvalidOptions",
+        message:
+          "Script question confirm_order could not be asked because its order names a card saved on the site after the host typed a card; name that card host_filled.",
+      },
+    ],
+    ["host_filled", "asked"],
+  ])("asks a purchase confirm naming %s after the host typed a card only if it names that card", async (card, expected) => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    const { result, asked } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          await fillCard(${JSON.stringify(slots)});
+          try {
+            await ask({ confirm_order: { order: { currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card: ${JSON.stringify(card)} } } });
+            return "asked";
+          } catch (error) {
+            return { code: error.code, message: error.message };
+          }
+        }`,
+      ),
+      () => Effect.succeed(filledOutcome(["card_number", "card_cvc"])),
+      confirm as ScriptQuestionDeclarations,
+    );
+    if (Either.isLeft(result)) throw result.left;
+    expect([result.right.output, asked.length]).toEqual([expected, expected === "asked" ? 1 : 0]);
+  });
+
   it.each([
     ["mixes a handle with a slot", { ...slots, fields: [slots.fields[0], { selector: "#cvc", handle: "{{card.c1}}" }] }],
     ["names slots without the total", { fields: slots.fields }],
