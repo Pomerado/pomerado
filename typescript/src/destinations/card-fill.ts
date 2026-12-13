@@ -395,6 +395,10 @@ export const runCardFill = <E>(input: {
     const country = ({ slot }: { readonly slot: BillingSlot }) =>
       slot === "billing_country" || slot === "billing_country_name";
     const phases = [toType.filter(country), toType.filter((field) => !country(field))];
+    // A region abroad is chosen only once the step set the country, so the list is the payer's
+    // country's own and not another's region of the same name.
+    const countrySet = toType.some(country);
+    const pickFor = (slot: BillingSlot) => billingOptionPick(slot, detail, countrySet);
     let reported = { ...report, fields: [...report.fields] };
     // The page now holds a card, so the fields are found and checked again before the details go in.
     const inspect = (fields: typeof toType) =>
@@ -419,7 +423,7 @@ export const runCardFill = <E>(input: {
           : yield* fillAutofillStep({
               step: billingStep,
               values: phase.map(({ slot }) => detail(slot) ?? ""),
-              picks: phase.map(({ slot }) => billingOptionPick(slot, detail)),
+              picks: phase.map(({ slot }) => pickFor(slot)),
               inspection: found,
               page: input.page,
               keyboard: input.keyboard,
@@ -431,7 +435,7 @@ export const runCardFill = <E>(input: {
           ...phase.filter(
             ({ slot }, index) =>
               found.targets.fields[index]?.control === "select" &&
-              billingOptionPick(slot, detail) !== undefined,
+              pickFor(slot) !== undefined,
           ),
         );
       reported = {
@@ -469,7 +473,7 @@ export const runCardFill = <E>(input: {
         : yield* fillAutofillStep({
             step: { ...step, fields: chosen },
             values: chosen.map(() => ""),
-            picks: chosen.map(({ slot }) => billingOptionPick(slot, detail)),
+            picks: chosen.map(({ slot }) => pickFor(slot)),
             recheck: true,
             inspection: found,
             page: input.page,

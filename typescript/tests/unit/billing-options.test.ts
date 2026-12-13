@@ -49,8 +49,13 @@ const states = [
 
 const details = (held: { readonly [Slot in BillingSlot]?: string }) => (slot: BillingSlot) =>
   held[slot];
-const pick = (slot: BillingSlot, held: { readonly [Slot in BillingSlot]?: string }) => {
-  const picked = billingOptionPick(slot, details(held));
+/** A pick, by default for a step that set the payer's country first, as most forms ask it. */
+const pick = (
+  slot: BillingSlot,
+  held: { readonly [Slot in BillingSlot]?: string },
+  countrySet = true,
+) => {
+  const picked = billingOptionPick(slot, details(held), countrySet);
   if (picked === undefined) throw new Error(`${slot} takes no option`);
   return picked;
 };
@@ -264,6 +269,71 @@ describe("a billing select's option", () => {
     expect(pickOption(both, pick("billing_region", { billing_country: "US", billing_region: "wa" }))).toEqual({
       at: at(both, "WA"),
     });
+  });
+
+  it("refuses a region abroad when the step set no country, as countries share region names", () => {
+    const belgian = [
+      option("", "Province"),
+      ...["Antwerpen", "Limburg", "Luik", "Namen"].map((name) => option(name.toUpperCase(), name)),
+    ];
+    const dutch = [
+      option("", "Provincie"),
+      ...["Gelderland", "Limburg", "Noord-Holland", "Utrecht"].map((name) =>
+        option(name.toUpperCase(), name),
+      ),
+    ];
+    // Limburg is a Dutch and a Belgian province: a step that set no country can't tell whose
+    // list this is.
+    for (const list of [belgian, dutch])
+      expect(
+        pickOption(list, pick("billing_region", { billing_country: "NL", billing_region: "Limburg" }, false)),
+      ).toEqual({ refusal: "not_region_list" });
+    expect(
+      pickOption(dutch, pick("billing_region", { billing_country: "NL", billing_region: "Limburg" })),
+    ).toEqual({ at: at(dutch, "LIMBURG") });
+    // A US or Canadian region needs no country field: only their own list takes it.
+    expect(
+      pickOption(states, pick("billing_region", { billing_country: "US", billing_region: "NY" }, false)),
+    ).toEqual({ at: at(states, "NY") });
+  });
+
+  it("matches a US or Canadian region by the other names checkouts and payers give it", () => {
+    // A list keyed by numbers of its own, labelled as Magento labels them.
+    const labelled = [
+      option("", "Please select a region, state or province."),
+      ...[
+        "District of Columbia",
+        "Virgin Islands",
+        "Virginia",
+        "Washington",
+        "West Virginia",
+      ].map((label, place) => option(String(60 + place), label)),
+    ];
+    const value = (label: string) => labelled.find((listed) => listed.label === label)?.value ?? "";
+    for (const [region, label] of [
+      ["VI", "Virgin Islands"],
+      ["U.S. Virgin Islands", "Virgin Islands"],
+      ["virgin islands", "Virgin Islands"],
+      ["Washington, D.C.", "District of Columbia"],
+      ["washington dc", "District of Columbia"],
+      ["Washington", "Washington"],
+      ["VA", "Virginia"],
+    ] as const)
+      expect(
+        pickOption(labelled, pick("billing_region", { billing_country: "US", billing_region: region })),
+      ).toEqual({ at: at(labelled, value(label)) });
+    // And by the code, in a list that labels them its own way.
+    const coded = [option("DC", "Washington DC"), option("VI", "US Virgin Islands"), option("WA", "Washington")];
+    expect(
+      pickOption(coded, pick("billing_region", { billing_country: "US", billing_region: "District of Columbia" })),
+    ).toEqual({ at: 0 });
+    const canadian = [option("NL", "Newfoundland and Labrador"), option("ON", "Ontario"), option("YT", "Yukon")];
+    expect(
+      pickOption(canadian, pick("billing_region", { billing_country: "CA", billing_region: "Newfoundland" })),
+    ).toEqual({ at: 0 });
+    expect(
+      pickOption(canadian, pick("billing_region", { billing_country: "CA", billing_region: "Yukon Territory" })),
+    ).toEqual({ at: 2 });
   });
 
   it("chooses a postal code as held, in any list", () => {

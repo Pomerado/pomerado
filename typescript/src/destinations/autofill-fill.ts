@@ -1037,8 +1037,9 @@ const unchosen = (
  * A select with no such option, or several, or none of the pick's kind of list, is left as it is
  * and fails the field, after the host looked again for `optionWaitMs` for a list the page fills
  * late, as a state list once the country changed; several options of different values fail at
- * once. A choice the page puts back fails the field too (`reverted`). No call's code holds the
- * value: the pick stays with the host, and only the option's place goes to the page.
+ * once, as does a pick that refuses whatever the list (`OptionPick.refusal`). A choice the page
+ * puts back fails the field too (`reverted`). No call's code holds the value: the pick stays with
+ * the host, and only the option's place goes to the page.
  */
 const chooseOption = (
   input: FillInput,
@@ -1066,7 +1067,8 @@ const chooseOption = (
         options === null ? { refusal: "not_select" as const } : pickOption(options.options, pick);
       if ("refusal" in picked || options === null) {
         const reason = "refusal" in picked ? picked.refusal : "not_select";
-        if (reason === "ambiguous" || Date.now() - started >= optionWaitMs)
+        const final = reason === "ambiguous" || pick.refusal !== undefined;
+        if (final || Date.now() - started >= optionWaitMs)
           return unchosen(input, progress, index, reason, listed.url, false);
         yield* Effect.sleep(optionPollMs);
         listing = yield* call({ kind: "option", index });

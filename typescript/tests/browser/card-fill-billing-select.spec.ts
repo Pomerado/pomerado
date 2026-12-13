@@ -191,6 +191,65 @@ document.querySelector("#country").addEventListener("change", (event) => {
   expect(await page.locator("#state").inputValue()).toBe("ON");
 });
 
+test("chooses a region abroad only once the step set the payer's country", async ({ page }) => {
+  // Limburg is a Dutch and a Belgian province; the list follows the country.
+  const benelux = [
+    ["BE", "Belgium"],
+    ["DE", "Germany"],
+    ["FR", "France"],
+    ["LU", "Luxembourg"],
+    ["NL", "Netherlands"],
+  ] as const;
+  const named = (...names: readonly string[]) =>
+    names.map((name) => [name.slice(0, 3).toUpperCase(), name] as const);
+  const provincesOf = {
+    BE: named("Antwerpen", "Henegouwen", "Limburg", "Luik", "Namen", "Oost-Vlaanderen", "West-Vlaanderen"),
+    NL: [
+      ["DR", "Drenthe"],
+      ["FL", "Flevoland"],
+      ["FR", "Friesland"],
+      ["GE", "Gelderland"],
+      ["GR", "Groningen"],
+      ["LI", "Limburg"],
+      ["NB", "Noord-Brabant"],
+      ["NH", "Noord-Holland"],
+      ["OV", "Overijssel"],
+      ["UT", "Utrecht"],
+      ["ZE", "Zeeland"],
+      ["ZH", "Zuid-Holland"],
+    ] as const,
+  };
+  await ownPage(
+    page,
+    `${select("country", "Country", benelux)}${select("province", "Province", provincesOf.BE)}<script>
+const provinces = ${JSON.stringify(provincesOf)};
+document.querySelector("#country").addEventListener("change", (event) => {
+  document.querySelector("#province").replaceChildren(new Option("Province", ""), ...(provinces[event.target.value] ?? []).map(([value, label]) => new Option(label, value)));
+});
+</script>`,
+  );
+  await page.locator("#country").selectOption("BE");
+  await page.evaluate(() => Reflect.set(window, "changes", []));
+  const billing = { billing_country: "NL", billing_country_name: "Netherlands", billing_region: "Limburg" };
+  // With no country field, the Belgian list's Limburg is never taken for the Dutch one.
+  const alone = await fillBilling(page, [{ selector: "#province", slot: "billing_region" }], billing);
+  expect(alone.observed).toMatchObject({ option: { slot: "billing_region", reason: "not_region_list" } });
+  expect(await page.locator("#province").inputValue()).toBe("");
+  expect(await changed(page)).toEqual([]);
+  // A step that sets the country first gets the payer's own country's list.
+  const both = await fillBilling(
+    page,
+    [
+      { selector: "#country", slot: "billing_country" },
+      { selector: "#province", slot: "billing_region" },
+    ],
+    billing,
+  );
+  expect(both.outcome.status).toBe("filled");
+  expect(await page.locator("#country").inputValue()).toBe("NL");
+  expect(await page.locator("#province").inputValue()).toBe("LI");
+});
+
 test("leaves a billing select as it is when no one option names the payer's detail", async ({ page }) => {
   await ownPage(
     page,

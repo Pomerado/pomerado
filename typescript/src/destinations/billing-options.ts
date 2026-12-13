@@ -19,12 +19,14 @@ export interface ListedOption {
  * The texts any of which names the option to choose, and the kind of list the select must be: a
  * country's only among countries, a region's only among its country's regions, so a state never
  * takes a country's name or code, or the other way round (Georgia; CA, California or Canada). A
- * region outside the US and Canada, or of no known country, is `abroad`: see `pickOption`.
+ * region outside the US and Canada, or of no known country, is `abroad`: see `pickOption`. A pick
+ * with a `refusal` is one no option may meet, which refuses whatever the select lists.
  */
 export interface OptionPick {
   readonly texts: readonly string[];
   readonly list?: "country" | "region" | undefined;
   readonly abroad?: boolean | undefined;
+  readonly refusal?: OptionRefusal | undefined;
 }
 
 /**
@@ -173,8 +175,33 @@ const regions: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   },
 };
 
+/**
+ * Other names checkouts and payers often give a region, by its code: the Virgin Islands as Magento
+ * labels them, Washington, D.C., and older or longer names of two Canadian ones.
+ */
+const regionAliases: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  US: {
+    DC: ["Washington, D.C.", "Washington D.C.", "Washington DC", "D.C."],
+    VI: [
+      "Virgin Islands",
+      "US Virgin Islands",
+      "United States Virgin Islands",
+      "Virgin Islands, U.S.",
+    ],
+  },
+  CA: { NL: ["Newfoundland"], YT: ["Yukon Territory"] },
+};
+
+/** Each of a US or Canadian region's names, the table's first, by its code. */
+const namesOf = (country: string, code: string) => {
+  const name = regions[country]?.[code];
+  return name === undefined ? [] : [name, ...(regionAliases[country]?.[code] ?? [])];
+};
+
 const regionNames: ReadonlySet<string> = new Set(
-  Object.values(regions).flatMap((forms) => Object.values(forms).map(optionText)),
+  Object.entries(regions).flatMap(([country, forms]) =>
+    Object.keys(forms).flatMap((code) => namesOf(country, code).map(optionText)),
+  ),
 );
 const regionCodes: ReadonlySet<string> = new Set(
   Object.values(regions).flatMap((forms) => Object.keys(forms)),
@@ -217,9 +244,12 @@ const withoutPrompt = (
   return first !== undefined && rest.length > 0 && !names(first) ? rest : usable;
 };
 
-/** The share of the options that are US states or Canadian provinces, a prompt left out. */
-const usOrCanadaShare = (usable: readonly ListedOption[]) => {
-  const counted = withoutPrompt(usable, namesUsOrCanadaRegion);
+/**
+ * The share of the options that are US states or Canadian provinces, a first option that is none
+ * left out as a prompt when `prompt`: that raises the share, so only for a list that must be theirs.
+ */
+const usOrCanadaShare = (usable: readonly ListedOption[], prompt: boolean) => {
+  const counted = prompt ? withoutPrompt(usable, namesUsOrCanadaRegion) : usable;
   return counted.length === 0 ? 0 : counted.filter(namesUsOrCanadaRegion).length / counted.length;
 };
 
@@ -263,14 +293,16 @@ export const pickOption = (
   options: readonly ListedOption[],
   pick: OptionPick,
 ): { readonly at: number } | { readonly refusal: OptionRefusal } => {
+  if (pick.refusal !== undefined) return { refusal: pick.refusal };
   const usable = options.flatMap((option, at) =>
     option.disabled || option.value === "" ? [] : [{ ...option, at }],
   );
   if (pick.list !== undefined && listKind(usable) !== pick.list)
     return { refusal: pick.list === "country" ? "not_country_list" : "not_region_list" };
   if (pick.list === "region") {
-    const share = usOrCanadaShare(usable);
-    if (pick.abroad === true ? share > 0.5 : share < 0.8) return { refusal: "not_region_list" };
+    const abroad = pick.abroad === true;
+    const share = usOrCanadaShare(usable, !abroad);
+    if (abroad ? share > 0.5 : share < 0.8) return { refusal: "not_region_list" };
   }
   const texts = pick.texts
     .map((text) => text.trim())
@@ -288,28 +320,37 @@ export const pickOption = (
 };
 
 /**
- * A US or Canadian region's code and name, from either, in any case. None for a region the
- * country's table doesn't hold.
+ * A US or Canadian region's code and every name it goes by (`namesOf`), from its code or any of
+ * those names, in any case. None for a region the country's table doesn't hold.
  */
-const bothForms = (forms: Readonly<Record<string, string>>, region: string) => {
-  const code = region.trim().toUpperCase();
-  const name = forms[code];
-  if (name !== undefined) return [code, name];
+const allForms = (country: string, forms: Readonly<Record<string, string>>, region: string) => {
+  const upper = region.trim().toUpperCase();
   const read = optionText(region);
-  return Object.entries(forms).find(([, candidate]) => optionText(candidate) === read) ?? [];
+  const code =
+    forms[upper] !== undefined
+      ? upper
+      : Object.keys(forms).find((candidate) =>
+          namesOf(country, candidate).some((name) => optionText(name) === read),
+        );
+  return code === undefined ? [] : [code, ...namesOf(country, code)];
 };
 
 /**
  * The pick for a billing field that is a native select, from the payer's details by slot: a
  * country by its code, its name or the code's English name, only among countries; a region only
- * among its country's regions, in the US and Canada by its code and its name, both found from
- * either in the country's table and nothing when the table holds neither, elsewhere by its full
- * name as held (`abroad`); a postal code as held. Undefined for any other slot, which only takes
- * typing.
+ * among its country's regions, in the US and Canada by its code and its names, all found from any
+ * in the country's table and nothing when the table holds none, elsewhere by its full name as
+ * held (`abroad`); a postal code as held. Undefined for any other slot, which only takes typing.
+ *
+ * Abroad, a list of another country's regions may name a region of the same name (Limburg is a
+ * Dutch and a Belgian province), and only a form that took the payer's country first shows its
+ * own: without `countrySet`, a step that set no country field, a region abroad refuses as
+ * `not_region_list`.
  */
 export const billingOptionPick = (
   slot: BillingSlot,
   detail: (slot: BillingSlot) => string | undefined,
+  countrySet = false,
 ): OptionPick | undefined => {
   const country = detail("billing_country")?.trim().toUpperCase();
   const held = (...texts: (string | undefined)[]) =>
@@ -326,9 +367,14 @@ export const billingOptionPick = (
   if (slot === "billing_region") {
     const region = detail("billing_region") ?? "";
     const forms = country === undefined ? undefined : regions[country];
-    return forms === undefined
-      ? { texts: held(region), list: "region", abroad: true }
-      : { texts: bothForms(forms, region), list: "region" };
+    if (country === undefined || forms === undefined)
+      return {
+        texts: held(region),
+        list: "region",
+        abroad: true,
+        ...(countrySet ? {} : { refusal: "not_region_list" as const }),
+      };
+    return { texts: allForms(country, forms, region), list: "region" };
   }
   if (slot === "billing_postal_code") return { texts: held(detail("billing_postal_code")) };
   return undefined;
