@@ -268,6 +268,8 @@ return {
  *   own options, so this call's code holds the date (`iso`).
  * - `choose`: ticks the checkboxes a sign-in code names among the named checkboxes of its field
  *   (`choicesCode`) and unticks the rest, so this call's code holds those choices' names (`names`).
+ * - `option`: lists a native select's options, or chooses the one at a place in that list
+ *   (`optionCode`), so this call's code holds that place and never the value the host matched.
  * - `untick`: unticks the checkboxes of a field that has a code picked from them, over a step that
  *   holds that field alone (`choiceBoxesCode`).
  * - `dismiss`: clicks a covering notice's own control (`dismissCode`).
@@ -348,6 +350,26 @@ export type AutofillFillCall =
       readonly kind: "choose";
       readonly index: number;
       readonly names: readonly string[];
+    }
+  | {
+      /**
+       * A native select whose option the host picks (`OptionPick`): with no `at`, lists the
+       * select's options as the page holds them, each one's value and label and whether a person
+       * could choose it, the place of the one chosen, and a digest of them all, and changes
+       * nothing; for anything but an enabled select of one choice it lists none. With `at`, only
+       * while the options' digest is still `digest`, it chooses the option at that place with the
+       * browser's own select action, which fires the page's input and change handlers, unless it
+       * is chosen already, waits `optionSettleMs` for the page's handlers, and reads whether the
+       * option chosen then has that one's value and label (`chosen`) or not (`reverted`). Options
+       * that changed since the listing it leaves as they are, and answers them listed again
+       * (`changed`); a select it can no longer choose in, or an option a person can't choose, it
+       * leaves as well (`unselectable`). A select action that threw may have changed the page
+       * (`failed`). Only the page's own options leave the page.
+       */
+      readonly kind: "option";
+      readonly index: number;
+      readonly at?: number;
+      readonly digest?: string;
     }
   | {
       /**
@@ -914,6 +936,68 @@ if (navigated && noticeFrame !== null) {
 await notice.locator.waitFor({ state: "hidden", timeout: 2000 }).catch(() => undefined);
 return { dismiss: "clicked", ...(emptied ? { emptied } : {}), url: primary.url() };`;
 
+/** How long the host gives the page's own handlers to settle once it chose an option. */
+const optionSettleMs = 200;
+/** The most options a listing holds, and the most characters of each one's value and label. */
+const maximumOptions = 1_000;
+const optionTextMax = 200;
+
+/**
+ * Page code: a native select's options (`option` call), or null for any other element, a select
+ * of several choices or a disabled one. A digest of the options as listed lets a later call tell
+ * the list is still the one the host matched. Page content only.
+ */
+const listOptionsCode = `(element) => {
+  if (!(element instanceof HTMLSelectElement) || element.multiple || element.matches(":disabled")) return null;
+  const options = Array.from(element.options).slice(0, ${maximumOptions}).map((option) => ({
+    value: option.value.slice(0, ${optionTextMax}),
+    label: option.label.slice(0, ${optionTextMax}),
+    disabled: option.disabled || option.hidden || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
+  }));
+  const text = JSON.stringify(options);
+  let digest = 2166136261;
+  for (let at = 0; at < text.length; at++) digest = Math.imul(digest ^ text.charCodeAt(at), 16777619) >>> 0;
+  return { options, selected: element.selectedIndex, digest: digest.toString(16) + ":" + options.length };
+}`;
+
+/** The `option` call's body: a listing, or the choice of the option at `at` with its read-back. */
+const optionCode = (index: number, at: number | undefined, digest: string | undefined) => {
+  const listed = `const select = fields[${index}].locator;
+const listed = () => select.evaluate(${listOptionsCode}, undefined, { timeout: ${elementReadMs} });`;
+  if (at === undefined)
+    return `${listed}
+try {
+  return { listed: await listed(), url: primary.url() };
+} catch {
+  return { listed: null, url: primary.url() };
+}`;
+  return `${listed}
+let before;
+try {
+  before = await listed();
+} catch {
+  return { option: "unselectable", url: primary.url() };
+}
+if (before === null) return { option: "unselectable", url: primary.url() };
+if (before.digest !== ${JSON.stringify(digest ?? "")}) return { option: "changed", listed: before, url: primary.url() };
+const chosen = before.options[${at}];
+if (chosen === undefined || chosen.disabled) return { option: "unselectable", url: primary.url() };
+try {
+  if (before.selected !== ${at}) await select.selectOption({ index: ${at} }, { timeout: 5000 });
+  await new Promise((resolve) => setTimeout(resolve, ${optionSettleMs}));
+  const after = await listed();
+  const now = after === null ? undefined : after.options[after.selected];
+  return {
+    option: now !== undefined && now.value === chosen.value && now.label === chosen.label ? "chosen" : "reverted",
+    url: primary.url(),
+    document: await documentStart(),
+  };
+} catch {
+  // The select action threw: the page may hold the choice, or part of what it fired.
+  return { option: "failed", url: primary.url() };
+}`;
+};
+
 const fillCallBody = (call: AutofillFillCall) => {
   if (call.kind === "dismiss") return dismissCode(call.selector);
   if (call.kind === "focus")
@@ -1060,6 +1144,7 @@ ${
 } catch {
   return { chosen: false, url: primary.url() };
 }`;
+  if (call.kind === "option") return optionCode(call.index, call.at, call.digest);
   if (call.kind === "date")
     return `try {
   // A date goes into whatever date control the page has, in the format the field takes.
