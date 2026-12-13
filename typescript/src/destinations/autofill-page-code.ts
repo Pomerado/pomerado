@@ -12,6 +12,7 @@ import {
   elementReadMs,
   frameCrossing,
   locateCode,
+  ownFormCode,
   questionTextCode,
 } from "./autofill-locate-code.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
@@ -203,11 +204,87 @@ for (const [index, field] of fields.entries()) {
 }`;
 
 /**
+ * Page code: `requiredLeft`, the words that label each control a card form requires that the step
+ * names none of, for a host that refuses a card form it can't fill whole (`runCardFill`'s
+ * `unfillableCheck`). The card form is the form field `at` belongs to (`ownFormCode`), else, for a
+ * field in no form, its whole document when that is a frame of its own, as a payment frame is; a
+ * field in no form on the tab's top document has none. A control counts when it takes text (an
+ * input of a typing kind, a select or a text area), is required (`required` or
+ * `aria-required="true"`), is seen, takes input and holds nothing. At most five, never a value,
+ * each named by the first of its label, ARIA label, placeholder, autocomplete and name whose words
+ * hold no run of four digits and no address. A check that fails names none, so the fill goes on as
+ * without it.
+ */
+const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
+  const anchor = foundFields[${at}];
+  if (anchor === undefined || !anchor.handle) return [];
+  const named = foundFields.filter((found) => found.frame === anchor.frame && found.handle).map((found) => found.handle);
+  const words = await anchor.locator.evaluate((element, named) => {
+    const ownForm = ${ownFormCode};
+    const form = ownForm(element);
+    const controls =
+      form !== null
+        ? Array.from(Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(form))
+        : window.top !== window
+          ? Array.from(document.querySelectorAll("input, select, textarea"))
+          : [];
+    const untyped = ["hidden", "checkbox", "radio", "submit", "button", "reset", "image", "file", "range", "color"];
+    ${controlNamingCode}
+    // Whether anyone sees the control: shown with some opacity, some size and on the page, never
+    // clipped to nothing, by its own clip or an ancestor's overflow, nor under an aria-hidden
+    // ancestor. A 1px control counts.
+    const seen = (control) => {
+      if (!control.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (control.closest('[aria-hidden="true"]') !== null) return false;
+      const box = control.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return false;
+      if (box.right + scrollX <= 0 || box.bottom + scrollY <= 0) return false;
+      for (let node = control; node !== null; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (/^rect\\(0px,? 0px,? 0px,? 0px\\)$/.test(style.clip) || /^inset\\((50|100)%\\)$/.test(style.clipPath)) return false;
+        if (node === control || ![style.overflowX, style.overflowY].some((overflow) => overflow === "hidden" || overflow === "clip")) continue;
+        const clipping = node.getBoundingClientRect();
+        if (Math.min(box.right, clipping.right) <= Math.max(box.left, clipping.left)) return false;
+        if (Math.min(box.bottom, clipping.bottom) <= Math.max(box.top, clipping.top)) return false;
+      }
+      return true;
+    };
+    // A label is page text: words holding a run of four digits, as a card's last four, or an
+    // address are never named.
+    const nameable = (word) => typeof word === "string" && word.trim() !== "" && !/\\d{4}|@/.test(word);
+    const left = [];
+    for (const control of controls) {
+      if (left.length === 5) break;
+      if (named.includes(control)) continue;
+      const takesText =
+        control instanceof HTMLInputElement
+          ? !untyped.includes(control.type)
+          : control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement;
+      if (!takesText || !(control.required || control.getAttribute("aria-required") === "true")) continue;
+      if (control.matches(":disabled") || control.closest("[inert]") !== null || control.readOnly === true) continue;
+      if (!seen(control)) continue;
+      // Only whether it holds a value leaves the page, never the value.
+      if (control.value !== "") continue;
+      const naming = controlNaming(control);
+      left.push(
+        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
+          control.tagName.toLowerCase(),
+      );
+    }
+    return left;
+  }, named, { timeout: ${elementReadMs} }).catch(() => []);
+  return words.map((word) => clip(word) ?? "(unlabelled field)");
+})();
+`;
+
+/**
  * Page code: the step's controls and visible native and ARIA actions, for the host and Guardian.
  * The page keeps the controls as found, with every form destination as found, under `observed`.
- * With `hostFillChecked`, it also answers the first field `hostFillSelectorsCode` found unsupported.
+ * With `hostFillChecked`, it also answers the first field `hostFillSelectorsCode` found unsupported,
+ * and with `requiredLeftOf`, the controls the card form requires that the step names none of, read
+ * in field `requiredLeftOf`'s form (`requiredLeftCode`).
  */
-const inspectCode = (hostFillChecked: boolean) => `await keep(observed, {
+const inspectCode = (hostFillChecked: boolean, requiredLeftOf?: number) => `${requiredLeftOf === undefined ? "" : requiredLeftCode(requiredLeftOf)}await keep(observed, {
   questions: fields.map(({ described }) => described.questionText ?? null),
   targets: { fields: fields.map(({ target }) => target), submit: submit === null ? null : submit.target },
   destinations: [submit, ...fields].flatMap((found) => found?.destinations ?? []),
@@ -247,7 +324,7 @@ return {
   ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
-  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}
+  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}${requiredLeftOf === undefined ? "" : "\n  ...(requiredLeft.length === 0 ? {} : { requiredLeft }),"}
   url: primary.url(),
   document: await documentStart(),
 };`;
@@ -1552,6 +1629,7 @@ export const autofillStepCode = (
     readonly typedAt: string;
   },
   hostFilled: readonly number[] = [],
+  requiredLeftOf?: number,
 ) => `${autofillPageCode(targetId, step.popup)}
 let popupTargetId;
 ${
@@ -1625,7 +1703,7 @@ if (
 )
   return { error: "not_found", target: "submit", located: submit.located, url: primary.url() };
 const located = { fields: fields.map((field) => field.located), submit: submit === null ? null : submit.located };
-${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
+${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
 
 /** What named a control when the host inspected it, each as `clip` keeps it. */
 export interface ControlIdentity {

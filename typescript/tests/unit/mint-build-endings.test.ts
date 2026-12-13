@@ -1337,6 +1337,24 @@ it("ends as host_refused on a card refill the host refused", async () => {
   expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "card_refill" }] });
 });
 
+// A checkout's card form that requires fields no card or billing slot covers can't be filled, and
+// asking the caller for them through prompts the host doesn't have can't help. With no other refusal
+// standing, the minter's host_refused report was refused as host_not_refused, so its only way out
+// was a caller question. The report now stands on the host's record of the card fill it refused.
+it("ends as host_refused on a card form whose required fields the host can't fill", async () => {
+  const explanation = "The card form requires a company name, which the host can't fill.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("report_blocked", { reason: "host_refused", explanation }, "report")][index] ??
+      prose("Stopping."),
+    { cardFieldsUnfillable: () => true },
+  );
+  const outcome = await f.run();
+  expect(f.requests).toHaveLength(1);
+  expect(outcome).toMatchObject({ blocked: { reason: "host_refused", explanation } });
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "card_fields" }] });
+});
+
 // A download over the host's own file caps is the host's limit, which no change to the source gets
 // past. A repair's host_refused report was refused as host_not_refused, so its minter could stop
 // only by asking the owner to narrow the request. The failed example now names the cap, and the
