@@ -2836,6 +2836,16 @@ export interface PublicationDecision {
   readonly failedChecks: readonly string[];
   readonly recovery: PublicationRecovery;
   /**
+   * Whether the harness counted it as the host's own publication checks refusing a step, toward a
+   * `host_refused` ending. False for a publication, an outage, Guardian's denial alone, an output
+   * the example could not make available, a refusal the host asks only once, the ask to test an
+   * HTTP version, a refusal the harness makes before the publication runs, and a submission the
+   * host already refused sent again unchanged after a later one got past that refusal. A Guardian
+   * denial that also carries a counted host refusal is true. Absent from a decision recorded before
+   * hosts kept it.
+   */
+  readonly hostChecksRefused?: boolean;
+  /**
    * A refusal's instruction as `finish_build` gave it to the minter, the host's own account of
    * what the refusal requires, screened and capped. Absent for a publication, a refusal the
    * answer carried no instruction for, and a decision recorded before hosts kept it.
