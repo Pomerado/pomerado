@@ -293,23 +293,28 @@ already asked for, or to solve a CAPTCHA.
      the step's entrypoint and the files they import. A probe nothing imports doesn't
      count, so keep page-reading probes in their own files under `explore/` or `scratch/`,
      never imported by the step that fills the card. Only an explore step before the card
-     is filled may read the page that way. A billing detail field in the card form that
-     takes typing is named in the same call as the card's other fields, and the host
-     fills it from the payer's billing profile: `billing_postal_code`, `cardholder_name`
-     (or `cardholder_given_name` and `cardholder_family_name` for a split name),
+     is filled may read the page that way. A billing detail field in the card form is
+     named in the same call as the card's other fields, and the host fills it from the
+     payer's billing profile: `billing_postal_code`, `cardholder_name` (or
+     `cardholder_given_name` and `cardholder_family_name` for a split name),
      `billing_address_line1`, `billing_address_line2`, `billing_city`, `billing_region`
      (state or province), `billing_country` (a two-letter code such as `US`) or
      `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
      checkout requires: a step that names one the payer's profile lacks fills nothing.
-     A billing country or state that is a select or combobox takes no slot, and neither
-     does a billing address field outside the card form: set those in the tool's own code
-     before the card fill, from the tool's own input for that detail (on a host that
-     fills inputs from the payer's profile, a payer input). A billing select inside the
-     payment processor's frame is set the same way, through the frame with a frame chain,
-     from the tool's own input; throw `OperationFailure` naming it only when the tool's
-     code can't set it. Use a slot for each billing field in the card form that takes
-     typing, and the tool's own input only for the rest, never both for one field: the
-     host types its slots after the tool's code and replaces what that code set.
+     A billing country, state or postal code that is a native `<select>` takes its slot
+     too, in the payment processor's frame as on the page: the host chooses the one
+     option that names the payer's detail, a country only in a list of countries and a
+     state only in a list of states, and the fill fails naming the field when no one
+     option does. A billing country or state that is a combobox or another custom
+     dropdown takes no slot, and neither does a billing address field outside the card
+     form: set those in the tool's own code before the card fill, from the tool's own
+     input for that detail (on a host that fills inputs from the payer's profile, a payer
+     input). Such a dropdown inside the payment processor's frame is set the same way,
+     through the frame with a frame chain, from the tool's own input; throw
+     `OperationFailure` naming it only when the tool's code can't set it. Use a slot for
+     each billing field in the card form that takes typing or is a native select, and the
+     tool's own input only for the rest, never both for one field: the host fills its
+     slots after the tool's code and replaces what that code set.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs
