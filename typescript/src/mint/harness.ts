@@ -4375,7 +4375,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * Why a step can't run the example it names, if it can't: `example` names one of the
        * request's other example inputs, on a write's act step, where the host claims them. Each
        * example's session opens once, and only after the session before it settled: confirmed its
-       * write or has nothing possibly sent, so a write left uncertain holds every later example.
+       * write or has nothing possibly sent, so a write left uncertain holds every later example. A
+       * host may let a session whose writes all read `not_sent` open once more (`rerun`).
        */
       const exampleRefusal = (submitted: ExecutionRequest) =>
         Effect.gen(function* () {
@@ -4398,10 +4399,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const step = named ?? 0;
           const input = (example: number) =>
             example === 0 ? request.businessInput : request.otherExampleInputs?.[example - 1];
-          if (examplesRun.includes(step))
-            return `${step === 0 ? "The caller's own input" : `Example ${step}`} already ran its write session, which never runs again. Nothing was executed.`;
+          const ranOnce = `${step === 0 ? "The caller's own input" : `Example ${step}`} already ran its write session, which never runs again. Nothing was executed.`;
+          const rerun = reopensExample(submitted) ? dependencies.otherExamples?.rerun : undefined;
+          if (
+            examplesRun.includes(step) &&
+            (rerun === undefined ||
+              examplesRun.filter((ran) => ran === step).length > 1 ||
+              reviewer
+                .tracked()
+                .some((write) => (write.example ?? 0) === step && write.effect !== "not_sent"))
+          )
+            return ranOnce;
           // The same input again would send the same write again.
-          if ([0, ...examplesRun].some((ran) => isDeepStrictEqual(input(ran), input(step))))
+          if (
+            rerun === undefined &&
+            [0, ...examplesRun].some((ran) => isDeepStrictEqual(input(ran), input(step)))
+          )
             return `Example ${step} is the same input as one that already ran, so it never runs. Nothing was executed.`;
           // The harness's own record too: a write of the current example that may have reached the
           // site holds the next one until the session confirmed its write.
@@ -4412,9 +4425,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               .some((write) => (write.example ?? 0) === currentExample() && write.effect !== "not_sent");
           const settled =
             !uncertain && (yield* dependencies.otherExamples?.settled ?? Effect.succeed(false));
-          return settled
-            ? undefined
-            : "The current write session may have sent a write it has not confirmed, so no other example runs until it is confirmed by its confirmation or a read-back. Nothing was executed.";
+          if (!settled)
+            return "The current write session may have sent a write it has not confirmed, so no other example runs until it is confirmed by its confirmation or a read-back. Nothing was executed.";
+          return rerun === undefined || (yield* rerun.allowed(submitted)) ? undefined : ranOnce;
         });
       /**
        * Why a step is refused as a repeat of a write: it runs an earlier write's entrypoint, or
@@ -4473,6 +4486,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /** Whether an act step runs another example than the session's, which opens its session. */
       const opensExample = (submitted: ExecutionRequest) =>
         submitted.purpose === "act" && (submitted.example ?? 0) !== currentExample();
+      /** Whether an act step opens again the session of an example that already ran. */
+      const reopensExample = (submitted: ExecutionRequest) =>
+        opensExample(submitted) && examplesRun.includes(submitted.example ?? 0);
       const reviewedExecution: typeof dependencies.reviewAndExecute = (
         submitted,
         onDispatch = () => Effect.void,
@@ -4484,9 +4500,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (submitted.purpose === "act" && (writeSession === "none" || opensExample(submitted)))
               ? (allowed) =>
                   Effect.uninterruptible(
-                    (submitted.example !== undefined && dependencies.otherExamples !== undefined
-                      ? dependencies.otherExamples.claim(submitted.example)
-                      : dependencies.claimExample
+                    (dependencies.otherExamples?.rerun !== undefined && reopensExample(submitted)
+                      ? dependencies.otherExamples.rerun.reopen(submitted.example ?? 0)
+                      : submitted.example !== undefined && dependencies.otherExamples !== undefined
+                        ? dependencies.otherExamples.claim(submitted.example)
+                        : dependencies.claimExample
                     ).pipe(
                       Effect.tap(() =>
                         Effect.sync(() => {
