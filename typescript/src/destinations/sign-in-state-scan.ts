@@ -111,6 +111,16 @@ const scanFrame = `({ deep, dismissed }) => {
     const own = attribute(element, "name") + " " + attribute(element, "id");
     return words.some((word) => own.includes(word));
   };
+  // A one-time code's word in a box's name or id names a code box, unless the name also names a login
+  // and the code's word sits only inside another word, as a login box named xotploginId holds "otp".
+  // As a word of its own or at the start or end of one, split at a non-letter or a lower-to-upper case
+  // change, as phoneOtp and loginotp hold it, it still names a code box.
+  const codeWords = ["otp", "totp", "2fa", "mfa"];
+  const namesCodeWord = (element) => named(element, codeWords) &&
+    (!named(element, ["email", "user", "login", "phone", "mobile"]) ||
+      [element.getAttribute("name"), element.getAttribute("id")]
+        .flatMap((own) => (own ?? "").split(/[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])/).map((part) => part.toLowerCase()))
+        .some((part) => codeWords.some((word) => part.startsWith(word) || part.endsWith(word))));
   const formOf = (element) => element.form ?? element.closest("form");
   const roots = [document];
   if (deep)
@@ -158,7 +168,7 @@ const scanFrame = `({ deep, dismissed }) => {
     const auto = attribute(element, "autocomplete").split(/\\s+/);
     const numeric = attribute(element, "inputmode") === "numeric" || type === "number" || type === "tel";
     if (type === "password") return "password";
-    if (auto.includes("one-time-code") || named(element, ["otp", "totp", "2fa", "mfa"])) return "code";
+    if (auto.includes("one-time-code") || namesCodeWord(element)) return "code";
     if (auto.some((token) => token.startsWith("bday")) || type === "date") return "date_of_birth";
     // Before a code by its name, as a postal_code or zipcode box is named for a code too.
     if (auto.includes("postal-code") || named(element, ["zip", "postal"])) return "zip";

@@ -111,6 +111,21 @@ test("a box whose label asks for a verification code reads as a code box, though
   expect((await scan()).fingerprint.boxes).toEqual([{ frame: site, kind: "code", role: "textbox", label: "~ verification code" }]);
 });
 
+test("a login box whose name holds a code's word inside another word reads as an identifier, and boxes named for a one-time code still read as code boxes", async ({
+  page,
+}) => {
+  const scan = await open(page, {
+    [site]: `<form><input name="xotploginId" type="text"><button>Continue</button></form>
+      <form><input name="phoneOtp" type="text"><button>Verify</button></form>
+      <form><input name="SMSOTPCode" type="text"><button>Verify</button></form>`,
+  });
+  expect((await scan()).fingerprint.boxes).toEqual([
+    { frame: site, kind: "code", role: "textbox" },
+    { frame: site, kind: "code", role: "textbox" },
+    { frame: site, kind: "identifier", takes: "other" },
+  ]);
+});
+
 test("the scan reads a frame on a listed sign-in origin by its origin, and no other site's frame", async ({
   page,
 }) => {
