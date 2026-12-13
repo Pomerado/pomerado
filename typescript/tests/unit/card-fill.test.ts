@@ -5,6 +5,7 @@ import type { AutofillStep, FillSlot } from "../../src/destinations/autofill-ste
 import { makeRunCardHandles, runCardFill, scriptAnswers } from "../../src/destinations/card-fill.js";
 import type { CardFillFields, CardFillReview } from "../../src/destinations/card-fill.js";
 import {
+  billingSlots,
   isCardSlot,
   onPaymentFrameOrigin,
   paymentFrameOrigins,
@@ -61,8 +62,9 @@ const stripeFields = [
  */
 const scriptedPage = (
   options: {
-    /** From this call on: the inspection of the last field alone, its focus, then the read. */
+    /** From this call on: the inspection of the last `alone` fields, one unless set, each one's focus, then the read. */
     readonly lastAloneAt?: number;
+    readonly alone?: number;
     /** The call from which the last field takes typing; before it, the field is disabled. */
     readonly lastEditableAt?: number;
     readonly frameUrl?: string;
@@ -101,13 +103,13 @@ const scriptedPage = (
         Effect.sync(() => {
           calls.push(code);
           const alone = calls.length - (options.lastAloneAt ?? Infinity);
+          const last = options.alone ?? 1;
           if (alone >= 0)
-            return (
-              [
-                { fields: targets(frameUrl).slice(-1), submit: null, buttons: [], url: topUrl },
-                { focused: true, url: topUrl },
-              ][alone] ?? { submit: "none", url: topUrl }
-            );
+            return alone === 0
+              ? { fields: targets(frameUrl).slice(-last), submit: null, buttons: [], url: topUrl }
+              : alone <= last
+                ? { focused: true, url: topUrl }
+                : { submit: "none", url: topUrl };
           if (calls.length === options.swappedAt)
             return {
               changed: {
@@ -167,8 +169,10 @@ const stripeStep = (handle: (id: keyof typeof cardAnswers) => string) => ({
 const run = (
   options: {
     readonly lastAloneAt?: number;
+    readonly alone?: number;
     readonly lastEditableAt?: number;
     readonly billingPostalCode?: string;
+    readonly billing?: Parameters<typeof runCardFill>[0]["billing"];
     readonly frameUrl?: string;
     readonly topUrl?: string;
     readonly ancestors?: readonly string[];
@@ -209,6 +213,7 @@ const run = (
       },
       ...(options.fillVia === undefined ? {} : { fillVia: options.fillVia }),
       billingPostalCode: options.billingPostalCode,
+      billing: options.billing,
       ...(options.checkoutOrigins === undefined ? {} : { checkoutOrigins: options.checkoutOrigins }),
       page,
       keyboard: {
@@ -690,6 +695,52 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect(answered.typed).toEqual(["4242 4242 4242 4242", "12/34", "123", "94110"]);
   });
 
+  it("types each of the payer's billing details itself once the host filled the card", async () => {
+    const { filledBy, fillVia } = hostFill();
+    for (const slot of billingSlots) {
+      const step = () => ({
+        fields: [
+          { selector: "#payment-numberInput", slot: "card_number" as const },
+          { selector: "#payment-expiryInput", slot },
+        ],
+        total,
+      });
+      const { outcome, typed } = run({ step, fillVia, billing: { [slot]: `${slot} value` }, lastAloneAt: 2 });
+      expect(JSON.parse((await outcome).observations).fields).toEqual(
+        ["card_number", slot].map((filledSlot) => ({ slot: filledSlot, status: "filled" })),
+      );
+      expect(typed).toEqual([`${slot} value`]);
+    }
+    expect(filledBy.map(({ step }) => step.fields.map(({ slot }) => slot))).toEqual(billingSlots.map(() => ["card_number"]));
+
+    // A name and a street beside the card, typed in the step's order, never in what Guardian or the page sees.
+    const billed = () => ({
+      fields: [
+        { selector: "#payment-numberInput", slot: "card_number" as const },
+        { selector: "#payment-expiryInput", slot: "card_expiry" as const },
+        { selector: "#payment-cvcInput", slot: "cardholder_name" as const },
+        { selector: "#payment-postalCodeInput", slot: "billing_address_line1" as const },
+      ],
+      total,
+    });
+    const billing = { cardholder_name: "Pat Example", billing_address_line1: "1 Main St", billing_city: "Springfield" };
+    const both = run({ step: billed, fillVia, billing, lastAloneAt: 2, alone: 2 });
+    expect((await both.outcome).status).toBe("filled");
+    expect(both.typed).toEqual(["Pat Example", "1 Main St"]);
+    expect(both.calls).toHaveLength(5);
+    expect(JSON.stringify([both.reviews, both.calls])).not.toMatch(/Pat Example|1 Main St/u);
+
+    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it.
+    for (const lacking of [{ cardholder_name: "Pat Example" }, { ...billing, billing_address_line1: "  " }]) {
+      const missing = run({ step: billed, fillVia, billing: lacking });
+      expect(JSON.parse((await missing.outcome).observations).message).toBe(
+        "The host typed nothing: it has no billing address line1 to fill.",
+      );
+      expect([missing.calls, missing.reviews]).toEqual([[], []]);
+    }
+    expect(filledBy).toHaveLength(billingSlots.length + 1);
+  });
+
   it("lets a postal field take typing only once the host filled the card", async () => {
     const slots = ["card_number", "card_expiry", "card_cvc", "billing_postal_code"];
     const { filledBy, fillVia } = hostFill();
@@ -779,7 +830,7 @@ describe("the execute request", () => {
     expect(Either.isLeft(decoded)).toBe(true);
   });
 
-  it("takes a billing postal code slot only beside a card slot", () => {
+  it("takes the payer's billing details only beside a card slot", () => {
     const decode = (slots: readonly string[]) =>
       Either.isRight(
         Schema.decodeUnknownEither(ExecutionRequest)({
@@ -790,7 +841,12 @@ describe("the execute request", () => {
           },
         }),
       );
-    expect([decode(["card_number", "billing_postal_code"]), decode(["billing_postal_code"])]).toEqual([true, false]);
+    expect([
+      decode(["card_number", "billing_postal_code"]),
+      decode(["card_number", "card_expiry", "card_cvc", ...billingSlots]),
+      decode(["billing_postal_code"]),
+      decode(["cardholder_name", "billing_address_line1", "billing_postal_code"]),
+    ]).toEqual([true, true, false, false]);
   });
 });
 

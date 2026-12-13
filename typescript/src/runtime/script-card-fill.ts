@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { AutofillPopup } from "../destinations/autofill-contracts.js";
+import { cardSlots, isBillingSlot } from "../destinations/payment-frames.js";
 
 /**
  * A published script's card fill (`fillCard`): the script names each card field's selector and
@@ -21,20 +22,26 @@ const CardFillTotal = Schema.Struct({
 });
 export type CardFillTotal = typeof CardFillTotal.Type;
 
-/** One to five card fields, each its own selector, none naming the same card part twice. */
-const cardFields = <A, I>(field: Schema.Schema<A, I>, part: (field: A) => string, message: string) =>
+/** One to `most` card fields, each its own selector, none naming the same card part twice. */
+const cardFields = <A, I>(
+  field: Schema.Schema<A, I>,
+  part: (field: A) => string,
+  message: string,
+  most: number,
+) =>
   Schema.Array(field).pipe(
     Schema.minItems(1),
-    Schema.maxItems(5),
+    Schema.maxItems(most),
     Schema.filter((fields) => new Set(fields.map(part)).size === fields.length, {
       message: () => message,
     }),
   );
 
 /**
- * A card-fill step's fields: each the handle of a card answer (`handleField`), each handle once,
- * or each the card slot a host fills from a payment method, each slot once, with the checkout's
- * total. A checkout that splits the expiry into a month and a year field names both, and no whole
+ * A card-fill step's fields: one to five, each the handle of a card answer (`handleField`), each
+ * handle once; or each the card slot a host fills from a payment method, each slot once, with the
+ * checkout's total. Slots name at least one part of the card besides the payer's billing details,
+ * and a checkout that splits the expiry into a month and a year field names both, and no whole
  * expiry. On a checkout the site opened in a pop-up, either names that pop-up as a sign-in step
  * does.
  */
@@ -44,29 +51,20 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
   Schema.Union(
     Schema.Struct({
       popup: Schema.optional(AutofillPopup),
-      fields: cardFields(handleField, (field) => field.handle, "name each card handle once"),
+      fields: cardFields(handleField, (field) => field.handle, "name each card handle once", 5),
     }),
     Schema.Struct({
       popup: Schema.optional(AutofillPopup),
       fields: cardFields(
-        Schema.Struct({
-          selector: Selector,
-          slot: Schema.Literal(
-            "card_number",
-            "card_expiry",
-            "card_expiry_month",
-            "card_expiry_year",
-            "card_cvc",
-            "billing_postal_code",
-          ),
-        }),
+        Schema.Struct({ selector: Selector, slot: Schema.Literal(...cardSlots) }),
         (field) => field.slot,
         "name each card slot once",
+        cardSlots.length,
       ),
       total: CardFillTotal,
     }).pipe(
-      Schema.filter((step) => step.fields.some((field) => field.slot !== "billing_postal_code"), {
-        message: () => "name a card slot besides the billing postal code",
+      Schema.filter((step) => step.fields.some((field) => !isBillingSlot(field.slot)), {
+        message: () => "name a card slot besides the billing details",
       }),
       Schema.filter(
         (step) => {
@@ -99,7 +97,7 @@ const FieldReport = Schema.Struct({
 export const ScriptCardFillAnswer = Schema.Union(
   Schema.Struct({
     outcome: Schema.Literal("filled"),
-    fields: Schema.Array(FieldReport).pipe(Schema.maxItems(5)),
+    fields: Schema.Array(FieldReport).pipe(Schema.maxItems(cardSlots.length)),
   }),
   Schema.Struct({
     outcome: Schema.Literal("refused", "failed", "uncertain"),

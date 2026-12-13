@@ -190,9 +190,12 @@ export interface KernelOperationContext<
   /**
    * Fills the caller's payment method into the card fields of the site's own checkout, on a host
    * that fills the card from a payment method. Pass each field's own selector, even inside a
-   * payment processor's frame, with its slot (card_number, card_expiry, card_cvc or
-   * billing_postal_code, which the host fills from the payer's billing address), each slot once,
-   * and the order total the checkout shows, or, when it asks for the card before a final total,
+   * payment processor's frame, with its slot (card_number, card_expiry, card_cvc, or one of the
+   * payer's billing details the host fills from the payer's billing profile: billing_postal_code,
+   * cardholder_name, cardholder_given_name, cardholder_family_name, billing_address_line1,
+   * billing_address_line2, billing_city, billing_region, billing_country (its two-letter code),
+   * billing_country_name, billing_email or billing_phone), each slot once, at least one a part of
+   * the card, and the order total the checkout shows, or, when it asks for the card before a final total,
    * the caller's limit or the amount it shows so far (caller-input skill). An expiry split into a
    * month and a year field takes card_expiry_month and card_expiry_year in place of card_expiry:
    * the host fills the month as two digits and the year as four. The host fills only when the page's top document
@@ -842,7 +845,7 @@ const scriptFillCard =
     });
     if (Either.isLeft(request))
       throw new OperationFailure(
-        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
+        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots, each once, with the checkout's total",
         { dispatch: "not_sent" },
       );
     const resume = options.deadline.suspend();

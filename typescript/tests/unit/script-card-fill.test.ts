@@ -195,7 +195,7 @@ describe("a script's card questions and fillCard", () => {
     );
     expect(called).toBe(false);
     expect(Either.isLeft(result) && result.left.message).toBe(
-      "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
+      "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots, each once, with the checkout's total",
     );
     const plain = booking.replace(`handle: answer.cvc`, `handle: answer.code`);
     const second = await run(plain, () =>
@@ -244,6 +244,7 @@ describe("a script's card questions and fillCard", () => {
     ["mixes a handle with a slot", { ...slots, fields: [slots.fields[0], { selector: "#cvc", handle: "{{card.c1}}" }] }],
     ["names slots without the total", { fields: slots.fields }],
     ["names a slot twice", { ...slots, fields: [slots.fields[0], slots.fields[0]] }],
+    ["names only the payer's billing details", { ...slots, fields: [{ selector: "#name", slot: "cardholder_name" }, { selector: "#zip", slot: "billing_postal_code" }] }],
     ["names an expiry month without its year", { ...slots, fields: [...slots.fields, { selector: "#month", slot: "card_expiry_month" }] }],
     ["names an expiry year without its month", { ...slots, fields: [...slots.fields, { selector: "#year", slot: "card_expiry_year" }] }],
     [

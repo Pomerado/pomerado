@@ -293,10 +293,14 @@ already asked for, or to solve a CAPTCHA.
      the step's entrypoint and the files they import. A probe nothing imports doesn't
      count, so keep page-reading probes in their own files under `explore/` or `scratch/`,
      never imported by the step that fills the card. Only an explore step before the card
-     is filled may read the page that way. A ZIP
-     or postal-code field in the card form is slot `billing_postal_code`, named in the
-     same call as the card's other fields: the host fills it from the payer's billing
-     address.
+     is filled may read the page that way. A billing detail field in the card form that
+     takes typing is named in the same call as the card's other fields, and the host
+     fills it from the payer's billing profile: `billing_postal_code`, `cardholder_name`
+     (or `cardholder_given_name` and `cardholder_family_name` for a split name),
+     `billing_address_line1`, `billing_address_line2`, `billing_city`, `billing_region`
+     (state or province), `billing_country` (a two-letter code such as `US`) or
+     `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
+     checkout requires: a step that names one the payer's profile lacks fills nothing.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs
