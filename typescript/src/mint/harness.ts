@@ -2807,6 +2807,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const recordDecision = (pending: Omit<PublicationDecision, "decisionId" | "decidedAt">) =>
         Effect.gen(function* () {
           const decision: PublicationDecision = {
+            // Only a refusal of the host's own publication checks sets it; no other decision is one.
+            hostChecksRefused: false,
             ...pending,
             decisionId: randomUUID(),
             decidedAt: yield* Clock.currentTimeMillis,
@@ -7627,26 +7629,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 publication._tag === "Right"
                   ? undefined
                   : (publication.left.reason ?? publication.left.review?.reason);
-              pendingDecision = {
-                outcome: publication._tag === "Right" ? "published" : "refused",
-                code: publication._tag === "Right" ? "Published" : publication.left.code,
-                ...(reason === undefined ? {} : { reason }),
-                executionId: evidence.executionId,
-                ...(reviewId === undefined ? {} : { reviewId }),
-                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
-                recovery:
-                  publication._tag === "Right"
-                    ? "none"
-                    : publication.left.reviewFailure === "InvalidOutcome"
-                      ? "correct_source"
-                      : publication.left.code === "ReviewUnavailable" ||
-                          publication.left.code === "CaptureUnavailable" ||
-                          publicationOutage(publication.left)
-                        ? "retry"
-                        : publication.left.code === "ReviewDenied"
-                          ? "guardian_feedback"
-                          : refusalRecovery(reason, buildEffect === "write"),
-              };
               // The host's own publication checks refused it, as a sign-in that fails on a new
               // browser: neither Guardian's decision nor an outage. An output the example could not
               // make available is an infrastructure gap, a refusal the host asks only once, such
@@ -7666,6 +7648,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         !httpVersionAskReasons.has(refusal.reason ?? ""),
                     );
               const hostChecksRefused = hostRefusal !== undefined;
+              pendingDecision = {
+                outcome: publication._tag === "Right" ? "published" : "refused",
+                code: publication._tag === "Right" ? "Published" : publication.left.code,
+                ...(reason === undefined ? {} : { reason }),
+                executionId: evidence.executionId,
+                ...(reviewId === undefined ? {} : { reviewId }),
+                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
+                hostChecksRefused,
+                recovery:
+                  publication._tag === "Right"
+                    ? "none"
+                    : publication.left.reviewFailure === "InvalidOutcome"
+                      ? "correct_source"
+                      : publication.left.code === "ReviewUnavailable" ||
+                          publication.left.code === "CaptureUnavailable" ||
+                          publicationOutage(publication.left)
+                        ? "retry"
+                        : publication.left.code === "ReviewDenied"
+                          ? "guardian_feedback"
+                          : refusalRecovery(reason, buildEffect === "write"),
+              };
               // A submission the host already refused, sent again with nothing changed after a
               // later finish_build got past that refusal, is refused the same way again: no new
               // host refusal, so a minter cannot make a basis for host_refused by repeating one.
