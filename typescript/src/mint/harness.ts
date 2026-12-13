@@ -6088,7 +6088,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       });
       /**
        * Each case Guardian denied in a live test batch, by version and case digest: the host's own
-       * reruns never send it again until the case changes.
+       * reruns never send it again until the case changes or a later batch Guardian allows runs it.
        */
       const deniedLiveTestCases = new Set<string>();
       const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
@@ -6362,6 +6362,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 "Guardian denied this batch, so nothing ran. Fix what the rationale names (often an input that names or guesses a private value, or a case that would change the site), then run again.",
             });
           }
+          // Guardian allowed these cases as written, so a denial of them before stands no longer.
+          for (const testCase of selected)
+            deniedLiveTestCases.delete(deniedCaseKey(request.entrypoint, testCase));
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
           if (rerun === undefined) {
             readStepDenied = false;
@@ -6738,7 +6741,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * taking at most `maximumRerunMs` in all. It leaves out a case Guardian denied as written, a
        * next-page case while the tool's schemas name no cursor, and, on a signed-in read, an input
        * its batches have not run yet, which would spend the account's few. A batch Guardian denies
-       * is not sent again; one that does not run for any other reason ends the reruns. Each batch
+       * is not sent again; one that does not run for any other reason ends the reruns. A group whose
+       * longer limit no longer fits before the reruns' deadline is skipped, never run at the host's
+       * shorter one. Each batch counts toward a host's own cap on batches, as the minter's do, so
+       * on a host that caps them the reruns may leave the minter fewer. Each batch
        * leaves the minter's own state as it was (`runLiveTests`'s `rerun`). A failure is reported
        * and never stops the publication.
        */
@@ -6757,7 +6763,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             now + attemptLeft - publicationReviewReserveMs,
           );
           const signedInRead = signedIn();
-          const ran = { batches: 0, cases: 0, denied: 0 };
+          const ran = { batches: 0, cases: 0, denied: 0, skipped: 0 };
           for (const { version, entrypoint: versionEntrypoint } of evidence.record.versions) {
             if (versionEntrypoint === undefined) continue;
             const shape = yield* liveTestShape(versionEntrypoint, file.resultsList);
@@ -6781,7 +6787,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               const limit = records.get(testCase.id)?.caseSeconds ?? null;
               byLimit.set(limit, [...(byLimit.get(limit) ?? []), testCase]);
             }
-            for (const [caseSeconds, group] of byLimit)
+            for (const [caseSeconds, group] of byLimit) {
+              // A case that needs a longer limit than is left is left as it is, never run short.
+              const limitFits =
+                caseSeconds === null ||
+                (yield* batchCaseMs(host, deadlineAt, caseSeconds)) !== undefined;
+              if (!limitFits) {
+                ran.skipped += group.length;
+                continue;
+              }
               for (let start = 0; start < group.length; start += maximumBatchCases) {
                 const batch = group.slice(start, start + maximumBatchCases);
                 const answer = yield* runLiveTests(
@@ -6803,6 +6817,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ran.batches += 1;
                 ran.cases += batch.length;
               }
+            }
           }
           return { ...ran, stopped: null };
         }).pipe(
@@ -6813,6 +6828,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   batches: 0,
                   cases: 0,
                   denied: 0,
+                  skipped: 0,
                   stopped: "failed",
                   failure: Reflect.get(Object(Cause.squash(cause)), "_tag") ?? "unknown",
                 }),

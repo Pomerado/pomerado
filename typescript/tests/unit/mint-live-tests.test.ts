@@ -4348,6 +4348,126 @@ it("leaves stale cases as they are when a rerun would eat the review's time", as
   expect(published.seen[0]?.coverage).toContain("0 pass, 0 fail, 0 inconclusive, 4 stale");
 });
 
+// A denial holds a case back from the host's reruns only until a batch Guardian allows runs it.
+it("reruns a stale case Guardian denied once and allowed when run again unchanged", async () => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const inner = liveTestHost({});
+  let calls = 0;
+  const host: LiveTestHost = {
+    ...inner.host,
+    run: (batch) => {
+      calls += 1;
+      return calls === 1
+        ? Effect.succeed({ status: "review_denied" as const, rationale: "Guardian denied this once." })
+        : inner.host.run(batch);
+    },
+  };
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "denied"),
+          call("live_tests", runAll, "allowed"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  // The allowed batch, then the host's rerun of all four on the edited source.
+  expect(inner.batches.map((batch) => batch.cases.length)).toEqual([4, 4]);
+  expect(published.seen[0]?.coverage).toContain("4 pass, 0 fail, 0 inconclusive;");
+});
+
+/**
+ * Two cases that last ran with a longer limit, two with the host's own, all stale after an edit,
+ * reran by the host before the review: `deny` lists the rerun batches Guardian denies, by their
+ * limit, and `leftMs` is the attempt's time past the review's reserve.
+ */
+const rerunWithLimits = async (options: { readonly deny?: "long"; readonly leftMs: number }) => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const inner = liveTestHost({});
+  let calls = 0;
+  const host: LiveTestHost = {
+    ...inner.host,
+    maxCaseTimeoutMs: 300_000,
+    run: (batch) => {
+      calls += 1;
+      return calls > 2 && options.deny === "long" && batch.caseTimeoutMs !== undefined
+        ? Effect.succeed({ status: "review_denied" as const, rationale: "Denied." })
+        : inner.host.run(batch);
+    },
+  };
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", { ...runAll, cases: ["case-1", "case-2"], caseSeconds: 120 }, "slow"),
+          call("live_tests", { ...runAll, cases: ["case-3", "case-4"] }, "fast"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(publicationReviewReserveMs + options.leftMs),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  return {
+    reruns: inner.batches.slice(2).map((batch) => ({
+      cases: batch.cases.map(({ id }) => id),
+      caseTimeoutMs: batch.caseTimeoutMs,
+    })),
+    coverage: published.seen[0]?.coverage,
+  };
+};
+
+it("reruns each case with the longer limit it last ran with, in a batch of its own", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ leftMs: 30 * 60_000 });
+  expect(reruns).toEqual([
+    { cases: ["case-1", "case-2"], caseTimeoutMs: 120_000 },
+    { cases: ["case-3", "case-4"], caseTimeoutMs: undefined },
+  ]);
+  expect(coverage).toContain("4 pass, 0 fail, 0 inconclusive;");
+});
+
+it("goes on to the next rerun batch when Guardian denies one", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ deny: "long", leftMs: 30 * 60_000 });
+  expect(reruns).toEqual([{ cases: ["case-3", "case-4"], caseTimeoutMs: undefined }]);
+  expect(coverage).toContain("2 pass, 0 fail, 0 inconclusive, 2 stale");
+});
+
+// With time for the host's own limit but not the longer one, those cases stay stale rather than
+// run short and fail on the limit.
+it("leaves a case whose longer limit no longer fits as it is", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ leftMs: 90_000 });
+  expect(reruns).toEqual([{ cases: ["case-3", "case-4"], caseTimeoutMs: undefined }]);
+  expect(coverage).toContain("2 pass, 0 fail, 0 inconclusive, 2 stale");
+});
+
 // A host can hold publication review while a counted case fails on the source being published
 // (`LiveTestHost.holdReviewOnFailingCases`). The review would deny such a build on that case
 // anyway, as a schema mismatch at the line it threw from, after minutes of review time. So
