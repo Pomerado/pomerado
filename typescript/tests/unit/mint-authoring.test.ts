@@ -1784,7 +1784,10 @@ it("has every unoffered-value rule name the task-asked substitute exception", as
   const instead =
     "A write follows the site's preselected substitute instead when the caller's own task asks for whatever the site ends up with (writes skill).";
   expect(text("core")).toContain(
-    `Never pick a near match, the page's default or the first option; the same proper noun in another usual form is not a near match (input schema above). ${instead} A broader choice that covers the value`,
+    `The same proper noun in another usual form is not a near match (input schema above). ${instead} - An option the page still shows`,
+  );
+  expect(text("caller-input")).toContain(
+    `never click, type or wait for a value the page did not offer. ${instead} Never pick another value`,
   );
   expect(text("core")).toContain(
     `A write treats it as the site's no to a valid request (writes skill), with the selectable options as its alternatives. Neither picks another value for the caller; ${only} - For an input whose options depend on another`,
@@ -1912,7 +1915,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). A value not among the options at all, or made of several of them,",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -2118,15 +2121,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["3b1884d5b8ff299c14c7817f237be359f8bffac2d3d7c273eb670c80e108dfe6", "core"],
-    ["1b957c9a831be570004ce14c790250dbbdebd34dad5c4ae92a2c47506b42058c", "search"],
+    ["eaf1e8948cb659d9d2936ca65e3558c0ca0a0134412722b0c015620674be40ce", "core"],
+    ["2ecd6c24dcba9281a0c20de104c8db0a79d879bc92d45c316c03fae43476e57e", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
-    ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
+    ["aaae60d3c6e558ff78e58f5457ed77b38474718018c51196755f7a47819b86ef", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["6730239e5da47bb548820d6cdaca89ddff22e0c7c4fccb957a4cced005e31b53", "caller-input"],
+    ["8f32e306cf2aac0cd55af8b90ec85529d9de9940fe44b853cd719feccdbc6f70", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
@@ -2270,7 +2273,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["7a3cb7c6b6b059b9d5379cea6e2f9c9c875c7c260ed191adf2db699d32a8fe9e", "search"],
+    ["53ea72286d01ee4198e446ebcdb47dd2fff4a082bdf93bb82250cfbd8c77ff4d", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(

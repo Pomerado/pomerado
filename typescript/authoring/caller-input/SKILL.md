@@ -141,14 +141,26 @@ separately are both applied as given, even when they're far apart.
      error for that page and never waits out a timeout for controls the page won't show. This
      holds for signed-in tools and writes too.
 
-   Never pick another value for the caller, such as a near match, the page's default or the
-   first option, except a value that matches several site entries equally, where a read may
-   take the first and return the one it used, or a read's looser match, returning the option it
-   used, but never for an address, pickup or drop-off value (core skill), and never report a
-   refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
+   **Choices the site offers.** Whenever the site offers a set of choices for something the
+   caller specified, of any kind, such as a store, region, category, variant or filter value,
+   read the choices the page offers for it before acting on the value, then:
+   - apply the caller's value when it is one of them;
+   - when the value is made of several of them, such as a whole area the site splits into
+     parts, cover every one: select each, or run each and merge, and return what was covered;
+   - when several are alternatives for it and only one can apply, such as the stores near a
+     caller's location, refuse with them as `available`, or ask (below);
+   - otherwise refuse at once with `InvalidInput`, `field` and `available`, the choices offered:
+     never click, type or wait for a value the page did not offer. A write follows the site's
+     preselected substitute instead when the caller's own task asks for whatever the site ends
+     up with (writes skill).
+
+   Never pick another value for the caller, such as a near match, the page's default, the first
+   option or one part of several, except a value that matches several site entries equally, where
+   a read may take the first and return the one it used, or a read's looser match, returning the
+   option it used, but never for an address, pickup or drop-off value (core skill). Never report
+   a refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
    flag or a "best-effort" or "lookup-only" description. The cases above that return results
-   with what
-   applied, and a declared refusal, are the only exceptions.
+   with what applied, and a declared refusal, are the only exceptions.
 
 ## Ask the caller during a run
 
