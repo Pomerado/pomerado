@@ -148,7 +148,7 @@ separately are both applied as given, even when they're far apart.
    - when the value is made of several of them, such as a whole area the site splits into
      parts, cover every one: select each, or run each and merge, and return what was covered;
    - when several are alternatives for it and only one can apply, such as the stores near a
-     caller's location, refuse with them as `available`, or ask (below);
+     caller's location, refuse with them as `available`;
    - otherwise refuse at once with `InvalidInput`, `field` and `available`, the choices offered:
      never click, type or wait for a value the page did not offer. A write follows the site's
      preselected substitute instead when the caller's own task asks for whatever the site ends

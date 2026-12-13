@@ -119,11 +119,12 @@ have their key fields, filled in and holding still (`waitForRows`). When the sit
 as suggestions rather than matches, such as "no exact matches, showing similar items", return
 that. A search the site answers with another page in place of its results, such as a category
 or brand page, lists that page's products as the results, with that page's name as
-`applied_query` and `query_corrected` true (below). A page that offers only choices, such as
-subcategories, covers them all as "Choices the site offers" in the caller-input skill says,
-through the site's own view of every result when it has one, never by picking one. Keep the matches apart from related items, recommendations and sponsored carousels, and
-mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
-skill's "Results, related records and groups" says. Check that the
+`applied_query` and `query_corrected` true (below). A search the site answers with a page that
+offers only choices, such as subcategories, returns the results of every choice, through the
+site's own view of all of them when it has one, never by picking one. Keep the matches apart
+from related items, recommendations and sponsored carousels, and mark a card that stands for
+a group of variants, such as "6 flavors" or "3 colors", as the core skill's "Results, related
+records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search

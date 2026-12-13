@@ -1915,7 +1915,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). A value not among the options at all, or made of several of them,",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). A value made of several of the options is covered as \"Choices the site offers\" in the caller-input skill says.",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -2121,15 +2121,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["eaf1e8948cb659d9d2936ca65e3558c0ca0a0134412722b0c015620674be40ce", "core"],
-    ["2ecd6c24dcba9281a0c20de104c8db0a79d879bc92d45c316c03fae43476e57e", "search"],
+    ["fd8a9697112b40b7fda39f0fcc33e20b5699700980223ac6769571aa3fff13c0", "core"],
+    ["e30a21620ce1401cb5d1e504021c56436d815398569f21ef988f73df291ffbba", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
-    ["aaae60d3c6e558ff78e58f5457ed77b38474718018c51196755f7a47819b86ef", "testing"],
+    ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["8f32e306cf2aac0cd55af8b90ec85529d9de9940fe44b853cd719feccdbc6f70", "caller-input"],
+    ["9c9a04b6c3aa541001536774d653d654d7833b624c9b9ce94100d460b8df0b29", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
@@ -2273,7 +2273,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["53ea72286d01ee4198e446ebcdb47dd2fff4a082bdf93bb82250cfbd8c77ff4d", "search"],
+    ["b20abae7a0c07449fb0f6367323ff6a7d4e92c662839a4eaf1207ccb4458954a", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(

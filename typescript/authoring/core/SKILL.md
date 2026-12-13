@@ -776,10 +776,10 @@ that depends on them:
    shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them
    itself, not through a picker, never with matching of your own; several matches
    are the caller's choice, asked or refused with them as `available`, but the same option listed
-   more than once is one match (input schema above). A value not among the options at all, or
-   made of several of them, goes as "Choices the site offers" in the caller-input skill says,
-   refused before any commit mark with `available` every option the page currently offers as
-   selectable, exactly as shown. Leave disabled, sold-out and other unselectable options out of
+   more than once is one match (input schema above). A value made of several of the options is
+   covered as "Choices the site offers" in the caller-input skill says. A value not among them at
+   all is refused before any commit mark with `available` every option the page currently offers
+   as selectable, exactly as shown. Leave disabled, sold-out and other unselectable options out of
    `available`, and say in the message that they were left out. The same proper noun in another
    usual form is not a near match (input schema above). A write follows the site's preselected
    substitute instead when the caller's own task asks for whatever the site ends up with

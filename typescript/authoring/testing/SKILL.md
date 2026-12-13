@@ -222,8 +222,8 @@ swapped or the domain as a subdomain of an unrelated host, expecting `invalid_in
 An input whose choices come from the site, such as a store, region or filter value the schema
 takes as a string, answers a made-up value the site does not offer within seconds, with
 `invalid_input` listing the choices offered, never a wait for that value, a timeout or another
-value picked (caller-input skill, "Choices the site offers"). A host may run such a value
-itself, and such a case can be the made-up value of the no-results case. An input is covered by a
+value picked (caller-input skill, "Choices the site offers"). Such a case can be the made-up
+value of the no-results case. An input is covered by a
 case that uses it, or changes it from its default: its other values, such as each order a sort
 offers, need no case or `notTested` entry of their own unless one opens a page with a different
 structure (other fields or sections), never one that only reorders or filters the same rows.
