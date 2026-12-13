@@ -949,7 +949,7 @@ it("never takes the first or a looser match for an address, pickup or drop-off v
   const text = (name: string) =>
     (contents(skills)[skills.findIndex((skill) => skill.name === name)] ?? "").replace(/\s+/g, " ");
   expect(text("core")).toContain(
-    "or the site's first result that shares a word with the value, is picked with `loose: true`, except for an address, pickup or drop-off value (below): return the option it used",
+    "or the site's first result that shares a word with the value, is picked and marked `loose: true`, except for an address, pickup or drop-off value (below): return the option it used",
   );
   expect(text("core")).toContain(
     "follow `pickValue`'s rule, except for an address, pickup or drop-off value (below): a read takes the best match at any rank",
@@ -2118,7 +2118,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["345dbe96c17d910031fa21d5f71861fcdb0a402dd7276709b661b331380d8aa5", "core"],
+    ["4265595c0c22a513e8b38ca0366c57ba86f231af64311eaa335380596aad5a77", "core"],
     ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
