@@ -555,11 +555,27 @@ export const runCardFill = <E>(input: {
 /**
  * A run's card answers, which the host holds for that run alone: `ask` hands the script a handle in
  * place of each card answer, and the script's `fillCard` names the handles. Nothing keeps them
- * past the run.
+ * past the run. It also keeps the card the run's latest answered purchase confirm named: after one
+ * that named a card saved on the site, the caller approved no card the host fills. And once the
+ * host typed a card, a confirm that names a card saved on the site would misstate the card.
  */
 export const makeRunCardHandles = () => {
   const answers = new Map<string, { readonly value: string; readonly kind: CardSlot }>();
+  let confirmedCard: NonNullable<InputRequest["order"]>["card"];
+  let typedCard = false;
   return {
+    /** Notes the card an answered request's order names; a request with no order changes none. */
+    answered: (asked: InputRequest) => {
+      if (asked.order !== undefined) confirmedCard = asked.order.card;
+    },
+    /** Whether the latest answered purchase confirm named a card saved on the site. */
+    siteCardConfirmed: () => confirmedCard === "site_saved",
+    /** Notes a card fill that typed into the page. */
+    typed: () => {
+      typedCard = true;
+    },
+    /** Whether a request's order names a card saved on the site though the host typed a card. */
+    misnamesTypedCard: (asked: InputRequest) => typedCard && asked.order?.card === "site_saved",
     /** A new handle for one card answer. */
     issue: (value: string, kind: CardSlot) => {
       const handle = `{{card.c${answers.size + 1}}}`;
@@ -574,7 +590,13 @@ export const makeRunCardHandles = () => {
       });
       return values.length === handles.length ? values : undefined;
     },
-  } satisfies CardFillHandles & { readonly issue: (value: string, kind: CardSlot) => string };
+  } satisfies CardFillHandles & {
+    readonly issue: (value: string, kind: CardSlot) => string;
+    readonly answered: (asked: InputRequest) => void;
+    readonly siteCardConfirmed: () => boolean;
+    readonly typed: () => void;
+    readonly misnamesTypedCard: (asked: InputRequest) => boolean;
+  };
 };
 export type RunCardHandles = ReturnType<typeof makeRunCardHandles>;
 
