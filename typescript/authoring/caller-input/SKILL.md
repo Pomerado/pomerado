@@ -304,13 +304,12 @@ already asked for, or to solve a CAPTCHA.
      A billing country or state that is a select or combobox takes no slot, and neither
      does a billing address field outside the card form: set those in the tool's own code
      before the card fill, from the tool's own input for that detail (on a host that
-     fills inputs from the payer's profile, a payer input). A billing field inside the
-     payment provider's frame that takes no typing, such as a country select there, can be
-     filled neither by a slot nor by the tool's code: when the checkout requires it, throw
-     `OperationFailure` naming that field, and never work around it. Use a slot for each
-     billing field in the card form that takes typing, and the tool's own input only for
-     the rest, never both for one field: the host types its slots after the tool's code
-     and replaces what that code set.
+     fills inputs from the payer's profile, a payer input). A billing select inside the
+     payment processor's frame is set the same way, through the frame with a frame chain,
+     from the tool's own input; throw `OperationFailure` naming it only when the tool's
+     code can't set it. Use a slot for each billing field in the card form that takes
+     typing, and the tool's own input only for the rest, never both for one field: the
+     host types its slots after the tool's code and replaces what that code set.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs
