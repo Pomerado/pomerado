@@ -11,8 +11,11 @@ import {
   inspectAutofillStep,
 } from "./autofill-step.js";
 import type { CredentialKeyboard, CredentialTypingMode } from "./credential-keyboard.js";
+import { billingOptionPick } from "./billing-options.js";
 import {
+  type BillingSlot,
   type CardSlot,
+  isBillingSlot,
   isCardSlot,
   paymentFrameOrigins as listedOrigins,
 } from "./payment-frames.js";
@@ -74,6 +77,13 @@ export type CardFillOutcome =
       readonly status: "refused";
       readonly observations: string;
       readonly report?: AutofillRefusal | undefined;
+      /**
+       * Why it stopped on what the host can't fill, not on the step: the payer's details hold no
+       * text for a billing slot the step names (`payer_detail_missing`), before any page call; or,
+       * with `unfillableCheck`, the card form requires fields the step names none of
+       * (`fields_unfillable`), before its review.
+       */
+      readonly stop?: CardFillStop | undefined;
     }
   | {
       readonly status: "filled" | "failed" | "uncertain";
@@ -82,6 +92,16 @@ export type CardFillOutcome =
       /** Whether a value reached the page. */
       readonly typed: boolean;
     };
+
+/**
+ * Why a card fill stopped, typing nothing, on what the host can't fill rather than on the step: a
+ * billing detail the payer's details have none of (`payer_detail_missing`, its slot), or required
+ * fields of the card form no slot of the step covers (`fields_unfillable`, the words that label
+ * each, never a value).
+ */
+export type CardFillStop =
+  | { readonly reason: "payer_detail_missing"; readonly slot: BillingSlot }
+  | { readonly reason: "fields_unfillable"; readonly fields: readonly string[] };
 
 /** The handles' side the step reads: each handle's card part, and the values only to type them. */
 export interface CardFillHandles {
@@ -109,7 +129,9 @@ const contextText = (refusal: AutofillRefusal, key: string) => {
 /**
  * The minter's result for an inspection the host refused: why, in words, when the field sat or
  * submitted off the site and the payment frame origins, or the page's top document left the site;
- * otherwise the refusal's reason and field alone.
+ * otherwise the refusal's reason and field, and for a page that didn't answer, which call went
+ * unanswered (the inspection or a field's own call), that field's slot and the kind of frame it
+ * sits in (`frameCategory`), never its origin.
  */
 const inspectionRefused = (
   refusal: AutofillRefusal,
@@ -171,17 +193,37 @@ const inspectionRefused = (
   // The page the host searched, by origin, and how many frames it searched there.
   const pageOrigin = contextText(refusal, "pageOrigin");
   const framesSearched = refusal.failureDetail?.context?.["framesSearched"];
+  const unanswered = Object.fromEntries(
+    ["call", "slot", "frame"].flatMap((key) => {
+      const named = contextText(refusal, key);
+      return refusal.reason === "page_unavailable" && named !== undefined ? [[key, named]] : [];
+    }),
+  );
   return {
     status: "refused" as const,
     observations: JSON.stringify({
       cardFill: "refused",
       reason: refusal.reason,
       ...(field === undefined ? {} : { field }),
+      ...unanswered,
       ...(pageOrigin === undefined ? {} : { pageOrigin }),
       ...(typeof framesSearched === "number" ? { framesSearched } : {}),
     }),
     report: refusal,
   };
+};
+
+/**
+ * The billing select the fill could not set, by its slot, and why (`chooseOption`): no value,
+ * only the reason's own word.
+ */
+const unsetOption = (report: AutofillStepReport) => {
+  const context = report.failureDetail?.context;
+  const slot = context?.["slot"];
+  const reason = context?.["reason"];
+  return context?.["call"] === "option" && typeof slot === "string" && typeof reason === "string"
+    ? { option: { slot, reason } }
+    : {};
 };
 
 /** The minter's result for a fill: each field's part and status, never a value or an address. */
@@ -201,6 +243,7 @@ const filled = (report: AutofillStepReport, origins: readonly string[]): CardFil
     observations: JSON.stringify({
       cardFill: status,
       fields: report.fields.map((field) => ({ slot: field.slot, status: field.status })),
+      ...(status === "failed" ? unsetOption(report) : {}),
       ...(report.submit === "page" ? { pageMoved: true } : {}),
     }),
     report,
@@ -251,12 +294,27 @@ export const runCardFill = <E>(input: {
     readonly total: CardFillTotal | undefined;
   }) => Effect.Effect<AutofillStepReport, E>;
   /**
-   * The payer's billing postal code, for a step that names slots with a `billing_postal_code`
-   * field, which `fillVia` never gets: once the host filled every card field, core finds that
-   * field again under the same checks and types the code into it as it types a card answer.
-   * Absent, such a step is refused.
+   * The payer's billing details, by billing slot, for a step that names slots with billing fields
+   * (`BillingSlot`), which `fillVia` never gets: once the host filled every card field, core finds
+   * those fields again under the same checks and types each detail into its field as it types a
+   * card answer, the country first, then the rest found again, since a form may change its
+   * regions and address fields by country. A country, region or postal code field that is a
+   * native select gets the one option that names the detail instead (`billingOptionPick`), which
+   * core matches itself against the options the page lists, so the detail never enters a page
+   * call. A step that names one this holds no text for is refused before any page call.
    */
+  readonly billing?: { readonly [Slot in BillingSlot]?: string | undefined } | undefined;
+  /** The payer's billing postal code, read when `billing` holds none. */
   readonly billingPostalCode?: string | undefined;
+  /**
+   * Refuse a card form the step can't fill whole: once the step passed its checks, and before its
+   * review, a step whose card number field's form (else, its first field's) requires a control the
+   * step names none of, one that shows, takes input and holds nothing, is refused as
+   * `fields_unfillable`, naming each by the words that label it (`inspectAutofillStep`'s
+   * `requiredLeftOf`). A field in no form is read in its whole frame when that is a frame of its
+   * own, as a payment frame is. For a host whose builds can end on it; unset, no such check.
+   */
+  readonly unfillableCheck?: boolean | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
   Effect.gen(function* () {
     const origins = input.paymentFrameOrigins ?? listedOrigins;
@@ -264,18 +322,34 @@ export const runCardFill = <E>(input: {
     const fillVia = slotted ? input.fillVia : undefined;
     if (slotted && fillVia === undefined)
       return refusedWith("This host doesn't fill payment methods.");
-    const postalCode = input.billingPostalCode;
-    const postal = (field: { readonly selector: string; readonly slot?: CardSlot }) =>
-      field.slot === "billing_postal_code";
-    const postalFields = input.step.fields.filter(postal);
-    if (postalFields.length > 0 && postalCode === undefined)
-      return refusedWith("The host typed nothing: it has no billing postal code to fill.");
+    const detail = (slot: BillingSlot) =>
+      input.billing?.[slot] ??
+      (slot === "billing_postal_code" ? input.billingPostalCode : undefined);
+    const billed = <F extends { readonly selector: string; readonly slot?: CardSlot }>(
+      field: F,
+    ): field is F & { readonly slot: BillingSlot } => isBillingSlot(field.slot);
+    const billingFields = input.step.fields.filter(billed);
+    // The billing details go in only once the host filled a card, so a step names a part of one.
+    if (slotted && billingFields.length === input.step.fields.length)
+      return refusedWith("The host typed nothing: name a card slot besides the billing details.");
+    // Never a blank: a field the payer's details leave empty stops the step, naming the field.
+    const missing = billingFields.find(({ slot }) => (detail(slot)?.trim() ?? "") === "");
+    if (missing !== undefined) {
+      const stop = { reason: "payer_detail_missing", slot: missing.slot } as const;
+      const message = `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`;
+      return {
+        status: "refused",
+        observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
+        stop,
+      };
+    }
     // Typed after the host's fill, it would replace what the host typed into that field.
     const shared = (selector: string) =>
       input.step.fields.filter((field) => field.selector === selector).length > 1;
-    if (postalFields.some(({ selector }) => shared(selector)))
+    const sharing = billingFields.find(({ selector }) => shared(selector));
+    if (sharing !== undefined)
       return refusedWith(
-        "The host typed nothing: the billing postal code field's selector names another field too.",
+        `The host typed nothing: the ${sharing.slot.replaceAll("_", " ")} field's selector names another field too.`,
       );
     const fields: { selector: string; slot: CardSlot; handle?: string }[] = [];
     for (const field of input.step.fields) {
@@ -314,9 +388,22 @@ export const runCardFill = <E>(input: {
       // checks that field again before it types the code.
       postalCodeAfterCard: fillVia !== undefined,
       hostCardFill: fillVia !== undefined,
+      ...(input.unfillableCheck === true
+        ? { requiredLeftOf: Math.max(0, fields.findIndex(({ slot }) => slot === "card_number")) }
+        : {}),
     });
     if ("outcome" in inspected)
       return inspectionRefused(inspected, origins, input.checkoutOrigins);
+    const left = input.unfillableCheck === true ? (inspected.requiredLeft ?? []) : [];
+    if (left.length > 0) {
+      const stop = { reason: "fields_unfillable", fields: left } as const;
+      const message = `The host can't fill this checkout's required fields: ${left.join(", ")}. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.`;
+      return {
+        status: "refused",
+        observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
+        stop,
+      };
+    }
     const total = input.step.total;
     yield* input.review({
       step: { fields, ...(total === undefined ? {} : { total }) },
@@ -329,6 +416,12 @@ export const runCardFill = <E>(input: {
         ? yield* fillAutofillStep({
             step,
             values,
+            // A caller's billing postal code goes into a select too, as the option it names.
+            picks: fields.map(({ slot }, index) =>
+              slot === "billing_postal_code"
+                ? billingOptionPick(slot, (named) => (named === slot ? values[index] : undefined))
+                : undefined,
+            ),
             inspection: inspected,
             page: input.page,
             keyboard: input.keyboard,
@@ -337,54 +430,123 @@ export const runCardFill = <E>(input: {
             settleMs: 0,
           })
         : yield* fillVia({
-            step: { ...step, fields: step.fields.filter((field) => !postal(field)) },
+            step: { ...step, fields: step.fields.filter((field) => !billed(field)) },
             inspection: inspected,
             total,
           });
-    const postalStep = { ...step, fields: step.fields.filter(postal) };
-    // Only a host's fill leaves the postal field to core: a caller's answer was typed above.
+    const toType = step.fields.filter(billed);
+    // Only a host's fill leaves the billing fields to core: a caller's answer was typed above.
     if (
       fillVia === undefined ||
-      postalCode === undefined ||
-      postalStep.fields.length === 0 ||
+      toType.length === 0 ||
       report.outcome !== "filled" ||
       report.fields.some((field) => field.status !== "filled")
     )
       return filled(report, origins);
-    // The page now holds a card, so the field is found and checked again before the code goes in.
-    const found = yield* inspectAutofillStep({
-      step: postalStep,
-      page: input.page,
-      siteOrigin: input.siteOrigin,
-      authenticationOrigins: [],
-      paymentFrameOrigins: origins,
-      checkoutOrigins: input.checkoutOrigins,
-      judgedBeforeTyping: input.judgedBeforeTyping ?? origins,
-    });
-    const typed =
+    // The country goes in first, and the rest are found again after it, since a form may change
+    // its regions and its address fields by country.
+    const country = ({ slot }: { readonly slot: BillingSlot }) =>
+      slot === "billing_country" || slot === "billing_country_name";
+    const phases = [toType.filter(country), toType.filter((field) => !country(field))];
+    // A region abroad is chosen only once the step set the country, so the list is the payer's
+    // country's own and not another's region of the same name.
+    const countrySet = toType.some(country);
+    const pickFor = (slot: BillingSlot) => billingOptionPick(slot, detail, countrySet);
+    let reported = { ...report, fields: [...report.fields] };
+    // The page now holds a card, so the fields are found and checked again before the details go in.
+    const inspect = (fields: typeof toType) =>
+      inspectAutofillStep({
+        step: { ...step, fields },
+        page: input.page,
+        siteOrigin: input.siteOrigin,
+        authenticationOrigins: [],
+        paymentFrameOrigins: origins,
+        checkoutOrigins: input.checkoutOrigins,
+        judgedBeforeTyping: input.judgedBeforeTyping ?? origins,
+      });
+    // The selects the host chose an option in, which a later field's handler may change.
+    const chosen: (typeof toType)[number][] = [];
+    for (const [place, phase] of phases.entries()) {
+      if (phase.length === 0) continue;
+      const billingStep = { ...step, fields: phase };
+      const found = yield* inspect(phase);
+      const typed =
+        "outcome" in found
+          ? found
+          : yield* fillAutofillStep({
+              step: billingStep,
+              values: phase.map(({ slot }) => detail(slot) ?? ""),
+              picks: phase.map(({ slot }) => pickFor(slot)),
+              inspection: found,
+              page: input.page,
+              keyboard: input.keyboard,
+              ...(input.typing === undefined ? {} : { typing: input.typing }),
+              settleMs: 0,
+            });
+      if (!("outcome" in found))
+        chosen.push(
+          ...phase.filter(
+            ({ slot }, index) =>
+              found.targets.fields[index]?.control === "select" &&
+              pickFor(slot) !== undefined,
+          ),
+        );
+      reported = {
+        ...reported,
+        fields: [
+          ...reported.fields,
+          ...(typed.outcome === "filled"
+            ? typed.fields
+            : phase.map(({ slot }) => ({ slot, status: "failed" as const }))),
+        ],
+        ...(typed.failureDetail === undefined ? {} : { failureDetail: typed.failureDetail }),
+      };
+      if (typed.outcome === "filled" && typed.fields.every((field) => field.status === "filled"))
+        continue;
+      // A later phase is never typed after one that stopped.
+      const later = phases.slice(place + 1).flat();
+      return filled(
+        {
+          ...reported,
+          fields: [
+            ...reported.fields,
+            ...later.map(({ slot }) => ({ slot, status: "not_attempted" as const })),
+          ],
+        },
+        origins,
+      );
+    }
+    if (chosen.length === 0) return filled(reported, origins);
+    // Each chosen option is read back once all went in: a later field, such as a postal code that
+    // looks up its state, may have changed it, and the field then fails as `reverted`.
+    const found = yield* inspect(chosen);
+    const checked =
       "outcome" in found
         ? found
         : yield* fillAutofillStep({
-            step: postalStep,
-            values: [postalCode],
+            step: { ...step, fields: chosen },
+            values: chosen.map(() => ""),
+            picks: chosen.map(({ slot }) => pickFor(slot)),
+            recheck: true,
             inspection: found,
             page: input.page,
             keyboard: input.keyboard,
-            ...(input.typing === undefined ? {} : { typing: input.typing }),
             settleMs: 0,
           });
+    const held = new Set(
+      checked.outcome === "filled"
+        ? checked.fields.flatMap(({ slot, status }) => (status === "filled" ? [slot] : []))
+        : [],
+    );
     return filled(
       {
-        ...report,
-        fields: [
-          ...report.fields,
-          ...(typed.outcome === "filled"
-            ? typed.fields
-            : [{ slot: "billing_postal_code" as const, status: "failed" as const }]),
-        ],
-        ...(typed.outcome === "filled" || typed.failureDetail === undefined
-          ? {}
-          : { failureDetail: typed.failureDetail }),
+        ...reported,
+        fields: reported.fields.map((field) =>
+          chosen.some(({ slot }) => slot === field.slot) && !held.has(field.slot)
+            ? { ...field, status: "failed" as const }
+            : field,
+        ),
+        ...(checked.failureDetail === undefined ? {} : { failureDetail: checked.failureDetail }),
       },
       origins,
     );
@@ -393,11 +555,27 @@ export const runCardFill = <E>(input: {
 /**
  * A run's card answers, which the host holds for that run alone: `ask` hands the script a handle in
  * place of each card answer, and the script's `fillCard` names the handles. Nothing keeps them
- * past the run.
+ * past the run. It also keeps the card the run's latest answered purchase confirm named: after one
+ * that named a card saved on the site, the caller approved no card the host fills. And once the
+ * host typed a card, a confirm that names a card saved on the site would misstate the card.
  */
 export const makeRunCardHandles = () => {
   const answers = new Map<string, { readonly value: string; readonly kind: CardSlot }>();
+  let confirmedCard: NonNullable<InputRequest["order"]>["card"];
+  let typedCard = false;
   return {
+    /** Notes the card an answered request's order names; a request with no order changes none. */
+    answered: (asked: InputRequest) => {
+      if (asked.order !== undefined) confirmedCard = asked.order.card;
+    },
+    /** Whether the latest answered purchase confirm named a card saved on the site. */
+    siteCardConfirmed: () => confirmedCard === "site_saved",
+    /** Notes a card fill that typed into the page. */
+    typed: () => {
+      typedCard = true;
+    },
+    /** Whether a request's order names a card saved on the site though the host typed a card. */
+    misnamesTypedCard: (asked: InputRequest) => typedCard && asked.order?.card === "site_saved",
     /** A new handle for one card answer. */
     issue: (value: string, kind: CardSlot) => {
       const handle = `{{card.c${answers.size + 1}}}`;
@@ -412,7 +590,13 @@ export const makeRunCardHandles = () => {
       });
       return values.length === handles.length ? values : undefined;
     },
-  } satisfies CardFillHandles & { readonly issue: (value: string, kind: CardSlot) => string };
+  } satisfies CardFillHandles & {
+    readonly issue: (value: string, kind: CardSlot) => string;
+    readonly answered: (asked: InputRequest) => void;
+    readonly siteCardConfirmed: () => boolean;
+    readonly typed: () => void;
+    readonly misnamesTypedCard: (asked: InputRequest) => boolean;
+  };
 };
 export type RunCardHandles = ReturnType<typeof makeRunCardHandles>;
 

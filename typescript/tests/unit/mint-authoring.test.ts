@@ -949,7 +949,7 @@ it("never takes the first or a looser match for an address, pickup or drop-off v
   const text = (name: string) =>
     (contents(skills)[skills.findIndex((skill) => skill.name === name)] ?? "").replace(/\s+/g, " ");
   expect(text("core")).toContain(
-    "or the site's first result that shares a word with the value, is picked with `loose: true`, except for an address, pickup or drop-off value (below): return the option it used",
+    "or the site's first result that shares a word with the value, is picked and marked `loose: true`, except for an address, pickup or drop-off value (below): return the option it used",
   );
   expect(text("core")).toContain(
     "follow `pickValue`'s rule, except for an address, pickup or drop-off value (below): a read takes the best match at any rank",
@@ -2118,7 +2118,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["b0d0b4333957ddf3bf27a475489d80f5989082523c5d357c4bb624557606441d", "core"],
+    ["3b1884d5b8ff299c14c7817f237be359f8bffac2d3d7c273eb670c80e108dfe6", "core"],
     ["1b957c9a831be570004ce14c790250dbbdebd34dad5c4ae92a2c47506b42058c", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
@@ -2126,7 +2126,7 @@ it("renders the pinned standalone authoring", async () => {
     ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["bd3d0b4751569010b3c477f52eaf5b0b55df6cae7688222c768da24a1bdf44f9", "caller-input"],
+    ["6730239e5da47bb548820d6cdaca89ddff22e0c7c4fccb957a4cced005e31b53", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],

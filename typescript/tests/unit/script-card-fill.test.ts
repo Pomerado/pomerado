@@ -67,7 +67,12 @@ const run = (
   const ask = makeInputAsker((request) =>
     Effect.sync(() => {
       asked.push(request);
-      const given: Record<string, string> = { card, cvc: "123", code: "551204" };
+      const given: Record<string, unknown> = {
+        card,
+        cvc: "123",
+        code: "551204",
+        confirm_order: { confirmed: true },
+      };
       return Object.fromEntries(request.questions.map(({ id }) => [id, given[id] ?? ""]));
     }),
   );
@@ -195,7 +200,7 @@ describe("a script's card questions and fillCard", () => {
     );
     expect(called).toBe(false);
     expect(Either.isLeft(result) && result.left.message).toBe(
-      "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once, or card slots with the checkout's total",
+      "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total",
     );
     const plain = booking.replace(`handle: answer.cvc`, `handle: answer.code`);
     const second = await run(plain, () =>
@@ -240,10 +245,78 @@ describe("a script's card questions and fillCard", () => {
     expect(seen).toEqual([slots]);
   });
 
+  // The host words the order's card, so a yes to a card saved on the site approves no card the
+  // host fills, until a later confirm names that one.
+  const siteCardRefusal =
+    "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one.";
+  it.each<[string, readonly string[], { called: boolean; message?: string }]>([
+    ["a card saved on the site", ["site_saved"], { called: false, message: siteCardRefusal }],
+    ["the card the host fills", ["host_filled"], { called: true }],
+    ["a saved card, then the card the host fills", ["site_saved", "host_filled"], { called: true }],
+  ])("fills a card only after the latest purchase confirm named one the host fills: %s", async (_, cards, expected) => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    let called = false;
+    const { result } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          for (const card of ${JSON.stringify(cards)})
+            await ask({ confirm_order: { order: { currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card } } });
+          return fillCard(${JSON.stringify(slots)});
+        }`,
+      ),
+      () =>
+        Effect.sync(() => {
+          called = true;
+          return filledOutcome(["card_number", "card_cvc"]);
+        }),
+      confirm as ScriptQuestionDeclarations,
+    );
+    expect({
+      called,
+      ...(Either.isLeft(result) ? { message: result.left.message } : {}),
+    }).toEqual(expected);
+  });
+
+  // Once the host typed a card, a confirm naming a card saved on the site would misstate in the
+  // host's words the card that pays, so it reaches nobody and the tool's code is at fault.
+  it.each<[string, unknown]>([
+    [
+      "site_saved",
+      {
+        code: "InvalidOptions",
+        message:
+          "Script question confirm_order could not be asked because its order names a card saved on the site after the host typed a card; name that card host_filled.",
+      },
+    ],
+    ["host_filled", "asked"],
+  ])("asks a purchase confirm naming %s after the host typed a card only if it names that card", async (card, expected) => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    const { result, asked } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          await fillCard(${JSON.stringify(slots)});
+          try {
+            await ask({ confirm_order: { order: { currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card: ${JSON.stringify(card)} } } });
+            return "asked";
+          } catch (error) {
+            return { code: error.code, message: error.message };
+          }
+        }`,
+      ),
+      () => Effect.succeed(filledOutcome(["card_number", "card_cvc"])),
+      confirm as ScriptQuestionDeclarations,
+    );
+    if (Either.isLeft(result)) throw result.left;
+    expect([result.right.output, asked.length]).toEqual([expected, expected === "asked" ? 1 : 0]);
+  });
+
   it.each([
     ["mixes a handle with a slot", { ...slots, fields: [slots.fields[0], { selector: "#cvc", handle: "{{card.c1}}" }] }],
     ["names slots without the total", { fields: slots.fields }],
     ["names a slot twice", { ...slots, fields: [slots.fields[0], slots.fields[0]] }],
+    ["names only the payer's billing details", { ...slots, fields: [{ selector: "#name", slot: "cardholder_name" }, { selector: "#zip", slot: "billing_postal_code" }] }],
     ["names an expiry month without its year", { ...slots, fields: [...slots.fields, { selector: "#month", slot: "card_expiry_month" }] }],
     ["names an expiry year without its month", { ...slots, fields: [...slots.fields, { selector: "#year", slot: "card_expiry_year" }] }],
     [

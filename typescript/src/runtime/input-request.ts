@@ -419,8 +419,21 @@ export const OrderFacts = Schema.Struct({
    * the charges the page shows.
    */
   noFinalTotal: Schema.optional(Schema.Literal(true)),
+  /**
+   * The card that pays or holds the order: one saved on the caller's account on the site, or the
+   * one the host fills (`fillCard`). The notice names it in the host's words (`orderCardLines`),
+   * so the question's prompt never does, and a host fills no card after a confirm that named the
+   * site's.
+   */
+  card: Schema.optional(Schema.Literal("site_saved", "host_filled")),
 });
 export type OrderFacts = typeof OrderFacts.Type;
+
+/** How the notice names the order's card, by its source. */
+const orderCardLines = {
+  site_saved: "Card: a card saved on your account on this site.",
+  host_filled: "Card: the payment card you gave for this run.",
+} as const satisfies Record<NonNullable<OrderFacts["card"]>, string>;
 
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
@@ -428,8 +441,8 @@ export type OrderFacts = typeof OrderFacts.Type;
  * words. Each shipment's delivery follows the one before it after a semicolon. A line's total is
  * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order with none
  * of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
- * `delivery`, `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
- * called the total.
+ * `delivery`, `noFinalTotal`, `card`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * called the total. Its card, when it names one, comes last.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
  */
@@ -467,6 +480,7 @@ export const orderNotice = (
     order.noFinalTotal === true
       ? `No final total is shown before this purchase; the amount below is the goods price plus the charges the site shows. Amount: ${money(order.total)}.`
       : `Total: ${money(order.total)}.`,
+    ...(order.card === undefined ? [] : [orderCardLines[order.card]]),
   ].join(" ");
 };
 

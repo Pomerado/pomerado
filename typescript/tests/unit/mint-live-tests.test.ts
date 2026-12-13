@@ -255,6 +255,11 @@ it("runs the cases a read designed as one batch and hands publication the host's
     nothing: { status: "completed", output: { results: [], has_next_page: false, next_cursor: null } },
   });
   const published = publications();
+  const events: { name: string; details: unknown }[] = [];
+  const emit = (name: string, details: unknown) =>
+    Effect.sync(() => {
+      events.push({ name, details });
+    });
   let root = "";
   const f = await fixture(
     async (_request, index) => {
@@ -273,12 +278,18 @@ it("runs the cases a read designed as one batch and hands publication the host's
       deadline: Deadline.after(30 * 60_000),
       reviewAndExecute: completedExample,
       publish: published.publish,
+      diagnostics: { emit, retainModelTranscript: emit },
     },
     read,
   );
   root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, { "src/tool.ts": toolSource });
   const outcome = await f.run();
+
+  // The batch's diagnostic counts its passes as `passed`, a name no host masks as a password.
+  const batch = events.find((event) => event.name === "mint.live_tests")?.details;
+  expect(batch).toMatchObject({ cases: 4, passed: 3, fail: 1 });
+  expect(batch).not.toHaveProperty("pass");
 
   // Before any case exists, the plan lists none; the host builds no checklist from the schemas.
   const planned = resultOf(f.requests[1], "plan");

@@ -4,6 +4,7 @@ import { accessibleNames } from "./accessible-name.js";
 import {
   digitNames,
   maximumCodeBoxes,
+  phoneSlots,
   type AutofillPopup,
   type DateOfBirthFormat,
 } from "./autofill-contracts.js";
@@ -11,6 +12,7 @@ import {
   elementReadMs,
   frameCrossing,
   locateCode,
+  ownFormCode,
   questionTextCode,
 } from "./autofill-locate-code.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
@@ -202,11 +204,87 @@ for (const [index, field] of fields.entries()) {
 }`;
 
 /**
+ * Page code: `requiredLeft`, the words that label each control a card form requires that the step
+ * names none of, for a host that refuses a card form it can't fill whole (`runCardFill`'s
+ * `unfillableCheck`). The card form is the form field `at` belongs to (`ownFormCode`), else, for a
+ * field in no form, its whole document when that is a frame of its own, as a payment frame is; a
+ * field in no form on the tab's top document has none. A control counts when it takes text (an
+ * input of a typing kind, a select or a text area), is required (`required` or
+ * `aria-required="true"`), is seen, takes input and holds nothing. At most five, never a value,
+ * each named by the first of its label, ARIA label, placeholder, autocomplete and name whose words
+ * hold no run of four digits and no address. A check that fails names none, so the fill goes on as
+ * without it.
+ */
+const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
+  const anchor = foundFields[${at}];
+  if (anchor === undefined || !anchor.handle) return [];
+  const named = foundFields.filter((found) => found.frame === anchor.frame && found.handle).map((found) => found.handle);
+  const words = await anchor.locator.evaluate((element, named) => {
+    const ownForm = ${ownFormCode};
+    const form = ownForm(element);
+    const controls =
+      form !== null
+        ? Array.from(Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(form))
+        : window.top !== window
+          ? Array.from(document.querySelectorAll("input, select, textarea"))
+          : [];
+    const untyped = ["hidden", "checkbox", "radio", "submit", "button", "reset", "image", "file", "range", "color"];
+    ${controlNamingCode}
+    // Whether anyone sees the control: shown with some opacity, some size and on the page, never
+    // clipped to nothing, by its own clip or an ancestor's overflow, nor under an aria-hidden
+    // ancestor. A 1px control counts.
+    const seen = (control) => {
+      if (!control.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (control.closest('[aria-hidden="true"]') !== null) return false;
+      const box = control.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return false;
+      if (box.right + scrollX <= 0 || box.bottom + scrollY <= 0) return false;
+      for (let node = control; node !== null; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (/^rect\\(0px,? 0px,? 0px,? 0px\\)$/.test(style.clip) || /^inset\\((50|100)%\\)$/.test(style.clipPath)) return false;
+        if (node === control || ![style.overflowX, style.overflowY].some((overflow) => overflow === "hidden" || overflow === "clip")) continue;
+        const clipping = node.getBoundingClientRect();
+        if (Math.min(box.right, clipping.right) <= Math.max(box.left, clipping.left)) return false;
+        if (Math.min(box.bottom, clipping.bottom) <= Math.max(box.top, clipping.top)) return false;
+      }
+      return true;
+    };
+    // A label is page text: words holding a run of four digits, as a card's last four, or an
+    // address are never named.
+    const nameable = (word) => typeof word === "string" && word.trim() !== "" && !/\\d{4}|@/.test(word);
+    const left = [];
+    for (const control of controls) {
+      if (left.length === 5) break;
+      if (named.includes(control)) continue;
+      const takesText =
+        control instanceof HTMLInputElement
+          ? !untyped.includes(control.type)
+          : control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement;
+      if (!takesText || !(control.required || control.getAttribute("aria-required") === "true")) continue;
+      if (control.matches(":disabled") || control.closest("[inert]") !== null || control.readOnly === true) continue;
+      if (!seen(control)) continue;
+      // Only whether it holds a value leaves the page, never the value.
+      if (control.value !== "") continue;
+      const naming = controlNaming(control);
+      left.push(
+        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
+          control.tagName.toLowerCase(),
+      );
+    }
+    return left;
+  }, named, { timeout: ${elementReadMs} }).catch(() => []);
+  return words.map((word) => clip(word) ?? "(unlabelled field)");
+})();
+`;
+
+/**
  * Page code: the step's controls and visible native and ARIA actions, for the host and Guardian.
  * The page keeps the controls as found, with every form destination as found, under `observed`.
- * With `hostFillChecked`, it also answers the first field `hostFillSelectorsCode` found unsupported.
+ * With `hostFillChecked`, it also answers the first field `hostFillSelectorsCode` found unsupported,
+ * and with `requiredLeftOf`, the controls the card form requires that the step names none of, read
+ * in field `requiredLeftOf`'s form (`requiredLeftCode`).
  */
-const inspectCode = (hostFillChecked: boolean) => `await keep(observed, {
+const inspectCode = (hostFillChecked: boolean, requiredLeftOf?: number) => `${requiredLeftOf === undefined ? "" : requiredLeftCode(requiredLeftOf)}await keep(observed, {
   questions: fields.map(({ described }) => described.questionText ?? null),
   targets: { fields: fields.map(({ target }) => target), submit: submit === null ? null : submit.target },
   destinations: [submit, ...fields].flatMap((found) => found?.destinations ?? []),
@@ -246,7 +324,7 @@ return {
   ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
-  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}
+  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}${requiredLeftOf === undefined ? "" : "\n  ...(requiredLeft.length === 0 ? {} : { requiredLeft }),"}
   url: primary.url(),
   document: await documentStart(),
 };`;
@@ -267,6 +345,8 @@ return {
  *   own options, so this call's code holds the date (`iso`).
  * - `choose`: ticks the checkboxes a sign-in code names among the named checkboxes of its field
  *   (`choicesCode`) and unticks the rest, so this call's code holds those choices' names (`names`).
+ * - `option`: lists a native select's options, or chooses the one at a place in that list
+ *   (`optionCode`), so this call's code holds that place and never the value the host matched.
  * - `untick`: unticks the checkboxes of a field that has a code picked from them, over a step that
  *   holds that field alone (`choiceBoxesCode`).
  * - `dismiss`: clicks a covering notice's own control (`dismissCode`).
@@ -347,6 +427,26 @@ export type AutofillFillCall =
       readonly kind: "choose";
       readonly index: number;
       readonly names: readonly string[];
+    }
+  | {
+      /**
+       * A native select whose option the host picks (`OptionPick`): with no `at`, lists the
+       * select's options as the page holds them, each one's value and label and whether a person
+       * could choose it, the place of the one chosen, and a digest of them all, and changes
+       * nothing; for anything but an enabled select of one choice it lists none. With `at`, only
+       * while the options' digest is still `digest`, it chooses the option at that place with the
+       * browser's own select action, which fires the page's input and change handlers, unless it
+       * is chosen already, waits `optionSettleMs` for the page's handlers, and reads whether the
+       * option chosen then has that one's value and label (`chosen`) or not (`reverted`). Options
+       * that changed since the listing it leaves as they are, and answers them listed again
+       * (`changed`); a select it can no longer choose in, or an option a person can't choose, it
+       * leaves as well (`unselectable`). A select action that threw may have changed the page
+       * (`failed`). Only the page's own options leave the page.
+       */
+      readonly kind: "option";
+      readonly index: number;
+      readonly at?: number;
+      readonly digest?: string;
     }
   | {
       /**
@@ -913,6 +1013,68 @@ if (navigated && noticeFrame !== null) {
 await notice.locator.waitFor({ state: "hidden", timeout: 2000 }).catch(() => undefined);
 return { dismiss: "clicked", ...(emptied ? { emptied } : {}), url: primary.url() };`;
 
+/** How long the host gives the page's own handlers to settle once it chose an option. */
+const optionSettleMs = 200;
+/** The most options a listing holds, and the most characters of each one's value and label. */
+const maximumOptions = 1_000;
+const optionTextMax = 200;
+
+/**
+ * Page code: a native select's options (`option` call), or null for any other element, a select
+ * of several choices or a disabled one. A digest of the options as listed lets a later call tell
+ * the list is still the one the host matched. Page content only.
+ */
+const listOptionsCode = `(element) => {
+  if (!(element instanceof HTMLSelectElement) || element.multiple || element.matches(":disabled")) return null;
+  const options = Array.from(element.options).slice(0, ${maximumOptions}).map((option) => ({
+    value: option.value.slice(0, ${optionTextMax}),
+    label: option.label.slice(0, ${optionTextMax}),
+    disabled: option.disabled || option.hidden || (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled),
+  }));
+  const text = JSON.stringify(options);
+  let digest = 2166136261;
+  for (let at = 0; at < text.length; at++) digest = Math.imul(digest ^ text.charCodeAt(at), 16777619) >>> 0;
+  return { options, selected: element.selectedIndex, digest: digest.toString(16) + ":" + options.length };
+}`;
+
+/** The `option` call's body: a listing, or the choice of the option at `at` with its read-back. */
+const optionCode = (index: number, at: number | undefined, digest: string | undefined) => {
+  const listed = `const select = fields[${index}].locator;
+const listed = () => select.evaluate(${listOptionsCode}, undefined, { timeout: ${elementReadMs} });`;
+  if (at === undefined)
+    return `${listed}
+try {
+  return { listed: await listed(), url: primary.url() };
+} catch {
+  return { listed: null, url: primary.url() };
+}`;
+  return `${listed}
+let before;
+try {
+  before = await listed();
+} catch {
+  return { option: "unselectable", url: primary.url() };
+}
+if (before === null) return { option: "unselectable", url: primary.url() };
+if (before.digest !== ${JSON.stringify(digest ?? "")}) return { option: "changed", listed: before, url: primary.url() };
+const chosen = before.options[${at}];
+if (chosen === undefined || chosen.disabled) return { option: "unselectable", url: primary.url() };
+try {
+  if (before.selected !== ${at}) await select.selectOption({ index: ${at} }, { timeout: 5000 });
+  await new Promise((resolve) => setTimeout(resolve, ${optionSettleMs}));
+  const after = await listed();
+  const now = after === null ? undefined : after.options[after.selected];
+  return {
+    option: now !== undefined && now.value === chosen.value && now.label === chosen.label ? "chosen" : "reverted",
+    url: primary.url(),
+    document: await documentStart(),
+  };
+} catch {
+  // The select action threw: the page may hold the choice, or part of what it fired.
+  return { option: "failed", url: primary.url() };
+}`;
+};
+
 const fillCallBody = (call: AutofillFillCall) => {
   if (call.kind === "dismiss") return dismissCode(call.selector);
   if (call.kind === "focus")
@@ -1059,6 +1221,7 @@ ${
 } catch {
   return { chosen: false, url: primary.url() };
 }`;
+  if (call.kind === "option") return optionCode(call.index, call.at, call.digest);
   if (call.kind === "date")
     return `try {
   // A date goes into whatever date control the page has, in the format the field takes.
@@ -1466,6 +1629,7 @@ export const autofillStepCode = (
     readonly typedAt: string;
   },
   hostFilled: readonly number[] = [],
+  requiredLeftOf?: number,
 ) => `${autofillPageCode(targetId, step.popup)}
 let popupTargetId;
 ${
@@ -1489,7 +1653,7 @@ const codeSlots = ${JSON.stringify(step.fields.map((field) => field.slot === "co
 // letter or digit, such as "______" for a code or "__ / __" for a card expiry, which a mask script
 // may write once the field takes the focus and which holds no earlier value ("mask"). A mask with
 // letters, such as "mm/yy", counts as a value.
-const emptiedFields = ${JSON.stringify(step.fields.map((field) => (field.slot === "phone" ? null : strictSlots.has(field.slot ?? "") ? "any" : "mask")))};
+const emptiedFields = ${JSON.stringify(step.fields.map((field) => (phoneSlots.has(field.slot) ? null : strictSlots.has(field.slot ?? "") ? "any" : "mask")))};
 const submitSelector = ${JSON.stringify(step.submit ?? null)};
 const submitKey = ${JSON.stringify(step.codeKey ?? step.submitKey ?? null)};
 const submitVia = ${JSON.stringify(step.submitVia ?? null)};
@@ -1539,7 +1703,7 @@ if (
 )
   return { error: "not_found", target: "submit", located: submit.located, url: primary.url() };
 const located = { fields: fields.map((field) => field.located), submit: submit === null ? null : submit.located };
-${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
+${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
 
 /** What named a control when the host inspected it, each as `clip` keeps it. */
 export interface ControlIdentity {

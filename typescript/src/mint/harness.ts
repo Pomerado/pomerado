@@ -2807,6 +2807,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const recordDecision = (pending: Omit<PublicationDecision, "decisionId" | "decidedAt">) =>
         Effect.gen(function* () {
           const decision: PublicationDecision = {
+            // Only a refusal of the host's own publication checks sets it; no other decision is one.
+            hostChecksRefused: false,
             ...pending,
             decisionId: randomUUID(),
             decidedAt: yield* Clock.currentTimeMillis,
@@ -4776,6 +4778,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // And its refusal to fill a card again once a purchase may already have charged.
         const cardRefillRefused =
           reason === "host_refused" && dependencies.cardRefillRefused?.() === true;
+        // And its refusal of a card form whose required fields no slot of the step covers.
+        const cardFieldsRefused =
+          reason === "host_refused" && dependencies.cardFieldsUnfillable?.() === true;
         const hostCheckRefusing =
           hostRefused ||
           refillRefused ||
@@ -4783,7 +4788,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           challengeRefused ||
           signInCheckRefused ||
           signInCodeRefused ||
-          cardRefillRefused;
+          cardRefillRefused ||
+          cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
@@ -4927,7 +4933,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !challengeRefused &&
           !signInCheckRefused &&
           !signInCodeRefused &&
-          !cardRefillRefused
+          !cardRefillRefused &&
+          !cardFieldsRefused
         ) {
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
@@ -4975,6 +4982,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ...(signInCheckRefused ? [{ source: "sign_in_check" as const }] : []),
           ...(signInCodeRefused ? [{ source: "sign_in_code" as const }] : []),
           ...(cardRefillRefused ? [{ source: "card_refill" as const }] : []),
+          ...(cardFieldsRefused ? [{ source: "card_fields" as const }] : []),
           ...(liveTestsSpent ? [{ source: "live_tests_spent" as const }] : []),
           ...(challengeRefused ? [{ source: "challenge" as const }] : []),
         ];
@@ -6372,7 +6380,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (judged.got === "site_block" || judged.got === "challenge"),
           );
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
-            verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;
+            // Passes count as `passed`, since a host may mask a value named `pass` as a password.
+            const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
+            verdicts[counted] = (verdicts[counted] ?? 0) + 1;
             if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
               liveTestsOutOfTime = true;
             if (keepsFailure) continue;
@@ -7627,26 +7637,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 publication._tag === "Right"
                   ? undefined
                   : (publication.left.reason ?? publication.left.review?.reason);
-              pendingDecision = {
-                outcome: publication._tag === "Right" ? "published" : "refused",
-                code: publication._tag === "Right" ? "Published" : publication.left.code,
-                ...(reason === undefined ? {} : { reason }),
-                executionId: evidence.executionId,
-                ...(reviewId === undefined ? {} : { reviewId }),
-                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
-                recovery:
-                  publication._tag === "Right"
-                    ? "none"
-                    : publication.left.reviewFailure === "InvalidOutcome"
-                      ? "correct_source"
-                      : publication.left.code === "ReviewUnavailable" ||
-                          publication.left.code === "CaptureUnavailable" ||
-                          publicationOutage(publication.left)
-                        ? "retry"
-                        : publication.left.code === "ReviewDenied"
-                          ? "guardian_feedback"
-                          : refusalRecovery(reason, buildEffect === "write"),
-              };
               // The host's own publication checks refused it, as a sign-in that fails on a new
               // browser: neither Guardian's decision nor an outage. An output the example could not
               // make available is an infrastructure gap, a refusal the host asks only once, such
@@ -7666,6 +7656,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         !httpVersionAskReasons.has(refusal.reason ?? ""),
                     );
               const hostChecksRefused = hostRefusal !== undefined;
+              pendingDecision = {
+                outcome: publication._tag === "Right" ? "published" : "refused",
+                code: publication._tag === "Right" ? "Published" : publication.left.code,
+                ...(reason === undefined ? {} : { reason }),
+                executionId: evidence.executionId,
+                ...(reviewId === undefined ? {} : { reviewId }),
+                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
+                hostChecksRefused,
+                recovery:
+                  publication._tag === "Right"
+                    ? "none"
+                    : publication.left.reviewFailure === "InvalidOutcome"
+                      ? "correct_source"
+                      : publication.left.code === "ReviewUnavailable" ||
+                          publication.left.code === "CaptureUnavailable" ||
+                          publicationOutage(publication.left)
+                        ? "retry"
+                        : publication.left.code === "ReviewDenied"
+                          ? "guardian_feedback"
+                          : refusalRecovery(reason, buildEffect === "write"),
+              };
               // A submission the host already refused, sent again with nothing changed after a
               // later finish_build got past that refusal, is refused the same way again: no new
               // host refusal, so a minter cannot make a basis for host_refused by repeating one.
@@ -7678,6 +7689,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (yield* Effect.exists(hostRefusedSubmissions, (kept) =>
                   sameSubmission(kept, proposed),
                 ));
+              // A repeat counts toward no host_refused ending, so its decision says so.
+              if (hostRefusalRepeated)
+                pendingDecision = { ...pendingDecision, hostChecksRefused: false };
               if (refusedSubmission !== undefined)
                 hostRefusedSubmissions = [...hostRefusedSubmissions, refusedSubmission].slice(
                   -rememberedRefusedSubmissions,

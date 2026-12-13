@@ -206,15 +206,17 @@ const childScriptInput = (
         opened();
       }).pipe(
         Effect.flatMap((value) => Schema.decodeUnknown(InputAnswers)(value)),
-        Effect.mapError(
-          (error) =>
-            new ScriptInputFailure({
-              // Undeclared: the host refused a request beyond the declarations it read.
-              code:
-                "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
-                  ? error.code
-                  : "Unavailable",
-            }),
+        Effect.mapError((error) =>
+          // InvalidOptions: the host refused a request that misstates what it knows, in its words.
+          "code" in error && error.code === "InvalidOptions"
+            ? new ScriptInputFailure({ code: "InvalidOptions", message: error.message })
+            : new ScriptInputFailure({
+                // Undeclared: the host refused a request beyond the declarations it read.
+                code:
+                  "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
+                    ? error.code
+                    : "Unavailable",
+              }),
         ),
       ),
     deadline,

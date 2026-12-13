@@ -293,10 +293,33 @@ already asked for, or to solve a CAPTCHA.
      the step's entrypoint and the files they import. A probe nothing imports doesn't
      count, so keep page-reading probes in their own files under `explore/` or `scratch/`,
      never imported by the step that fills the card. Only an explore step before the card
-     is filled may read the page that way. A ZIP
-     or postal-code field in the card form is slot `billing_postal_code`, named in the
-     same call as the card's other fields: the host fills it from the payer's billing
-     address.
+     is filled may read the page that way. A billing detail field in the card form is
+     named in the same call as the card's other fields, and the host fills it from the
+     payer's billing profile: `billing_postal_code`, `cardholder_name` (or
+     `cardholder_given_name` and `cardholder_family_name` for a split name),
+     `billing_address_line1`, `billing_address_line2`, `billing_city`, `billing_region`
+     (state or province), `billing_country` (a two-letter code such as `US`) or
+     `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
+     checkout requires: a step that names one the payer's profile lacks fills nothing.
+     A billing country, state or postal code that is a native `<select>` takes its slot
+     too, in the payment processor's frame as on the page: the host chooses the one
+     option that names the payer's detail, a country only in a list of countries and a
+     state only in its own country's list of states, and the fill fails naming the field
+     when no one option does. A billing country or state that is a combobox or another
+     custom dropdown takes no slot, and neither does a billing address field outside the
+     card form: set those in the tool's own code before the card fill, from the tool's
+     own input for that detail (on a host that fills inputs from the payer's profile, a
+     payer input). Such a dropdown inside the payment processor's frame is set the same
+     way, through the frame with a frame chain, from the tool's own input; throw
+     `OperationFailure` naming it only when the tool's code can't set it. Use a slot for
+     each billing field in the card form that takes typing or is a native select, and the
+     tool's own input only for the rest, never both for one field: the host fills its
+     slots after the tool's code and replaces what that code set.
+   - From any tool that reaches a checkout's payment step, whether it fills the card,
+     asks for it or stops there, prefer returning `card_on_file`: whether the account
+     already has a card saved on the site, as a boolean; and `card_form_fields`: the
+     labels of the card form's fields the page shows. Neither carries a card's digits:
+     drop or mask any a label shows, such as a saved card's last four.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads; the label of an item's offer, by seller or listing, names everything that differs
@@ -329,12 +352,20 @@ already asked for, or to solve a CAPTCHA.
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
    (`method`, `date` and `to`, the address's city and state, or a list of them, one per
    shipment, when the order ships in several) when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or card. Ask it
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
+   details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse
-   to publish one asked another way.
+   to publish one asked another way. When a card pays for or holds the order, `order` also
+   names where that card comes from as `card`: `"site_saved"`, a card saved on the caller's
+   account on the site, or `"host_filled"`, the one `fillCard` fills. The host words that
+   card for the caller, so the prompt names no card and states only the site's terms the
+   page shows, such as the amount due now and the cancellation or no-show policy. Ask it
+   once the run knows which card pays, such as after reading whether the account has a
+   saved card or after the caller chose one: after a confirm that named `"site_saved"`, the
+   host fills no card.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;

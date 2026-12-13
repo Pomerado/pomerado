@@ -303,8 +303,8 @@ exception: it is optional unless the task can't run without it (below).
   holds the value's text before its first comma, as whole words, in its first line, and the
   value's later comma parts in its text. In a read, a looser best match, such as a name with
   words the value lacks, or the site's first result that shares a word with the value, is
-  picked with `loose: true`, except for an address, pickup or drop-off value (below): return the
-  option it used, as the site labels it. In a write,
+  picked and marked `loose: true`, except for an address, pickup or drop-off value (below):
+  return the option it used, as the site labels it. In a write,
   `pickValue` returns it as `option_unclear`, with the site's options, each by its full text:
   before the first commit mark, ask the caller with a declared choice question with
   `allowOther`, offering `pickChoices(outcome)`, then pick the answer with `query` set to the

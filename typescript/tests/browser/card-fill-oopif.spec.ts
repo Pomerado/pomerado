@@ -27,8 +27,8 @@ const selectors = [
 // A separate process is essential here: Chromium must scope the resolved native node to its OOPIF.
 test.use({ launchOptions: { args: ["--site-per-process"] } });
 
-/** A checkout at `top` whose card fields sit in a frame served from `frameOrigin`. */
-const checkout = async (page: Page, top: string, frameOrigin: string) => {
+/** A checkout at `top` whose card fields sit in a frame served from `frameOrigin`, showing `form`. */
+const checkout = async (page: Page, top: string, frameOrigin: string, form = cardForm) => {
   await page.route(`${new URL(top).origin}/**`, (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -36,7 +36,7 @@ const checkout = async (page: Page, top: string, frameOrigin: string) => {
     }),
   );
   await page.route(`${frameOrigin}/**`, (route) =>
-    route.fulfill({ contentType: "text/html", body: cardForm }),
+    route.fulfill({ contentType: "text/html", body: form }),
   );
   await page.goto(top);
   const frame = page.frames().find((candidate) => candidate.url().startsWith(frameOrigin));
@@ -45,7 +45,16 @@ const checkout = async (page: Page, top: string, frameOrigin: string) => {
   return frame;
 };
 
-const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) => {
+/**
+ * `unansweredAt`: the host's call, by its number, that the page never answers. `unfillableCheck`:
+ * refuse a card form that requires fields the step names none of.
+ */
+const fill = async (
+  page: Page,
+  fieldSelectors: readonly string[] = selectors,
+  unansweredAt?: number,
+  unfillableCheck?: true,
+) => {
   const handles = makeSecretHandles();
   const answers = handles.issue(
     {
@@ -64,6 +73,7 @@ const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) =
   const host = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
   const reviews: CardFillReview[] = [];
+  let made = 0;
   const outcome = await Effect.runPromise(
     runCardFill({
       step: {
@@ -73,7 +83,13 @@ const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) =
         })),
       },
       handles,
-      page: host,
+      page: {
+        ...host,
+        execute: (code, timeoutSec) =>
+          ++made === unansweredAt
+            ? Effect.fail(new Error("The page did not answer"))
+            : host.execute(code, timeoutSec),
+      },
       keyboard,
       siteOrigin: site,
       review: (source) =>
@@ -81,6 +97,7 @@ const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) =
           reviews.push(source);
         }),
       beforeTyping: () => Effect.void,
+      ...(unfillableCheck === undefined ? {} : { unfillableCheck }),
     }),
   );
   return { outcome, reviews, calls: host.calls };
@@ -282,6 +299,125 @@ const ownPage = async (page: Page, form: string) => {
   await page.goto(`${site}/checkout`);
   await page.locator("#payment-numberInput").waitFor();
 };
+
+// A field whose own call goes unanswered before anything is typed: the refusal names that call,
+// the field's slot and the kind of frame it sits in, never an origin.
+test("names the unanswered call, its field's slot and its frame's kind", async ({ page }) => {
+  const unanswered = async () => {
+    const { outcome } = await fill(page, selectors, 2);
+    const result: unknown = JSON.parse(outcome.observations);
+    expect(result).toMatchObject({ reason: "page_unavailable", call: "focus", slot: "card_number" });
+    expect(outcome.observations).not.toContain("://");
+    return Reflect.get(Object(result), "frame");
+  };
+  await checkout(page, `${site}/checkout`, "https://js.stripe.com");
+  expect(await unanswered()).toBe("payment_frame");
+  await page.route(`${site}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: route.request().url().endsWith("/card")
+        ? cardForm
+        : `<h1>Checkout</h1><iframe title="Card" src="${site}/card"></iframe>`,
+    }),
+  );
+  await page.goto(`${site}/checkout`);
+  await page.frameLocator("iframe").locator("#payment-numberInput").waitFor();
+  expect(await unanswered()).toBe("same_origin_frame");
+  await ownPage(page, "<form>");
+  expect(await unanswered()).toBe("top_document");
+});
+
+// A new-card form that requires a field no slot of the step covers, such as a company, can't be
+// filled whole: with the check on, nothing is typed or reviewed, and the refusal names each field
+// the form requires that is left. One that holds a value, isn't required, doesn't show, takes no
+// input, takes no text, or sits in another form is never named.
+test("refuses a card form that requires fields the step names none of, naming them", async ({ page }) => {
+  await ownPage(
+    page,
+    `<form id="coupon-form"><label for="coupon">Coupon</label><input id="coupon" required></form>
+<form><label for="company">Company</label><input id="company" required>
+<label for="type">Card type</label><select id="type" aria-required="true"><option value="">Choose</option><option value="visa">Visa</option></select>
+<label for="note">Note</label><input id="note">
+<label for="named">Name</label><input id="named" required value="Pat Example">
+<input type="hidden" name="token" required>
+<label for="terms">Terms</label><input id="terms" type="checkbox" required>
+<label for="locked">Locked</label><input id="locked" required disabled>
+<input id="unshown" required style="display:none">`,
+  );
+  const { outcome, reviews } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["Company", "Card type"] },
+  });
+  expect(reviews).toEqual([]);
+  expect(await page.locator("#payment-numberInput").inputValue()).toBe("");
+  // Without the check, the step fills as before.
+  expect((await fill(page)).outcome.status).toBe("filled");
+
+  // Once the tool's own code filled them, the card goes in with the check on.
+  await ownPage(
+    page,
+    `<form><label for="company">Company</label><input id="company" required value="Example Co">`,
+  );
+  expect((await fill(page, selectors, undefined, true)).outcome.status).toBe("filled");
+});
+
+// A required control no one sees never stops a fill that works without the check: one with no
+// opacity or no size, one off the page, one clipped to nothing as a screen-reader-only rule clips
+// it, one under an `aria-hidden` ancestor, or one in a collapsed section. A 1px select still
+// counts, as the native select a custom dropdown keeps behind it needs a value.
+test("never names a required control no one sees, but names a 1px select", async ({ page }) => {
+  await ownPage(
+    page,
+    `<form><label for="faded">Faded</label><input id="faded" required style="opacity:0">
+<label for="sizeless">Sizeless</label><input id="sizeless" required style="width:0;height:0;padding:0;border:0">
+<label for="away">Away</label><input id="away" required style="position:absolute;left:-9999px">
+<label for="spoken">Spoken</label><input id="spoken" required style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">
+<div aria-hidden="true"><label for="muted">Muted</label><input id="muted" required></div>
+<div style="max-height:0;overflow:hidden"><label for="folded">Folded</label><input id="folded" required></div>
+<label for="country">Country</label><select id="country" required style="width:1px;height:1px"><option value=""></option><option value="US">US</option></select>`,
+  );
+  const { outcome } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["Country"] },
+  });
+});
+
+// A label is page text: words holding a run of four digits, such as a card's last four, or an
+// address are never named, and the field's autocomplete or name stands in for them.
+test("names a field by its autocomplete or name where its label holds digits or an address", async ({
+  page,
+}) => {
+  await ownPage(
+    page,
+    `<form><label for="check">Security code for card ending 4242</label><input id="check" name="card_check" required>
+<label for="receipt">Receipt to pat@example.com</label><input id="receipt" autocomplete="email" required>`,
+  );
+  const { outcome } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["card_check", "email"] },
+  });
+  expect(outcome.observations).not.toMatch(/4242|@/u);
+});
+
+// A payment frame's own document is its card form, so a field it requires outside any form counts.
+test("refuses a payment frame that requires a field the step names none of", async ({ page }) => {
+  const frame = await checkout(
+    page,
+    `${site}/checkout`,
+    "https://js.stripe.com",
+    `${cardForm}<label for="payment-nameInput">Name on card</label><input id="payment-nameInput" aria-required="true">`,
+  );
+  const { outcome, reviews } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["Name on card"] },
+  });
+  expect(reviews).toEqual([]);
+  expect(await frame.locator("#payment-numberInput").inputValue()).toBe("");
+});
 
 test("types into card fields on the site's own page in a form that names no method", async ({ page }) => {
   await ownPage(page, "<form>");

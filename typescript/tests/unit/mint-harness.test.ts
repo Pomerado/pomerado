@@ -1637,6 +1637,7 @@ it("records each publication decision, refused and published, through the host's
       executionId: "execution_one",
       decidedAt: expect.any(Number),
       failedChecks: ["write_not_submitted"],
+      hostChecksRefused: true,
       recovery: "write_completion",
       // Whole, so a review reads the instruction's last step too.
       instruction: Reflect.get(Object(answers[0]), "instruction"),
@@ -1648,6 +1649,7 @@ it("records each publication decision, refused and published, through the host's
       executionId: "execution_one",
       decidedAt: expect.any(Number),
       failedChecks: [],
+      hostChecksRefused: false,
       recovery: "none",
     },
   ]);
