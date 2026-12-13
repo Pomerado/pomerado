@@ -162,11 +162,15 @@ answers in well under a second, where filling the form and waiting for the resul
 seconds. Use the page's controls only for an input the request can't carry, such as a value the
 site resolves only through a control on the page, and then catch the page's own answer in the same
 call as the step that sends it (`Promise.all([page.waitForResponse(...), button.click()])`, core
-skill). Prefer the data request over a results URL that encodes the caller's values: such a URL
-breaks whenever the site changes its encoding, while the request names or places each value the
-way the build saw the page send it. Read rendered rows only when neither a data request nor
-embedded data carries the result fields. Send the data request once per call, never several at
-once to the same endpoint: a site may throttle a browser that sends a burst.
+skill). Take a value the page makes itself, such as a CSRF token, a session or nonce value, a
+challenge result or a signed parameter, only from the page's own state or its own earlier requests
+in this call; never invent, replay or synthesize one. When the request can't be built from what the
+page produced for this call, or the site answers with a challenge, a block or a refusal, fall back
+to the page's controls for that call. Prefer the data request over a results URL that encodes the
+caller's values: such a URL breaks whenever the site changes its encoding, while the request names
+or places each value the way the build saw the page send it. Read rendered rows only when neither a
+data request nor embedded data carries the result fields. Send the data request once per call, never
+several at once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path visits only the controls an input sets: a filter, sort, quick switch or other
   optional control the caller left unset is never opened, clicked or waited on, so a run with
@@ -181,8 +185,9 @@ once to the same endpoint: a site may throttle a browser that sends a burst.
   already the caller's, and the change wait that would follow it (core skill).
 - Fetch a per-result extra the cards lack, such as availability, in one batched request when the
   site offers one, never one request per result.
-- Reach the results by the route the build proved (`AGENTS.md`, "Work through the page's own
-  controls"), falling back to the search box once. `references/navigation.ts` shows both.
+- Reach the results by the data request above when one carries them, otherwise by the route the
+  build proved (`AGENTS.md`, "Work through the page's own controls"), falling back to the search
+  box once. `references/navigation.ts` shows the route and the fallback.
 - How many results one call returns, and the way to the next page, follow the pagination skill.
 
 ## Pages

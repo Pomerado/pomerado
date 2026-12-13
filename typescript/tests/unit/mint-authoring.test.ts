@@ -2119,7 +2119,7 @@ it("renders the pinned standalone authoring", async () => {
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
     ["b0d0b4333957ddf3bf27a475489d80f5989082523c5d357c4bb624557606441d", "core"],
-    ["c5596529d22f83c20c6983ac749b3cafd29ab3943ee323000180c358ff5977c5", "search"],
+    ["1b957c9a831be570004ce14c790250dbbdebd34dad5c4ae92a2c47506b42058c", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
@@ -2184,11 +2184,15 @@ answers in well under a second, where filling the form and waiting for the resul
 seconds. Use the page's controls only for an input the request can't carry, such as a value the
 site resolves only through a control on the page, and then catch the page's own answer in the same
 call as the step that sends it (\`Promise.all([page.waitForResponse(...), button.click()])\`, core
-skill). Prefer the data request over a results URL that encodes the caller's values: such a URL
-breaks whenever the site changes its encoding, while the request names or places each value the
-way the build saw the page send it. Read rendered rows only when neither a data request nor
-embedded data carries the result fields. Send the data request once per call, never several at
-once to the same endpoint: a site may throttle a browser that sends a burst.
+skill). Take a value the page makes itself, such as a CSRF token, a session or nonce value, a
+challenge result or a signed parameter, only from the page's own state or its own earlier requests
+in this call; never invent, replay or synthesize one. When the request can't be built from what the
+page produced for this call, or the site answers with a challenge, a block or a refusal, fall back
+to the page's controls for that call. Prefer the data request over a results URL that encodes the
+caller's values: such a URL breaks whenever the site changes its encoding, while the request names
+or places each value the way the build saw the page send it. Read rendered rows only when neither a
+data request nor embedded data carries the result fields. Send the data request once per call, never
+several at once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
     on: `what its inputs need.
@@ -2203,14 +2207,18 @@ from a page that has already loaded often answers in well under a second, where 
 and waiting for the results takes many seconds. Use the page's controls only for an input the
 request can't carry, such as a value the site resolves only through a control on the page, and
 then catch the page's own answer in the same call as the step that sends it
-(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Prefer the data request
-over a results URL that encodes the caller's values: such a URL breaks whenever the site changes
-its encoding, while the request names or places each value the way the build saw the page send
-it. When no data request carries the result fields but the results page loads by URL, set a
-location or store through the page's controls first if the URL cannot carry it, load the results
-URL, then read the page's data in the same session. Drive the search form and read rendered rows
-only when neither holds. Send the data request once per call, never several at once to the same
-endpoint: a site may throttle a browser that sends a burst.
+(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Take a value the page
+makes itself, such as a CSRF token, a session or nonce value, a challenge result or a signed
+parameter, only from the page's own state or its own earlier requests in this call; never invent,
+replay or synthesize one. When the request can't be built from what the page produced for this call,
+or the site answers with a challenge, a block or a refusal, fall back to the page's controls for
+that call. Prefer the data request over a results URL that encodes the caller's values: such a URL
+breaks whenever the site changes its encoding, while the request names or places each value the way
+the build saw the page send it. When no data request carries the result fields but the results page
+loads by URL, set a location or store through the page's controls first if the URL cannot carry it,
+load the results URL, then read the page's data in the same session. Drive the search form and read
+rendered rows only when neither holds. Send the data request once per call, never several at once to
+the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
   },
@@ -2262,7 +2270,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["d2efd201d0275695384657f7fd0abf11b3d416163051cf8d4e809cf211e51bcc", "search"],
+    ["7a3cb7c6b6b059b9d5379cea6e2f9c9c875c7c260ed191adf2db699d32a8fe9e", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
