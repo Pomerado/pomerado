@@ -362,6 +362,46 @@ test("refuses a card form that requires fields the step names none of, naming th
   expect((await fill(page, selectors, undefined, true)).outcome.status).toBe("filled");
 });
 
+// A required control no one sees never stops a fill that works without the check: one with no
+// opacity or no size, one off the page, one clipped to nothing as a screen-reader-only rule clips
+// it, one under an `aria-hidden` ancestor, or one in a collapsed section. A 1px select still
+// counts, as the native select a custom dropdown keeps behind it needs a value.
+test("never names a required control no one sees, but names a 1px select", async ({ page }) => {
+  await ownPage(
+    page,
+    `<form><label for="faded">Faded</label><input id="faded" required style="opacity:0">
+<label for="sizeless">Sizeless</label><input id="sizeless" required style="width:0;height:0;padding:0;border:0">
+<label for="away">Away</label><input id="away" required style="position:absolute;left:-9999px">
+<label for="spoken">Spoken</label><input id="spoken" required style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">
+<div aria-hidden="true"><label for="muted">Muted</label><input id="muted" required></div>
+<div style="max-height:0;overflow:hidden"><label for="folded">Folded</label><input id="folded" required></div>
+<label for="country">Country</label><select id="country" required style="width:1px;height:1px"><option value=""></option><option value="US">US</option></select>`,
+  );
+  const { outcome } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["Country"] },
+  });
+});
+
+// A label is page text: words holding a run of four digits, such as a card's last four, or an
+// address are never named, and the field's autocomplete or name stands in for them.
+test("names a field by its autocomplete or name where its label holds digits or an address", async ({
+  page,
+}) => {
+  await ownPage(
+    page,
+    `<form><label for="check">Security code for card ending 4242</label><input id="check" name="card_check" required>
+<label for="receipt">Receipt to pat@example.com</label><input id="receipt" autocomplete="email" required>`,
+  );
+  const { outcome } = await fill(page, selectors, undefined, true);
+  expect(outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["card_check", "email"] },
+  });
+  expect(outcome.observations).not.toMatch(/4242|@/u);
+});
+
 // A payment frame's own document is its card form, so a field it requires outside any form counts.
 test("refuses a payment frame that requires a field the step names none of", async ({ page }) => {
   const frame = await checkout(

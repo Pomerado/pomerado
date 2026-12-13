@@ -210,7 +210,10 @@ for (const [index, field] of fields.entries()) {
  * field in no form, its whole document when that is a frame of its own, as a payment frame is; a
  * field in no form on the tab's top document has none. A control counts when it takes text (an
  * input of a typing kind, a select or a text area), is required (`required` or
- * `aria-required="true"`), shows, takes input and holds nothing. At most five, never a value.
+ * `aria-required="true"`), is seen, takes input and holds nothing. At most five, never a value,
+ * each named by the first of its label, ARIA label, placeholder, autocomplete and name whose words
+ * hold no run of four digits and no address. A check that fails names none, so the fill goes on as
+ * without it.
  */
 const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
   const anchor = foundFields[${at}];
@@ -227,6 +230,28 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
           : [];
     const untyped = ["hidden", "checkbox", "radio", "submit", "button", "reset", "image", "file", "range", "color"];
     ${controlNamingCode}
+    // Whether anyone sees the control: shown with some opacity, some size and on the page, never
+    // clipped to nothing, by its own clip or an ancestor's overflow, nor under an aria-hidden
+    // ancestor. A 1px control counts.
+    const seen = (control) => {
+      if (!control.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (control.closest('[aria-hidden="true"]') !== null) return false;
+      const box = control.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) return false;
+      if (box.right + scrollX <= 0 || box.bottom + scrollY <= 0) return false;
+      for (let node = control; node !== null; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (/^rect\\(0px,? 0px,? 0px,? 0px\\)$/.test(style.clip) || /^inset\\((50|100)%\\)$/.test(style.clipPath)) return false;
+        if (node === control || ![style.overflowX, style.overflowY].some((overflow) => overflow === "hidden" || overflow === "clip")) continue;
+        const clipping = node.getBoundingClientRect();
+        if (Math.min(box.right, clipping.right) <= Math.max(box.left, clipping.left)) return false;
+        if (Math.min(box.bottom, clipping.bottom) <= Math.max(box.top, clipping.top)) return false;
+      }
+      return true;
+    };
+    // A label is page text: words holding a run of four digits, as a card's last four, or an
+    // address are never named.
+    const nameable = (word) => typeof word === "string" && word.trim() !== "" && !/\\d{4}|@/.test(word);
     const left = [];
     for (const control of controls) {
       if (left.length === 5) break;
@@ -237,18 +262,17 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
           : control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement;
       if (!takesText || !(control.required || control.getAttribute("aria-required") === "true")) continue;
       if (control.matches(":disabled") || control.closest("[inert]") !== null || control.readOnly === true) continue;
-      if (control.getClientRects().length === 0 || getComputedStyle(control).visibility !== "visible") continue;
+      if (!seen(control)) continue;
       // Only whether it holds a value leaves the page, never the value.
       if (control.value !== "") continue;
       const naming = controlNaming(control);
       left.push(
-        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(
-          (word) => typeof word === "string" && word.trim() !== "",
-        ) ?? control.tagName.toLowerCase(),
+        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
+          control.tagName.toLowerCase(),
       );
     }
     return left;
-  }, named, { timeout: ${elementReadMs} });
+  }, named, { timeout: ${elementReadMs} }).catch(() => []);
   return words.map((word) => clip(word) ?? "(unlabelled field)");
 })();
 `;
