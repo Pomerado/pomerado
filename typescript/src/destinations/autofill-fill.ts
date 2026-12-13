@@ -46,7 +46,7 @@ import {
   type CredentialTypingMode,
   type InsertionRefusal,
 } from "./credential-keyboard.js";
-import { choicePicks, DateOfBirthFormat, IdentifierKinds } from "./autofill-contracts.js";
+import { choicePicks, DateOfBirthFormat, IdentifierKinds, phoneSlots } from "./autofill-contracts.js";
 import { PageControls } from "./page-controls.js";
 import { PageNavigation, reportedNavigation } from "./sign-in-redirect.js";
 
@@ -492,12 +492,14 @@ interface FillInput extends CallInput {
 
 /**
  * The slots `typing: "keyboard"` still pastes, since their boxes commonly reformat or move on as a
- * person types: a phone number, a card's number and expiry, and a date of birth. Every other slot
- * is typed key by key, a one-time code included: one key into each box of a code split across
- * boxes, as a person types it, each box focused and checked before its key.
+ * person types: a phone number, a payer's billing phone included, a card's number and expiry, and a
+ * date of birth. Every other slot is typed key by key, a one-time code included: one key into each
+ * box of a code split across boxes, as a person types it, each box focused and checked before its
+ * key.
  */
 const pastedSlots: ReadonlySet<FillSlot | undefined> = new Set<FillSlot>([
   "phone",
+  "billing_phone",
   "card_number",
   "card_expiry",
   "date_of_birth",
@@ -1207,7 +1209,7 @@ const afterFieldCall = (
           },
           value,
           {
-            ...(slot === "phone" ? { phone: true } : {}),
+            ...(phoneSlots.has(slot) ? { phone: true } : {}),
             ...(input.typing === "keyboard" && !pastedSlots.has(slot) && !atOnce
               ? { trustedKeys: true, ...(slot === "code" ? { held: true as const } : {}) }
               : {}),

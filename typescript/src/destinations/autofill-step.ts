@@ -30,7 +30,7 @@ import {
 } from "./autofill-refusal.js";
 import { sameSite, siteDomain } from "../runtime/same-site.js";
 import { trustableSignInUrl, trustedUrl } from "../runtime/sign-in-origins.js";
-import { type CardSlot, isCardSlot, onPaymentFrameOrigin } from "./payment-frames.js";
+import { type CardSlot, isBillingSlot, isCardSlot, onPaymentFrameOrigin } from "./payment-frames.js";
 import type { PageControls } from "./page-controls.js";
 import { redirectCandidate, type SiteNavigation } from "./sign-in-redirect.js";
 import type {
@@ -1060,8 +1060,8 @@ export const inspectAutofillStep = (input: {
   readonly postalCodeAfterCard?: boolean | undefined;
   /**
    * For a card-fill step a host's own card fill types, from a payment method (`runCardFill`'s
-   * `fillVia`): once every field was found, each field that fill takes, every one but a billing
-   * postal code, which core types itself, must be a CSS selector that matches exactly one editable
+   * `fillVia`): once every field was found, each field that fill takes, every one but the payer's
+   * billing details, which core types itself, must be a CSS selector that matches exactly one editable
    * input or select across the tab's frames, itself or inside an element it matches, as that fill
    * finds it. Any other is refused as `selector_unsupported`. Unset, any selector core finds.
    */
@@ -1129,11 +1129,11 @@ export const inspectAutofillStep = (input: {
       return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
     // This call's code holds no value, so its failure keeps its full detail.
     const judgment = randomUUID();
-    // The fields a host's own card fill types: every card field but a billing postal code.
+    // The fields a host's own card fill types: every card field but the payer's billing details.
     const hostFilled =
       input.hostCardFill === true
         ? step.fields.flatMap(({ slot }, index) =>
-            isCardSlot(slot) && slot !== "billing_postal_code" ? [index] : [],
+            isCardSlot(slot) && !isBillingSlot(slot) ? [index] : [],
           )
         : [];
     const inspected = yield* page

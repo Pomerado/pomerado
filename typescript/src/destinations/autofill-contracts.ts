@@ -156,6 +156,12 @@ export const IdentifierKinds = Schema.Literal(
   "private_identifier",
 );
 /**
+ * The slots that take a phone number, which a page may reformat as it is typed: a sign-in's
+ * identifier and a payer's billing phone. The host reads each back once typed, and its field may
+ * show a mask of its own, such as a calling code, before it is typed.
+ */
+export const phoneSlots: ReadonlySet<string | undefined> = new Set(["phone", "billing_phone"]);
+/**
  * A private identifier field's own label as the site shows it, such as "National ID number": what
  * the owner is asked for and what the saved login shows. Never the value. One line: no control or
  * format character (a newline, NEL, NUL or a bidi control) and no line or paragraph separator.
