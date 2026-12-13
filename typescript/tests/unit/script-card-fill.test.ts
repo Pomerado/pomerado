@@ -67,7 +67,12 @@ const run = (
   const ask = makeInputAsker((request) =>
     Effect.sync(() => {
       asked.push(request);
-      const given: Record<string, string> = { card, cvc: "123", code: "551204" };
+      const given: Record<string, unknown> = {
+        card,
+        cvc: "123",
+        code: "551204",
+        confirm_order: { confirmed: true },
+      };
       return Object.fromEntries(request.questions.map(({ id }) => [id, given[id] ?? ""]));
     }),
   );
@@ -238,6 +243,39 @@ describe("a script's card questions and fillCard", () => {
       ],
     });
     expect(seen).toEqual([slots]);
+  });
+
+  // The host words the order's card, so a yes to a card saved on the site approves no card the
+  // host fills, until a later confirm names that one.
+  const siteCardRefusal =
+    "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one.";
+  it.each<[string, readonly string[], { called: boolean; message?: string }]>([
+    ["a card saved on the site", ["site_saved"], { called: false, message: siteCardRefusal }],
+    ["the card the host fills", ["host_filled"], { called: true }],
+    ["a saved card, then the card the host fills", ["site_saved", "host_filled"], { called: true }],
+  ])("fills a card only after the latest purchase confirm named one the host fills: %s", async (_, cards, expected) => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    let called = false;
+    const { result } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          for (const card of ${JSON.stringify(cards)})
+            await ask({ confirm_order: { order: { currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card } } });
+          return fillCard(${JSON.stringify(slots)});
+        }`,
+      ),
+      () =>
+        Effect.sync(() => {
+          called = true;
+          return filledOutcome(["card_number", "card_cvc"]);
+        }),
+      confirm as ScriptQuestionDeclarations,
+    );
+    expect({
+      called,
+      ...(Either.isLeft(result) ? { message: result.left.message } : {}),
+    }).toEqual(expected);
   });
 
   it.each([

@@ -342,12 +342,20 @@ already asked for, or to solve a CAPTCHA.
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
    (`method`, `date` and `to`, the address's city and state, or a list of them, one per
    shipment, when the order ships in several) when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or card. Ask it
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
+   details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse
-   to publish one asked another way.
+   to publish one asked another way. When a card pays for or holds the order, `order` also
+   names where that card comes from as `card`: `"site_saved"`, a card saved on the caller's
+   account on the site, or `"host_filled"`, the one `fillCard` fills. The host words that
+   card for the caller, so the prompt names no card and states only the site's terms the
+   page shows, such as the amount due now and the cancellation or no-show policy. Ask it
+   once the run knows which card pays, such as after reading whether the account has a
+   saved card or after the caller chose one: after a confirm that named `"site_saved"`, the
+   host fills no card.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;

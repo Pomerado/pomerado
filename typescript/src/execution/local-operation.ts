@@ -23,7 +23,7 @@ import {
   scriptAnswers,
   scriptCardFillAnswer,
 } from "../destinations/card-fill.js";
-import type { ScriptCardFillRequest } from "../runtime/script-card-fill.js";
+import type { ScriptCardFillAnswer, ScriptCardFillRequest } from "../runtime/script-card-fill.js";
 import {
   sessionSignInAnswerMs,
   sessionSignInFillMs,
@@ -229,6 +229,13 @@ export const answerSessionSignIn = (
     yield* settle;
     return { outcome: "refused", cause: "session_sign_in_failed" } satisfies SessionSignInAnswer;
   });
+/**
+ * Why a card fill after a purchase confirm that named a card saved on the site fills nothing: the
+ * caller approved that card, not one the host fills.
+ */
+const siteCardConfirmedRefusal =
+  "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one.";
+
 const handleRequest = (
   options: LocalOperationOptions,
   deadline: Deadline,
@@ -327,7 +334,10 @@ const handleRequest = (
         }),
       ).pipe(
         // ScriptInput validates raw answers in the child; the host has already typed them.
-        Effect.map((answers) => scriptAnswers(message.request, answers, cardHandles)),
+        Effect.map((answers) => {
+          cardHandles.answered(message.request);
+          return scriptAnswers(message.request, answers, cardHandles);
+        }),
       );
     }
     if (message.kind === "card_fill") {
@@ -339,6 +349,13 @@ const handleRequest = (
         options.target === "pureFiles"
       )
         return Effect.fail(new Error("Local operation card fill is unavailable"));
+      // The caller approved the card saved on the site, never one the host fills.
+      if (cardHandles.siteCardConfirmed())
+        return Effect.succeed({
+          outcome: "refused",
+          typed: false,
+          message: siteCardConfirmedRefusal,
+        } satisfies ScriptCardFillAnswer);
       return suspended(deadline, cardFill({ step: message.step, handles: cardHandles })).pipe(
         Effect.map(scriptCardFillAnswer),
       );
