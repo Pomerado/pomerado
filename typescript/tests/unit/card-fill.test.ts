@@ -5,6 +5,7 @@ import type { AutofillStep, FillSlot } from "../../src/destinations/autofill-ste
 import { makeRunCardHandles, runCardFill, scriptAnswers } from "../../src/destinations/card-fill.js";
 import type { CardFillFields, CardFillReview } from "../../src/destinations/card-fill.js";
 import {
+  billingSlots,
   isCardSlot,
   onPaymentFrameOrigin,
   paymentFrameOrigins,
@@ -61,8 +62,9 @@ const stripeFields = [
  */
 const scriptedPage = (
   options: {
-    /** From this call on: the inspection of the last field alone, its focus, then the read. */
+    /** From this call on: the inspection of the last `alone` fields, one unless set, each one's focus, then the read. */
     readonly lastAloneAt?: number;
+    readonly alone?: number;
     /** The call from which the last field takes typing; before it, the field is disabled. */
     readonly lastEditableAt?: number;
     readonly frameUrl?: string;
@@ -101,13 +103,13 @@ const scriptedPage = (
         Effect.sync(() => {
           calls.push(code);
           const alone = calls.length - (options.lastAloneAt ?? Infinity);
+          const last = options.alone ?? 1;
           if (alone >= 0)
-            return (
-              [
-                { fields: targets(frameUrl).slice(-1), submit: null, buttons: [], url: topUrl },
-                { focused: true, url: topUrl },
-              ][alone] ?? { submit: "none", url: topUrl }
-            );
+            return alone === 0
+              ? { fields: targets(frameUrl).slice(-last), submit: null, buttons: [], url: topUrl }
+              : alone <= last
+                ? { focused: true, url: topUrl }
+                : { submit: "none", url: topUrl };
           if (calls.length === options.swappedAt)
             return {
               changed: {
@@ -167,8 +169,10 @@ const stripeStep = (handle: (id: keyof typeof cardAnswers) => string) => ({
 const run = (
   options: {
     readonly lastAloneAt?: number;
+    readonly alone?: number;
     readonly lastEditableAt?: number;
     readonly billingPostalCode?: string;
+    readonly billing?: Parameters<typeof runCardFill>[0]["billing"];
     readonly frameUrl?: string;
     readonly topUrl?: string;
     readonly ancestors?: readonly string[];
@@ -182,6 +186,8 @@ const run = (
     readonly reviewDenies?: boolean;
     readonly checkoutOrigins?: readonly string[];
     readonly inspected?: (answer: object) => object;
+    /** What a phone field keeps once typed and read back, when not the number typed. */
+    readonly phoneKept?: "changed" | "cut_short";
   } = {},
 ) => {
   const { handles, handle } = issued();
@@ -190,6 +196,8 @@ const run = (
   const typed: string[] = [];
   // The target each value was typed into: a pop-up's, or none for the primary tab.
   const typedInto: (string | undefined)[] = [];
+  // Each typed value the host asked to read back as a phone number.
+  const readBack: string[] = [];
   const reviews: CardFillReview[] = [];
   const fenced: string[] = [];
   // Every card answer the step reads, by handle.
@@ -209,14 +217,17 @@ const run = (
       },
       ...(options.fillVia === undefined ? {} : { fillVia: options.fillVia }),
       billingPostalCode: options.billingPostalCode,
+      billing: options.billing,
       ...(options.checkoutOrigins === undefined ? {} : { checkoutOrigins: options.checkoutOrigins }),
       page,
       keyboard: {
-        insertText: (into, text) =>
+        insertText: (into, text, insertion) =>
           Effect.sync(() => {
             typed.push(text);
             typedInto.push(into.targetId);
-            return "inserted" as const;
+            if (insertion?.phone !== true) return "inserted" as const;
+            readBack.push(text);
+            return options.phoneKept ?? ("inserted" as const);
           }),
       },
       siteOrigin: site,
@@ -232,7 +243,7 @@ const run = (
         }),
     }),
   );
-  return { outcome, typed, typedInto, reviews, calls, fenced, read };
+  return { outcome, typed, typedInto, readBack, reviews, calls, fenced, read };
 };
 
 describe("payment frame origins", () => {
@@ -664,11 +675,14 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect(calls).toHaveLength(4);
     expect(JSON.stringify(reviews)).not.toContain("94110");
 
-    const unsaved = run({ step: withPostal, fillVia });
-    expect(JSON.parse((await unsaved.outcome).observations).message).toBe(
-      "The host typed nothing: it has no billing postal code to fill.",
-    );
-    expect([unsaved.calls, unsaved.reviews, filledBy.length]).toEqual([[], [], 1]);
+    // A postal code the payer's details lack, or hold blank, is never typed.
+    for (const billingPostalCode of [undefined, "", "  "]) {
+      const unsaved = run({ step: withPostal, fillVia, ...(billingPostalCode === undefined ? {} : { billingPostalCode }) });
+      expect(JSON.parse((await unsaved.outcome).observations).message).toBe(
+        "The host typed nothing: it has no billing postal code to fill.",
+      );
+      expect([unsaved.calls, unsaved.reviews, filledBy.length]).toEqual([[], [], 1]);
+    }
 
     // A postal field on another field's selector would type over what the host filled there.
     const onCvc = run({
@@ -688,6 +702,143 @@ describe("a card-fill step the host fills from a payment method", () => {
     const answered = run({ billingPostalCode: "00000" });
     expect((await answered.outcome).status).toBe("filled");
     expect(answered.typed).toEqual(["4242 4242 4242 4242", "12/34", "123", "94110"]);
+  });
+
+  it("types each of the payer's billing details itself once the host filled the card", async () => {
+    const { filledBy, fillVia } = hostFill();
+    for (const slot of billingSlots) {
+      const step = () => ({
+        fields: [
+          { selector: "#payment-numberInput", slot: "card_number" as const },
+          { selector: "#payment-expiryInput", slot },
+        ],
+        total,
+      });
+      const { outcome, typed } = run({ step, fillVia, billing: { [slot]: `${slot} value` }, lastAloneAt: 2 });
+      expect(JSON.parse((await outcome).observations).fields).toEqual(
+        ["card_number", slot].map((filledSlot) => ({ slot: filledSlot, status: "filled" })),
+      );
+      expect(typed).toEqual([`${slot} value`]);
+    }
+    expect(filledBy.map(({ step }) => step.fields.map(({ slot }) => slot))).toEqual(billingSlots.map(() => ["card_number"]));
+
+    // A name and a street beside the card, typed in the step's order, never in what Guardian or the page sees.
+    const billed = () => ({
+      fields: [
+        { selector: "#payment-numberInput", slot: "card_number" as const },
+        { selector: "#payment-expiryInput", slot: "card_expiry" as const },
+        { selector: "#payment-cvcInput", slot: "cardholder_name" as const },
+        { selector: "#payment-postalCodeInput", slot: "billing_address_line1" as const },
+      ],
+      total,
+    });
+    const billing = { cardholder_name: "Pat Example", billing_address_line1: "1 Main St", billing_city: "Springfield" };
+    const both = run({ step: billed, fillVia, billing, lastAloneAt: 2, alone: 2 });
+    expect((await both.outcome).status).toBe("filled");
+    expect(both.typed).toEqual(["Pat Example", "1 Main St"]);
+    expect(both.calls).toHaveLength(5);
+    expect(JSON.stringify([both.reviews, both.calls])).not.toMatch(/Pat Example|1 Main St/u);
+
+    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it.
+    for (const lacking of [{ cardholder_name: "Pat Example" }, { ...billing, billing_address_line1: "  " }]) {
+      const missing = run({ step: billed, fillVia, billing: lacking });
+      expect(JSON.parse((await missing.outcome).observations).message).toBe(
+        "The host typed nothing: it has no billing address line1 to fill.",
+      );
+      expect([missing.calls, missing.reviews]).toEqual([[], []]);
+    }
+    expect(filledBy).toHaveLength(billingSlots.length + 1);
+  });
+
+  it("refuses a step of billing details alone, or one whose detail shares another field's selector, before any page call", async () => {
+    const { filledBy, fillVia } = hostFill();
+    const alone = run({
+      step: () => ({ fields: [{ selector: "#payment-numberInput", slot: "cardholder_name" as const }], total }),
+      fillVia,
+      billing: { cardholder_name: "Pat Example" },
+    });
+    expect(JSON.parse((await alone.outcome).observations).message).toBe(
+      "The host typed nothing: name a card slot besides the billing details.",
+    );
+    expect([alone.calls, alone.reviews, alone.typed]).toEqual([[], [], []]);
+
+    // Typed after the host's fill, the name would replace the security code the host typed there.
+    const onCvc = run({
+      step: () => ({
+        ...slotStep(),
+        fields: [...slotStep().fields, { selector: "#payment-cvcInput", slot: "cardholder_name" as const }],
+      }),
+      fillVia,
+      billing: { cardholder_name: "Pat Example" },
+    });
+    expect(JSON.parse((await onCvc.outcome).observations).message).toBe(
+      "The host typed nothing: the cardholder name field's selector names another field too.",
+    );
+    expect([onCvc.calls, onCvc.reviews, onCvc.typed, filledBy]).toEqual([[], [], [], []]);
+  });
+
+  it("refuses a billing detail whose field is a select before the host fills the card", async () => {
+    const { filledBy, fillVia } = hostFill();
+    const { outcome, typed, reviews } = run({
+      step: () => ({
+        fields: [
+          { selector: "#payment-numberInput", slot: "card_number" as const },
+          { selector: "#payment-expiryInput", slot: "billing_country" as const },
+        ],
+        total,
+      }),
+      fillVia,
+      billing: { billing_country: "US" },
+      inspected: (answer) => {
+        const { fields } = answer as { fields: { target: object; described: object }[] };
+        return {
+          ...answer,
+          fields: fields.map((field, index) =>
+            index === 1 ? { ...field, target: { ...field.target, control: "select", editable: false } } : field,
+          ),
+        };
+      },
+    });
+    expect(JSON.parse((await outcome).observations)).toMatchObject({ cardFill: "refused", reason: "not_editable", field: 2 });
+    expect([typed, reviews, filledBy]).toEqual([[], [], []]);
+  });
+
+  it("reads a billing phone back once typed, and fails a number the field changed or cut short", async () => {
+    const { fillVia } = hostFill();
+    const step = () => ({
+      fields: [
+        { selector: "#payment-numberInput", slot: "card_number" as const },
+        { selector: "#payment-expiryInput", slot: "billing_phone" as const },
+      ],
+      total,
+    });
+    const billing = { billing_phone: "+1 415 555 0100" };
+    const kept = run({ step, fillVia, billing, lastAloneAt: 2 });
+    expect((await kept.outcome).status).toBe("filled");
+    expect(kept.readBack).toEqual(["+1 415 555 0100"]);
+    for (const phoneKept of ["changed", "cut_short"] as const) {
+      const lost = run({ step, fillVia, billing, lastAloneAt: 2, phoneKept });
+      const result = await lost.outcome;
+      expect(result.status).toBe("failed");
+      const [card, phone] = JSON.parse(result.observations).fields;
+      expect([card, phone.slot]).toEqual([{ slot: "card_number", status: "filled" }, "billing_phone"]);
+      expect(phone.status).not.toBe("filled");
+    }
+    // Any other billing detail is typed with no read-back.
+    const named = run({
+      step: () => ({
+        fields: [
+          { selector: "#payment-numberInput", slot: "card_number" as const },
+          { selector: "#payment-expiryInput", slot: "cardholder_name" as const },
+        ],
+        total,
+      }),
+      fillVia,
+      billing: { cardholder_name: "Pat Example" },
+      lastAloneAt: 2,
+    });
+    expect((await named.outcome).status).toBe("filled");
+    expect(named.readBack).toEqual([]);
   });
 
   it("lets a postal field take typing only once the host filled the card", async () => {
@@ -779,7 +930,7 @@ describe("the execute request", () => {
     expect(Either.isLeft(decoded)).toBe(true);
   });
 
-  it("takes a billing postal code slot only beside a card slot", () => {
+  it("takes the payer's billing details only beside a card slot", () => {
     const decode = (slots: readonly string[]) =>
       Either.isRight(
         Schema.decodeUnknownEither(ExecutionRequest)({
@@ -790,7 +941,12 @@ describe("the execute request", () => {
           },
         }),
       );
-    expect([decode(["card_number", "billing_postal_code"]), decode(["billing_postal_code"])]).toEqual([true, false]);
+    expect([
+      decode(["card_number", "billing_postal_code"]),
+      decode(["card_number", "card_expiry", "card_cvc", ...billingSlots]),
+      decode(["billing_postal_code"]),
+      decode(["cardholder_name", "billing_address_line1", "billing_postal_code"]),
+    ]).toEqual([true, true, false, false]);
   });
 });
 

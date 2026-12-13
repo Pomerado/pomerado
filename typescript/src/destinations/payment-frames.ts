@@ -10,9 +10,50 @@
  */
 
 /**
- * The parts of a payment card a checkout asks for, each a secret question's kind but the expiry's
- * month and year, which only a host that fills a payment method fills, for a checkout that splits
- * the expiry into those two fields.
+ * The payer's billing details a card form may ask for beside the card: the billing postal code,
+ * the cardholder's name, whole or as its given and family names, the billing address's two street
+ * lines, city, region (a state or province) and country, as its ISO 3166-1 alpha-2 code or its
+ * name, and the payer's email and phone. A host that fills a payment method gives core the
+ * payer's own, and core types each one itself once the host filled the card.
+ */
+export type BillingSlot =
+  | "billing_postal_code"
+  | "cardholder_name"
+  | "cardholder_given_name"
+  | "cardholder_family_name"
+  | "billing_address_line1"
+  | "billing_address_line2"
+  | "billing_city"
+  | "billing_region"
+  | "billing_country"
+  | "billing_country_name"
+  | "billing_email"
+  | "billing_phone";
+
+export const billingSlots: readonly BillingSlot[] = [
+  "billing_postal_code",
+  "cardholder_name",
+  "cardholder_given_name",
+  "cardholder_family_name",
+  "billing_address_line1",
+  "billing_address_line2",
+  "billing_city",
+  "billing_region",
+  "billing_country",
+  "billing_country_name",
+  "billing_email",
+  "billing_phone",
+];
+
+/** Whether a field's slot is one of the payer's billing details. */
+export const isBillingSlot = (slot: string | undefined): slot is BillingSlot =>
+  slot !== undefined && (billingSlots as readonly string[]).includes(slot);
+
+/**
+ * The parts of a payment card a checkout asks for, and the payer's billing details beside them.
+ * The card's number, whole expiry and security code and the billing postal code are each a secret
+ * question's kind. The rest only a host that fills a payment method fills: the expiry's month and
+ * year, for a checkout that splits the expiry into those two fields, and the other billing details.
  */
 export type CardSlot =
   | "card_number"
@@ -20,7 +61,7 @@ export type CardSlot =
   | "card_expiry_month"
   | "card_expiry_year"
   | "card_cvc"
-  | "billing_postal_code";
+  | BillingSlot;
 
 export const cardSlots: readonly CardSlot[] = [
   "card_number",
@@ -28,7 +69,7 @@ export const cardSlots: readonly CardSlot[] = [
   "card_expiry_month",
   "card_expiry_year",
   "card_cvc",
-  "billing_postal_code",
+  ...billingSlots,
 ];
 
 /** Whether a field's slot or a question's kind is a part of a payment card. */

@@ -12,7 +12,9 @@ import {
 } from "./autofill-step.js";
 import type { CredentialKeyboard, CredentialTypingMode } from "./credential-keyboard.js";
 import {
+  type BillingSlot,
   type CardSlot,
+  isBillingSlot,
   isCardSlot,
   paymentFrameOrigins as listedOrigins,
 } from "./payment-frames.js";
@@ -251,11 +253,13 @@ export const runCardFill = <E>(input: {
     readonly total: CardFillTotal | undefined;
   }) => Effect.Effect<AutofillStepReport, E>;
   /**
-   * The payer's billing postal code, for a step that names slots with a `billing_postal_code`
-   * field, which `fillVia` never gets: once the host filled every card field, core finds that
-   * field again under the same checks and types the code into it as it types a card answer.
-   * Absent, such a step is refused.
+   * The payer's billing details, by billing slot, for a step that names slots with billing fields
+   * (`BillingSlot`), which `fillVia` never gets: once the host filled every card field, core finds
+   * those fields again under the same checks and types each detail into its field as it types a
+   * card answer. A step that names one this holds no text for is refused before any page call.
    */
+  readonly billing?: { readonly [Slot in BillingSlot]?: string | undefined } | undefined;
+  /** The payer's billing postal code, read when `billing` holds none. */
   readonly billingPostalCode?: string | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
   Effect.gen(function* () {
@@ -264,18 +268,29 @@ export const runCardFill = <E>(input: {
     const fillVia = slotted ? input.fillVia : undefined;
     if (slotted && fillVia === undefined)
       return refusedWith("This host doesn't fill payment methods.");
-    const postalCode = input.billingPostalCode;
-    const postal = (field: { readonly selector: string; readonly slot?: CardSlot }) =>
-      field.slot === "billing_postal_code";
-    const postalFields = input.step.fields.filter(postal);
-    if (postalFields.length > 0 && postalCode === undefined)
-      return refusedWith("The host typed nothing: it has no billing postal code to fill.");
+    const detail = (slot: BillingSlot) =>
+      input.billing?.[slot] ??
+      (slot === "billing_postal_code" ? input.billingPostalCode : undefined);
+    const billed = <F extends { readonly selector: string; readonly slot?: CardSlot }>(
+      field: F,
+    ): field is F & { readonly slot: BillingSlot } => isBillingSlot(field.slot);
+    const billingFields = input.step.fields.filter(billed);
+    // The billing details go in only once the host filled a card, so a step names a part of one.
+    if (slotted && billingFields.length === input.step.fields.length)
+      return refusedWith("The host typed nothing: name a card slot besides the billing details.");
+    // Never a blank: a field the payer's details leave empty stops the step, naming the field.
+    const missing = billingFields.find(({ slot }) => (detail(slot)?.trim() ?? "") === "");
+    if (missing !== undefined)
+      return refusedWith(
+        `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`,
+      );
     // Typed after the host's fill, it would replace what the host typed into that field.
     const shared = (selector: string) =>
       input.step.fields.filter((field) => field.selector === selector).length > 1;
-    if (postalFields.some(({ selector }) => shared(selector)))
+    const sharing = billingFields.find(({ selector }) => shared(selector));
+    if (sharing !== undefined)
       return refusedWith(
-        "The host typed nothing: the billing postal code field's selector names another field too.",
+        `The host typed nothing: the ${sharing.slot.replaceAll("_", " ")} field's selector names another field too.`,
       );
     const fields: { selector: string; slot: CardSlot; handle?: string }[] = [];
     for (const field of input.step.fields) {
@@ -337,23 +352,22 @@ export const runCardFill = <E>(input: {
             settleMs: 0,
           })
         : yield* fillVia({
-            step: { ...step, fields: step.fields.filter((field) => !postal(field)) },
+            step: { ...step, fields: step.fields.filter((field) => !billed(field)) },
             inspection: inspected,
             total,
           });
-    const postalStep = { ...step, fields: step.fields.filter(postal) };
-    // Only a host's fill leaves the postal field to core: a caller's answer was typed above.
+    const billingStep = { ...step, fields: step.fields.filter(billed) };
+    // Only a host's fill leaves the billing fields to core: a caller's answer was typed above.
     if (
       fillVia === undefined ||
-      postalCode === undefined ||
-      postalStep.fields.length === 0 ||
+      billingStep.fields.length === 0 ||
       report.outcome !== "filled" ||
       report.fields.some((field) => field.status !== "filled")
     )
       return filled(report, origins);
-    // The page now holds a card, so the field is found and checked again before the code goes in.
+    // The page now holds a card, so the fields are found and checked again before the details go in.
     const found = yield* inspectAutofillStep({
-      step: postalStep,
+      step: billingStep,
       page: input.page,
       siteOrigin: input.siteOrigin,
       authenticationOrigins: [],
@@ -365,8 +379,8 @@ export const runCardFill = <E>(input: {
       "outcome" in found
         ? found
         : yield* fillAutofillStep({
-            step: postalStep,
-            values: [postalCode],
+            step: billingStep,
+            values: billingStep.fields.map(({ slot }) => detail(slot) ?? ""),
             inspection: found,
             page: input.page,
             keyboard: input.keyboard,
@@ -380,7 +394,7 @@ export const runCardFill = <E>(input: {
           ...report.fields,
           ...(typed.outcome === "filled"
             ? typed.fields
-            : [{ slot: "billing_postal_code" as const, status: "failed" as const }]),
+            : billingStep.fields.map(({ slot }) => ({ slot, status: "failed" as const }))),
         ],
         ...(typed.outcome === "filled" || typed.failureDetail === undefined
           ? {}
