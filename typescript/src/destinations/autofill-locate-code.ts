@@ -424,7 +424,9 @@ const locate = async (selector, questionSelector, within, covered) => {
   const ancestors = [];
   for (let up = owner ? owner.parentFrame() : null; up && up.parentFrame(); up = up.parentFrame())
     if (!["about:blank", "about:srcdoc"].includes(up.url())) ancestors.push(where(up.url(), false));
-  return { frame, locator, handle, owner, ancestors, questionSelector, frames: frames.length, sameDestinationMatches };
+  // Whether its own frame is the tab's top document, for a refusal's evidence alone.
+  const topFrame = owner !== null && owner.parentFrame() === null;
+  return { frame, locator, handle, owner, ancestors, topFrame, questionSelector, frames: frames.length, sameDestinationMatches };
 };
 // The controls found in each frame, in the order found.
 const frameGroups = (founds) => {
@@ -463,7 +465,7 @@ const readControls = async (founds) => {
   }
   const controls = [];
   for (const found of founds) {
-    const { frame, locator, owner, ancestors, questionSelector, frames, sameDestinationMatches } = found;
+    const { frame, locator, owner, ancestors, topFrame, questionSelector, frames, sameDestinationMatches } = found;
     const read = reads.get(found);
     const described = Object.fromEntries(Object.entries(read.described).map(([key, value]) => [key, key === "tag" ? value : clip(value)]));
     const question = await readQuestion(frame, questionSelector);
@@ -480,6 +482,7 @@ const readControls = async (founds) => {
         ...read.target,
         ownerUrl: owner ? where(owner.url(), false) : null,
         ancestors,
+        ...(topFrame ? { topFrame } : {}),
         actions: read.target.actions.map((action) => where(action, true)),
         control,
       },

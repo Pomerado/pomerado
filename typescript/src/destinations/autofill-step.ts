@@ -240,6 +240,8 @@ const Target = Schema.Struct({
   ownerUrl: Schema.NullOr(Schema.String),
   /** The origin of each frame between the control's own frame and the top document, nearest first. */
   ancestors: Schema.optional(Schema.Array(Schema.String)),
+  /** Its own frame is the tab's top document: a refusal's evidence alone, which no check judges. */
+  topFrame: Schema.optional(Schema.Literal(true)),
   /** Its form's `method` attribute, or a control's `formmethod` attribute, says GET. */
   explicitGet: Schema.optional(Schema.Boolean),
   documentOrigin: Schema.String,
@@ -1145,6 +1147,8 @@ export const inspectAutofillStep = (input: {
         failureDetail: failureDetail("autofill_step_failed", {
           operation: "autofill.inspect",
           error: inspected.left,
+          // The call that went unanswered: the inspection, before any field or frame is known.
+          context: { call: "inspect" },
         }),
       };
     const found = inspected.right;

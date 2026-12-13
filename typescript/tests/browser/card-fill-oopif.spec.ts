@@ -45,7 +45,12 @@ const checkout = async (page: Page, top: string, frameOrigin: string) => {
   return frame;
 };
 
-const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) => {
+/** `unansweredAt`: the host's call, by its number, that the page never answers. */
+const fill = async (
+  page: Page,
+  fieldSelectors: readonly string[] = selectors,
+  unansweredAt?: number,
+) => {
   const handles = makeSecretHandles();
   const answers = handles.issue(
     {
@@ -64,6 +69,7 @@ const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) =
   const host = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
   const reviews: CardFillReview[] = [];
+  let made = 0;
   const outcome = await Effect.runPromise(
     runCardFill({
       step: {
@@ -73,7 +79,13 @@ const fill = async (page: Page, fieldSelectors: readonly string[] = selectors) =
         })),
       },
       handles,
-      page: host,
+      page: {
+        ...host,
+        execute: (code, timeoutSec) =>
+          ++made === unansweredAt
+            ? Effect.fail(new Error("The page did not answer"))
+            : host.execute(code, timeoutSec),
+      },
       keyboard,
       siteOrigin: site,
       review: (source) =>
@@ -282,6 +294,33 @@ const ownPage = async (page: Page, form: string) => {
   await page.goto(`${site}/checkout`);
   await page.locator("#payment-numberInput").waitFor();
 };
+
+// A field whose own call goes unanswered before anything is typed: the refusal names that call,
+// the field's slot and the kind of frame it sits in, never an origin.
+test("names the unanswered call, its field's slot and its frame's kind", async ({ page }) => {
+  const unanswered = async () => {
+    const { outcome } = await fill(page, selectors, 2);
+    const result: unknown = JSON.parse(outcome.observations);
+    expect(result).toMatchObject({ reason: "page_unavailable", call: "focus", slot: "card_number" });
+    expect(outcome.observations).not.toContain("://");
+    return Reflect.get(Object(result), "frame");
+  };
+  await checkout(page, `${site}/checkout`, "https://js.stripe.com");
+  expect(await unanswered()).toBe("payment_frame");
+  await page.route(`${site}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: route.request().url().endsWith("/card")
+        ? cardForm
+        : `<h1>Checkout</h1><iframe title="Card" src="${site}/card"></iframe>`,
+    }),
+  );
+  await page.goto(`${site}/checkout`);
+  await page.frameLocator("iframe").locator("#payment-numberInput").waitFor();
+  expect(await unanswered()).toBe("same_origin_frame");
+  await ownPage(page, "<form>");
+  expect(await unanswered()).toBe("top_document");
+});
 
 test("types into card fields on the site's own page in a form that names no method", async ({ page }) => {
   await ownPage(page, "<form>");

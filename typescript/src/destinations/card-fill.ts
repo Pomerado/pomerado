@@ -111,7 +111,9 @@ const contextText = (refusal: AutofillRefusal, key: string) => {
 /**
  * The minter's result for an inspection the host refused: why, in words, when the field sat or
  * submitted off the site and the payment frame origins, or the page's top document left the site;
- * otherwise the refusal's reason and field alone.
+ * otherwise the refusal's reason and field, and for a page that didn't answer, which call went
+ * unanswered (the inspection or a field's own call), that field's slot and the kind of frame it
+ * sits in (`frameCategory`), never its origin.
  */
 const inspectionRefused = (
   refusal: AutofillRefusal,
@@ -173,12 +175,19 @@ const inspectionRefused = (
   // The page the host searched, by origin, and how many frames it searched there.
   const pageOrigin = contextText(refusal, "pageOrigin");
   const framesSearched = refusal.failureDetail?.context?.["framesSearched"];
+  const unanswered = Object.fromEntries(
+    ["call", "slot", "frame"].flatMap((key) => {
+      const named = contextText(refusal, key);
+      return refusal.reason === "page_unavailable" && named !== undefined ? [[key, named]] : [];
+    }),
+  );
   return {
     status: "refused" as const,
     observations: JSON.stringify({
       cardFill: "refused",
       reason: refusal.reason,
       ...(field === undefined ? {} : { field }),
+      ...unanswered,
       ...(pageOrigin === undefined ? {} : { pageOrigin }),
       ...(typeof framesSearched === "number" ? { framesSearched } : {}),
     }),

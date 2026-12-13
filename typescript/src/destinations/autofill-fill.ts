@@ -15,6 +15,7 @@ import {
   foundEvidence,
   foundFor,
   FoundIn,
+  frameCategory,
   judgedOrigins,
   locatedRefusal,
   lostTypingPhase,
@@ -336,7 +337,8 @@ const valueFreeLabels = (error: Error, values: readonly string[]) => {
  * even when it was the first call, so a lost reply stays uncertain. A date's call held the date,
  * and a typing call its value (`held`, the step's values), so their failures keep finite facts
  * only. A typing call's failure has the phase `lostTypingPhase`: the host clicks the submit only
- * after every field. The detail names the failed call's kind and its field's slot, never a value.
+ * after every field. The detail names the failed call's kind, its field's slot and the kind of
+ * frame the field sits in (`frameCategory`), never a value or an origin.
  */
 const failedCall = (
   progress: FillProgress,
@@ -347,9 +349,10 @@ const failedCall = (
     readonly typing?: true;
     readonly kind?: AutofillFillCall["kind"];
     readonly slot?: FillSlot | undefined;
+    readonly frame?: ReturnType<typeof frameCategory> | undefined;
   },
 ): AutofillStepReport => {
-  const named = { call: call.kind, slot: call.slot };
+  const named = { call: call.kind, slot: call.slot, frame: call.frame };
   const detail =
     call.held === undefined
       ? failureDetail("autofill_step_failed", { operation: "autofill.fill", error, context: named })
@@ -415,6 +418,14 @@ const evidenceOrigins = (input: CallInput, progress: FillProgress) =>
   progress.typed || progress.keyed === true || input.inspection.judgedBeforeTyping !== undefined
     ? guardOrigins(input)
     : undefined;
+
+/** The kind of frame the field at `index` sits in, as the host last judged it (`frameCategory`). */
+const fieldFrame = (input: CallInput, progress: FillProgress, index: number) =>
+  frameCategory(
+    progress.judged.fields[index],
+    input.inspection.url ?? input.inspection.page,
+    input.inspection.paymentFrameOrigins ?? [],
+  );
 
 /** What a step's calls act on: its controls as inspected, on the page, without any value. */
 interface CallInput {
@@ -941,6 +952,7 @@ const fillField = (
         mayMutate: format !== undefined || picked !== undefined,
         kind: call.kind,
         slot: field?.slot,
+        frame: fieldFrame(input, progress, index),
       });
     const answer = answered.right;
     if ("refusal" in answer || "checked" in answer)
@@ -1029,6 +1041,7 @@ const codeAtOnce = (
         mayMutate: false,
         kind: "focus",
         slot: input.step.fields[index]?.slot,
+        frame: fieldFrame(input, progress, index),
       });
     const answer = answered.right;
     if ("checked" in answer) return "untyped";
@@ -1194,7 +1207,18 @@ const afterFieldCall = (
       progress.statuses.push(done ? "filled" : "failed");
       return done ? undefined : filledReport(input.step, progress, "not_attempted", answer.url);
     }
-    if (!("focused" in answer)) return refused("page_unavailable");
+    if (!("focused" in answer))
+      return {
+        ...refused("page_unavailable"),
+        failureDetail: failureDetail("autofill_step_failed", {
+          operation: "autofill.fill",
+          context: {
+            call: "focus",
+            slot: input.step.fields[index]?.slot,
+            frame: fieldFrame(input, progress, index),
+          },
+        }),
+      };
     let insertion: InsertionRefusal | undefined;
     if (answer.focused) {
       const value = input.values[index] ?? "";

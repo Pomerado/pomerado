@@ -79,6 +79,8 @@ const scriptedPage = (
     readonly fields?: number;
     /** The inspection's answer in place of the one the page gives. */
     readonly inspected?: (answer: object) => object;
+    /** The call, by its number, that the page never answers. */
+    readonly unansweredAt?: number;
   } = {},
 ) => {
   const calls: string[] = [];
@@ -128,7 +130,12 @@ const scriptedPage = (
           return calls.length <= 1 + stripeFields.length
             ? { focused: true, url: topUrl }
             : { submit: "none", url: topUrl };
-        }),
+        }).pipe(
+          Effect.filterOrFail(
+            () => calls.length !== options.unansweredAt,
+            () => new Error("The frame did not answer"),
+          ),
+        ),
     },
   };
 };
@@ -186,6 +193,7 @@ const run = (
     readonly reviewDenies?: boolean;
     readonly checkoutOrigins?: readonly string[];
     readonly inspected?: (answer: object) => object;
+    readonly unansweredAt?: number;
     /** What a phone field keeps once typed and read back, when not the number typed. */
     readonly phoneKept?: "changed" | "cut_short";
   } = {},
@@ -560,6 +568,46 @@ describe("a card-fill step on a checkout the site opened in a pop-up", () => {
       field: 1,
       pageOrigin: site,
       framesSearched: 3,
+    });
+  });
+
+  it("names the call, the field's slot and its frame's kind when the page doesn't answer, never an origin", async () => {
+    // The card frame takes no focus: the field's own call goes unanswered before anything is typed.
+    const focus = run({ unansweredAt: 2 });
+    expect(JSON.parse((await focus.outcome).observations)).toEqual({
+      cardFill: "refused",
+      reason: "page_unavailable",
+      call: "focus",
+      slot: "card_number",
+      frame: "payment_frame",
+    });
+    expect(focus.typed).toEqual([]);
+
+    // A field on the site's own page, in its top document or in a frame on the page's origin.
+    const ownPage = (topFrame: boolean) =>
+      run({
+        unansweredAt: 2,
+        frameUrl: checkout,
+        inspected: (answer) =>
+          topFrame
+            ? {
+                ...answer,
+                fields: Reflect.get(answer, "fields").map((field: { target: object }) => ({
+                  ...field,
+                  target: { ...field.target, topFrame: true },
+                })),
+              }
+            : answer,
+      });
+    expect(JSON.parse((await ownPage(true).outcome).observations).frame).toBe("top_document");
+    expect(JSON.parse((await ownPage(false).outcome).observations).frame).toBe("same_origin_frame");
+
+    // The inspection itself went unanswered: no field or frame is known yet.
+    const inspection = run({ unansweredAt: 1 });
+    expect(JSON.parse((await inspection.outcome).observations)).toEqual({
+      cardFill: "refused",
+      reason: "page_unavailable",
+      call: "inspect",
     });
   });
 });
