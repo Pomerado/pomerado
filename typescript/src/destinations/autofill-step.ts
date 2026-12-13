@@ -31,6 +31,7 @@ import {
 import { sameSite, siteDomain } from "../runtime/same-site.js";
 import { trustableSignInUrl, trustedUrl } from "../runtime/sign-in-origins.js";
 import { type CardSlot, isBillingSlot, isCardSlot, onPaymentFrameOrigin } from "./payment-frames.js";
+import { selectableBillingSlots } from "./billing-options.js";
 import type { PageControls } from "./page-controls.js";
 import { redirectCandidate, type SiteNavigation } from "./sign-in-redirect.js";
 import type {
@@ -240,6 +241,8 @@ const Target = Schema.Struct({
   ownerUrl: Schema.NullOr(Schema.String),
   /** The origin of each frame between the control's own frame and the top document, nearest first. */
   ancestors: Schema.optional(Schema.Array(Schema.String)),
+  /** Its own frame is the tab's top document: a refusal's evidence alone, which no check judges. */
+  topFrame: Schema.optional(Schema.Literal(true)),
   /** Its form's `method` attribute, or a control's `formmethod` attribute, says GET. */
   explicitGet: Schema.optional(Schema.Boolean),
   documentOrigin: Schema.String,
@@ -476,6 +479,8 @@ const Located = Schema.Union(
     keptCodeBoxes: Schema.optional(Schema.Array(Schema.String)),
     /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
     hostFillUnsupported: Schema.optional(Schema.Number),
+    /** With `requiredLeftOf`: the required controls of its field's form the step names none of. */
+    requiredLeft: Schema.optional(Schema.Array(Schema.String)),
     url: Schema.String,
     /** When the primary page's document began loading (`performance.timeOrigin`). */
     document: Schema.optional(Schema.Number),
@@ -577,6 +582,12 @@ export interface AutofillInspection {
    * that open the same other page the same way, of which the host takes the first.
    */
   readonly sameDestinationMatches?: number | undefined;
+  /**
+   * With `requiredLeftOf`: the words that label each control field `requiredLeftOf`'s form
+   * requires that the step names none of, showing, taking input and empty, at most five; absent
+   * when there is none. Never a value.
+   */
+  readonly requiredLeft?: readonly string[] | undefined;
   readonly screen: {
     /**
      * The origin of the frame the host found the step's controls in, its submit's or, when it
@@ -931,11 +942,15 @@ export const untrustedTarget = (
     }
     // A date also goes into an enabled select or dropdown, which takes a choice, not typing, and a
     // code into the named choices it is picked from (`choices`). A split card expiry's month or year
-    // goes into an enabled select too, which a host's card fill picks by its option's value.
+    // goes into an enabled select too, which a host's card fill picks by its option's value, and so
+    // does a billing country, region or postal code, whose option core picks (`OptionPick`).
     const slot = step.fields[index]?.slot;
     const choosable =
       (slot === "date_of_birth" && (target.control === "select" || target.control === "combobox")) ||
-      ((slot === "card_expiry_month" || slot === "card_expiry_year") && target.control === "select");
+      ((slot === "card_expiry_month" ||
+        slot === "card_expiry_year" ||
+        selectableBillingSlots.has(slot)) &&
+        target.control === "select");
     const toType = splitCode ? index === from : index >= from;
     const later =
       trust.postalCodeAfterCard === true && step.fields[index]?.slot === "billing_postal_code";
@@ -1067,6 +1082,13 @@ export const inspectAutofillStep = (input: {
    */
   readonly hostCardFill?: boolean | undefined;
   /**
+   * For a card-fill step: the field, by its index in the step, whose form the inspection also
+   * reads for the controls it requires that the step names none of (`requiredLeft`): in that
+   * form, else, for a field in no form, its whole frame when that is not the tab's top document.
+   * Unset, the inspection reads none.
+   */
+  readonly requiredLeftOf?: number | undefined;
+  /**
    * The host's own trust of more sign-in addresses for a sign-in step, as when its user allowed the
    * sign-in to go wherever the site sends it: asked about each address of a control or popup off
    * the site and `authenticationOrigins` that core's own floor allows, never about a card-fill
@@ -1137,7 +1159,10 @@ export const inspectAutofillStep = (input: {
           )
         : [];
     const inspected = yield* page
-      .execute(autofillStepCode(page.targetId, step, judgment, undefined, hostFilled), 30)
+      .execute(
+        autofillStepCode(page.targetId, step, judgment, undefined, hostFilled, input.requiredLeftOf),
+        30,
+      )
       .pipe(Effect.flatMap(Schema.decodeUnknown(Located)), Effect.either);
     if (inspected._tag === "Left")
       return {
@@ -1145,6 +1170,8 @@ export const inspectAutofillStep = (input: {
         failureDetail: failureDetail("autofill_step_failed", {
           operation: "autofill.inspect",
           error: inspected.left,
+          // The call that went unanswered: the inspection, before any field or frame is known.
+          context: { call: "inspect" },
         }),
       };
     const found = inspected.right;
@@ -1208,6 +1235,9 @@ export const inspectAutofillStep = (input: {
       ...(found.located?.submit?.sameDestinationMatches === undefined
         ? {}
         : { sameDestinationMatches: found.located.submit.sameDestinationMatches }),
+      ...(input.requiredLeftOf === undefined || found.requiredLeft === undefined
+        ? {}
+        : { requiredLeft: found.requiredLeft }),
       ...(input.paymentFrameOrigins === undefined
         ? {}
         : { paymentFrameOrigins: input.paymentFrameOrigins }),
