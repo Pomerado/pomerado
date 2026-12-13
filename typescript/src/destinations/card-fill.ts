@@ -76,6 +76,11 @@ export type CardFillOutcome =
       readonly status: "refused";
       readonly observations: string;
       readonly report?: AutofillRefusal | undefined;
+      /**
+       * The payer's details hold no text for a billing slot the step names, so it stopped before
+       * any page call: the payer's to add, which no change to the step fills.
+       */
+      readonly stop?: CardFillStop | undefined;
     }
   | {
       readonly status: "filled" | "failed" | "uncertain";
@@ -84,6 +89,12 @@ export type CardFillOutcome =
       /** Whether a value reached the page. */
       readonly typed: boolean;
     };
+
+/** Why a card fill stopped before any page call on what the host lacks, not on the step. */
+export interface CardFillStop {
+  readonly reason: "payer_detail_missing";
+  readonly slot: BillingSlot;
+}
 
 /** The handles' side the step reads: each handle's card part, and the values only to type them. */
 export interface CardFillHandles {
@@ -289,10 +300,15 @@ export const runCardFill = <E>(input: {
       return refusedWith("The host typed nothing: name a card slot besides the billing details.");
     // Never a blank: a field the payer's details leave empty stops the step, naming the field.
     const missing = billingFields.find(({ slot }) => (detail(slot)?.trim() ?? "") === "");
-    if (missing !== undefined)
-      return refusedWith(
-        `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`,
-      );
+    if (missing !== undefined) {
+      const stop = { reason: "payer_detail_missing", slot: missing.slot } as const;
+      const message = `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`;
+      return {
+        status: "refused",
+        observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
+        stop,
+      };
+    }
     // Typed after the host's fill, it would replace what the host typed into that field.
     const shared = (selector: string) =>
       input.step.fields.filter((field) => field.selector === selector).length > 1;

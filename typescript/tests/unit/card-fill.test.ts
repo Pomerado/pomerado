@@ -726,9 +726,9 @@ describe("a card-fill step the host fills from a payment method", () => {
     // A postal code the payer's details lack, or hold blank, is never typed.
     for (const billingPostalCode of [undefined, "", "  "]) {
       const unsaved = run({ step: withPostal, fillVia, ...(billingPostalCode === undefined ? {} : { billingPostalCode }) });
-      expect(JSON.parse((await unsaved.outcome).observations).message).toBe(
-        "The host typed nothing: it has no billing postal code to fill.",
-      );
+      const result = await unsaved.outcome;
+      expect(JSON.parse(result.observations).message).toBe("The host typed nothing: it has no billing postal code to fill.");
+      expect(result).toMatchObject({ stop: { reason: "payer_detail_missing", slot: "billing_postal_code" } });
       expect([unsaved.calls, unsaved.reviews, filledBy.length]).toEqual([[], [], 1]);
     }
 
@@ -787,12 +787,18 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect(both.calls).toHaveLength(5);
     expect(JSON.stringify([both.reviews, both.calls])).not.toMatch(/Pat Example|1 Main St/u);
 
-    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it.
+    // A detail the payer's profile lacks, or holds blank, stops the step before any page call, naming it,
+    // with the reason and slot a host reads to tell the payer's gap from a broken step.
     for (const lacking of [{ cardholder_name: "Pat Example" }, { ...billing, billing_address_line1: "  " }]) {
       const missing = run({ step: billed, fillVia, billing: lacking });
-      expect(JSON.parse((await missing.outcome).observations).message).toBe(
-        "The host typed nothing: it has no billing address line1 to fill.",
-      );
+      const result = await missing.outcome;
+      expect(result).toMatchObject({ status: "refused", stop: { reason: "payer_detail_missing", slot: "billing_address_line1" } });
+      expect(JSON.parse(result.observations)).toEqual({
+        cardFill: "refused",
+        reason: "payer_detail_missing",
+        slot: "billing_address_line1",
+        message: "The host typed nothing: it has no billing address line1 to fill.",
+      });
       expect([missing.calls, missing.reviews]).toEqual([[], []]);
     }
     expect(filledBy).toHaveLength(billingSlots.length + 1);
