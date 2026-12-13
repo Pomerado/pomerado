@@ -6372,7 +6372,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (judged.got === "site_block" || judged.got === "challenge"),
           );
           for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
-            verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;
+            // Passes count as `passed`, since a host may mask a value named `pass` as a password.
+            const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
+            verdicts[counted] = (verdicts[counted] ?? 0) + 1;
             if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
               liveTestsOutOfTime = true;
             if (keepsFailure) continue;
