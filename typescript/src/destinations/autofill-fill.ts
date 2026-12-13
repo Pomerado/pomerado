@@ -48,6 +48,7 @@ import {
   type InsertionRefusal,
 } from "./credential-keyboard.js";
 import { choicePicks, DateOfBirthFormat, IdentifierKinds, phoneSlots } from "./autofill-contracts.js";
+import { type OptionPick, type OptionRefusal, pickOption } from "./billing-options.js";
 import { PageControls } from "./page-controls.js";
 import { PageNavigation, reportedNavigation } from "./sign-in-redirect.js";
 
@@ -63,6 +64,17 @@ export interface TypedBox {
   readonly value: string;
   readonly mark: string;
 }
+
+/** A native select's options as an `option` call lists them, the place of the one chosen and their digest. */
+const ListedOptions = Schema.NullOr(
+  Schema.Struct({
+    options: Schema.Array(
+      Schema.Struct({ value: Schema.String, label: Schema.String, disabled: Schema.Boolean }),
+    ),
+    selected: Schema.Number,
+    digest: Schema.String,
+  }),
+);
 
 /** One fill call's answer: a control that moved, an empty field the host typed, or its own. */
 const FillAnswer = Schema.Union(
@@ -114,6 +126,20 @@ const FillAnswer = Schema.Union(
     url: Schema.String,
     document: Schema.optional(Schema.Number),
   }),
+  /**
+   * An `option` call that chose, or tried to: `chosen` and `reverted` say whether the option it
+   * chose was still the select's choice once the page's handlers settled; `changed` lists the
+   * options as they are now, since they changed after the host matched; `unselectable` and
+   * `failed` chose nothing, though a `failed` select action may have reached the page.
+   */
+  Schema.Struct({
+    option: Schema.Literal("chosen", "reverted", "changed", "unselectable", "failed"),
+    listed: Schema.optional(ListedOptions),
+    url: Schema.String,
+    document: Schema.optional(Schema.Number),
+  }),
+  /** An `option` call's listing of a native select's options, or none for any other control. */
+  Schema.Struct({ listed: ListedOptions, url: Schema.String }),
   /** The submit call found that the page sent what was typed itself (`pageSentCode`). */
   Schema.Struct({ pageSent: Schema.Literal(true), url: Schema.String }),
   Schema.Struct({
@@ -477,6 +503,19 @@ interface FillInput extends CallInput {
    */
   readonly typedBoxes?: TypedBox[];
   readonly keyboard: CredentialKeyboard;
+  /**
+   * For each field, by index, how the host picks its option when the inspection found a native
+   * select there (`OptionPick`), in place of typing its value: the select lists its options, the
+   * host matches the pick against them, and the page chooses the one it names by its place
+   * (`chooseOption`). A field with none, or one that is no select, takes typing as before.
+   */
+  readonly picks?: readonly (OptionPick | undefined)[];
+  /**
+   * Choose and type nothing: each field must be a native select with a pick that still holds the
+   * option the pick names, else it fails as `reverted` (`recheckOption`). For a step's selects once
+   * the fields after them went in, since a later field's handler may change one.
+   */
+  readonly recheck?: boolean;
   /**
    * How each value is typed; `paste` by default. `keyboard` presses a trusted key per character
    * (`InsertionOptions.trustedKeys`), the retype below included, for every slot but the
@@ -902,6 +941,13 @@ const fillField = (
 ): Effect.Effect<AutofillStepReport | undefined> =>
   Effect.gen(function* () {
     const field = input.step.fields[index];
+    const pick = input.picks?.[index];
+    const select = progress.judged.fields[index]?.control === "select";
+    if (input.recheck === true)
+      return pick !== undefined && select
+        ? yield* recheckOption(input, progress, index, pick)
+        : unchosen(input, progress, index, "reverted", input.inspection.url ?? "", false);
+    if (pick !== undefined && select) return yield* chooseOption(input, progress, index, pick);
     const value = input.values[index] ?? "";
     const bindingKey = `__pomerado_autofill_${randomUUID()}`;
     const format =
@@ -959,6 +1005,146 @@ const fillField = (
       return stopped(input.step, progress, answer, "field");
     progress.check = [];
     return yield* afterFieldCall(input, progress, index, answer, bindingKey, mark);
+  });
+
+/** How long the host looks again for the option a pick names, as a list a page fills late. */
+const optionWaitMs = 2_000;
+const optionPollMs = 200;
+/** How many times the host matches again a list that changed between its listing and the choice. */
+const optionRelists = 3;
+
+/**
+ * Why no option went in, or why the one chosen did not stay (`reverted`); `unselectable` and
+ * `failed` say the select or the option could no longer be chosen, or the select action threw.
+ */
+type OptionFailure = OptionRefusal | "not_select" | "changed" | "reverted" | "unselectable" | "failed";
+
+/**
+ * A select field the host could not set: it fails, and the fill stops there, its report naming
+ * the field's slot and why, never a value. `reached` when the page may hold what the call did.
+ */
+const unchosen = (
+  input: FillInput,
+  progress: FillProgress,
+  index: number,
+  reason: OptionFailure,
+  url: string,
+  reached: boolean,
+): AutofillStepReport => {
+  if (reached) progress.typed = true;
+  progress.statuses.push("failed");
+  return {
+    ...filledReport(input.step, progress, "not_attempted", url),
+    failureDetail: failureDetail("autofill_step_failed", {
+      operation: "autofill.fill",
+      context: { call: "option", slot: input.step.fields[index]?.slot, reason },
+    }),
+  };
+};
+
+/**
+ * A field the inspection found to be a native select, with a pick: the select lists its options,
+ * the host matches the pick against them (`pickOption`), and the page chooses the one option it
+ * names, by its place, only while the options are the ones the host matched, then reads it back.
+ * A select with no such option, or several, or none of the pick's kind of list, is left as it is
+ * and fails the field, after the host looked again for `optionWaitMs` for a list the page fills
+ * late, as a state list once the country changed; several options of different values fail at
+ * once, as does a pick that refuses whatever the list (`OptionPick.refusal`). A choice the page
+ * puts back fails the field too (`reverted`). No call's code holds the value: the pick stays with
+ * the host, and only the option's place goes to the page.
+ */
+const chooseOption = (
+  input: FillInput,
+  progress: FillProgress,
+  index: number,
+  pick: OptionPick,
+): Effect.Effect<AutofillStepReport | undefined> =>
+  Effect.gen(function* () {
+    const slot = input.step.fields[index]?.slot;
+    const changes = { count: 0 };
+    const started = Date.now();
+    const call = fillCall(input, progress, changes);
+    let relists = 0;
+    let listing = yield* call({ kind: "option", index });
+    for (;;) {
+      if (listing._tag === "Left")
+        return failedCall(progress, listing.left, { mayMutate: false, kind: "option", slot });
+      const listed = listing.right;
+      if ("refusal" in listed || "checked" in listed)
+        return stopped(input.step, progress, listed, "field");
+      if (!("listed" in listed) || "option" in listed) return refused("page_unavailable");
+      progress.check = [];
+      const options = listed.listed;
+      const picked =
+        options === null ? { refusal: "not_select" as const } : pickOption(options.options, pick);
+      if ("refusal" in picked || options === null) {
+        const reason = "refusal" in picked ? picked.refusal : "not_select";
+        const final = reason === "ambiguous" || pick.refusal !== undefined;
+        if (final || Date.now() - started >= optionWaitMs)
+          return unchosen(input, progress, index, reason, listed.url, false);
+        yield* Effect.sleep(optionPollMs);
+        listing = yield* call({ kind: "option", index });
+        continue;
+      }
+      const chose = yield* call({ kind: "option", index, at: picked.at, digest: options.digest });
+      if (chose._tag === "Left")
+        return failedCall(progress, chose.left, { mayMutate: true, kind: "option", slot });
+      const answer = chose.right;
+      if ("refusal" in answer || "checked" in answer)
+        return stopped(input.step, progress, answer, "field");
+      if (!("option" in answer)) return refused("page_unavailable");
+      if (answer.option === "changed" && answer.listed !== undefined && ++relists < optionRelists) {
+        listing = Either.right<CallAnswer>({ listed: answer.listed, url: answer.url });
+        continue;
+      }
+      if (answer.option !== "chosen")
+        return unchosen(
+          input,
+          progress,
+          index,
+          answer.option,
+          answer.url,
+          answer.option === "reverted" || answer.option === "failed",
+        );
+      progress.typed = true;
+      progress.typedIn = answer.document;
+      progress.statuses.push("filled");
+      progress.check = [index];
+      return undefined;
+    }
+  });
+
+/**
+ * A select the host chose an option in earlier: it lists its options once and must still hold the
+ * option of the value the pick names, else it fails as `reverted`, with nothing chosen. A list that
+ * no longer names one option fails the same way.
+ */
+const recheckOption = (
+  input: FillInput,
+  progress: FillProgress,
+  index: number,
+  pick: OptionPick,
+): Effect.Effect<AutofillStepReport | undefined> =>
+  Effect.gen(function* () {
+    const slot = input.step.fields[index]?.slot;
+    const listing = yield* fillCall(input, progress, { count: 0 })({ kind: "option", index });
+    if (listing._tag === "Left")
+      return failedCall(progress, listing.left, { mayMutate: false, kind: "option", slot });
+    const listed = listing.right;
+    if ("refusal" in listed || "checked" in listed)
+      return stopped(input.step, progress, listed, "field");
+    if (!("listed" in listed) || "option" in listed) return refused("page_unavailable");
+    progress.check = [];
+    const options = listed.listed;
+    const picked = options === null ? undefined : pickOption(options.options, pick);
+    const held =
+      options !== null &&
+      picked !== undefined &&
+      "at" in picked &&
+      options.options[options.selected]?.value === options.options[picked.at]?.value;
+    if (!held) return unchosen(input, progress, index, "reverted", listed.url, false);
+    progress.statuses.push("filled");
+    return undefined;
   });
 
 /**
@@ -1285,7 +1471,10 @@ const afterFieldCall = (
  * the checkboxes its code names (`choose`), and is no typed field a submit checks again. Whatever
  * the fill comes to, it unticks them before it returns while the page still holds them, however
  * the page shows them (`untickChoices`), and a click again of its screen clicks nothing: the screen
- * is filled again.
+ * is filled again. A field with a pick (`picks`) that the inspection found to be a native select
+ * gets the one option the pick names instead of typing (`chooseOption`): its call holds only the
+ * option's place in the list the page gave. With `recheck` it chooses and types nothing, and only
+ * checks each such select still holds that option (`recheckOption`).
  * It reports per-field outcomes and never a
  * value. Once anything was typed, a call that fails or finds a control refused can no longer say
  * nothing reached the site: a lost answer is `uncertain`, a control refused before a field's typing
