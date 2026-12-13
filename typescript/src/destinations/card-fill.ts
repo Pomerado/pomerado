@@ -258,7 +258,7 @@ export const runCardFill = <E>(input: {
    * those fields again under the same checks and types each detail into its field as it types a
    * card answer. A step that names one this holds no text for is refused before any page call.
    */
-  readonly billing?: Partial<Readonly<Record<BillingSlot, string>>> | undefined;
+  readonly billing?: { readonly [Slot in BillingSlot]?: string | undefined } | undefined;
   /** The payer's billing postal code, read when `billing` holds none. */
   readonly billingPostalCode?: string | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
