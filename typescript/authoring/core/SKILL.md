@@ -626,6 +626,8 @@ of no use to a caller.
   never computed, and its description says when it is null.
 - A total's label can change with the item count, so read each amount from its own element, found
   by its role, not from its label's exact text or the whole row's text.
+- A price can sit beside a crossed-out amount: read the amount actually charged, never the
+  crossed-out one.
 - A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero:
   prefer returning it marked as a minimum.
 - Expand collapsed text (a "more", "show all" or similar control) before reading it, and read it
