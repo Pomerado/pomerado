@@ -661,7 +661,7 @@ describe("a card-fill step the host fills from a payment method", () => {
       reason: "fields_unfillable",
       fields: ["Company name", "Tax ID"],
       message:
-        "The host can't fill this checkout's required fields: Company name, Tax ID. No card was typed. Fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.",
+        "The host can't fill this checkout's required fields: Company name, Tax ID. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.",
     });
     expect([checked.reviews, checked.typed, filledBy]).toEqual([[], [], []]);
     expect(checked.calls).toHaveLength(1);

@@ -378,7 +378,7 @@ export const runCardFill = <E>(input: {
     const left = input.unfillableCheck === true ? (inspected.requiredLeft ?? []) : [];
     if (left.length > 0) {
       const stop = { reason: "fields_unfillable", fields: left } as const;
-      const message = `The host can't fill this checkout's required fields: ${left.join(", ")}. No card was typed. Fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.`;
+      const message = `The host can't fill this checkout's required fields: ${left.join(", ")}. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.`;
       return {
         status: "refused",
         observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
