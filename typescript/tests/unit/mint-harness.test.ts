@@ -6874,7 +6874,8 @@ describe("a write's other example inputs", () => {
   });
 
   // A host may let a session that sent nothing run once more (`otherExamples.rerun`), such as one
-  // it stops before its first save. Fails while each example's session never runs again.
+  // step it stops before its first save, and that session then runs only the steps it lets run.
+  // Fails while each example's session never runs again.
   it("runs an example's session once more where its host lets it and it sent nothing", async () => {
     const asked: (number | undefined)[] = [];
     const reopened: number[] = [];
@@ -6901,6 +6902,7 @@ describe("a write's other example inputs", () => {
           yield* turn.actions.execute(act);
           yield* turn.actions.execute({ ...act, example: 1 });
           yield* turn.actions.execute(act);
+          refused(yield* turn.actions.execute(act), /never runs again/u);
           // Never a session whose write may have been sent, nor one that already ran again.
           refused(yield* turn.actions.execute({ ...act, example: 1 }), /never runs again/u);
           yield* turn.actions.execute({ ...act, example: 2 });
@@ -6917,7 +6919,7 @@ describe("a write's other example inputs", () => {
             allowed: (submitted) =>
               Effect.sync(() => {
                 asked.push(submitted.example);
-                return true;
+                return asked.length === 1;
               }),
             reopen: (example) => Effect.sync(() => void reopened.push(example)),
           },
@@ -6926,7 +6928,7 @@ describe("a write's other example inputs", () => {
     );
     await f.run(others);
     expect(host.steps()).toBe(4);
-    expect(asked).toEqual([undefined]);
+    expect(asked).toEqual([undefined, undefined]);
     expect(reopened).toEqual([0]);
     expect(host.claims).toEqual([1, 2]);
   });

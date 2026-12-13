@@ -3549,8 +3549,9 @@ export interface MintDependencies {
    * `allowed` is asked only for an example whose writes all read `not_sent`, once the current
    * session settled, and before the repeat check, the host's preflight and review, any of which
    * may still refuse the step. `reopen` then persists that example's claim again before the
-   * step's dispatch, in place of `claim`. Each example's session opens again at most once.
-   * Absent, or false, an example's session never opens again, as before.
+   * step's dispatch, in place of `claim`. Each example's session opens again at most once, and
+   * `allowed` is asked for each later act step of a session opened again, which runs only where
+   * it says so. Absent, or false, an example's session never opens again, as before.
    */
   readonly otherExamples?: {
     readonly claim: (example: number) => Effect.Effect<void, MintFailure>;

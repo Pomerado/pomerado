@@ -4376,7 +4376,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * request's other example inputs, on a write's act step, where the host claims them. Each
        * example's session opens once, and only after the session before it settled: confirmed its
        * write or has nothing possibly sent, so a write left uncertain holds every later example. A
-       * host may let a session whose writes all read `not_sent` open once more (`rerun`).
+       * host may let a session whose writes all read `not_sent` open once more (`rerun`), and then
+       * run only the act steps it lets run.
        */
       const exampleRefusal = (submitted: ExecutionRequest) =>
         Effect.gen(function* () {
@@ -4395,21 +4396,30 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             return `example ${named} names none of the request's ${others} other example inputs. Nothing was executed.`;
           if (named !== undefined && writeSession === "none")
             return "A write runs the caller's own input first: run its write session before another example. Nothing was executed.";
-          if (!opensExample(submitted)) return undefined;
+          const ranOnce = (example: number) =>
+            `${example === 0 ? "The caller's own input" : `Example ${example}`} already ran its write session, which never runs again. Nothing was executed.`;
+          const opened = (example: number) => examplesRun.filter((ran) => ran === example).length;
+          if (!opensExample(submitted)) {
+            // A session opened again runs only the act steps its host lets run (`rerun`).
+            const again = submitted.purpose === "act" && opened(currentExample()) > 1;
+            return !again ||
+              (yield* dependencies.otherExamples?.rerun?.allowed(submitted) ?? Effect.succeed(false))
+              ? undefined
+              : ranOnce(currentExample());
+          }
           const step = named ?? 0;
           const input = (example: number) =>
             example === 0 ? request.businessInput : request.otherExampleInputs?.[example - 1];
-          const ranOnce = `${step === 0 ? "The caller's own input" : `Example ${step}`} already ran its write session, which never runs again. Nothing was executed.`;
           const rerun = reopensExample(submitted) ? dependencies.otherExamples?.rerun : undefined;
           if (
             examplesRun.includes(step) &&
             (rerun === undefined ||
-              examplesRun.filter((ran) => ran === step).length > 1 ||
+              opened(step) > 1 ||
               reviewer
                 .tracked()
                 .some((write) => (write.example ?? 0) === step && write.effect !== "not_sent"))
           )
-            return ranOnce;
+            return ranOnce(step);
           // The same input again would send the same write again.
           if (
             rerun === undefined &&
@@ -4427,7 +4437,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             !uncertain && (yield* dependencies.otherExamples?.settled ?? Effect.succeed(false));
           if (!settled)
             return "The current write session may have sent a write it has not confirmed, so no other example runs until it is confirmed by its confirmation or a read-back. Nothing was executed.";
-          return rerun === undefined || (yield* rerun.allowed(submitted)) ? undefined : ranOnce;
+          return rerun === undefined || (yield* rerun.allowed(submitted)) ? undefined : ranOnce(step);
         });
       /**
        * Why a step is refused as a repeat of a write: it runs an earlier write's entrypoint, or
