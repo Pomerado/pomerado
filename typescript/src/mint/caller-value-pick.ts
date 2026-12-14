@@ -101,20 +101,20 @@ const textOf = (node: AstNode): string | undefined => {
 };
 
 /**
- * Which caller values reach each name, through declarations whose value holds a caller value
- * and awaits nothing. A name declared from an awaited call holds what the page or another call
- * returned, never the caller's value as given, and so does one declared from such a name: a value
- * matched against the options the page listed, such as `offered.find(…)` or
- * `rankChoices(offered, …)`, is the page's option, not the caller's text.
+ * Which caller values reach each name, through declarations that hold a caller value. A value
+ * an awaited call returned is the page's or another call's, never the caller's value as given, and
+ * so is one a call that reads such a value returns: a value matched against the options the page
+ * listed, such as `offered.find(…)` or `rankChoices(offered, …)`, is the page's option. A caller
+ * value a declaration holds outside those, such as `offered[0] ?? input.cabin`, still reaches it.
  */
 const callerNames = (
   tree: Tree,
   seed: (node: AstNode) => readonly number[],
 ): ((node: AstNode) => ReadonlySet<number>) => {
   const names = new Map<string, Set<number>>();
-  const rootsOf = (node: AstNode) => {
+  const rootsIn = (nodes: readonly AstNode[]) => {
     const roots = new Set<number>();
-    for (const other of within(tree, node)) {
+    for (const other of nodes) {
       for (const root of seed(other)) roots.add(root);
       const name = nameOf(other);
       if (typeof name === "string" && isReference(tree, other))
@@ -122,10 +122,11 @@ const callerNames = (
     }
     return roots;
   };
+  const rootsOf = (node: AstNode) => rootsIn(within(tree, node));
   const declarators = tree.nodes.filter((node) => node.type === "VariableDeclarator");
+  // Names that hold what an awaited call returned, directly or through other such names.
   const pageNames = new Set<string>();
-  const readsPage = (node: AstNode) =>
-    holdsAwait(tree, node) ||
+  const readsPageName = (node: AstNode) =>
     within(tree, node).some((other) => {
       const name = nameOf(other);
       return typeof name === "string" && pageNames.has(name) && isReference(tree, other);
@@ -135,21 +136,34 @@ const callerNames = (
     for (const declarator of declarators) {
       const name = declaredName(declarator);
       const init = field(declarator, "init");
-      if (typeof name === "string" && init !== undefined && !pageNames.has(name) && readsPage(init)) {
+      if (typeof name !== "string" || init === undefined || pageNames.has(name)) continue;
+      if (holdsAwait(tree, init) || readsPageName(init)) {
         pageNames.add(name);
         changed = true;
       }
     }
   }
+  /** A declaration's nodes, less those inside an await or a call that reads a page value. */
+  const callerPart = (init: AstNode) => {
+    const shielded = new Set<AstNode>();
+    for (const node of within(tree, init))
+      if (
+        !shielded.has(node) &&
+        (node.type === "AwaitExpression" ||
+          (node.type === "CallExpression" && readsPageName(node)))
+      )
+        for (const inner of within(tree, node)) shielded.add(inner);
+    return within(tree, init).filter((node) => !shielded.has(node));
+  };
   for (let changed = true; changed; ) {
     changed = false;
     for (const declarator of declarators) {
       const name = declaredName(declarator);
       const init = field(declarator, "init");
-      if (typeof name !== "string" || init === undefined || pageNames.has(name)) continue;
+      if (typeof name !== "string" || init === undefined) continue;
       const known = names.get(name) ?? new Set<number>();
       const before = known.size;
-      for (const root of rootsOf(init)) known.add(root);
+      for (const root of rootsIn(callerPart(init))) known.add(root);
       names.set(name, known);
       if (known.size > before) changed = true;
     }

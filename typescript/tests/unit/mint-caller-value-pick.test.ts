@@ -192,6 +192,20 @@ describe("callerValuePicks", () => {
     expect(clicks(fareSearch(choose, before))).toEqual([]);
   });
 
+  // A caller value the handler passes on beside the site's options, as a fallback or a branch,
+  // is still the caller's text.
+  it.each([
+    "offered[0] ?? input.cabin",
+    "offered.length > 0 ? input.cabin : \"Economy\"",
+    "(await hasCabins(kernel, sessionId)) ? input.cabin : \"Economy\"",
+    "[...offered, input.cabin][offered.length]",
+  ])("finds the caller's value passed on beside the site's options with %s", (pass) => {
+    const before = `const offered = await readCabins(kernel, sessionId);
+    const chosen = ${pass};`;
+    const choose = `await page.getByRole("option", { name: \${JSON.stringify(chosen)} }).click();`;
+    expect(clicks(fareSearch(choose, before))).toHaveLength(1);
+  });
+
   it("points at the click in a file with CRLF line ends", () => {
     const choose = `await page.getByRole("option", { name: cabin }).click();`;
     const source = fareSearch(choose).replaceAll("\n", "\r\n");
