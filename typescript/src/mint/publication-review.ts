@@ -892,7 +892,9 @@ const maximumPickFindings = 8;
  * comes back as the host's own input feedback on the reviewed candidate, so, like Guardian's, the
  * minter gets rounds to fix it. A requested output field the output schema lacks, and a click on
  * an option found by the caller's value with no check first that the site offers it
- * (`callerValuePicks`), come back the same way as a source correction.
+ * (`callerValuePicks`), come back the same way as a source correction. When Guardian denies the
+ * candidate, its denial carries these findings after its own, so the minter fixes both in one
+ * round rather than hearing of the host's only once the next review allows.
  */
 export const reviewPublication = (review: PublicationReview, candidate: PublicationCandidate) =>
   Effect.gen(function* () {
@@ -901,6 +903,16 @@ export const reviewPublication = (review: PublicationReview, candidate: Publicat
       { input: candidate.inputSchema, output: candidate.outputSchema },
       candidate.requested ?? {},
     );
+    const picks = [...candidate.files]
+      .flatMap(([path, text]) => callerValuePicks(path, text))
+      .slice(0, maximumPickFindings);
+    const hostFeedback = (reviewId: string) =>
+      unlisted.length === 0 &&
+      missing.inputs.length === 0 &&
+      missing.outputs.length === 0 &&
+      picks.length === 0
+        ? undefined
+        : requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId, picks);
     const reviewId = yield* review({
       entrypoint: candidate.entrypoint,
       files: candidate.files,
@@ -912,16 +924,27 @@ export const reviewPublication = (review: PublicationReview, candidate: Publicat
       ...(candidate.findingResponses === undefined
         ? {}
         : { findingResponses: candidate.findingResponses }),
-    });
-    const picks = [...candidate.files]
-      .flatMap(([path, text]) => callerValuePicks(path, text))
-      .slice(0, maximumPickFindings);
-    if (
-      unlisted.length === 0 &&
-      missing.inputs.length === 0 &&
-      missing.outputs.length === 0 &&
-      picks.length === 0
-    )
-      return reviewId;
-    return yield* requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId, picks);
+    }).pipe(
+      Effect.mapError((failure) => {
+        const denied = failure.code === "ReviewDenied" ? failure.review : undefined;
+        const host = denied === undefined ? undefined : hostFeedback(denied.reviewId ?? "")?.review;
+        if (denied === undefined || host === undefined) return failure;
+        // Input feedback alone becomes a source correction once an output is missing too.
+        const reason =
+          denied.reason === "input_feedback" && host.reason === "source_correction"
+            ? "source_correction"
+            : denied.reason;
+        return new MintFailure({
+          ...failure,
+          review: {
+            ...denied,
+            ...(reason === undefined ? {} : { reason }),
+            rationale: `${denied.rationale} ${host.rationale}`,
+            findings: [...(denied.findings ?? []), ...(host.findings ?? [])],
+          },
+        });
+      }),
+    );
+    const feedback = hostFeedback(reviewId);
+    return feedback === undefined ? reviewId : yield* feedback;
   });
