@@ -131,7 +131,12 @@ over `pickRefusal`. Never use this fallback in a write. Handle a site's quirk wi
 Pass a control that lists more results, or a function that opens them, as `more`, never click it
 in `type`: the picker opens them only when the list the site shows for the typed text has no clean
 match.
-Publication review sends one back ("Own picker").
+Publication review sends one back ("Own picker"). It also sends back a click on an option or menu
+item found by the caller's value, such as `getByRole("option", { name: cabin })`, with no
+`pickValue` and no check first that the site lists it: a value the site lacks would wait out the
+click's timeout instead of refusing in seconds with the options it offers. A step-by-step picker
+checks the option first, with `count()` or `waitForOutcome`, and refuses with the options the page
+shows.
 When a picker's options depend on another field, such as times on a date or a party size, models
 on a make or regions on a country, set that field first, whatever order the page shows them in,
 then pick once its options have loaded for that value.
