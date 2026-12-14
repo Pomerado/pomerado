@@ -125,6 +125,11 @@ items or a platform's other tenants, and see how they differ from the example:
   request for many items where the site's own pages send one.
 - List under `notTested` each difference you saw but could not test, with why.
 
+When the main input is free text, such as a search query, its samples are unlike queries: a
+broad one, a narrow one, an identifier, one with several constraints and one that lands on a
+chooser or other in-between page (search skill, "Find the filters"). Explore them before you
+settle the input schema, not only in the batch.
+
 Use only records the site lists publicly to any visitor, never a person's or an account's
 (below). A few minutes of looking is enough; never let the search for samples stop the build.
 
@@ -214,9 +219,11 @@ that pattern, and then only a kept case shows the tool still refuses every other
 input that takes more than one domain, such as another domain the same business or platform
 serves it from, keeps such a case for each: a look-alike of it, such as the name with one letter
 swapped or the domain as a subdomain of an unrelated host, expecting `invalid_input`.
-A free-text value the tool matches against the site's own list, such as
-a store name, that the site does not list at all (`invalid_input`, with the page's choices
-listed) can be the made-up value of the no-results case. An input is covered by a
+An input whose choices come from the site, such as a store, region or filter value the schema
+takes as a string, answers a made-up value the site does not offer within seconds, with
+`invalid_input` listing the choices offered, never a wait for that value, a timeout or another
+value picked (caller-input skill, "Choices the site offers"). Such a case can be the made-up
+value of the no-results case. An input is covered by a
 case that uses it, or changes it from its default: its other values, such as each order a sort
 offers, need no case or `notTested` entry of their own unless one opens a page with a different
 structure (other fields or sections), never one that only reorders or filters the same rows.

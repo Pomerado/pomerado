@@ -12,8 +12,14 @@ fails or reports a bad input; it never means ending the build.
 
 ## Find the filters
 
-Before you settle the input schema, open the results for a typical query and read every control
-that narrows, orders or configures them: the filter panel, chips, the sort menu, range sliders
+One query shows one page. Before you settle the input schema or ask a design question, run
+several unlike queries: a broad one, a narrow one, an identifier such as a part number or code,
+one with several constraints at once, and one that lands on a chooser or other in-between page,
+such as a list of subcategories to pick from, instead of results. Name each input for the kind
+of thing the site lets a caller narrow by, such as a `subcategory` or a `region`, never for the
+one value a sample query showed in it.
+
+On each results page, read every control that narrows, orders or configures them: the filter panel, chips, the sort menu, range sliders
 and boxes, toggles, and every group that is collapsed, scrolled out of view or behind an "All
 filters", "More" or "Show all" button (core skill, the input schema). Make every
 control that narrows, orders or configures the results an optional input wired to its control,
@@ -31,11 +37,10 @@ inputs use (see "Apply and read back").
   enum lists all of them as the page shows them. When they depend on the query, such as sizes or
   brands, take a string and match it against the choices this search's page shows.
 - Filters and sort are choices: set them as "Configure, then read" in the core skill says, and
-  read the results last. When the page's list of choices does not hold a caller's value but a
-  broader choice such as "Show all" covers it, choose the broader choice and return the rows the
-  site gives, saying so in the description. Otherwise the tool throws `InvalidInput` with
-  `field` and `available`, the choices the group it opened for that value offers on this
-  search's page, only after reading them. A control the site has but the tool could not find,
+  read the results last. Match a caller's value against the choices the group offers on this
+  search's page as "Choices the site offers" in the caller-input skill says. A broader choice
+  such as "Show all" that covers a value the list lacks may stand in for it: return the rows the
+  site gives, saying so in the description. A control the site has but the tool could not find,
   open or operate makes it throw `OperationFailure`.
 - A price or other numeric range is a number, never a label to match: a slider's labels and
   steps often change with the result set. Set the nearest step inside the caller's bound (down
@@ -89,10 +94,9 @@ When the results, prices or availability depend on a location or store, offer it
 input, a ZIP or postal code or a store as the site takes them, even when the request names
 neither: it tailors the answer. Apply it, read it back and always return it, as `applied_store`
 or `applied_zip`, the site's default included when the caller gave none, as the core skill's
-input schema says ("Inputs that tailor the answer"). When the tool takes a store and the caller
-gives a location but no store, refuse with `InvalidInput`, `field` the store input and
-`available` listing the stores the site offers for that location (caller-input skill), rather
-than picking one. Look up a value the caller names as the core skill's input schema says.
+input schema says ("Inputs that tailor the answer"). The stores the site offers for a location
+are choices like any other (caller-input skill, "Choices the site offers"). Look up a value the
+caller names as the core skill's input schema says.
 
 ## Results
 
@@ -114,11 +118,19 @@ instead: a small default keyed by field name, with every other field through its
 the results once the rows you return
 have their key fields, filled in and holding still (`waitForRows`). When the site marks results
 as suggestions rather than matches, such as "no exact matches, showing similar items", return
-that. A search the site sends to a category or brand page in place of its results
-lists that page's products as the results, with that page's name as `applied_query` and
-`query_corrected` true (below). Keep the matches apart from related items, recommendations and sponsored carousels, and
-mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
-skill's "Results, related records and groups" says. Check that the
+that. A search the site answers with another page in place of its results, such as a category
+or brand page, lists that page's products as the results, with that page's name as
+`applied_query` and `query_corrected` true (below). A search the site answers with a page that
+offers only choices instead of products, such as subcategories, follows "Choices the site
+offers" in the caller-input skill: choices that are parts of what was searched return the
+results of every one, through the site's own view of all of them when it has one, never by
+picking one, and name the choices covered; more than the run can cover return what was covered
+as partial results (core skill). Choices that are different meanings of the query are
+alternatives, refused with them as `available`. A category page that lists products beside its
+subcategories returns its products. Keep the matches apart
+from related items, recommendations and sponsored carousels, and mark a card that stands for
+a group of variants, such as "6 flavors" or "3 colors", as the core skill's "Results, related
+records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search
