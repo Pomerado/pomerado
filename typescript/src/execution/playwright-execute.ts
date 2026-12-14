@@ -405,13 +405,26 @@ const startSpare = (library: PlaywrightLibrary) => {
 
 /**
  * The worker for an executor with `options`: the library's spare when one is waiting, sent them as
- * its attach message, else a new one started with them. With `warm`, a new spare starts beside it.
+ * its attach message, else a new one started with them. With `warm`, a new spare starts after it. A
+ * spare that fails to start only leaves the next executor to start its own: it never fails this one.
+ * A spare whose library fails to load exits, which drops it before an executor takes it.
  */
 const takeWorker = (options: typeof NativeWorkerOptions.Encoded, warm: boolean) => {
   const spare = spareWorkers.get(options.library);
   spareWorkers.delete(options.library);
-  if (warm) startSpare(options.library);
-  if (spare === undefined || spare.ended) return startWorker(options);
+  const worker =
+    spare === undefined || spare.ended ? startWorker(options) : attachSpare(spare, options);
+  if (warm)
+    try {
+      startSpare(options.library);
+    } catch {
+      // The next executor starts its own worker instead.
+    }
+  return worker;
+};
+
+/** A spare an executor takes: no longer dropped when it ends, and sent the executor's options. */
+const attachSpare = (spare: SpareWorker, options: typeof NativeWorkerOptions.Encoded) => {
   spare.worker.off("error", spare.onEnd);
   spare.worker.off("exit", spare.onEnd);
   spare.worker.ref();

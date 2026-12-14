@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Worker } from "node:worker_threads";
 import { test, expect } from "@playwright/test";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { Effect } from "effect";
@@ -119,6 +121,40 @@ test("a warm spare worker attaches the next executor to that executor's own brow
   } finally {
     await first.close();
     await second.close();
+  }
+});
+
+test("an executor opened with warmSpare runs on the worker the last open left, and leaves another", async () => {
+  const browser = await devtoolsBrowser();
+  // Every worker thread this process starts from here on, and which of them have exited.
+  const started: Worker[] = [];
+  const exited = new Set<Worker>();
+  const onStart = (message: unknown) => {
+    const { worker } = message as { readonly worker: Worker };
+    started.push(worker);
+    worker.once("exit", () => exited.add(worker));
+  };
+  const running = () => started.filter((worker) => !exited.has(worker));
+  subscribe("worker_threads", onStart);
+  try {
+    await browser.page.setContent("<title>Warm page</title>");
+    // Another library than the other spare test's, so a spare it left in this process isn't taken.
+    const warm = { library: "playwright", warmSpare: true, cdp: { url: browser.url } } as const;
+    expect(await native(title, warm)).toBe("Warm page");
+    // The executor's own worker ended with it; the spare it started waits for the next open.
+    const left = running();
+    expect(left).toHaveLength(1);
+    const before = started.length;
+    expect(await native(title, warm)).toBe("Warm page");
+    // The next open started only the spare's replacement: it ran on the spare, which ended with it.
+    const replacements = started.slice(before);
+    expect(replacements).toHaveLength(1);
+    expect(exited.has(left[0]!)).toBe(true);
+    expect(running()).toStrictEqual(replacements);
+  } finally {
+    unsubscribe("worker_threads", onStart);
+    await Promise.all(running().map((worker) => worker.terminate()));
+    await browser.close();
   }
 });
 

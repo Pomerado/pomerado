@@ -5,7 +5,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { compileFunction } from "node:vm";
 import { format } from "node:util";
 import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Either, Exit, Schema } from "effect";
 import type { BrowserExecuteResponse } from "../runtime/browser-execution.js";
 
 // Match the lease/screening entries: compiled packages need no hook; source tests resolve NodeNext imports.
@@ -77,6 +77,9 @@ const createdContexts = (browser: Browser) =>
  * browser reports as a created one (`Target.getBrowserContexts` lists every context but the
  * default) is never taken: its cookies and storage are not the ones `context` reads. The created
  * contexts and the pages' targets are read together, each a few round trips to a remote browser.
+ * A page whose target can't be read, such as a tab closed since the pages were listed, is passed
+ * over when another page is the one to take; with none, its failure is the open's, since it may be
+ * the page asked for.
  */
 const adoptPage = (browser: Browser, context: BrowserContext, targetId: string | undefined) =>
   Effect.gen(function* () {
@@ -85,16 +88,24 @@ const adoptPage = (browser: Browser, context: BrowserContext, targetId: string |
         createdContexts(browser),
         Effect.forEach(
           context.pages(),
-          (page) => identify(context, page).pipe(Effect.map((target) => ({ page, target }))),
+          (page) =>
+            identify(context, page).pipe(
+              Effect.map((target) => ({ page, target })),
+              Effect.either,
+            ),
           { concurrency: "unbounded" },
         ),
       ],
       { concurrency: "unbounded" },
     );
     for (const candidate of candidates) {
-      if (created.has(candidate.target.browserContextId)) continue;
-      if (targetId === undefined || candidate.target.targetId === targetId) return candidate;
+      if (Either.isLeft(candidate)) continue;
+      if (created.has(candidate.right.target.browserContextId)) continue;
+      if (targetId === undefined || candidate.right.target.targetId === targetId)
+        return candidate.right;
     }
+    const unread = candidates.find(Either.isLeft);
+    if (unread !== undefined) return yield* Effect.fail(unread.left);
     if (targetId === undefined) {
       const page = yield* promise(() => context.newPage());
       return { page, target: yield* identify(context, page) };
