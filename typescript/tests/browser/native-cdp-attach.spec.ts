@@ -37,6 +37,19 @@ const native = <A>(
     ),
   );
 
+/** Chromium writes its DevTools port file just after launch, so a first read can find none yet. */
+const devtoolsActivePort = async (profile: string): Promise<string> => {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return await readFile(join(profile, "DevToolsActivePort"), "utf8");
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+};
+
 /**
  * A Chromium reachable only through its DevTools websocket, as a cloud browser is. The test keeps
  * its own (pipe) connection to the same browser to set up pages and look at them afterwards.
@@ -47,9 +60,7 @@ const devtoolsBrowser = async (args: readonly string[] = []) => {
     headless: true,
     args: ["--remote-debugging-port=0", ...args],
   });
-  const [port, path] = (
-    await readFile(join(directory, "profile", "DevToolsActivePort"), "utf8")
-  ).split("\n");
+  const [port, path] = (await devtoolsActivePort(join(directory, "profile"))).split("\n");
   if (!port || !path) throw new Error("Missing DevTools endpoint");
   const page = context.pages()[0] ?? (await context.newPage());
   return {
