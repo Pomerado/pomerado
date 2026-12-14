@@ -145,10 +145,13 @@ separately are both applied as given, even when they're far apart.
    caller specified, of any kind, such as a store, region, category, variant or filter value,
    read the choices the page offers for it before acting on the value, then:
    - apply the caller's value when it is one of them;
-   - when the value is made of several of them, such as a whole area the site splits into
-     parts, cover every one: select each, or run each and merge, and return what was covered;
-   - when several are alternatives for it and only one can apply, such as the stores near a
-     caller's location, refuse with them as `available`;
+   - when several of them are parts of the value, so that results from only one would be
+     incomplete, such as a whole area the site splits into parts, a read covers every one,
+     selecting each where the control takes several or running each and merging, and returns
+     which it covered; a write, or a control that takes only one, refuses with them as
+     `available`;
+   - when several match and any one alone would satisfy the value, such as the stores near a
+     caller's location, they are alternatives: refuse with them as `available`;
    - otherwise refuse at once with `InvalidInput`, `field` and `available`, the choices offered:
      never click, type or wait for a value the page did not offer. A write follows the site's
      preselected substitute instead when the caller's own task asks for whatever the site ends

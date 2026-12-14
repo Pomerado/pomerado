@@ -2121,15 +2121,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["fd8a9697112b40b7fda39f0fcc33e20b5699700980223ac6769571aa3fff13c0", "core"],
-    ["e30a21620ce1401cb5d1e504021c56436d815398569f21ef988f73df291ffbba", "search"],
+    ["aee6c801e78e887394c2affed724ae93bbf5a481b13c495178f4199b777244f7", "core"],
+    ["8d2f064241d05a35c931bea61cfc75473bcbef7a89783cb7e104115a8165e982", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
     ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["9c9a04b6c3aa541001536774d653d654d7833b624c9b9ce94100d460b8df0b29", "caller-input"],
+    ["0afcfe72ef9e324c82239dc59c15a39e503b4d6f4a6599ff5034a97b9e79704f", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
@@ -2273,7 +2273,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["b20abae7a0c07449fb0f6367323ff6a7d4e92c662839a4eaf1207ccb4458954a", "search"],
+    ["2d73fdb0218bee11d2a0e27454a6dc6f3fd321cab3d09170768f437966b293c1", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
