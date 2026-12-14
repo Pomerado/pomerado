@@ -10,6 +10,7 @@ import {
 import type { ScriptQuestionDeclarations } from "../runtime/script-input.js";
 import type { DeclaredRefusal } from "../runtime/run-outcome.js";
 import type { TaskChange } from "../guardian/task-update.js";
+import { callerValuePickExplanation, callerValuePicks, type CallerValuePick } from "./caller-value-pick.js";
 import { MintFailure } from "./contracts.js";
 import { entrypointImportClosure } from "./operation-source.js";
 
@@ -20,6 +21,12 @@ import { entrypointImportClosure } from "./operation-source.js";
  * it. The local host supplies the Guardian call through `PublicationReview`, and screens the
  * example's output before it reaches this module.
  */
+
+export {
+  callerValuePickExplanation,
+  callerValuePicks,
+  type CallerValuePick,
+} from "./caller-value-pick.js";
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -802,7 +809,9 @@ const quotedList = (names: readonly string[]) => names.map((name) => JSON.string
  * declares: `unlisted` example keys and `inputs` the caller's request named, as `example_input`
  * findings at the input schema, input feedback alone; and requested `outputs`, a `schema_mismatch`
  * at the output schema that makes the whole a source correction. Each says to support the name or
- * end the build blocked, never to drop it.
+ * end the build blocked, never to drop it. Each of `picks`, a click on an option found by the
+ * caller's value with no check first (`callerValuePicks`), is a `schema_mismatch` at the click,
+ * also a source correction.
  */
 export const requestedNamesFeedback = (
   candidate: { readonly definition: string; readonly write: boolean },
@@ -812,6 +821,7 @@ export const requestedNamesFeedback = (
     readonly outputs: readonly string[];
   },
   reviewId: string,
+  picks: readonly CallerValuePick[] = [],
 ) => {
   const ran = candidate.write ? "write session" : "example";
   const inputText = [
@@ -830,12 +840,13 @@ export const requestedNamesFeedback = (
     missing.outputs.length === 0
       ? ""
       : `The task's updates declare the output ${quotedList(missing.outputs)}, which the output schema does not declare. Return each as the update says, or end the build with report_blocked saying why the site does not show it; never leave it out.`;
-  const rationale = [inputText, outputText].filter((text) => text !== "").join(" ");
+  const pickText = picks.length === 0 ? "" : callerValuePickExplanation;
+  const rationale = [inputText, outputText, pickText].filter((text) => text !== "").join(" ");
   return new MintFailure({
     code: "ReviewDenied",
     review: {
       outcome: "deny",
-      reason: outputText === "" ? "input_feedback" : "source_correction",
+      reason: outputText === "" && pickText === "" ? "input_feedback" : "source_correction",
       reviewId,
       rationale,
       findings: [
@@ -859,18 +870,29 @@ export const requestedNamesFeedback = (
                 explanation: outputText,
               },
             ]),
+        ...picks.map((pick) => ({
+          path: `operation/${pick.path}`,
+          byteStart: pick.byteStart,
+          byteEnd: pick.byteEnd,
+          category: "schema_mismatch" as const,
+          explanation: callerValuePickExplanation,
+        })),
       ],
     },
   });
 };
+
+/** The most clicks one denial names; the minter fixes the rest the same way. */
+const maximumPickFindings = 8;
 
 /**
  * Runs the publication review and returns the allowing review's ID. An intent-derived example
  * input key the published schema does not list is a value the tool fixes itself, and an input the
  * caller's request named that it does not list is one the tool drops: once Guardian allows, each
  * comes back as the host's own input feedback on the reviewed candidate, so, like Guardian's, the
- * minter gets rounds to fix it. A requested output field the output schema lacks comes back the
- * same way as a source correction.
+ * minter gets rounds to fix it. A requested output field the output schema lacks, and a click on
+ * an option found by the caller's value with no check first that the site offers it
+ * (`callerValuePicks`), come back the same way as a source correction.
  */
 export const reviewPublication = (review: PublicationReview, candidate: PublicationCandidate) =>
   Effect.gen(function* () {
@@ -891,7 +913,15 @@ export const reviewPublication = (review: PublicationReview, candidate: Publicat
         ? {}
         : { findingResponses: candidate.findingResponses }),
     });
-    if (unlisted.length === 0 && missing.inputs.length === 0 && missing.outputs.length === 0)
+    const picks = [...candidate.files]
+      .flatMap(([path, text]) => callerValuePicks(path, text))
+      .slice(0, maximumPickFindings);
+    if (
+      unlisted.length === 0 &&
+      missing.inputs.length === 0 &&
+      missing.outputs.length === 0 &&
+      picks.length === 0
+    )
       return reviewId;
-    return yield* requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId);
+    return yield* requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId, picks);
   });

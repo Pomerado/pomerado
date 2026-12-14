@@ -69,6 +69,8 @@ export interface TableApp {
   readonly identicalReload?: boolean;
   /** Next stays disabled this long after the new rows show. */
   readonly nextLagMs?: number;
+  /** Next stays disabled this long after the page first shows its rows, until a timer enables it. */
+  readonly openNextLagMs?: number;
   /** Rows appear one at a time, this many milliseconds apart. */
   readonly streamMs?: number;
   /** The summary's total is this much more than the rows. */
@@ -244,8 +246,10 @@ export const tableApp = (options: TableApp) => `<!doctype html>
     load(1);
   });
   current = 1;
+  if (config.openNextLagMs) nextHeld = true;
   renderRows(visibleRows());
   renderPager();
+  if (config.openNextLagMs) setTimeout(() => { nextHeld = false; renderPager(); }, config.openNextLagMs);
 })();
 </script>
 </body></html>`;
