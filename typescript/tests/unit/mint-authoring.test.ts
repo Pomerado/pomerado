@@ -2123,7 +2123,7 @@ it("renders the pinned standalone authoring", async () => {
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
-    ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
+    ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
     ["6730239e5da47bb548820d6cdaca89ddff22e0c7c4fccb957a4cced005e31b53", "caller-input"],

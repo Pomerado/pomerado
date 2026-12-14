@@ -1306,6 +1306,81 @@ describe("reviewPublication", () => {
     ).toEqual(["price.amount", "rating"]);
   });
 
+  /** A synthetic fare search whose cabin menu the Playwright code `choose` drives. */
+  const fareSearch = (choose: string) => `import { Schema } from "effect";
+import { PickOutcome, defineOperation, pickRefusal, pickerCode } from "pomerado/browser";
+
+export default defineOperation(
+  {
+    name: "search_fares",
+    input: Schema.Struct({ cabin: Schema.String }),
+    output: Schema.Struct({ cabin: Schema.String }),
+  },
+  async ({ kernel, sessionId, input, errors }) => {
+    const answer = await kernel.browsers.playwright.execute(sessionId, {
+      timeout_sec: 60,
+      code: \`
+        \${pickerCode}
+        const cabin = \${JSON.stringify(input.cabin)};
+        ${choose}
+      \`,
+    });
+    if (!answer.success) throw new errors.OperationFailure(String(answer.error));
+    return { cabin: input.cabin };
+  },
+);
+`;
+
+  // A cabin the site doesn't offer for the search leaves a locator found by the caller's value
+  // empty, so the click waits out its timeout instead of refusing with the cabins it offers.
+  it("sends back a click on an option found by the caller's value once Guardian allows", async () => {
+    const choose = `await page.getByRole("button", { name: "Cabin" }).click();
+        await page.getByRole("option", { name: cabin }).click();
+        return cabin;`;
+    const tool = fareSearch(choose);
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        reviewPublication(recordingReview().review, {
+          ...candidate,
+          files: new Map([["src/tool.ts", tool]]),
+        }),
+      ),
+    );
+    const click = 'page.getByRole("option", { name: cabin }).click()';
+    const start = Buffer.byteLength(tool.slice(0, tool.indexOf(click)));
+    expect(failure.review).toMatchObject({
+      outcome: "deny",
+      reason: "source_correction",
+      reviewId: "review_1",
+      findings: [
+        {
+          path: "operation/src/tool.ts",
+          byteStart: start,
+          byteEnd: start + click.length,
+          category: "schema_mismatch",
+        },
+      ],
+    });
+    expect(failure.review?.findings?.[0]?.explanation).toContain("pickRefusal");
+  });
+
+  it("publishes a cabin chosen with pickValue, or a fixed option clicked", async () => {
+    for (const choose of [
+      `return await pickValue(page.getByRole("combobox", { name: "Cabin" }), cabin);`,
+      `await page.getByRole("button", { name: "Cabin" }).click();
+        await page.getByRole("option", { name: "Economy" }).click();
+        return "Economy";`,
+    ])
+      expect(
+        await Effect.runPromise(
+          reviewPublication(recordingReview().review, {
+            ...candidate,
+            files: new Map([["src/tool.ts", fareSearch(choose)]]),
+          }),
+        ),
+      ).toBe("review_1");
+  });
+
   it("checks nothing for an example that ran the caller's own input", async () => {
     expect(
       await Effect.runPromise(
