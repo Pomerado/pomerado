@@ -298,6 +298,21 @@ export const ownFormCode = `(element) =>
   "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form")`;
 
 /**
+ * Page code: a role selector that records its control's whole name exactly, case included, as
+ * `role=button[name="Sign in" s]` does, read as that role and a name that starts with the recorded
+ * one and goes on past a word's end, such as "Sign in with password", else null. Any other
+ * selector, a name match that is not exact among them, is never widened.
+ */
+const widenedNameCode = String.raw`(selector) => {
+  const match = /^\s*role=([a-z]+)\[name="((?:[^"\\]|\\.)*)" s\]\s*$/.exec(selector);
+  if (match === null) return null;
+  const name = match[2].replace(/\\(.)/g, "$1");
+  if (name.trim() === "") return null;
+  const escaped = name.replace(/[.*+?^$()|[\]{}\\\/-]/g, (character) => "\\" + character);
+  return { role: match[1], name: new RegExp("^" + escaped + "(?![\\p{L}\\p{N}])", "u") };
+}`;
+
+/**
  * Page code: `locate` finds a selector's one visible match across the primary tab's frames, and
  * `readControls` reads every control a call found. Where each sits is read from the element itself,
  * never from the frame the search started in: its own frame (or the first one above it with a real
@@ -370,6 +385,8 @@ const inFieldsForm = async (visible, within) => {
     return null;
   }
 };
+// An exact role name widened to the names that start with it (\`widenedNameCode\`), else null.
+const widenedName = ${widenedNameCode};
 // A role selector with aria-hidden elements included, else null.
 const withHidden = (selector) =>
   /^\\s*role=/.test(selector) && !selector.includes("include-hidden") ? selector.trimEnd() + "[include-hidden]" : null;
@@ -409,6 +426,28 @@ const locate = async (selector, questionSelector, within, covered) => {
       sameDestinationMatches = visible.length;
       visible.splice(1);
     }
+  }
+  // No control has the exact name a role selector recorded: the one control of that role in the
+  // form every field of the step sits in whose name starts with that name, as a site that renamed
+  // its button "Sign in" to "Sign in with password" shows. Two or more such controls there, or a
+  // step with no fields to place the form, find none, as before.
+  const widened = visible.length === 0 && within?.length > 0 ? widenedName(selector) : null;
+  if (widened !== null) {
+    const found = [];
+    for (const frame of frames) {
+      try {
+        const located = frame.getByRole(widened.role, { name: widened.name });
+        const count = await located.count();
+        if (count <= 100)
+          for (let index = 0; index < count; index++)
+            if (await located.nth(index).isVisible()) found.push({ frame, locator: located.nth(index) });
+      } catch (error) {
+        if (frame.isDetached()) continue;
+        throw error;
+      }
+    }
+    const inForm = found.length === 0 ? null : await inFieldsForm(found, within);
+    if (inForm !== null) visible.push(inForm);
   }
   if (visible.length !== 1) {
     const hidden = visible.length === 0 && covered !== undefined ? withHidden(selector) : null;
