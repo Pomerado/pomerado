@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Worker } from "node:worker_threads";
 import { test, expect } from "@playwright/test";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { Effect } from "effect";
@@ -35,6 +37,19 @@ const native = <A>(
     ),
   );
 
+/** Chromium writes its DevTools port file just after launch, so a first read can find none yet. */
+const devtoolsActivePort = async (profile: string): Promise<string> => {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      return await readFile(join(profile, "DevToolsActivePort"), "utf8");
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+};
+
 /**
  * A Chromium reachable only through its DevTools websocket, as a cloud browser is. The test keeps
  * its own (pipe) connection to the same browser to set up pages and look at them afterwards.
@@ -45,9 +60,7 @@ const devtoolsBrowser = async (args: readonly string[] = []) => {
     headless: true,
     args: ["--remote-debugging-port=0", ...args],
   });
-  const [port, path] = (
-    await readFile(join(directory, "profile", "DevToolsActivePort"), "utf8")
-  ).split("\n");
+  const [port, path] = (await devtoolsActivePort(join(directory, "profile"))).split("\n");
   if (!port || !path) throw new Error("Missing DevTools endpoint");
   const page = context.pages()[0] ?? (await context.newPage());
   return {
@@ -96,6 +109,62 @@ test("CDP attach drives the page its target id names", async () => {
     const targetId = await targetIdOf(browser.context, second);
     expect(await native(title, { cdp: { url: browser.url, targetId } })).toBe("Second page");
   } finally {
+    await browser.close();
+  }
+});
+
+test("a warm spare worker attaches the next executor to that executor's own browser", async () => {
+  const first = await devtoolsBrowser();
+  const second = await devtoolsBrowser();
+  try {
+    await first.page.setContent("<title>First browser</title>");
+    await second.page.setContent("<title>Second browser</title>");
+    const otherPage = await second.context.newPage();
+    await otherPage.setContent("<title>Second browser, its other page</title>");
+    const targetId = await targetIdOf(second.context, otherPage);
+    const warm = { library: "patchright", warmSpare: true } as const;
+    // The first open leaves a spare loaded; the next two take one each, with their own options.
+    expect(await native(title, { ...warm, cdp: { url: first.url } })).toBe("First browser");
+    expect(await native(title, { ...warm, cdp: { url: second.url, targetId } })).toBe(
+      "Second browser, its other page",
+    );
+    expect(await native(title, { ...warm, cdp: { url: first.url } })).toBe("First browser");
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+test("an executor opened with warmSpare runs on the worker the last open left, and leaves another", async () => {
+  const browser = await devtoolsBrowser();
+  // Every worker thread this process starts from here on, and which of them have exited.
+  const started: Worker[] = [];
+  const exited = new Set<Worker>();
+  const onStart = (message: unknown) => {
+    const { worker } = message as { readonly worker: Worker };
+    started.push(worker);
+    worker.once("exit", () => exited.add(worker));
+  };
+  const running = () => started.filter((worker) => !exited.has(worker));
+  subscribe("worker_threads", onStart);
+  try {
+    await browser.page.setContent("<title>Warm page</title>");
+    // Another library than the other spare test's, so a spare it left in this process isn't taken.
+    const warm = { library: "playwright", warmSpare: true, cdp: { url: browser.url } } as const;
+    expect(await native(title, warm)).toBe("Warm page");
+    // The executor's own worker ended with it; the spare it started waits for the next open.
+    const left = running();
+    expect(left).toHaveLength(1);
+    const before = started.length;
+    expect(await native(title, warm)).toBe("Warm page");
+    // The next open started only the spare's replacement: it ran on the spare, which ended with it.
+    const replacements = started.slice(before);
+    expect(replacements).toHaveLength(1);
+    expect(exited.has(left[0]!)).toBe(true);
+    expect(running()).toStrictEqual(replacements);
+  } finally {
+    unsubscribe("worker_threads", onStart);
+    await Promise.all(running().map((worker) => worker.terminate()));
     await browser.close();
   }
 });
