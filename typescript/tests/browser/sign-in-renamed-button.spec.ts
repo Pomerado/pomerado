@@ -11,38 +11,45 @@ import { expectNotCarried, hostKeyboard, hostPage } from "./autofill-host-page.j
 // and the page now shows "Sign in with password" in the same form. The replay presses the one
 // button in the step's form whose name starts with the recorded name, and signs in. With two such
 // buttons in that form, such as one for a password and one for a code, it presses neither and
-// refuses the step as before, with nothing sent.
+// refuses the step as before, with nothing sent. A control that doesn't submit the step's form,
+// such as a "Sign in with Google" button that opens another sign-in, is never pressed in its place.
 
 const site = "https://renamed.example.test";
 const host = "renamed.example.test";
 const login = { username: "owner@renamed.example.test", password: "synthetic-password" };
 test.describe.configure({ timeout: 120_000 });
 
-/** The sign-in page: an email and password form whose buttons are `buttons`, posting to /session. */
-const signInPage = (buttons: readonly string[]) => `<main>
+/** A submit button named `name`. */
+const submit = (name: string) => `<button type="submit">${name}</button>`;
+
+/** The sign-in page: an email and password form with `controls`, posting to /session. */
+const signInPage = (controls: readonly string[]) => `<main>
 <form id="login-form" method="post" action="/session">
 <label>Email<input id="email" name="email" autocomplete="username"></label>
 <label>Password<input id="password" name="password" type="password" autocomplete="current-password"></label>
-${buttons.map((name) => `<button type="submit">${name}</button>`).join("\n")}
+${controls.join("\n")}
 </form>
 </main>`;
 
-/** The site: the sign-in page at /login, the form's post, and the account it signs in to. */
+/**
+ * The site: the sign-in page at /login, the form's post, and the account it signs in to. Says each
+ * path the page went to other than the sign-in page, such as the form's post or another sign-in.
+ */
 const serve = async (page: Page, body: string) => {
-  const sessions: string[] = [];
+  const sent: string[] = [];
   await page.route(`${site}/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (request.method() === "POST" && path === "/session") {
-      sessions.push(path);
+    if (path !== "/login" && path !== "/favicon.ico") sent.push(path);
+    if (request.method() === "POST" && path === "/session")
       await route.fulfill({ contentType: "text/html", body: '<p id="account">Signed in</p>' });
-    } else await route.fulfill({ contentType: "text/html", body });
+    else await route.fulfill({ contentType: "text/html; charset=utf-8", body });
   });
-  return sessions;
+  return sent;
 };
 
-/** The recipe a build recorded when the button was named "Sign in". */
-const recipe: AutofillRecipe = {
+/** The recipe a build recorded when the button was named `name`. */
+const recipeFor = (name: string): AutofillRecipe => ({
   version: 2,
   steps: [
     {
@@ -51,15 +58,15 @@ const recipe: AutofillRecipe = {
         { selector: "#email", accepts: ["email"] },
         { selector: "#password", slot: "password" },
       ],
-      submit: 'role=button[name="Sign in" s]',
+      submit: `role=button[name="${name}" s]`,
       submittedBy: "host",
     },
   ],
   signedIn: { selector: "#account" },
-};
+});
 
-/** One run's sign-in by the recipe, answering its login ask. */
-const run = async (page: Page) => {
+/** One run's sign-in by the recipe recorded with a button named `name`, answering its login ask. */
+const run = async (page: Page, name = "Sign in") => {
   const browser = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
   const secrets = makeRunSecrets();
@@ -74,7 +81,7 @@ const run = async (page: Page) => {
   const result = await Effect.runPromise(
     Effect.either(
       signInForRun({
-        recipe,
+        recipe: recipeFor(name),
         entryUrl: `${site}/login`,
         browser: signIn,
         login: localSignInLogin({ ask, register: secrets.register, siteOrigin: site }),
@@ -95,22 +102,48 @@ const run = async (page: Page) => {
 test("a sign-in presses the one button in its form whose name starts with the recorded name", async ({
   page,
 }) => {
-  const sessions = await serve(page, signInPage(["Sign in with password"]));
+  const sent = await serve(page, signInPage([submit("Sign in with password")]));
   expect(await run(page)).toEqual({ signedIn: true });
-  expect(sessions).toEqual(["/session"]);
+  expect(sent).toEqual(["/session"]);
   await expect(page.locator("#account")).toBeVisible();
+});
+
+test("a sign-in recorded with a hyphenated name presses the renamed button", async ({ page }) => {
+  const sent = await serve(page, signInPage([submit("Sign-in with password")]));
+  expect(await run(page, "Sign-in")).toEqual({ signedIn: true });
+  expect(sent).toEqual(["/session"]);
+});
+
+test("a sign-in never presses a button in its form that doesn't submit the form", async ({ page }) => {
+  const sent = await serve(
+    page,
+    signInPage(['<button type="button" onclick="location.href = \'/oauth/start\'">Sign in with Google</button>']),
+  );
+  expect(await run(page)).toMatchObject({ code: "RecipeFailed" });
+  expect(sent).toEqual([]);
+});
+
+test("a sign-in never presses a link in its form shown as a button", async ({ page }) => {
+  const sent = await serve(page, signInPage(['<a role="button" href="/sso">Sign in with SSO</a>']));
+  expect(await run(page)).toMatchObject({ code: "RecipeFailed" });
+  expect(sent).toEqual([]);
 });
 
 test("a sign-in presses neither of two buttons in its form whose names start with the recorded name", async ({
   page,
 }) => {
-  const sessions = await serve(page, signInPage(["Sign in with password", "Sign in with a code"]));
+  const sent = await serve(page, signInPage([submit("Sign in with password"), submit("Sign in with a code")]));
   expect(await run(page)).toMatchObject({ code: "RecipeFailed" });
-  expect(sessions).toEqual([]);
+  expect(sent).toEqual([]);
 });
 
-test("a sign-in never takes a name that only begins the recorded name's word", async ({ page }) => {
-  const sessions = await serve(page, signInPage(["Sign instantly"]));
-  expect(await run(page)).toMatchObject({ code: "RecipeFailed" });
-  expect(sessions).toEqual([]);
-});
+for (const [what, name] of [
+  ["a letter", "Sign instantly"],
+  ["an underscore", "Sign in_password"],
+  ["a combining mark", "Sign in\u0308 now"],
+] as const)
+  test(`a sign-in never takes a name that goes on with ${what} in the recorded name's last word`, async ({ page }) => {
+    const sent = await serve(page, signInPage([submit(name)]));
+    expect(await run(page)).toMatchObject({ code: "RecipeFailed" });
+    expect(sent).toEqual([]);
+  });
