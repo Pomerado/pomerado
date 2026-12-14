@@ -6190,7 +6190,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * minter's own state as it was, apart from the results it records: a refusal or a denial of
        * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
        * the batch history Guardian reads keeps only the minter's batches, and a batch the host
-       * stopped by its own deadline never marks the attempt out of time.
+       * stopped by its own deadline never marks the attempt out of time: a case that deadline
+       * stopped keeps its earlier result, stale or unrun, for a later rerun.
        */
       const runLiveTests = (
         request: LiveTestsRequest,
@@ -6397,16 +6398,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
             // the tool, so a failure it follows on the same source and case keeps counting, with
-            // the output it returned.
-            const keepsFailure =
+            // the output it returned. A case the host's own rerun stopped at that rerun's
+            // deadline, which always falls before the attempt's, tested nothing either: its
+            // earlier result stays, stale or unrun, so a later rerun runs it again.
+            const keepsRecord =
               judged.verdict === "inconclusive" &&
-              previous?.verdict === "fail" &&
-              previous.caseDigest === caseDigest(testCase) &&
-              previous.sourceDigest === sourceDigest;
-            return [{ run, testCase, judged, keepsFailure }];
+              ((previous?.verdict === "fail" &&
+                previous.caseDigest === caseDigest(testCase) &&
+                previous.sourceDigest === sourceDigest) ||
+                (rerun !== undefined && judged.got === "deadline"));
+            return [{ run, testCase, judged, keepsRecord }];
           });
           // Every case's fields first, so each case's output check counts the whole batch.
-          for (const { run, judged } of judgedRuns.filter((entry) => !entry.keepsFailure))
+          for (const { run, judged } of judgedRuns.filter((entry) => !entry.keepsRecord))
             if (judged.output === undefined)
               liveTestFills.delete(outputKey(request.entrypoint, run.id));
             else
@@ -6424,13 +6428,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               judged.verdict === "inconclusive" &&
               (judged.got === "site_block" || judged.got === "challenge"),
           );
-          for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
+          for (const { run, testCase, judged, keepsRecord } of judgedRuns) {
             // Passes count as `passed`, since a host may mask a value named `pass` as a password.
             const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
             verdicts[counted] = (verdicts[counted] ?? 0) + 1;
             if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
               liveTestsOutOfTime = true;
-            if (keepsFailure) continue;
+            if (keepsRecord) continue;
             const screened =
               judged.output === undefined
                 ? undefined
@@ -6735,12 +6739,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * Runs again, before a read's publication review, every case whose latest result on a
        * version that ships is stale or that never ran there, on that version's current source: a
        * stale or unrun case tests nothing on the source being published, so publication never
-       * rests on one while time remains. It runs batches of at most `maximumBatchCases` with the
-       * host's parallelism, grouped by the longer limit a case last ran with (`caseSeconds`), and
-       * keeps `publicationReviewReserveMs` of the attempt for the review and a round of fixes,
-       * taking at most `maximumRerunMs` in all. It leaves out a case Guardian denied as written, a
-       * next-page case while the tool's schemas name no cursor, and, on a signed-in read, an input
-       * its batches have not run yet, which would spend the account's few. A batch Guardian denies
+       * rests on one while time remains. It runs batches with the host's parallelism, grouped by
+       * the longer limit a case last ran with (`caseSeconds`), each of at most `maximumBatchCases`
+       * and no more than can start before the reruns' deadline, a full limit per case on each of
+       * the batch's browsers, and stops a group once none can. It keeps
+       * `publicationReviewReserveMs` of the attempt for the review and a round of fixes, taking at
+       * most `maximumRerunMs` before each publication review. It leaves out a case Guardian denied
+       * as written, a next-page case while the tool's schemas name no cursor, and, on a signed-in
+       * read, an input its batches have not run yet, which would spend the account's few. A batch Guardian denies
        * is not sent again; one that does not run for any other reason ends the reruns. A group whose
        * longer limit no longer fits before the reruns' deadline is skipped, never run at the host's
        * shorter one. Each batch counts toward a host's own cap on batches, as the minter's do, so
@@ -6748,8 +6754,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * leaves the minter's own state as it was (`runLiveTests`'s `rerun`). A failure is reported
        * and never stops the publication.
        */
-      const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) =>
-        Effect.gen(function* () {
+      const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) => {
+        // The running counts, which a failure partway reports as they stood.
+        const ran = { batches: 0, cases: 0, denied: 0, skipped: 0 };
+        return Effect.gen(function* () {
           const host = dependencies.liveTests;
           if (host === undefined || buildEffect !== "read" || liveTestsOutOfTime) return undefined;
           const evidence = yield* liveTestsForPublication(entrypoint, httpRuledOut);
@@ -6763,7 +6771,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             now + attemptLeft - publicationReviewReserveMs,
           );
           const signedInRead = signedIn();
-          const ran = { batches: 0, cases: 0, denied: 0, skipped: 0 };
           for (const { version, entrypoint: versionEntrypoint } of evidence.record.versions) {
             if (versionEntrypoint === undefined) continue;
             const shape = yield* liveTestShape(versionEntrypoint, file.resultsList);
@@ -6787,17 +6794,32 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               const limit = records.get(testCase.id)?.caseSeconds ?? null;
               byLimit.set(limit, [...(byLimit.get(limit) ?? []), testCase]);
             }
+            // A signed-in read's cases run one at a time on its own browser; others on every
+            // browser the host has, as a batch with no `maxWorkers` asks.
+            const workers = signedInRead ? 1 : Math.max(1, host.maxWorkers);
             for (const [caseSeconds, group] of byLimit) {
-              // A case that needs a longer limit than is left is left as it is, never run short.
-              const limitFits =
-                caseSeconds === null ||
-                (yield* batchCaseMs(host, deadlineAt, caseSeconds)) !== undefined;
-              if (!limitFits) {
-                ran.skipped += group.length;
-                continue;
-              }
-              for (let start = 0; start < group.length; start += maximumBatchCases) {
-                const batch = group.slice(start, start + maximumBatchCases);
+              let rest = group;
+              while (rest.length > 0) {
+                // How long each case may run: the longer limit the group last ran with, or the
+                // host's own. A case that needs a longer limit than is left is left as it is,
+                // never run short.
+                const caseMs =
+                  caseSeconds === null
+                    ? ownCaseMs(host)
+                    : yield* batchCaseMs(host, deadlineAt, caseSeconds);
+                // Only as many cases as can start in time, each lane taking a full limit per
+                // case: a case the host could not start would end inconclusive, not run.
+                const startable =
+                  caseMs === undefined
+                    ? 0
+                    : Math.floor((deadlineAt - (yield* Clock.currentTimeMillis)) / caseMs) *
+                      workers;
+                if (startable <= 0) {
+                  ran.skipped += rest.length;
+                  break;
+                }
+                const batch = rest.slice(0, Math.min(maximumBatchCases, startable));
+                rest = rest.slice(batch.length);
                 const answer = yield* runLiveTests(
                   {
                     action: "run",
@@ -6825,10 +6847,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             Cause.isInterruptedOnly(cause)
               ? Effect.failCause(cause)
               : Effect.succeed({
-                  batches: 0,
-                  cases: 0,
-                  denied: 0,
-                  skipped: 0,
+                  ...ran,
                   stopped: "failed",
                   failure: Reflect.get(Object(Cause.squash(cause)), "_tag") ?? "unknown",
                 }),
@@ -6847,6 +6866,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ),
           ),
         );
+      };
       /** Captures retained in this attempt, as evidence a later submission may rest on. */
       let capturesRetained = 0;
       /** Where Guardian's latest publication denial found an unsupported claim: file and bytes. */
