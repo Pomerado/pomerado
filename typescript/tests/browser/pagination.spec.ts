@@ -312,22 +312,28 @@ return await pager.read(3);`,
   });
 });
 
-// Page code for a pager whose controls locator counts the pager's looks: each look reads every
-// locator the author named once.
-const countedLooks = `let looks = 0;
-const bottom = page.locator("#bottom");
-const controls = { evaluateAll: (read, arg) => { looks += 1; return bottom.evaluateAll(read, arg); } };`;
-
 test.describe("reading a list that has settled", () => {
-  test("a list and pager that read the same as before the row wait return without resampling", async ({ page }) => {
-    // One page whose Next is off while its summary counts more rows: the controls' longest hold.
-    await openTable(page, { style: "datatables", total: 10, pageSize: 10, totalOffset: 5 });
+  test("a list and pager that read the same as before the row wait return without a second settle window", async ({ page }) => {
+    // One page whose Next is off and whose summary agrees that the list ends there.
+    await openTable(page, { style: "datatables", total: 10, pageSize: 10 });
+    const settleMs = 1000;
     const result = await runPager(
       page,
-      `${countedLooks}\nconst pager = listPager({ ${tableSpec("controls")} });\nconst segment = await pager.read(10);\nreturn { segment, looks };`,
+      `const pager = listPager({ ${tableSpec(`stableMs: ${settleMs}, noProgressMs: ${settleMs * 2}`)} });
+const begun = Date.now();
+const segment = await pager.read(10);
+return { segment, elapsed: Date.now() - begun };`,
     );
-    // One look before the rows are read and one after them, which reads the same.
-    expect(result).toMatchObject({ segment: { rows: records(10), hasNext: false }, looks: 2 });
+    expect(result).toMatchObject({ segment: { rows: records(10), hasNext: false, totalResults: 10 } });
+    // The rows take one settle window to hold; holding the controls for another would double it.
+    expect(result["elapsed"]).toBeLessThan(settleMs * 1.5);
+  });
+
+  test("a Next that a timer enables after load, while the summary counts more rows, is waited for", async ({ page }) => {
+    await openTable(page, { style: "mui", total: 30, pageSize: 10, openNextLagMs: 600 });
+    // The unchanged window spans the timer, so a read that holds the contradicted controls sees it.
+    const segment = await runPager(page, `const pager = listPager({ ${tableSpec("unchangedMs: 2000")} });\nreturn await pager.read(10);`);
+    expect(segment).toMatchObject({ rows: records(10), hasNext: true, totalResults: 30 });
   });
 
   test("a pager whose Next comes on a moment after a click is still waited for", async ({ page }) => {

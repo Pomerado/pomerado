@@ -767,7 +767,8 @@ const listPager = (spec) => {
   // settled: a look from before the rows were read, with no step by this pager since, and the
   // progress tracker that has watched the page from that look on. When the first look here reads
   // the same, and the tracker saw no request, URL change, loading sign or region change, the
-  // controls held through the row wait: they are the answer, with no window to wait out.
+  // controls held through the row wait: they are the answer, with no window to wait out, unless
+  // they say the list ended while the page says more follow.
   const holdControls = async (mechanism, rows, settled) => {
     const progress = waitProgress({ ...waitOptions });
     const begun = Date.now();
@@ -776,11 +777,15 @@ const listPager = (spec) => {
     try {
       while (true) {
         const seen = await safeLook();
+        // Controls that say the list ended while the page says more follow still get unchangedMs:
+        // a timer may enable Next with nothing else on the page changing.
         if (settled !== undefined && seen !== undefined) {
-          await settled.progress.sample([]);
-          const quiet = Object.keys(settled.progress.diagnostics().signs).length === 0 && !settled.progress.busy(false);
-          if (quiet && !seen.loading && shownOf(seen) === shownOf(settled.seen))
-            return { seen, hasNext: hasNextOf(seen, mechanism) };
+          const hasNext = hasNextOf(seen, mechanism);
+          if (hasNext || !evidenceOfMore(seen, rows)) {
+            await settled.progress.sample([]);
+            const quiet = Object.keys(settled.progress.diagnostics().signs).length === 0 && !settled.progress.busy(false);
+            if (quiet && !seen.loading && shownOf(seen) === shownOf(settled.seen)) return { seen, hasNext };
+          }
         }
         settled = undefined;
         await progress.sample(seen === undefined ? ["page replaced"] : []);
@@ -1213,8 +1218,8 @@ const listPager = (spec) => {
  * a growing step once new keys arrived. The page indicator, the URL, the site's requests and DOM
  * changes keep the wait alive. A step that changed nothing once the page went quiet stalled. A
  * control that says the list ended while the page says more follow gets `unchangedMs` to change
- * its mind. A read with no step by the pager since its last read needs no such window when the
- * list and its controls read as they did before the rows were read and nothing showed progress
+ * its mind. A read with no step by the pager since its last read needs no `stableMs` window when
+ * the list and its controls read as they did before the rows were read and nothing showed progress
  * meanwhile: no request, URL change, loading sign or change in the named `list`. A segment's
  * `totalResults` is the summary's exact total only when the page agrees with it; an approximate
  * or contradicted total is null.
