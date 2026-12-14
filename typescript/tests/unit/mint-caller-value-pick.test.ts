@@ -74,6 +74,17 @@ describe("callerValuePicks", () => {
       click: `page.locator('li[role="option"]', { hasText: cabin }).click()`,
     },
     {
+      name: "an option named in shorthand",
+      choose: `const name = cabin;
+        await page.getByRole("option", { name }).click();`,
+      click: `page.getByRole("option", { name }).click()`,
+    },
+    {
+      name: "a visible option",
+      choose: `await page.getByRole("option", { name: cabin }).filter({ visible: true }).click();`,
+      click: `page.getByRole("option", { name: cabin }).filter({ visible: true }).click()`,
+    },
+    {
       name: "the caller's value written into the selector",
       choose: `await page.locator('[role=option][data-value="\${input.cabin}"]').click();`,
       click: `page.locator('[role=option][data-value="\${input.cabin}"]').click()`,
@@ -166,6 +177,26 @@ describe("callerValuePicks", () => {
     if (!offered.includes(input.cabin)) throw new errors.InvalidInput("cabin", { available: offered });`;
     const choose = `await page.getByRole("option", { name: cabin }).click();`;
     expect(clicks(fareSearch(choose, before))).toEqual([]);
+  });
+
+  // A value the handler matched against the site's own options is the site's option: the
+  // handler refused a missing one before any click.
+  it.each([
+    "offered.filter((option) => option === input.cabin)[0]",
+    "rankChoices(offered, input.cabin)[0]",
+  ])("finds nothing for the site's option the handler matched with %s", (match) => {
+    const before = `const offered = await readCabins(kernel, sessionId);
+    const chosen = ${match};
+    if (!chosen) throw new errors.InvalidInput("cabin", { available: offered });`;
+    const choose = `await page.getByRole("option", { name: \${JSON.stringify(chosen)} }).click();`;
+    expect(clicks(fareSearch(choose, before))).toEqual([]);
+  });
+
+  it("points at the click in a file with CRLF line ends", () => {
+    const choose = `await page.getByRole("option", { name: cabin }).click();`;
+    const source = fareSearch(choose).replaceAll("\n", "\r\n");
+    const [found] = clicks(source);
+    expect(found).toContain(`page.getByRole("option", { name: cabin }).click()`);
   });
 
   // The core skill's references show the helpers and step-by-step pickers it asks for.

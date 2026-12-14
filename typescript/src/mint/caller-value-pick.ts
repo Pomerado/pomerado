@@ -103,7 +103,9 @@ const textOf = (node: AstNode): string | undefined => {
 /**
  * Which caller values reach each name, through declarations whose value holds a caller value
  * and awaits nothing. A name declared from an awaited call holds what the page or another call
- * returned, never the caller's value as given.
+ * returned, never the caller's value as given, and so does one declared from such a name: a value
+ * matched against the options the page listed, such as `offered.find(…)` or
+ * `rankChoices(offered, …)`, is the page's option, not the caller's text.
  */
 const callerNames = (
   tree: Tree,
@@ -121,12 +123,30 @@ const callerNames = (
     return roots;
   };
   const declarators = tree.nodes.filter((node) => node.type === "VariableDeclarator");
+  const pageNames = new Set<string>();
+  const readsPage = (node: AstNode) =>
+    holdsAwait(tree, node) ||
+    within(tree, node).some((other) => {
+      const name = nameOf(other);
+      return typeof name === "string" && pageNames.has(name) && isReference(tree, other);
+    });
   for (let changed = true; changed; ) {
     changed = false;
     for (const declarator of declarators) {
       const name = declaredName(declarator);
       const init = field(declarator, "init");
-      if (typeof name !== "string" || init === undefined || holdsAwait(tree, init)) continue;
+      if (typeof name === "string" && init !== undefined && !pageNames.has(name) && readsPage(init)) {
+        pageNames.add(name);
+        changed = true;
+      }
+    }
+  }
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const declarator of declarators) {
+      const name = declaredName(declarator);
+      const init = field(declarator, "init");
+      if (typeof name !== "string" || init === undefined || pageNames.has(name)) continue;
       const known = names.get(name) ?? new Set<number>();
       const before = known.size;
       for (const root of rootsOf(init)) known.add(root);
@@ -150,9 +170,16 @@ const staticText = (node: AstNode | undefined): string => {
   return node.type === "ParenthesizedExpression" ? staticText(field(node, "expression")) : "";
 };
 
+/** A property of an object literal by its key, shorthand `{ name }` included. */
 const objectProperty = (object: AstNode | undefined, key: string) =>
   object?.type === "ObjectExpression"
-    ? fields(object, "properties").find((property) => plainPropertyKey(property) === key)
+    ? fields(object, "properties").find(
+        (property) =>
+          plainPropertyKey(property) === key ||
+          (property?.type === "Property" &&
+            attribute(property, "shorthand") === true &&
+            nameOf(field(property, "key")) === key),
+      )
     : undefined;
 
 /** A plain member's property name, such as `click` in `option.click`. */
@@ -295,12 +322,15 @@ const uncheckedClicks = (tree: Tree, seed: (node: AstNode) => readonly number[])
       for (const arg of args) look(rootsOf(arg), node.start);
     const roots = choiceRoots(node, rootsOf, listNames);
     if (roots.size === 0) continue;
-    // A locator inside another choice's chain, such as `filter`, is that chain's to judge.
+    // A locator that a `filter` by the caller's text narrows is that filter's to judge.
     const outer = tree.parent(node);
+    const narrowed = outer === undefined ? undefined : tree.parent(outer.node);
     if (
       outer?.node.type === "MemberExpression" &&
       outer.key === "object" &&
-      propertyName(outer.node) === "filter"
+      propertyName(outer.node) === "filter" &&
+      narrowed?.node.type === "CallExpression" &&
+      choiceRoots(narrowed.node, rootsOf, listNames).size > 0
     )
       continue;
     const use = useOf(tree, node);
@@ -336,12 +366,14 @@ const templateCode = (template: AstNode, source: string, caller: (expression: As
   let code = "";
   const segments: { codeStart: number; sourceStart: number; length: number }[] = [];
   for (const [index, quasi] of fields(template, "quasis").entries()) {
-    const { cooked, raw } = quasiText(quasi);
+    const { cooked } = quasiText(quasi);
     if (quasi === undefined || cooked === undefined) return undefined;
     // A TypeScript parse starts a template element at its opening "`" or "}", a JavaScript one
     // after it.
     const sourceStart = source.startsWith(cooked, quasi.start) ? quasi.start : quasi.start + 1;
-    if (cooked === raw) segments.push({ codeStart: code.length, sourceStart, length: cooked.length });
+    // Only text the file holds as written maps back; escapes and CRLF line ends do not.
+    if (source.slice(sourceStart, sourceStart + cooked.length) === cooked)
+      segments.push({ codeStart: code.length, sourceStart, length: cooked.length });
     code += cooked;
     const expression = expressions[index];
     if (index < expressions.length)
