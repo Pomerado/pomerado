@@ -11,6 +11,7 @@ import { outputChecks, type FieldFill, type OutputFinding } from "../runtime/out
 import type { DestinationPrivateCandidateReason } from "../destinations/private-candidate.js";
 import type { SignedInMarkerCheck } from "../destinations/signed-in-marker.js";
 import type { DestinationReason } from "./destination-reason.js";
+import type { LiveTestVersion } from "./live-tests.js";
 import {
   LiveTestRecord,
   type LiveTestBatchCase,
@@ -1175,6 +1176,17 @@ export interface LiveTestHost {
    * failing cases, as before this field existed.
    */
   readonly holdReviewOnFailingCases?: true;
+  /**
+   * The version of a read the host's runs try first, given the entrypoint `finish_build`
+   * publishes, when that is not the published entrypoint's own: `http` for a host whose runs try
+   * the HTTP version first and fall back to the Playwright version. When it names a version that
+   * ships, the 70% bar (`liveTestsShortfall`) and `holdReviewOnFailingCases` judge that version's
+   * cases, and the reruns of stale and unrun cases before the publication review run only that
+   * version's; the record still lists every version that ships. Absent, or answering undefined or
+   * a version that does not ship, the published entrypoint's version is judged and every shipping
+   * version's cases rerun, as before this field existed.
+   */
+  readonly firstTriedVersion?: (entrypoint: string) => Effect.Effect<LiveTestVersion | undefined>;
   /**
    * The host guides a maintenance mint's tests itself: a repair's or a change's first passing
    * example carries no build test plan (`testPlan`). Its live tests still run. Absent,
