@@ -6754,6 +6754,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * leaves the minter's own state as it was (`runLiveTests`'s `rerun`). A failure is reported
        * and never stops the publication.
        */
+      /**
+       * The version the host's runs try first (`LiveTestHost.firstTriedVersion`) for a publication
+       * of `entrypoint`, when it names one of `versions`, the versions that ship; else undefined.
+       */
+      const firstTriedVersion = (
+        entrypoint: string,
+        versions: readonly { readonly version: LiveTestVersion }[],
+      ) =>
+        Effect.map(
+          dependencies.liveTests?.firstTriedVersion?.(entrypoint) ?? Effect.succeed(undefined),
+          (named) => versions.find(({ version }) => version === named)?.version,
+        );
       const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) => {
         // The running counts, which a failure partway reports as they stood.
         const ran = { batches: 0, cases: 0, denied: 0, skipped: 0 };
@@ -6771,8 +6783,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             now + attemptLeft - publicationReviewReserveMs,
           );
           const signedInRead = signedIn();
+          // A host whose runs try one version first has only that version's cases run again.
+          const firstTried = yield* firstTriedVersion(entrypoint, evidence.record.versions);
           for (const { version, entrypoint: versionEntrypoint } of evidence.record.versions) {
             if (versionEntrypoint === undefined) continue;
+            if (firstTried !== undefined && version !== firstTried) continue;
             const shape = yield* liveTestShape(versionEntrypoint, file.resultsList);
             const pages = "cursor" in shape && shape.cursor !== undefined;
             const records = recordsFor(versionEntrypoint);
@@ -7770,13 +7785,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   executionContext: yield* executionContext(),
                 });
               }
+              // The version the bar judges: the one the host's runs try first, else the published.
+              const judged =
+                liveTests === undefined
+                  ? liveTestVersion(proposed.entrypoint)
+                  : ((yield* firstTriedVersion(proposed.entrypoint, liveTests.record.versions)) ??
+                    liveTestVersion(proposed.entrypoint));
               const shortfall =
                 liveTests === undefined || !testsCanRunAgain
                   ? undefined
-                  : liveTestsShortfall(
-                      liveTests.record.versions,
-                      liveTestVersion(proposed.entrypoint),
-                    );
+                  : liveTestsShortfall(liveTests.record.versions, judged);
               if (shortfall !== undefined) {
                 const reason = "live_tests_below_threshold";
                 pendingDecision = hostRefusalDecision(reason, evidence.executionId, write);
@@ -7798,7 +7816,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 !testsCanRunAgain ||
                 dependencies.liveTests?.holdReviewOnFailingCases !== true
                   ? undefined
-                  : failingLiveTestCases(liveTests.record, liveTestVersion(proposed.entrypoint));
+                  : failingLiveTestCases(liveTests.record, judged);
               if (failing !== undefined) {
                 const reason = "live_test_cases_failing";
                 pendingDecision = hostRefusalDecision(reason, evidence.executionId, write);
