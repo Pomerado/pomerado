@@ -24,6 +24,8 @@
  *   compute, such as a form field's `<label>` or content holding a form control or embedded
  *   content, leaves the page unchecked. CSS-generated text (`::before`, `::after`) is not seen.
  *   As the rules say, an `aria-labelledby` inside the elements another one names is not followed.
+ *   One in an element's content that names itself or an element around it leaves the page
+ *   unchecked.
  * - The snapshot is the main document alone: a shadow root's content and frames are not in it.
  * - Visibility is estimated without layout or stylesheets: an element counts as hidden only
  *   under a `hidden` attribute, an inline `display: none` or `visibility: hidden`, a closed
@@ -740,7 +742,9 @@ const authorName = (element: SnapshotElement): Name => {
  * text alternative (`aria-labelledby`, `aria-label`, `alt`, an svg's `<title>`), else its
  * content, leaving out what the page hides. A form control or embedded content in it makes the
  * name unknown. Inside an `aria-labelledby` walk (`inLabelledBy`) a child's `aria-labelledby` is
- * ignored, as the rules say, so a reference back to an ancestor ends.
+ * ignored, as the rules say. A child's `aria-labelledby` that names the child or an element
+ * around it makes the name unknown: the rules read the elements already in the walk as empty,
+ * which this match does not track.
  */
 const contentName = (element: SnapshotElement, inLabelledBy = false): Name => {
   let name = "";
@@ -754,6 +758,8 @@ const contentName = (element: SnapshotElement, inLabelledBy = false): Name => {
     const button = child.tag === "input" && ["button", "submit", "reset", "image"].includes(type);
     if (opaqueContent.has(child.tag) && !button) return unknownName;
     const referenced = inLabelledBy ? [] : labelledBy(child);
+    for (let node: SnapshotElement | undefined = child; node !== undefined; node = node.parent)
+      if (referenced.includes(node)) return unknownName;
     let part: Name =
       referenced.length > 0
         ? joinNames(referenced.map((node) => ownLabel(node) ?? contentName(node, true)))
