@@ -558,8 +558,18 @@ const siteMessageCode = String.raw`
     '[role="alert"], [role="alertdialog"], [aria-live="assertive"], [class*="error" i], [class*="danger" i], [class*="invalid" i]';
   // Runs in the page: each visible message with letters, outside links, buttons and labels and
   // wider than a pixel, its text (500 characters at most, unless whole), what its styling says (its
-  // own or up to two elements around it), and whether it is an alert.
-  const messagesInPage = (elements, whole) => {
+  // own or up to two elements around it), and whether it is an alert. Given the messages' and the
+  // dialogs' selectors in place of whole, it reads the elements that match either the four ways a
+  // commit reads them before its click, in one call: those that match each, as they are; all of
+  // them whole; and the page's text.
+  const messagesInPage = function inPage(elements, whole) {
+    if (typeof whole === "object" && whole !== null)
+      return {
+        messages: inPage(elements.filter((element) => element.matches(whole.messages))),
+        dialogs: inPage(elements.filter((element) => element.matches(whole.dialogs))),
+        whole: inPage(elements, true),
+        text: document.body?.innerText ?? "",
+      };
     const shows = (element) =>
       typeof element.checkVisibility === "function"
         ? element.checkVisibility({ visibilityProperty: true, opacityProperty: true })
@@ -737,7 +747,15 @@ ${siteMessageCode}
       await page.evaluate(() => document.body?.innerText ?? ""),
       ...(await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, true)).map((message) => message.text),
     ].some(endsSession);
-  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, showsEnded, messageCounts, judgeMessages };
+  // What read and showsEnded return, read in one page call.
+  const readBoth = async (page) => {
+    const read = await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, { messages, dialogs });
+    return {
+      shown: [...read.messages, ...read.dialogs.filter((message) => endsSession(message.text))],
+      ended: [read.text, ...read.whole.map((message) => message.text)].some(endsSession),
+    };
+  };
+  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, showsEnded, readBoth, messageCounts, judgeMessages };
 })();
 // Other sites' hosts whose requests are a bot vendor's, a captcha's or an analytics service's
 // beacons, never a site's write: each host and those below it, * one label, and with a path, only
@@ -850,12 +868,17 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       for (const noted of noting) await noted;
       // How many of the site's messages show each text before a commit's click, as confirmCommit
       // notes them where it is pasted. A page it can't read then has its messages read as none new.
+      // Both reads go in one page call, given the 2 s the two had; when it fails, each is read on
+      // its own as before.
       if (committing) {
-        const before = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000);
+        const both = await waitBounded(outcomeWaitSite.readBoth(page).catch(() => null), 2000);
+        const before = both === null ? await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000) : both?.shown;
         if (before !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(before);
         // A session note before the click, in the page's text or whole in any message or dialog the
         // wait reads, says nothing of it; a page that can't tell counts as one.
-        state.endedBefore = await waitBounded(outcomeWaitSite.showsEnded(page).catch(() => true), 1000, true);
+        state.endedBefore = both === null
+          ? await waitBounded(outcomeWaitSite.showsEnded(page).catch(() => true), 1000, true)
+          : (both?.ended ?? true);
         // A request that may write, to any host, sent from here on may still save the commit while
         // it has no answer, unless it went to another site's beacon host (writeOpen), and a server
         // error to any one may have come after the commit saved: as confirmCommit reads one, the

@@ -167,6 +167,23 @@ test.describe("the round trips of the outcome wait", () => {
     // page's progress signs. The frame showed Paid before the action, so it is no answer.
     expect(answer).toEqual({ outcome: "outcome7", before: { roundTrips: 2, sent: 3 } });
   });
+
+  test("before a commit's click, the site's messages, dialogs and text are read in one call", async ({ page }) => {
+    await page.setContent(`<button id="save">Save</button><section id="answer"></section>
+      <script>document.querySelector("#save").onclick = () => { document.querySelector("#answer").innerHTML = '<p class="outcome0">Saved</p>'; };</script>`);
+    const answer = await runFar(
+      page,
+      100,
+      `const __pomeradoCommitting = true;
+      let before;
+      const result = await waitForOutcomeResult({ ${locators(1)} }, {
+        action: () => { before = { roundTrips: trips(), sent: sent() }; return page.locator("#save").click(); }, unchangedMs: 0,
+      });
+      return { outcome: result.outcome, before };`,
+    );
+    // The outcome's note, then the site's messages in one read, then the page's progress signs.
+    expect(answer).toEqual({ outcome: "outcome0", before: { roundTrips: 3, sent: 3 } });
+  });
 });
 
 /**
