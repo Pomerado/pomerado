@@ -207,12 +207,12 @@ for (const [index, field] of fields.entries()) {
  * Page code: what the host reads of a field a phone number may go into (`PhoneFieldRead`), before
  * anything is typed, else null for no text input. Attributes only, never a value: its `type`,
  * `inputmode` and `autocomplete`, lower case and trimmed; its `pattern` as written, or null over
- * 256 characters; its `maxLength` when it sets one; and `picker`, a separate country calling code
- * picker in its form (`ownFormCode`), or, for a field in no form, within its grandparent element:
- * a native select whose `autocomplete` names `tel-country-code`, or with two or more of its first
- * 400 options showing a calling code (`+44`) in their text or value. The picker's `code` is the
- * calling code its chosen option shows, digits only, else null. A custom picker drawn without a
- * select is none.
+ * 256 characters; its `maxLength` when it sets one; and `picker`, the separate country calling
+ * code picker nearest it in its form (`ownFormCode`), or, for a field in no form, within its
+ * grandparent element: a native select whose `autocomplete` names `tel-country-code`, or with two
+ * or more of its first 400 options showing a calling code (`+44`) in their text or value, found in
+ * the field's closest ancestor that holds one. The picker's `code` is the calling code its chosen
+ * option shows, digits only, else null. A custom picker drawn without a select is none.
  */
 const phoneFieldCode = String.raw`(element) => {
   if (!(element instanceof HTMLInputElement)) return null;
@@ -222,11 +222,14 @@ const phoneFieldCode = String.raw`(element) => {
   const scope = ownForm(element) ?? element.parentElement?.parentElement ?? element.parentElement ?? element.getRootNode();
   const codeOf = (text) => /\+\s?([0-9]{1,4})(?![0-9])/.exec(text ?? "")?.[1] ?? null;
   const shown = (option) => codeOf(option.text) ?? codeOf(option.value);
-  const picker = Array.from(scope.querySelectorAll("select")).find(
-    (select) =>
-      (select.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).includes("tel-country-code") ||
-      Array.from(select.options).slice(0, 400).filter((option) => shown(option) !== null).length >= 2,
-  );
+  const isPicker = (select) =>
+    (select.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).includes("tel-country-code") ||
+    Array.from(select.options).slice(0, 400).filter((option) => shown(option) !== null).length >= 2;
+  const nearest = (node) => Array.from(node.querySelectorAll("select")).find(isPicker);
+  let picker;
+  for (let node = element.parentElement; node !== null && scope.contains(node) && picker === undefined; node = node.parentElement)
+    picker = nearest(node);
+  picker ??= nearest(scope);
   const chosen = picker?.selectedOptions[0];
   return {
     type: attribute("type"),

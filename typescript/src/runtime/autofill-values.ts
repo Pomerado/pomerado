@@ -12,6 +12,7 @@ import { choicePicks } from "../destinations/autofill-contracts.js";
 import {
   declaresPhone,
   phoneAsFieldTakes,
+  phoneTypedForms,
   wholeDateLayouts,
 } from "../destinations/login-field-formats.js";
 import type { WebsiteCredentials } from "./authentication.js";
@@ -253,21 +254,25 @@ const boxedCode = (found: Found, boxes: number, choices?: readonly string[]): Fo
  * field's, and a username field's whose own markup says it takes a phone (`declaresPhone`) when
  * the username is shaped like a phone number (`phoneShaped`), as a login whose username is its
  * phone number has it. `phoneFields` is what the host read of each field as it inspected the
- * screen (`AutofillInspection.phoneFields`).
+ * screen (`AutofillInspection.phoneFields`). With nothing to write another way, the values are
+ * the very list given, which a host may clear once the fill is over.
  */
 const phoneValues = (
   step: Pick<AutofillStep<FillSlot>, "fields">,
   values: readonly string[],
   phoneFields: AutofillInspection["phoneFields"],
-) =>
-  values.map((value, index) => {
+) => {
+  const typed = values.map((value, index) => {
     const field = step.fields[index];
     const read = phoneFields?.[index] ?? undefined;
-    if (field?.slot === "phone") return phoneAsFieldTakes(value, read, field.format === "national");
+    if (field?.slot === "phone")
+      return phoneAsFieldTakes(value, read, { national: field.format === "national" });
     return field?.slot === "username" && read !== undefined && declaresPhone(read) && phoneShaped(value)
-      ? phoneAsFieldTakes(value, read)
+      ? phoneAsFieldTakes(value, read, { username: true })
       : value;
   });
+  return typed.every((value, index) => value === values[index]) ? values : typed;
+};
 
 /**
  * The values as the host types them: a screen with as many code fields as its code has characters,
@@ -517,6 +522,18 @@ export const makeAutofillValues = <
         return { slot, value: login.credentials.username, guessed: true as const };
       return yield* ask(login.ask, asked, undefined, offerSave);
     });
+  /**
+   * A phone number's value, and a username shaped like one (`phoneShaped`), with every other form
+   * the host may type it in (`phoneTypedForms`) masked as the number is, before anything is typed.
+   */
+  const maskedPhoneForms = (found: Found) =>
+    Effect.gen(function* () {
+      if (found instanceof Unanswered) return found;
+      const username = found.slot === "username";
+      if (found.slot === "phone" || (username && phoneShaped(found.value)))
+        for (const form of phoneTypedForms(found.value, username)) yield* register("phone", form);
+      return found;
+    });
   const valueFor = (
     field: AutofillField,
     login: L,
@@ -534,10 +551,11 @@ export const makeAutofillValues = <
       }
       if (slot === "code") return yield* codeValue(login);
       if (slot === "recovery_code") return yield* recoveryValue(login);
-      if (slot === "username") return { slot, value: login.credentials.username };
+      if (slot === "username")
+        return yield* maskedPhoneForms({ slot, value: login.credentials.username });
       if (slot === "date_of_birth" || slot === "zip") return yield* checkedValue(slot, login);
       if (slot === "private_identifier") return yield* privateIdentifierValue(field, login);
-      return yield* identifierValue(field, slot, login, usernameTyped);
+      return yield* maskedPhoneForms(yield* identifierValue(field, slot, login, usernameTyped));
     });
   const valuesFor = valuesInOrder<L, E>(
     valueFor,

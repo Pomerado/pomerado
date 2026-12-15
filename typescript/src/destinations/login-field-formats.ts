@@ -83,33 +83,89 @@ export const PhoneFieldRead = Schema.Struct({
 });
 export type PhoneFieldRead = typeof PhoneFieldRead.Type;
 
-/** The longest `pattern` the host tests a phone number against; a longer one counts as none. */
+
+/** The longest `pattern` the host reads; a longer one counts as none. */
 const longestPattern = 256;
-/**
- * The longest text the host tests against a page's `pattern`, which a page may write to backtrack
- * for long; a longer one fits no field with a pattern. A number has at most 15 digits.
- */
-const longestPatternText = 20;
+/** The most pieces a `pattern` the host reads may have (`readPattern`). */
+const mostPatternPieces = 24;
+/** The most times a bounded quantifier of a `pattern` the host reads may repeat its piece. */
+const mostRepeats = 32;
+
+/** One piece of a `pattern` the host reads: any digit, or one `character`, `min` to `max` times. */
+interface PatternPiece {
+  readonly digit: boolean;
+  readonly character: string;
+  readonly min: number;
+  readonly max: number;
+}
 
 /**
- * Whether a text fits the field: within its `maxLength`, digits only where the field takes nothing
- * else (`type="number"`, or `inputmode="numeric"`, whose keyboard has no `+`), and matching its
- * `pattern` whole, as the browser checks it. A pattern the browser would not compile counts as
- * none, as the browser ignores it, and a text over `longestPatternText` matches no pattern.
+ * A page's `pattern` as the host reads it, never compiled or run, since a page may write one that
+ * backtracks for hours: a run of up to `mostPatternPieces` pieces between an optional `^` and `$`,
+ * each a digit (`\d`, `[0-9]` or `[\d]`) or one character (a digit, a space, `-` or `\+`), with at
+ * most one quantifier: `?`, `{n}` or `{n,m}` up to `mostRepeats`, or, on one piece only, the
+ * open-ended `*`, `+` or `{n,}`. Undefined for any other pattern, such as one with a group, an
+ * alternation, a letter or another class, which the host reads as no pattern.
+ */
+export const readPattern = (pattern: string): readonly PatternPiece[] | undefined => {
+  if (pattern.length > longestPattern) return undefined;
+  let rest = pattern.replace(/^\^/u, "").replace(/(?<!\\)\$$/u, "");
+  const pieces: PatternPiece[] = [];
+  let openEnded = false;
+  while (rest.length > 0) {
+    const atom = /^(?:\\d|\[0-9\]|\[\\d\]|\\\+|[0-9 -])/u.exec(rest)?.[0];
+    if (atom === undefined) return undefined;
+    rest = rest.slice(atom.length);
+    const quantifier = /^(?:[?*+]|\{([0-9]{1,2})(,([0-9]{1,2})?)?\})/u.exec(rest);
+    let [min, max] = [1, 1];
+    if (quantifier !== null) {
+      rest = rest.slice(quantifier[0].length);
+      const [written, least, comma, most] = quantifier;
+      const open = written === "*" || written === "+" || (comma !== undefined && most === undefined);
+      if (open && openEnded) return undefined;
+      openEnded ||= open;
+      min = written === "?" || written === "*" ? 0 : written === "+" ? 1 : Number(least);
+      max = open ? Number.POSITIVE_INFINITY : written === "?" ? 1 : Number(most ?? least);
+      if (min > mostRepeats || (!open && (max > mostRepeats || min > max))) return undefined;
+    }
+    const digit = atom === "\\d" || atom.startsWith("[");
+    pieces.push({ digit, character: digit ? "" : atom.slice(-1), min, max });
+    if (pieces.length > mostPatternPieces) return undefined;
+  }
+  return pieces;
+};
+
+/**
+ * Whether the whole text matches a pattern's pieces (`readPattern`): every place the text may
+ * reach after each piece, in turn, so the work grows with the pieces and the text's length alone.
+ */
+const matchesPieces = (pieces: readonly PatternPiece[], text: string) => {
+  let reached = new Set([0]);
+  for (const piece of pieces) {
+    const next = new Set<number>();
+    for (const start of reached)
+      for (let count = 0, at = start; ; count++, at++) {
+        if (count >= piece.min) next.add(at);
+        const character = text[at];
+        if (count >= piece.max || character === undefined) break;
+        if (piece.digit ? !/^[0-9]$/u.test(character) : character !== piece.character) break;
+      }
+    reached = next;
+  }
+  return reached.has(text.length);
+};
+
+/**
+ * Whether a text fits the field: within its `maxLength`, digits only in a `type="number"` field,
+ * and matching its `pattern` whole when the host reads it (`readPattern`). A pattern the host
+ * can't read counts as none. `inputmode` only picks a keyboard, so it limits nothing.
  */
 const fitsField = (field: PhoneFieldRead) => {
-  let pattern: RegExp | undefined;
-  if (field.pattern !== null && field.pattern.length <= longestPattern)
-    try {
-      pattern = new RegExp(`^(?:${field.pattern})$`, "v");
-    } catch {
-      pattern = undefined;
-    }
-  const digitsOnly = field.type === "number" || field.inputmode === "numeric";
+  const pieces = field.pattern === null ? undefined : readPattern(field.pattern);
   return (text: string) =>
     (field.maxLength === null || text.length <= field.maxLength) &&
-    (!digitsOnly || /^[0-9]+$/u.test(text)) &&
-    (pattern === undefined || (text.length <= longestPatternText && pattern.test(text)));
+    (field.type !== "number" || /^[0-9]+$/u.test(text)) &&
+    (pieces === undefined || matchesPieces(pieces, text));
 };
 
 /**
@@ -121,6 +177,25 @@ export const declaresPhone = (field: PhoneFieldRead) =>
   field.inputmode === "tel" ||
   (field.autocomplete ?? "").split(/\s+/u).some((token) => token.startsWith("tel"));
 
+/** How a phone number goes in: with `national` (`PhoneFormat`), or as a login's `username`. */
+export interface PhoneTyping {
+  readonly national?: boolean | undefined;
+  readonly username?: boolean | undefined;
+}
+
+/**
+ * The parts of a phone number the host may type it by: its digits after `+` or `00` and the
+ * digits after its calling code, for a number that says its calling code. A username says it only
+ * with `+`, since a username that starts with `00` may be no number dialed abroad.
+ */
+const phoneParts = (number: string, username: boolean) => {
+  const stated = !username || number.trim().startsWith("+");
+  return {
+    international: stated ? internationalDigits(number) : undefined,
+    local: stated ? nationalDigits(number) : undefined,
+  };
+};
+
 /**
  * A phone number as the host types it into a field it read (`PhoneFieldRead`); the saved number
  * itself never changes. A field the host did not read takes the number as saved, or, with
@@ -129,34 +204,51 @@ export const declaresPhone = (field: PhoneFieldRead) =>
  * - the number as a field it did not read takes it;
  * - the number written in international form, `+` and its digits alone (`+14155550134`);
  * - its digits alone, after any `+` or `00` (`14155550134`, or `4155550134` for a number saved
- *   as `(415) 555-0134`);
- * - its digits after its calling code (`4155550134`), only for a number that says its calling
- *   code, written with `+` or `00`.
- * Beside a country calling code picker whose choice shows the number's own calling code, the
- * field takes the digits after it first. Beside a picker that shows another code, or none the
- * host reads, a number that says its calling code goes in as saved, as before, since the site
- * would read any shorter form as a number of the picker's country; the read-back then finds what
- * the field kept. No digit is ever added, and no digit of a number saved without its calling code
- * is ever dropped, since nothing says which digits a calling code would be.
+ *   as `(415) 555-0134`).
+ * The digits after the calling code (`4155550134`) come first only beside a native country
+ * calling code picker whose choice shows the number's own calling code. Beside a picker that
+ * shows another code, or none the host reads, a number that says its calling code goes in as
+ * saved, since the site would read any shorter form as a number of the picker's country; the
+ * read-back then finds what the field kept. With no picker the host reads, the calling code is
+ * never dropped, since a picker the host can't read may show another country: a box too short
+ * for the number stays for the read-back and `format: "national"`. No digit is ever added, and
+ * no digit of a number saved without its calling code, or of a username, is ever dropped.
  */
 export const phoneAsFieldTakes = (
   number: string,
   field: PhoneFieldRead | undefined,
-  national = false,
+  typing: PhoneTyping = {},
 ) => {
-  const saved = national ? (nationalDigits(number) ?? number) : number;
+  const parts = phoneParts(number, typing.username === true);
+  const saved = typing.national === true ? (parts.local ?? number) : number;
   if (field === undefined) return saved;
-  const international = internationalDigits(saved);
-  const local = nationalDigits(number);
-  const code = callingCode(number);
-  if (local !== undefined && field.picker !== null && field.picker.code !== code) return saved;
+  const { local } = parts;
+  const international = saved === number ? parts.international : undefined;
+  if (local !== undefined && field.picker !== null && field.picker.code !== callingCode(number))
+    return saved;
   const forms = [
     ...(local !== undefined && field.picker !== null ? [local] : []),
     saved,
     ...(international === undefined ? [] : [`+${international}`]),
     international ?? saved.replaceAll(/[^0-9]/gu, ""),
-    ...(local === undefined ? [] : [local]),
   ];
   const fits = fitsField(field);
   return forms.find((form) => form !== "" && fits(form)) ?? saved;
+};
+
+/**
+ * Every form `phoneAsFieldTakes` may type a phone number in besides the number as saved, which
+ * the host masks as it masks the number, as it masks a date of birth in each layout
+ * (`wholeDateLayouts`).
+ */
+export const phoneTypedForms = (number: string, username = false) => {
+  const { international, local } = phoneParts(number, username);
+  const forms = [
+    local,
+    international === undefined ? undefined : `+${international}`,
+    international ?? number.replaceAll(/[^0-9]/gu, ""),
+  ];
+  return [...new Set(forms)].filter(
+    (form): form is string => form !== undefined && form !== "" && form !== number,
+  );
 };
