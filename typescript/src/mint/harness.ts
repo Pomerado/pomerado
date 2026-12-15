@@ -7067,6 +7067,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         code: "CaptureUnavailable",
                         reason: "capture_not_saved",
                       });
+                    // A path the workspace doesn't hold is the agent's request to correct, never
+                    // a refusal or a failure of the host.
+                    if ((await session.pathExists?.(relative)) === false)
+                      throw new MintFailure({ code: "InvalidRequest", reason: "source_not_found" });
                     throw error;
                   }
                   if (typeof result !== "string") throw new MintFailure({ code: "Unavailable" });
@@ -7086,8 +7090,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     nextOffset: end < result.length ? end : null,
                   });
                 },
+                // The read's own answers (a path outside the workspace, a range past the source, a
+                // missing file or capture) keep their code. Every other failure, an `Unavailable`
+                // the workspace made of its read's error included, is the host's own and is wrapped.
                 catch: (error) =>
-                  error instanceof MintFailure && error.reason === "capture_not_saved"
+                  error instanceof MintFailure &&
+                  (error.code === "ScopeDenied" ||
+                    error.code === "InvalidRequest" ||
+                    error.reason === "capture_not_saved")
                     ? error
                     : new MintFailure({
                         failureDetail: failureDetail("mint_host_dependency_failed", {

@@ -645,6 +645,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     | "evidence_screening"
     /** A `read_source` of a capture the workspace does not hold: it is not saved yet. */
     | "capture_not_saved"
+    /** A `read_source` of a path the workspace holds no file at. */
+    | "source_not_found"
     /** A repair loosens its registered tool's output contract; `weakenedOutputs` names each field. */
     | "output_obligation_weakened"
     /**
