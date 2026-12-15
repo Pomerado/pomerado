@@ -740,14 +740,8 @@ ${siteMessageCode}
     ...(await page.locator(messages).evaluateAll(messagesInPage)),
     ...(await page.locator(dialogs).evaluateAll(messagesInPage)).filter((message) => endsSession(message.text)),
   ];
-  // Whether the page's text, or the whole text of any message or dialog read the way read reads
-  // one, says the site ended its session.
-  const showsEnded = async (page) =>
-    [
-      await page.evaluate(() => document.body?.innerText ?? ""),
-      ...(await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, true)).map((message) => message.text),
-    ].some(endsSession);
-  // What read and showsEnded return, read in one page call.
+  // What read returns (shown), and whether the page's text, or the whole text of any message or
+  // dialog read the way read reads one, says the site ended its session (ended), in one page call.
   const readBoth = async (page) => {
     const read = await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, { messages, dialogs });
     return {
@@ -755,7 +749,7 @@ ${siteMessageCode}
       ended: [read.text, ...read.whole.map((message) => message.text)].some(endsSession),
     };
   };
-  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, showsEnded, readBoth, messageCounts, judgeMessages };
+  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, readBoth, messageCounts, judgeMessages };
 })();
 // Other sites' hosts whose requests are a bot vendor's, a captcha's or an analytics service's
 // beacons, never a site's write: each host and those below it, * one label, and with a path, only
@@ -867,18 +861,14 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       ]);
       for (const noted of noting) await noted;
       // How many of the site's messages show each text before a commit's click, as confirmCommit
-      // notes them where it is pasted. A page it can't read then has its messages read as none new.
-      // Both reads go in one page call, given the 2 s the two had; when it fails, each is read on
-      // its own as before.
+      // notes them where it is pasted, in one page call given 2 s. A page it can't read then has
+      // its messages read as none new.
       if (committing) {
-        const both = await waitBounded(outcomeWaitSite.readBoth(page).catch(() => null), 2000);
-        const before = both === null ? await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), 1000) : both?.shown;
-        if (before !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(before);
+        const both = await waitBounded(outcomeWaitSite.readBoth(page).catch(() => undefined), 2000);
+        if (both !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(both.shown);
         // A session note before the click, in the page's text or whole in any message or dialog the
         // wait reads, says nothing of it; a page that can't tell counts as one.
-        state.endedBefore = both === null
-          ? await waitBounded(outcomeWaitSite.showsEnded(page).catch(() => true), 1000, true)
-          : (both?.ended ?? true);
+        state.endedBefore = both?.ended ?? true;
         // A request that may write, to any host, sent from here on may still save the commit while
         // it has no answer, unless it went to another site's beacon host (writeOpen), and a server
         // error to any one may have come after the commit saved: as confirmCommit reads one, the
