@@ -162,6 +162,14 @@ describe("role names on the signed-out page", () => {
     expect(match('role=navigation[name="Main"]', body)).toBe("absent");
   });
 
+  it("follows no aria-labelledby inside the elements another one names", () => {
+    for (const body of [
+      '<button id="b"><span aria-labelledby="b">Sign in</span></button>',
+      '<nav id="n"><button><span aria-labelledby="n">Sign in</span></button></nav>',
+    ])
+      expect(match("role=button[name=/^Welcome/i]", body), body).toBe("absent");
+  });
+
   it("names a landmark only from its author, never its content", () => {
     expect(match('role=navigation[name="Account"]', '<nav><a href="/a">Account</a></nav>')).toBe(
       "absent",
