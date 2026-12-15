@@ -816,14 +816,33 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
   try {
     if (options.action !== undefined) {
       key = "pomerado.outcomeWait." + Date.now() + "." + Math.random();
-      // What each outcome shows before the action, all read at once.
-      const noting = outcomeWaitSent(candidates.map(async (candidate) => {
-        if (candidate.kind === "locator") await outcomeWaitNote(candidate.locator, key);
-        if (candidate.kind === "gone" && (await candidate.locator.filter({ visible: true }).count()) > 0)
-          state.goneSeen.add(candidate.name);
-        if (candidate.kind === "invalid")
-          state.invalidBefore.set(candidate.name, outcomeWaitInvalidKey(await candidate.locator.evaluateAll(outcomeWaitInvalidInPage)));
-      }));
+      // What each outcome shows before the action, all read at once. The page's locator outcomes
+      // are noted in one page call, which finds them all in one pass. A locator that enters a
+      // frame, which a composite locator can't hold, or that belongs to another frame, is noted in
+      // a call of its own, and so is each of the page's when their one call fails.
+      const joined = [];
+      let union = page.locator(":not(*)");
+      const alone = [];
+      for (const candidate of candidates) {
+        if (candidate.kind !== "locator") continue;
+        try {
+          if (/contentFrame\(\)|frameLocator\(/.test(String(candidate.locator))) throw new Error("frame");
+          union = union.or(candidate.locator);
+          joined.push(candidate.locator);
+        } catch {
+          alone.push(candidate.locator);
+        }
+      }
+      const noting = outcomeWaitSent([
+        ...(joined.length === 0 ? [] : [outcomeWaitNote(union, key).catch(() => Promise.all(joined.map((locator) => outcomeWaitNote(locator, key))))]),
+        ...alone.map((locator) => outcomeWaitNote(locator, key)),
+        ...candidates.map(async (candidate) => {
+          if (candidate.kind === "gone" && (await candidate.locator.filter({ visible: true }).count()) > 0)
+            state.goneSeen.add(candidate.name);
+          if (candidate.kind === "invalid")
+            state.invalidBefore.set(candidate.name, outcomeWaitInvalidKey(await candidate.locator.evaluateAll(outcomeWaitInvalidInPage)));
+        }),
+      ]);
       for (const noted of noting) await noted;
       // How many of the site's messages show each text before a commit's click, as confirmCommit
       // notes them where it is pasted. A page it can't read then has its messages read as none new.
