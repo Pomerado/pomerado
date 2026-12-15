@@ -204,6 +204,68 @@ for (const [index, field] of fields.entries()) {
 }`;
 
 /**
+ * Page code: what the host reads of a field a phone number may go into (`PhoneFieldRead`), before
+ * anything is typed, else null for no text input. Attributes only, never a value: its `type`,
+ * `inputmode` and `autocomplete`, lower case and trimmed; its `pattern` as written, or null over
+ * 256 characters; its `maxLength` when it sets one; and `picker`, the separate country calling
+ * code picker nearest it in its form (`ownFormCode`), or, for a field in no form, within its
+ * grandparent element: a native select whose `autocomplete` names `tel-country-code`, or with two
+ * or more of its first 400 options showing a calling code (`+44`) in their text or value, found in
+ * the field's closest ancestor that holds one. The picker's `code` is the calling code its chosen
+ * option shows, digits only, else null. A custom picker drawn without a select is none.
+ */
+const phoneFieldCode = String.raw`(element) => {
+  if (!(element instanceof HTMLInputElement)) return null;
+  const attribute = (name) => element.getAttribute(name)?.trim().toLowerCase().slice(0, 64) ?? null;
+  const pattern = element.getAttribute("pattern");
+  const ownForm = ${ownFormCode};
+  const scope = ownForm(element) ?? element.parentElement?.parentElement ?? element.parentElement ?? element.getRootNode();
+  const codeOf = (text) => /\+\s?([0-9]{1,4})(?![0-9])/.exec(text ?? "")?.[1] ?? null;
+  const shown = (option) => codeOf(option.text) ?? codeOf(option.value);
+  const isPicker = (select) =>
+    (select.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).includes("tel-country-code") ||
+    Array.from(select.options).slice(0, 400).filter((option) => shown(option) !== null).length >= 2;
+  const nearest = (node) => Array.from(node.querySelectorAll("select")).find(isPicker);
+  let picker;
+  for (let node = element.parentElement; node !== null && scope.contains(node) && picker === undefined; node = node.parentElement)
+    picker = nearest(node);
+  picker ??= nearest(scope);
+  const chosen = picker?.selectedOptions[0];
+  return {
+    type: attribute("type"),
+    inputmode: attribute("inputmode"),
+    autocomplete: attribute("autocomplete"),
+    pattern: pattern === null || pattern.length > 256 ? null : pattern,
+    maxLength: element.maxLength >= 0 ? element.maxLength : null,
+    picker: picker === undefined ? null : { code: chosen === undefined ? null : shown(chosen) },
+  };
+}`;
+
+/**
+ * Whether a phone number may go into a step's field: its slot is `phone`, or `username`, as a
+ * login whose username is its phone number types it, or it accepts a phone.
+ */
+const takesPhone = (field: {
+  readonly slot?: string | undefined;
+  readonly accepts?: readonly string[] | undefined;
+}) => field.slot === "phone" || field.slot === "username" || field.accepts?.includes("phone") === true;
+
+/**
+ * Page code: `phoneFields`, each field's `phoneFieldCode` read where `phoneReads` says a phone
+ * number may go into it, else null. A read that fails is null, so the host types the number as
+ * it would without it.
+ */
+const phoneFieldsCode = (phoneReads: readonly boolean[]) => `const phoneReads = ${JSON.stringify(phoneReads)};
+const phoneFields = [];
+for (const [index, field] of fields.entries())
+  phoneFields.push(
+    phoneReads[index]
+      ? await field.locator.evaluate(${phoneFieldCode}, undefined, { timeout: ${elementReadMs} }).catch(() => null)
+      : null,
+  );
+`;
+
+/**
  * Page code: `requiredLeft`, the words that label each control a card form requires that the step
  * names none of, for a host that refuses a card form it can't fill whole (`runCardFill`'s
  * `unfillableCheck`). The card form is the form field `at` belongs to (`ownFormCode`), else, for a
@@ -284,7 +346,11 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
  * and with `requiredLeftOf`, the controls the card form requires that the step names none of, read
  * in field `requiredLeftOf`'s form (`requiredLeftCode`).
  */
-const inspectCode = (hostFillChecked: boolean, requiredLeftOf?: number) => `${requiredLeftOf === undefined ? "" : requiredLeftCode(requiredLeftOf)}await keep(observed, {
+const inspectCode = (
+  hostFillChecked: boolean,
+  phoneReads: readonly boolean[],
+  requiredLeftOf?: number,
+) => `${requiredLeftOf === undefined ? "" : requiredLeftCode(requiredLeftOf)}await keep(observed, {
   questions: fields.map(({ described }) => described.questionText ?? null),
   targets: { fields: fields.map(({ target }) => target), submit: submit === null ? null : submit.target },
   destinations: [submit, ...fields].flatMap((found) => found?.destinations ?? []),
@@ -309,7 +375,7 @@ for (const frame of primary.frames()) {
   buttons.push(...read);
 }
 ${codeBoxesCode}
-return {
+${phoneFieldsCode(phoneReads)}return {
   fields: fields.map(({ target, described }, index) => ({
     target,
     described: {
@@ -324,7 +390,8 @@ return {
   ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
-  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}${requiredLeftOf === undefined ? "" : "\n  ...(requiredLeft.length === 0 ? {} : { requiredLeft }),"}
+  ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),
+  ...(phoneFields.every((read) => read === null) ? {} : { phoneFields }),${hostFillChecked ? "\n  ...(hostFillUnsupported === undefined ? {} : { hostFillUnsupported })," : ""}${requiredLeftOf === undefined ? "" : "\n  ...(requiredLeft.length === 0 ? {} : { requiredLeft }),"}
   url: primary.url(),
   document: await documentStart(),
 };`;
@@ -1608,6 +1675,7 @@ export const autofillStepCode = (
     readonly fields: readonly {
       readonly selector: string;
       readonly slot?: string | undefined;
+      readonly accepts?: readonly string[] | undefined;
       readonly questionSelector?: string | undefined;
     }[];
     readonly submit?: string | undefined;
@@ -1703,7 +1771,7 @@ if (
 )
   return { error: "not_found", target: "submit", located: submit.located, url: primary.url() };
 const located = { fields: fields.map((field) => field.located), submit: submit === null ? null : submit.located };
-${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
+${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, step.fields.map(takesPhone), requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
 
 /** What named a control when the host inspected it, each as `clip` keeps it. */
 export interface ControlIdentity {

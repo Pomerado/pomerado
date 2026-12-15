@@ -219,7 +219,10 @@ it("asks for an identifier the login does not hold once per attempt, and keeps i
       ),
     ).toMatchObject({ values: ["+1 415 555 0142"] });
   expect(asked).toEqual(["phone"]);
-  expect(registered).toEqual(["+1 415 555 0142"]);
+  // The answer, and each other form the host may type it in, are masked.
+  expect(new Set(registered)).toEqual(
+    new Set(["+1 415 555 0142", "4155550142", "+14155550142", "14155550142"]),
+  );
   // A successor restored with the attempt's answers fills it without asking.
   const successor = values({ current: { ...given.current } });
   expect(
