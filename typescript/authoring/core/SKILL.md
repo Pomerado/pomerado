@@ -256,7 +256,10 @@ exception: it is optional unless the task can't run without it (below).
   A repair's first move on a check that stopped a run where
   the task went right is to loosen it, or remove it when it guards neither the caller's request nor
   the tool's own change, not to add another; a check on what a write's action depends on stays,
-  and the repair fixes how it reads and matches the page.
+  and the repair fixes how it reads and matches the page. When a build, repair or change edits a
+  tool, it drops each check that repeats another check of the same fact that the tool keeps on
+  every input, and names in `finish_build` coverage each check it drops and the check that
+  covers it.
 - Read results for every option the schema lists. When an option leads to a page with a
   different structure (other fields or sections), handle that layout too, and on a read signed
   out run it live as a test case (testing skill); an option that only reorders or filters the
@@ -981,7 +984,8 @@ over reopening a page, and never fetch or send a request yourself to do it.
 After an action, trust the site's own confirmation on the page it leaves you on. Open another page
 to check only when that confirmation is missing or doesn't name what you did. Read each page once,
 after it settles.
-Speed never removes a refusal, a check, a question or a spending limit, nor a write's fallback. A
+Speed never removes a refusal, a question or a spending limit, nor a write's fallback; a check
+may go when it repeats another check of the same fact that the tool keeps on every input. A
 read may drop a fallback its test cases prove unnecessary: a case where the fallback fires, such
 as an empty result or a refused value, shows the main path already gives its answer there. Each
 run that falls back to the browser spends about 30 to 60 s. On an uncertain write result, wait
