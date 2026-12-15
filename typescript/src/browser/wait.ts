@@ -817,24 +817,28 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     if (options.action !== undefined) {
       key = "pomerado.outcomeWait." + Date.now() + "." + Math.random();
       // What each outcome shows before the action, all read at once. The page's locator outcomes
-      // are noted in one page call, which finds them all in one pass. A locator that enters a
-      // frame, which a composite locator can't hold, or that belongs to another frame, is noted in
-      // a call of its own, and so is each of the page's when their one call fails.
+      // are noted in one page call, which finds them all in one pass; one alone is noted as it is.
+      // A locator that enters a frame, which a composite locator can't hold, one in another frame,
+      // and one whose description hides what it is are each noted in a call of their own, and the
+      // page's are noted one by one when their one call fails.
       const joined = [];
-      let union = page.locator(":not(*)");
+      let union;
       const alone = [];
       for (const candidate of candidates) {
         if (candidate.kind !== "locator") continue;
+        const named = String(candidate.locator);
         try {
-          if (/contentFrame\(\)|frameLocator\(/.test(String(candidate.locator))) throw new Error("frame");
-          union = union.or(candidate.locator);
+          if (!/^(?:locator|getBy\w+)\(/.test(named) || /contentFrame\(\)|frameLocator\(/.test(named)) throw new Error("own call");
+          union = union === undefined ? candidate.locator : union.or(candidate.locator);
           joined.push(candidate.locator);
         } catch {
           alone.push(candidate.locator);
         }
       }
       const noting = outcomeWaitSent([
-        ...(joined.length === 0 ? [] : [outcomeWaitNote(union, key).catch(() => Promise.all(joined.map((locator) => outcomeWaitNote(locator, key))))]),
+        ...(joined.length === 0 ? []
+          : joined.length === 1 ? [outcomeWaitNote(union, key)]
+          : [outcomeWaitNote(union, key).catch(() => Promise.all(joined.map((locator) => outcomeWaitNote(locator, key))))]),
         ...alone.map((locator) => outcomeWaitNote(locator, key)),
         ...candidates.map(async (candidate) => {
           if (candidate.kind === "gone" && (await candidate.locator.filter({ visible: true }).count()) > 0)
