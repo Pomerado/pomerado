@@ -31,7 +31,9 @@ diagnose where the flow diverged.
 
 Make this choice in source before running the full proving example. After any edit to a read's flow
 that follows a test run, run its example again from the start before publishing, under the usual
-read rules: an example proves only the source it ran. Do not strip checks from source
+read rules: an example proves only the source it ran. Make a read's last source edit before its
+last example. After a later edit, run the example again before `finish_build`, unless a host
+reply says to call again with the same `executionId`. Do not strip checks from source
 after its example and publish it against the old execution. For a write, preserve the recorded
 session, confirmation and no-replay rules; do not run a possibly committed action again merely
 to prove an edited script.
