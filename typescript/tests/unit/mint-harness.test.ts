@@ -5431,10 +5431,17 @@ it("refuses read_source ranges outside the source and a path outside the workspa
   expect(reached).toBe(true);
 });
 
-it("answers a read_source of a missing file or a range past the source as the agent's request to correct", async () => {
+it("answers a read_source of a missing file, a range past the source or a path outside the workspace with its own code, and a failed read of an existing file as the host's failure", async () => {
   let reached = false;
   const f = await fixture((turn) =>
     Effect.gen(function* () {
+      // The workspace refuses a source over its size bound as it refuses any failed read.
+      const failed = yield* Effect.either(turn.actions.readSource("src/oversize.ts"));
+      expect(failed).toMatchObject({ _tag: "Left", left: { code: "ScopeDenied" } });
+      expect(Either.isLeft(failed) ? failed.left.failureDetail : undefined).toMatchObject({
+        subCause: "mint_host_dependency_failed",
+        operation: "session.readFile",
+      });
       const missing = yield* Effect.either(turn.actions.readSource("src/missing.ts"));
       expect(missing).toMatchObject({
         _tag: "Left",
@@ -5454,6 +5461,7 @@ it("answers a read_source of a missing file or a range past the source as the ag
       reached = true;
     }),
   );
+  await writeFile(join(f.workspace.root, "src/oversize.ts"), "x".repeat(8 * 1024 * 1024 + 1));
   await f.run();
   expect(reached).toBe(true);
 });

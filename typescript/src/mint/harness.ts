@@ -7091,9 +7091,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   });
                 },
                 // The read's own answers (a path outside the workspace, a range past the source, a
-                // missing file or capture) keep their code; only the host's own failure is wrapped.
+                // missing file or capture) keep their code. Every other failure, an `Unavailable`
+                // the workspace made of its read's error included, is the host's own and is wrapped.
                 catch: (error) =>
-                  error instanceof MintFailure
+                  error instanceof MintFailure &&
+                  (error.code === "ScopeDenied" ||
+                    error.code === "InvalidRequest" ||
+                    error.reason === "capture_not_saved")
                     ? error
                     : new MintFailure({
                         failureDetail: failureDetail("mint_host_dependency_failed", {
