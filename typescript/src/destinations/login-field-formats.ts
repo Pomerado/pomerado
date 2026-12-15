@@ -1,3 +1,4 @@
+import { Schema } from "effect";
 import { formatDate } from "../browser/form-controls.js";
 import { DateOfBirthFormat } from "./autofill-contracts.js";
 
@@ -63,4 +64,99 @@ export const callingCode = (number: string) => {
 export const nationalDigits = (number: string) => {
   const code = callingCode(number);
   return code === undefined ? undefined : internationalDigits(number)?.slice(code.length);
+};
+
+/**
+ * What the host read of a live field a phone number may go into, as it inspected the screen,
+ * before anything was typed: its markup's own attributes, lower case and trimmed, its `pattern` as
+ * written, its `maxLength` when it sets one, and `picker`, a separate country calling code picker
+ * in its form, with the calling code its choice shows, digits only, or null when it shows none.
+ * Never a value. Inspection-only, never a recipe value.
+ */
+export const PhoneFieldRead = Schema.Struct({
+  type: Schema.NullOr(Schema.String),
+  inputmode: Schema.NullOr(Schema.String),
+  autocomplete: Schema.NullOr(Schema.String),
+  pattern: Schema.NullOr(Schema.String),
+  maxLength: Schema.NullOr(Schema.Number),
+  picker: Schema.NullOr(Schema.Struct({ code: Schema.NullOr(Schema.String) })),
+});
+export type PhoneFieldRead = typeof PhoneFieldRead.Type;
+
+/** The longest `pattern` the host tests a phone number against; a longer one counts as none. */
+const longestPattern = 256;
+/**
+ * The longest text the host tests against a page's `pattern`, which a page may write to backtrack
+ * for long; a longer one fits no field with a pattern. A number has at most 15 digits.
+ */
+const longestPatternText = 20;
+
+/**
+ * Whether a text fits the field: within its `maxLength`, digits only where the field takes nothing
+ * else (`type="number"`, or `inputmode="numeric"`, whose keyboard has no `+`), and matching its
+ * `pattern` whole, as the browser checks it. A pattern the browser would not compile counts as
+ * none, as the browser ignores it, and a text over `longestPatternText` matches no pattern.
+ */
+const fitsField = (field: PhoneFieldRead) => {
+  let pattern: RegExp | undefined;
+  if (field.pattern !== null && field.pattern.length <= longestPattern)
+    try {
+      pattern = new RegExp(`^(?:${field.pattern})$`, "v");
+    } catch {
+      pattern = undefined;
+    }
+  const digitsOnly = field.type === "number" || field.inputmode === "numeric";
+  return (text: string) =>
+    (field.maxLength === null || text.length <= field.maxLength) &&
+    (!digitsOnly || /^[0-9]+$/u.test(text)) &&
+    (pattern === undefined || (text.length <= longestPatternText && pattern.test(text)));
+};
+
+/**
+ * Whether a field's own markup says it takes a phone number: `type="tel"`, `inputmode="tel"`, or
+ * an `autocomplete` token of `tel` or one of its parts, such as `tel-national`.
+ */
+export const declaresPhone = (field: PhoneFieldRead) =>
+  field.type === "tel" ||
+  field.inputmode === "tel" ||
+  (field.autocomplete ?? "").split(/\s+/u).some((token) => token.startsWith("tel"));
+
+/**
+ * A phone number as the host types it into a field it read (`PhoneFieldRead`); the saved number
+ * itself never changes. A field the host did not read takes the number as saved, or, with
+ * `national` (`PhoneFormat`), the digits after its calling code (`nationalDigits`), as before.
+ * A field it read takes the first of these forms that fits it (`fitsField`), else the first:
+ * - the number as a field it did not read takes it;
+ * - the number written in international form, `+` and its digits alone (`+14155550134`);
+ * - its digits alone, after any `+` or `00` (`14155550134`, or `4155550134` for a number saved
+ *   as `(415) 555-0134`);
+ * - its digits after its calling code (`4155550134`), only for a number that says its calling
+ *   code, written with `+` or `00`.
+ * Beside a country calling code picker whose choice shows the number's own calling code, the
+ * field takes the digits after it first. Beside a picker that shows another code, or none the
+ * host reads, a number that says its calling code goes in as saved, as before, since the site
+ * would read any shorter form as a number of the picker's country; the read-back then finds what
+ * the field kept. No digit is ever added, and no digit of a number saved without its calling code
+ * is ever dropped, since nothing says which digits a calling code would be.
+ */
+export const phoneAsFieldTakes = (
+  number: string,
+  field: PhoneFieldRead | undefined,
+  national = false,
+) => {
+  const saved = national ? (nationalDigits(number) ?? number) : number;
+  if (field === undefined) return saved;
+  const international = internationalDigits(saved);
+  const local = nationalDigits(number);
+  const code = callingCode(number);
+  if (local !== undefined && field.picker !== null && field.picker.code !== code) return saved;
+  const forms = [
+    ...(local !== undefined && field.picker !== null ? [local] : []),
+    saved,
+    ...(international === undefined ? [] : [`+${international}`]),
+    international ?? saved.replaceAll(/[^0-9]/gu, ""),
+    ...(local === undefined ? [] : [local]),
+  ];
+  const fits = fitsField(field);
+  return forms.find((form) => form !== "" && fits(form)) ?? saved;
 };

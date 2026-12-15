@@ -13,6 +13,7 @@ import {
   SignedInPage,
 } from "./autofill-page-code.js";
 import { openAutofillLogin } from "./autofill-page.js";
+import { PhoneFieldRead } from "./login-field-formats.js";
 import {
   foundEvidence,
   foundFor,
@@ -477,6 +478,8 @@ const Located = Schema.Union(
     codeBoxRow: Schema.optional(Schema.Array(Schema.String)),
     /** The code field and its row's other boxes, as a library keeps them (`keptCodeBoxes`). */
     keptCodeBoxes: Schema.optional(Schema.Array(Schema.String)),
+    /** What the host read of each field a phone number may go into (`phoneFields`). */
+    phoneFields: Schema.optional(Schema.Array(Schema.NullOr(PhoneFieldRead))),
     /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
     hostFillUnsupported: Schema.optional(Schema.Number),
     /** With `requiredLeftOf`: the required controls of its field's form the step names none of. */
@@ -577,6 +580,14 @@ export interface AutofillInspection {
    * has none. Read at run time, never a recipe value.
    */
   readonly keptCodeBoxes?: readonly string[] | undefined;
+  /**
+   * Host-only: for each field of the step a phone number may go into, one whose slot is `phone`
+   * or `username` or that accepts a phone, in the step's order, what the host read of it before
+   * typing (`PhoneFieldRead`), which the host types the number to fit (`phoneAsFieldTakes`); null
+   * for any other field or one it could not read, and absent when it read none. Read at run time,
+   * never a recipe value.
+   */
+  readonly phoneFields?: readonly (PhoneFieldRead | null)[] | undefined;
   /**
    * Host-only: on a step that types nothing, how many visible matches its submit had, all links
    * that open the same other page the same way, of which the host takes the first.
@@ -1232,6 +1243,7 @@ export const inspectAutofillStep = (input: {
       ...(carried === undefined ? {} : { carriedSignInOrigin: carried }),
       ...(found.codeBoxRow === undefined ? {} : { codeBoxRow: found.codeBoxRow }),
       ...(found.keptCodeBoxes === undefined ? {} : { keptCodeBoxes: found.keptCodeBoxes }),
+      ...(found.phoneFields === undefined ? {} : { phoneFields: found.phoneFields }),
       ...(found.located?.submit?.sameDestinationMatches === undefined
         ? {}
         : { sameDestinationMatches: found.located.submit.sameDestinationMatches }),
