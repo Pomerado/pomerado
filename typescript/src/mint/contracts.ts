@@ -3578,10 +3578,23 @@ export interface MintDependencies {
    * the caller's own input, and refuses a second claim of one example. `settled` says whether the
    * current write session confirmed its write or has nothing possibly sent, which another
    * example's session needs. Absent, act steps take no `example`, as before.
+   *
+   * `rerun`, when set, lets an act step open once more the session of an example that already
+   * ran, the caller's own input's (0) included, such as one the host stops before its first save.
+   * `allowed` is asked only for an example whose writes all read `not_sent`, once the current
+   * session settled, and before the repeat check, the host's preflight and review, any of which
+   * may still refuse the step. `reopen` then persists that example's claim again before the
+   * step's dispatch, in place of `claim`. Each example's session opens again at most once, and
+   * `allowed` is asked for each later act step of a session opened again, which runs only where
+   * it says so. Absent, or false, an example's session never opens again, as before.
    */
   readonly otherExamples?: {
     readonly claim: (example: number) => Effect.Effect<void, MintFailure>;
     readonly settled: Effect.Effect<boolean>;
+    readonly rerun?: {
+      readonly allowed: (request: ExecutionRequest) => Effect.Effect<boolean>;
+      readonly reopen: (example: number) => Effect.Effect<void, MintFailure>;
+    };
   };
   readonly authorizeResidual: Effect.Effect<void, MintFailure>;
   /** Review current source and validate/screen public definition before atomic registry publication. */

@@ -6909,6 +6909,66 @@ describe("a write's other example inputs", () => {
     expect(host.steps()).toBe(3);
     expect(host.claims).toEqual([2, 1]);
   });
+
+  // A host may let a session that sent nothing run once more (`otherExamples.rerun`), such as one
+  // step it stops before its first save, and that session then runs only the steps it lets run.
+  // Fails while each example's session never runs again.
+  it("runs an example's session once more where its host lets it and it sent nothing", async () => {
+    const asked: (number | undefined)[] = [];
+    const reopened: number[] = [];
+    const host = examples((step) =>
+      step === 2
+        ? {
+            executionId: "act_2",
+            status: "completed",
+            effect: "verified",
+            confirmation: "message",
+            resultRef: "result_2",
+            observations: "Added",
+          }
+        : {
+            executionId: `act_${step}`,
+            status: "failed",
+            effect: "not_sent",
+            observations: "Refused before any save",
+          },
+    );
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute(act);
+          yield* turn.actions.execute({ ...act, example: 1 });
+          yield* turn.actions.execute(act);
+          refused(yield* turn.actions.execute(act), /never runs again/u);
+          // Never a session whose write may have been sent, nor one that already ran again.
+          refused(yield* turn.actions.execute({ ...act, example: 1 }), /never runs again/u);
+          yield* turn.actions.execute({ ...act, example: 2 });
+          refused(yield* turn.actions.execute(act), /never runs again/u);
+          const reportBlocked = turn.actions.reportBlocked;
+          if (reportBlocked === undefined) throw new Error("Missing report_blocked");
+          yield* reportBlocked({ reason: "host_unavailable", explanation: "The site stopped." });
+        }),
+      {
+        ...host.dependencies,
+        otherExamples: {
+          ...host.dependencies.otherExamples,
+          rerun: {
+            allowed: (submitted) =>
+              Effect.sync(() => {
+                asked.push(submitted.example);
+                return asked.length === 1;
+              }),
+            reopen: (example) => Effect.sync(() => void reopened.push(example)),
+          },
+        },
+      },
+    );
+    await f.run(others);
+    expect(host.steps()).toBe(4);
+    expect(asked).toEqual([undefined, undefined]);
+    expect(reopened).toEqual([0]);
+    expect(host.claims).toEqual([1, 2]);
+  });
 });
 
 // The fallback is for a read-back that cannot run, such as once the execution host is lost. It
