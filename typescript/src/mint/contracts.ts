@@ -267,7 +267,8 @@ export type HostRefusalSource = typeof HostRefusalSource.Type;
  * would not verify because the sign-in, after sending a screen, submitted no identifier with a
  * password or code (`sign_in_check`), a one-time code the site asked for that the host refused to
  * ask anyone for (`sign_in_code`), a card fill the host refused because a purchase may already
- * have charged (`card_refill`), live tests the host refuses with no batch left
+ * have charged (`card_refill`), a card fill the host refused because the card form requires
+ * fields no slot of its step covers (`card_fields`), live tests the host refuses with no batch left
  * (`live_tests_spent`), a
  * challenge on the site the host recorded and could not get past (`challenge`), and a refusal an
  * older worker's checkpoint kept without its source (`unrecorded`).
@@ -281,6 +282,7 @@ export type HostRefusalBasis =
         | "sign_in_check"
         | "sign_in_code"
         | "card_refill"
+        | "card_fields"
         | "live_tests_spent"
         | "challenge"
         | "unrecorded";
@@ -2834,6 +2836,16 @@ export interface PublicationDecision {
   readonly failedChecks: readonly string[];
   readonly recovery: PublicationRecovery;
   /**
+   * Whether the harness counted it as the host's own publication checks refusing a step, toward a
+   * `host_refused` ending. False for a publication, an outage, Guardian's denial alone, an output
+   * the example could not make available, a refusal the host asks only once, the ask to test an
+   * HTTP version, a refusal the harness makes before the publication runs, and a submission the
+   * host already refused sent again unchanged after a later one got past that refusal. A Guardian
+   * denial that also carries a counted host refusal is true. Absent from a decision recorded before
+   * hosts kept it.
+   */
+  readonly hostChecksRefused?: boolean;
+  /**
    * A refusal's instruction as `finish_build` gave it to the minter, the host's own account of
    * what the refusal requires, screened and capped. Absent for a publication, a refusal the
    * answer carried no instruction for, and a decision recorded before hosts kept it.
@@ -3425,6 +3437,15 @@ export interface MintDependencies {
    * `host_refused`. Absent, the harness knows only the refusals it was handed as failures.
    */
   readonly cardRefillRefused?: () => boolean;
+  /**
+   * Whether the host refused the attempt's latest card fill because the checkout's card form
+   * requires fields no slot of its step covers, typing nothing (`runCardFill`'s `unfillableCheck`,
+   * `fields_unfillable`), so no step left can pay there and no caller answer fills them. A
+   * `host_refused` block stands on it, named as the source `card_fields`. The harness reads it when
+   * the minter reports `host_refused`. Absent, the harness knows only the refusals it was handed as
+   * failures.
+   */
+  readonly cardFieldsUnfillable?: () => boolean;
   /**
    * Whether the host refused a sign-in screen at its destination check, typing nothing because a
    * field, its form or its submit would send the login somewhere credentials may not go (an

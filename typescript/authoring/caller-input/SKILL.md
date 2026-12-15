@@ -56,7 +56,9 @@ separately are both applied as given, even when they're far apart.
      value the page didn't apply.
    - `InvalidInput`: the caller's value is wrong or the site does not offer it. It breaks a rule
      above, or is not among the options the page lists, such as a store missing from its
-     picker. For a filter or checkbox list, prefer reading the options the control offers
+     picker. When the site offers each value but lists no results for them, a read returns an
+     empty result.
+     For a filter or checkbox list, prefer reading the options the control offers
      before acting on one named after the caller's value, and refuse with those options when
      the value isn't there. Pass `field`, and `available`, every option the page offers
      as selectable, exactly as shown, whenever the page lists them, and `available: []` when it
@@ -141,14 +143,29 @@ separately are both applied as given, even when they're far apart.
      error for that page and never waits out a timeout for controls the page won't show. This
      holds for signed-in tools and writes too.
 
-   Never pick another value for the caller, such as a near match, the page's default or the
-   first option, except a value that matches several site entries equally, where a read may
-   take the first and return the one it used, or a read's looser match, returning the option it
-   used, but never for an address, pickup or drop-off value (core skill), and never report a
-   refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
+   **Choices the site offers.** Whenever the site offers a set of choices for something the
+   caller specified, of any kind, such as a store, region, category, variant or filter value,
+   read the choices the page offers for it before acting on the value, then:
+   - apply the caller's value when it is one of them;
+   - when several of them are parts of the value, so that results from only one would be
+     incomplete, such as a whole area the site splits into parts, a read covers every one,
+     selecting each where the control takes several or running each and merging, and returns
+     which it covered; a write, or a control that takes only one, refuses with them as
+     `available`;
+   - when several match and any one alone would satisfy the value, such as the stores near a
+     caller's location, they are alternatives: refuse with them as `available`;
+   - otherwise refuse at once with `InvalidInput`, `field` and `available`, the choices offered:
+     never click, type or wait for a value the page did not offer. A write follows the site's
+     preselected substitute instead when the caller's own task asks for whatever the site ends
+     up with (writes skill).
+
+   Never pick another value for the caller, such as a near match, the page's default, the first
+   option or one part of several, except a value that matches several site entries equally, where
+   a read may take the first and return the one it used, or a read's looser match, returning the
+   option it used, but never for an address, pickup or drop-off value (core skill). Never report
+   a refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
    flag or a "best-effort" or "lookup-only" description. The cases above that return results
-   with what
-   applied, and a declared refusal, are the only exceptions.
+   with what applied, and a declared refusal, are the only exceptions.
 
 ## Ask the caller during a run
 
@@ -352,12 +369,20 @@ already asked for, or to solve a CAPTCHA.
    `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
    (`method`, `date` and `to`, the address's city and state, or a list of them, one per
    shipment, when the order ships in several) when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or card. Ask it
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
+   details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse
-   to publish one asked another way.
+   to publish one asked another way. When a card pays for or holds the order, `order` also
+   names where that card comes from as `card`: `"site_saved"`, a card saved on the caller's
+   account on the site, or `"host_filled"`, the one `fillCard` fills. The host words that
+   card for the caller, so the prompt names no card and states only the site's terms the
+   page shows, such as the amount due now and the cancellation or no-show policy. Ask it
+   once the run knows which card pays, such as after reading whether the account has a
+   saved card or after the caller chose one: after a confirm that named `"site_saved"`, the
+   host fills no card.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;

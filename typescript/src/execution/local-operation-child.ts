@@ -44,7 +44,7 @@ const { makeSiteHttp } = await import("../runtime/site-http-host.js");
 const { ExecutionContext, makeEffectJournalWith } = await import("../runtime/context.js");
 const { Deadline } = await import("../runtime/deadline.js");
 const { makeKernelCompatibility } = await import("../runtime/kernel-compatibility.js");
-const { InvalidInput, InvalidOutput } = await import("../runtime/errors.js");
+const { InvalidInput, InvalidOutput, invalidOutput } = await import("../runtime/errors.js");
 const { boundedInputDetail, boundedRefusalDetail } = await import(
   "../runtime/operation-failure.js"
 );
@@ -206,15 +206,17 @@ const childScriptInput = (
         opened();
       }).pipe(
         Effect.flatMap((value) => Schema.decodeUnknown(InputAnswers)(value)),
-        Effect.mapError(
-          (error) =>
-            new ScriptInputFailure({
-              // Undeclared: the host refused a request beyond the declarations it read.
-              code:
-                "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
-                  ? error.code
-                  : "Unavailable",
-            }),
+        Effect.mapError((error) =>
+          // InvalidOptions: the host refused a request that misstates what it knows, in its words.
+          "code" in error && error.code === "InvalidOptions"
+            ? new ScriptInputFailure({ code: "InvalidOptions", message: error.message })
+            : new ScriptInputFailure({
+                // Undeclared: the host refused a request beyond the declarations it read.
+                code:
+                  "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
+                    ? error.code
+                    : "Unavailable",
+              }),
         ),
       ),
     deadline,
@@ -458,14 +460,11 @@ const extractCurrentContract = (
     if (start.validateInput === true || start.retainedOutput !== undefined)
       yield* decodeKernelOperationInput(operation, start.input);
     if (start.retainedOutput !== undefined) {
-      yield* Schema.decodeUnknown(operation.output)(start.retainedOutput.value).pipe(
-        Effect.mapError(
-          (cause) =>
-            new InvalidOutput({
-              operation: operation.name,
-              cause,
-              output: start.retainedOutput?.value,
-            }),
+      const retained = start.retainedOutput.value;
+      // Every mismatch, as a run's own output check names them.
+      yield* Schema.decodeUnknown(operation.output, { errors: "all" })(retained).pipe(
+        Effect.mapError((cause) =>
+          invalidOutput(operation.name, operation.output, retained, cause),
         ),
       );
     }

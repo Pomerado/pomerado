@@ -1784,7 +1784,10 @@ it("has every unoffered-value rule name the task-asked substitute exception", as
   const instead =
     "A write follows the site's preselected substitute instead when the caller's own task asks for whatever the site ends up with (writes skill).";
   expect(text("core")).toContain(
-    `Never pick a near match, the page's default or the first option; the same proper noun in another usual form is not a near match (input schema above). ${instead} A broader choice that covers the value`,
+    `The same proper noun in another usual form is not a near match (input schema above). ${instead} - An option the page still shows`,
+  );
+  expect(text("caller-input")).toContain(
+    `never click, type or wait for a value the page did not offer. ${instead} Never pick another value`,
   );
   expect(text("core")).toContain(
     `A write treats it as the site's no to a valid request (writes skill), with the selectable options as its alternatives. Neither picks another value for the caller; ${only} - For an input whose options depend on another`,
@@ -1912,7 +1915,7 @@ it("has a tool read each group's required picks, refuse with the page's reason a
     " ",
   );
   expect(core).toContain(
-    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). When the value is not among",
+    "even when the page shows it first. Read each group's required number of picks as the page states it, and confirm the page shows every required group complete before adding; when one isn't, ask for the missing picks as a declared question with the group's live options, naming each short group with the picks it has and the picks it needs. Match the value against every option the group lists, including ones shown as unavailable, with `matchOption` from `pomerado/runtime` when the tool reads them itself, not through a picker, never with matching of your own; several matches are the caller's choice, asked or refused with them as `available`, but the same option listed more than once is one match (input schema above). A value made of several of the options is covered as \"Choices the site offers\" in the caller-input skill says.",
   );
   expect(core).toContain(
     "- When the page shows why an item isn't available now, refuse with that reason as the page states it.",
@@ -2118,15 +2121,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["4265595c0c22a513e8b38ca0366c57ba86f231af64311eaa335380596aad5a77", "core"],
-    ["34657b8353a595b9d56e5dbd375bed0863a8ac0ed025249ff777128e6f451425", "search"],
+    ["aee6c801e78e887394c2affed724ae93bbf5a481b13c495178f4199b777244f7", "core"],
+    ["8d2f064241d05a35c931bea61cfc75473bcbef7a89783cb7e104115a8165e982", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
-    ["fe0a06b468e6c5ca06c7238292e87df0a5a4b29c853859bb31bc3de41ab76c44", "testing"],
+    ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
-    ["4ef1877fd34e9949df23d3f0fb0679f29770570cbe1b532b5d468e5cf9594763", "forms"],
+    ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["bb79ccd0991f596469bb967ac4455a04640baab3a3d7017ea24da9d8bd343f02", "caller-input"],
+    ["5b53a41dfff5341a7b57d5c2433516ce456561d48ad3fa36e295c20af51f0507", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
@@ -2176,27 +2179,49 @@ unreliable (testing skill), never by filtering the returned rows, then read it b
     off: `what its inputs need.
 
 Try the fast path first. While exploring, check whether the page's own data request or embedded
-data carries the result fields. When it does, the default design is: reach the results through
-the page's controls, then read that data in the same session, reading the applied location back
-from the page or that answer. Read rendered rows only when it doesn't. For a data request, prefer
-catching the page's own answer in the same call as the step that sends it
-(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Fetching it in the page
-(\`page.evaluate(() => fetch(...))\`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+data carries the result fields. When the page's data request does, the default design is: open the
+site's page once, then send that request from the page (\`page.evaluate(() => fetch(...))\`) with
+the caller's values, built the way the page builds it, and read the results and each input's
+applied value back from its answer. A request sent from a page that has already loaded often
+answers in well under a second, where filling the form and waiting for the results takes many
+seconds. Use the page's controls only for an input the request can't carry, such as a value the
+site resolves only through a control on the page, and then catch the page's own answer in the same
+call as the step that sends it (\`Promise.all([page.waitForResponse(...), button.click()])\`, core
+skill). Take a value the page makes itself, such as a CSRF token, a session or nonce value, a
+challenge result or a signed parameter, only from the page's own state or its own earlier requests
+in this call; never invent, replay or synthesize one. When the request can't be built from what the
+page produced for this call, or the site answers with a challenge, a block or a refusal, fall back
+to the page's controls for that call. Prefer the data request over a results URL that encodes the
+caller's values: such a URL breaks whenever the site changes its encoding, while the request names
+or places each value the way the build saw the page send it. Read rendered rows only when neither a
+data request nor embedded data carries the result fields. Send the data request once per call, never
+several at once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
     on: `what its inputs need.
 
-Try the fast path first. While exploring, check whether the results page loads directly by URL
-with the inputs encoded (\`AGENTS.md\`, "Work through the page's own controls"), and whether the
-page's own data request or embedded data carries the result fields. When both hold, the default
-design is: set a location or store through the page's controls first if the URL cannot carry it,
-load the results URL, then read that data in the same session, reading the applied location back
-from the page or that answer. Drive the search form and read rendered rows only when they don't.
-For a data request, prefer catching the page's own answer in the same call as the step that sends
-it (\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Fetching it in the
-page (\`page.evaluate(() => fetch(...))\`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+Try the fast path first. While exploring, check whether the page's own data request or embedded
+data carries the result fields, and whether the results page loads directly by URL with the
+inputs encoded (\`AGENTS.md\`, "Work through the page's own controls"). When the page's data
+request does, the default design is: open the site's page once, then send that request from the
+page (\`page.evaluate(() => fetch(...))\`) with the caller's values, built the way the page builds
+it, and read the results and each input's applied value back from its answer. A request sent
+from a page that has already loaded often answers in well under a second, where filling the form
+and waiting for the results takes many seconds. Use the page's controls only for an input the
+request can't carry, such as a value the site resolves only through a control on the page, and
+then catch the page's own answer in the same call as the step that sends it
+(\`Promise.all([page.waitForResponse(...), button.click()])\`, core skill). Take a value the page
+makes itself, such as a CSRF token, a session or nonce value, a challenge result or a signed
+parameter, only from the page's own state or its own earlier requests in this call; never invent,
+replay or synthesize one. When the request can't be built from what the page produced for this call,
+or the site answers with a challenge, a block or a refusal, fall back to the page's controls for
+that call. Prefer the data request over a results URL that encodes the caller's values: such a URL
+breaks whenever the site changes its encoding, while the request names or places each value the way
+the build saw the page send it. When no data request carries the result fields but the results page
+loads by URL, set a location or store through the page's controls first if the URL cannot carry it,
+load the results URL, then read the page's data in the same session. Drive the search form and read
+rendered rows only when neither holds. Send the data request once per call, never several at once to
+the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path`,
   },
@@ -2223,7 +2248,7 @@ const loadAuthoring = async (
  * renders the same either way.
  */
 const dataRequestSentence =
-  "For a data request, prefer catching the page's own answer in the same call as the step that sends it (`Promise.all([page.waitForResponse(...), button.click()])`, core skill). Fetching it in the page (`page.evaluate(() => fetch(...))`) is fine to speed things up or when that answer can't be caught, once the page itself has reached the results, not as the only step.";
+  "Send the data request once per call, never several at once to the same endpoint: a site may throttle a browser that sends a burst.";
 
 it("renders the search URL fast path only when a host turns it on", async () => {
   const omitted = await loadAuthoring("typescript/authoring");
@@ -2248,7 +2273,7 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     ...on.digests.filter(([, name]) => name === "search"),
     [sha256(on.agents), "workspace/AGENTS.md"],
   ]).toStrictEqual([
-    ["4b04d639b73356e5908aba7ccd94b0684e320942b547cd1e899eabbefb038621", "search"],
+    ["2d73fdb0218bee11d2a0e27454a6dc6f3fd321cab3d09170768f437966b293c1", "search"],
     ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
   ]);
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(

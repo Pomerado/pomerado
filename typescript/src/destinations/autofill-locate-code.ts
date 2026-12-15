@@ -294,8 +294,30 @@ const controlReadCode = `(element) => {
  * Page code: the form a control belongs to, as `controlReadCode` reads it: its form owner, which a
  * `form` attribute sets, else the form around it, for a control with no form owner of its own.
  */
-const ownFormCode = `(element) =>
+export const ownFormCode = `(element) =>
   "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form")`;
+
+/**
+ * Page code: a role selector that records its control's whole name exactly, case included, as
+ * `role=button[name="Sign in" s]` does, read as that role and a name that starts with the recorded
+ * one and goes on past a word's end, such as "Sign in with password", else null. A letter, digit,
+ * combining mark or underscore next continues the word ("Sign instantly", "Sign in_x"). Any other
+ * selector, a name match that is not exact among them, is never widened, and a name that makes no
+ * pattern widens to none.
+ */
+const widenedNameCode = String.raw`(selector) => {
+  const match = /^\s*role=([a-z]+)\[name="((?:[^"\\]|\\.)*)" s\]\s*$/.exec(selector);
+  if (match === null) return null;
+  const name = match[2].replace(/\\(.)/g, "$1");
+  if (name.trim() === "") return null;
+  // Only the pattern syntax characters, the escapes a unicode pattern accepts.
+  const escaped = name.replace(/[\\^$.*+?()[\]{}|\/]/g, (character) => "\\" + character);
+  try {
+    return { role: match[1], name: new RegExp("^" + escaped + "(?![\\p{L}\\p{N}\\p{M}_])", "u") };
+  } catch {
+    return null;
+  }
+}`;
 
 /**
  * Page code: `locate` finds a selector's one visible match across the primary tab's frames, and
@@ -370,6 +392,26 @@ const inFieldsForm = async (visible, within) => {
     return null;
   }
 };
+// Whether a control submits the form a field sits in, as the step's recorded submit did: a button
+// of type submit, or an input of type submit or image, whose form owner is that form. A
+// type="button" control, a link or a control of another form doesn't; a read that fails says no.
+const submitsFieldsForm = async (found, field) => {
+  try {
+    return await found.locator.evaluate((element, field) => {
+      const ownForm = ${ownFormCode};
+      const form = ownForm(field);
+      const submits =
+        element instanceof HTMLButtonElement
+          ? element.type === "submit"
+          : element instanceof HTMLInputElement && (element.type === "submit" || element.type === "image");
+      return submits && form !== null && element.form === form;
+    }, field.handle, { timeout: ${elementReadMs} });
+  } catch {
+    return false;
+  }
+};
+// An exact role name widened to the names that start with it (\`widenedNameCode\`), else null.
+const widenedName = ${widenedNameCode};
 // A role selector with aria-hidden elements included, else null.
 const withHidden = (selector) =>
   /^\\s*role=/.test(selector) && !selector.includes("include-hidden") ? selector.trimEnd() + "[include-hidden]" : null;
@@ -410,6 +452,31 @@ const locate = async (selector, questionSelector, within, covered) => {
       visible.splice(1);
     }
   }
+  // No control has the exact name a role selector recorded: the one visible control of that role in
+  // the form every field of the step sits in whose name starts with that name, as a site that
+  // renamed its button "Sign in" to "Sign in with password" shows, when it submits that form as the
+  // recorded control did (\`submitsFieldsForm\`). A "Sign in with Google" button of type button or a
+  // link starts the same way but does something else, so it is never pressed in its place. Two or
+  // more such controls there, one that doesn't submit the form, or a step with no fields to place
+  // the form, find none, as before.
+  const widened = visible.length === 0 && within?.length > 0 ? widenedName(selector) : null;
+  if (widened !== null) {
+    const found = [];
+    for (const frame of frames) {
+      try {
+        const located = frame.getByRole(widened.role, { name: widened.name });
+        const count = await located.count();
+        if (count <= 100)
+          for (let index = 0; index < count; index++)
+            if (await located.nth(index).isVisible()) found.push({ frame, locator: located.nth(index) });
+      } catch (error) {
+        if (frame.isDetached()) continue;
+        throw error;
+      }
+    }
+    const inForm = found.length === 0 ? null : await inFieldsForm(found, within);
+    if (inForm !== null && (await submitsFieldsForm(inForm, within[0]))) visible.push(inForm);
+  }
   if (visible.length !== 1) {
     const hidden = visible.length === 0 && covered !== undefined ? withHidden(selector) : null;
     if (hidden !== null && (await covered())) return locate(hidden, questionSelector, within);
@@ -424,7 +491,9 @@ const locate = async (selector, questionSelector, within, covered) => {
   const ancestors = [];
   for (let up = owner ? owner.parentFrame() : null; up && up.parentFrame(); up = up.parentFrame())
     if (!["about:blank", "about:srcdoc"].includes(up.url())) ancestors.push(where(up.url(), false));
-  return { frame, locator, handle, owner, ancestors, questionSelector, frames: frames.length, sameDestinationMatches };
+  // Whether its own frame is the tab's top document, for a refusal's evidence alone.
+  const topFrame = owner !== null && owner.parentFrame() === null;
+  return { frame, locator, handle, owner, ancestors, topFrame, questionSelector, frames: frames.length, sameDestinationMatches };
 };
 // The controls found in each frame, in the order found.
 const frameGroups = (founds) => {
@@ -463,7 +532,7 @@ const readControls = async (founds) => {
   }
   const controls = [];
   for (const found of founds) {
-    const { frame, locator, owner, ancestors, questionSelector, frames, sameDestinationMatches } = found;
+    const { frame, locator, owner, ancestors, topFrame, questionSelector, frames, sameDestinationMatches } = found;
     const read = reads.get(found);
     const described = Object.fromEntries(Object.entries(read.described).map(([key, value]) => [key, key === "tag" ? value : clip(value)]));
     const question = await readQuestion(frame, questionSelector);
@@ -480,6 +549,7 @@ const readControls = async (founds) => {
         ...read.target,
         ownerUrl: owner ? where(owner.url(), false) : null,
         ancestors,
+        ...(topFrame ? { topFrame } : {}),
         actions: read.target.actions.map((action) => where(action, true)),
         control,
       },

@@ -12,8 +12,14 @@ fails or reports a bad input; it never means ending the build.
 
 ## Find the filters
 
-Before you settle the input schema, open the results for a typical query and read every control
-that narrows, orders or configures them: the filter panel, chips, the sort menu, range sliders
+One query shows one page. Before you settle the input schema or ask a design question, run
+several unlike queries: a broad one, a narrow one, an identifier such as a part number or code,
+one with several constraints at once, and one that lands on a chooser or other in-between page,
+such as a list of subcategories to pick from, instead of results. Name each input for the kind
+of thing the site lets a caller narrow by, such as a `subcategory` or a `region`, never for the
+one value a sample query showed in it.
+
+On each results page, read every control that narrows, orders or configures them: the filter panel, chips, the sort menu, range sliders
 and boxes, toggles, and every group that is collapsed, scrolled out of view or behind an "All
 filters", "More" or "Show all" button (core skill, the input schema). Make every
 control that narrows, orders or configures the results an optional input wired to its control,
@@ -31,11 +37,10 @@ inputs use (see "Apply and read back").
   enum lists all of them as the page shows them. When they depend on the query, such as sizes or
   brands, take a string and match it against the choices this search's page shows.
 - Filters and sort are choices: set them as "Configure, then read" in the core skill says, and
-  read the results last. When the page's list of choices does not hold a caller's value but a
-  broader choice such as "Show all" covers it, choose the broader choice and return the rows the
-  site gives, saying so in the description. Otherwise the tool throws `InvalidInput` with
-  `field` and `available`, the choices the group it opened for that value offers on this
-  search's page, only after reading them. A control the site has but the tool could not find,
+  read the results last. Match a caller's value against the choices the group offers on this
+  search's page as "Choices the site offers" in the caller-input skill says. A broader choice
+  such as "Show all" that covers a value the list lacks may stand in for it: return the rows the
+  site gives, saying so in the description. A control the site has but the tool could not find,
   open or operate makes it throw `OperationFailure`.
 - A price or other numeric range is a number, never a label to match: a slider's labels and
   steps often change with the result set. Set the nearest step inside the caller's bound (down
@@ -78,16 +83,20 @@ for that change with `waitForChange`, then read the rows you return with `waitFo
 passes at once on a settled page (core skill). Skip another `waitForChange` or settle when no step
 changed the results since the last one.
 
+When the tool sends the page's own data request (Answer quickly, below), each input that request
+carries goes in it instead of through a control, and is read back from its answer, such as the
+query, filters, sort and location the answer echoes as the site worked them out. The rules above
+hold: an input the answer doesn't show applied throws `InputNotApplied`.
+
 ## Location
 
 When the results, prices or availability depend on a location or store, offer it as an optional
 input, a ZIP or postal code or a store as the site takes them, even when the request names
 neither: it tailors the answer. Apply it, read it back and always return it, as `applied_store`
 or `applied_zip`, the site's default included when the caller gave none, as the core skill's
-input schema says ("Inputs that tailor the answer"). When the tool takes a store and the caller
-gives a location but no store, refuse with `InvalidInput`, `field` the store input and
-`available` listing the stores the site offers for that location (caller-input skill), rather
-than picking one. Look up a value the caller names as the core skill's input schema says.
+input schema says ("Inputs that tailor the answer"). The stores the site offers for a location
+are choices like any other (caller-input skill, "Choices the site offers"). Look up a value the
+caller names as the core skill's input schema says.
 
 ## Results
 
@@ -109,11 +118,19 @@ instead: a small default keyed by field name, with every other field through its
 the results once the rows you return
 have their key fields, filled in and holding still (`waitForRows`). When the site marks results
 as suggestions rather than matches, such as "no exact matches, showing similar items", return
-that. A search the site sends to a category or brand page in place of its results
-lists that page's products as the results, with that page's name as `applied_query` and
-`query_corrected` true (below). Keep the matches apart from related items, recommendations and sponsored carousels, and
-mark a card that stands for a group of variants, such as "6 flavors" or "3 colors", as the core
-skill's "Results, related records and groups" says. Check that the
+that. A search the site answers with another page in place of its results, such as a category
+or brand page, lists that page's products as the results, with that page's name as
+`applied_query` and `query_corrected` true (below). A search the site answers with a page that
+offers only choices instead of products, such as subcategories, follows "Choices the site
+offers" in the caller-input skill: choices that are parts of what was searched return the
+results of every one, through the site's own view of all of them when it has one, never by
+picking one, and name the choices covered; more than the run can cover return what was covered
+as partial results (core skill). Choices that are different meanings of the query are
+alternatives, refused with them as `available`. A category page that lists products beside its
+subcategories returns its products. Keep the matches apart
+from related items, recommendations and sponsored carousels, and mark a card that stands for
+a group of variants, such as "6 flavors" or "3 colors", as the core skill's "Results, related
+records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search
@@ -149,13 +166,23 @@ A search should answer in seconds. Every click and wait runs on every call, so a
 what its inputs need.
 
 Try the fast path first. While exploring, check whether the page's own data request or embedded
-data carries the result fields. When it does, the default design is: reach the results through
-the page's controls, then read that data in the same session, reading the applied location back
-from the page or that answer. Read rendered rows only when it doesn't. For a data request, prefer
-catching the page's own answer in the same call as the step that sends it
-(`Promise.all([page.waitForResponse(...), button.click()])`, core skill). Fetching it in the page
-(`page.evaluate(() => fetch(...))`) is fine to speed things up or when that answer can't be
-caught, once the page itself has reached the results, not as the only step.
+data carries the result fields. When the page's data request does, the default design is: open the
+site's page once, then send that request from the page (`page.evaluate(() => fetch(...))`) with
+the caller's values, built the way the page builds it, and read the results and each input's
+applied value back from its answer. A request sent from a page that has already loaded often
+answers in well under a second, where filling the form and waiting for the results takes many
+seconds. Use the page's controls only for an input the request can't carry, such as a value the
+site resolves only through a control on the page, and then catch the page's own answer in the same
+call as the step that sends it (`Promise.all([page.waitForResponse(...), button.click()])`, core
+skill). Take a value the page makes itself, such as a CSRF token, a session or nonce value, a
+challenge result or a signed parameter, only from the page's own state or its own earlier requests
+in this call; never invent, replay or synthesize one. When the request can't be built from what the
+page produced for this call, or the site answers with a challenge, a block or a refusal, fall back
+to the page's controls for that call. Prefer the data request over a results URL that encodes the
+caller's values: such a URL breaks whenever the site changes its encoding, while the request names
+or places each value the way the build saw the page send it. Read rendered rows only when neither a
+data request nor embedded data carries the result fields. Send the data request once per call, never
+several at once to the same endpoint: a site may throttle a browser that sends a burst.
 
 - The main path visits only the controls an input sets: a filter, sort, quick switch or other
   optional control the caller left unset is never opened, clicked or waited on, so a run with
@@ -170,8 +197,9 @@ caught, once the page itself has reached the results, not as the only step.
   already the caller's, and the change wait that would follow it (core skill).
 - Fetch a per-result extra the cards lack, such as availability, in one batched request when the
   site offers one, never one request per result.
-- Reach the results by the route the build proved (`AGENTS.md`, "Work through the page's own
-  controls"), falling back to the search box once. `references/navigation.ts` shows both.
+- Reach the results by the data request above when one carries them, otherwise by the route the
+  build proved (`AGENTS.md`, "Work through the page's own controls"), falling back to the search
+  box once. `references/navigation.ts` shows the route and the fallback.
 - How many results one call returns, and the way to the next page, follow the pagination skill.
 
 ## Pages

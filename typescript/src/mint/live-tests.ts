@@ -766,6 +766,11 @@ export interface LiveTestRecord {
   /** The output check's findings on the output the verdict judged. */
   readonly outputChecks?: readonly LiveTestOutputCheck[];
   readonly durationMs: number;
+  /**
+   * The longer limit, in seconds, its batch asked for each case (`LiveTestsRequest.caseSeconds`),
+   * when the host gave one; absent when the case ran with the host's own limit.
+   */
+  readonly caseSeconds?: number;
   readonly lane?: number;
   readonly start?: LiveTestStart;
   /** The case as it ran, so a result outlives the case's removal or edit. */
@@ -825,6 +830,7 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   excerpt: Schema.optionalWith(Schema.String, { exact: true }),
   outputChecks: Schema.optionalWith(LiveTestOutputChecks, { exact: true }),
   durationMs: Schema.NonNegativeInt,
+  caseSeconds: Schema.optionalWith(Schema.Int.pipe(Schema.between(1, 600)), { exact: true }),
   lane: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
   start: Schema.optionalWith(LiveTestStart, { exact: true }),
   input: Schema.optionalWith(Schema.Record({ key: Schema.String, value: Schema.Unknown }), {
@@ -1555,6 +1561,96 @@ export const failingLiveTestCases = (
     ...(entry.entrypoint === undefined ? {} : { entrypoint: entry.entrypoint }),
     ids,
   };
+};
+
+/**
+ * The time a read keeps for its publication review and one round of fixes after it, which the
+ * host's reruns of stale and unrun cases before that review never spend.
+ */
+export const publicationReviewReserveMs = 15 * 60_000;
+/** The longest the host's reruns before one publication review take together. */
+export const maximumRerunMs = 6 * 60_000;
+
+/** The cases of one shipping version whose output missed its schema in the same places. */
+export interface OutputSchemaMismatch {
+  readonly version: LiveTestVersion;
+  readonly entrypoint?: string;
+  /** The runtime's `InvalidOutput` message, which names every place, or undefined without one. */
+  readonly message?: string;
+  /** The cases, in the cases file's order. */
+  readonly ids: readonly string[];
+}
+
+/**
+ * Every case of every shipping version in the publication record whose latest result on that
+ * version's published source failed with the runtime's `InvalidOutput`: its output missed the
+ * tool's own output schema. Cases that missed it in the same places, as the message names them,
+ * are grouped. Empty when none did.
+ */
+export const outputSchemaMismatches = (record: {
+  readonly versions: readonly { readonly version: LiveTestVersion; readonly entrypoint?: string }[];
+  readonly cases: readonly {
+    readonly id: string;
+    readonly results: Readonly<
+      Record<
+        string,
+        { readonly status: string; readonly errorClass?: string; readonly message?: string }
+      >
+    >;
+  }[];
+}): readonly OutputSchemaMismatch[] =>
+  record.versions.flatMap(({ version, entrypoint }) => {
+    const groups = new Map<string, { message?: string; ids: string[] }>();
+    for (const testCase of record.cases) {
+      const result = testCase.results[version];
+      if (result?.status !== "fail" || result.errorClass !== "InvalidOutput") continue;
+      const key = result.message ?? "";
+      const group = groups.get(key) ?? {
+        ...(result.message === undefined ? {} : { message: result.message }),
+        ids: [],
+      };
+      group.ids.push(testCase.id);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map((group) => ({
+      version,
+      ...(entrypoint === undefined ? {} : { entrypoint }),
+      ...group,
+    }));
+  });
+
+/** `ids` as words: `a`, `a and b`, `a, b and c`. */
+const listed = (ids: readonly string[]) =>
+  ids.length <= 1 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1) ?? ""}`;
+
+/** The most mismatch groups `outputSchemaMismatchRefusal` spells out; it counts the rest. */
+export const maximumNamedMismatches = 10;
+
+/**
+ * What the minter is told when `finish_build` lists output schema mismatches instead of starting
+ * review: the places each case's output missed the schema, as the runtime named them, grouped
+ * with the cases that showed them, up to `maximumNamedMismatches` groups, so one fix can clear
+ * them together.
+ */
+export const outputSchemaMismatchRefusal = (mismatches: readonly OutputSchemaMismatch[]): string => {
+  const cases = mismatches.reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  const shown = mismatches.slice(0, maximumNamedMismatches);
+  const hidden = mismatches.slice(shown.length).reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  let at: string | undefined;
+  const named = shown
+    .map((mismatch) => {
+      const where = mismatch.entrypoint ?? mismatch.version;
+      const prefix = where === at ? "" : `on ${where}, `;
+      at = where;
+      return `${prefix}${mismatch.message ?? "The output does not match the tool's output schema."} (${listed(mismatch.ids)})`;
+    })
+    .join(" ");
+  const more =
+    hidden === 0
+      ? ""
+      : ` ${hidden} more case${hidden === 1 ? "" : "s"} missed it elsewhere; run them again after these fixes to see where.`;
+  const one = cases === 1;
+  return `Publication review not started: ${cases} live test case${one ? "" : "s"} return${one ? "s" : ""} output that does not match the tool's output schema, so the tool fails on ${one ? "it" : "them"}. ${hidden === 0 ? "Where each missed it" : `Where the first ${shown.length} groups of them missed it`}, as the runtime names it, with the cases that showed it: ${named}${more} Fix them together, in the code that fills each field or in the output schema where the site's own value is right, then run every case again and call finish_build.`;
 };
 
 /** The most failing cases `failingCasesRefusal` names; it counts the rest. */

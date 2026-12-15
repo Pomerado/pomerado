@@ -77,6 +77,13 @@ export type CardFillOutcome =
       readonly status: "refused";
       readonly observations: string;
       readonly report?: AutofillRefusal | undefined;
+      /**
+       * Why it stopped on what the host can't fill, not on the step: the payer's details hold no
+       * text for a billing slot the step names (`payer_detail_missing`), before any page call; or,
+       * with `unfillableCheck`, the card form requires fields the step names none of
+       * (`fields_unfillable`), before its review.
+       */
+      readonly stop?: CardFillStop | undefined;
     }
   | {
       readonly status: "filled" | "failed" | "uncertain";
@@ -85,6 +92,16 @@ export type CardFillOutcome =
       /** Whether a value reached the page. */
       readonly typed: boolean;
     };
+
+/**
+ * Why a card fill stopped, typing nothing, on what the host can't fill rather than on the step: a
+ * billing detail the payer's details have none of (`payer_detail_missing`, its slot), or required
+ * fields of the card form no slot of the step covers (`fields_unfillable`, the words that label
+ * each, never a value).
+ */
+export type CardFillStop =
+  | { readonly reason: "payer_detail_missing"; readonly slot: BillingSlot }
+  | { readonly reason: "fields_unfillable"; readonly fields: readonly string[] };
 
 /** The handles' side the step reads: each handle's card part, and the values only to type them. */
 export interface CardFillHandles {
@@ -112,7 +129,9 @@ const contextText = (refusal: AutofillRefusal, key: string) => {
 /**
  * The minter's result for an inspection the host refused: why, in words, when the field sat or
  * submitted off the site and the payment frame origins, or the page's top document left the site;
- * otherwise the refusal's reason and field alone.
+ * otherwise the refusal's reason and field, and for a page that didn't answer, which call went
+ * unanswered (the inspection or a field's own call), that field's slot and the kind of frame it
+ * sits in (`frameCategory`), never its origin.
  */
 const inspectionRefused = (
   refusal: AutofillRefusal,
@@ -174,12 +193,19 @@ const inspectionRefused = (
   // The page the host searched, by origin, and how many frames it searched there.
   const pageOrigin = contextText(refusal, "pageOrigin");
   const framesSearched = refusal.failureDetail?.context?.["framesSearched"];
+  const unanswered = Object.fromEntries(
+    ["call", "slot", "frame"].flatMap((key) => {
+      const named = contextText(refusal, key);
+      return refusal.reason === "page_unavailable" && named !== undefined ? [[key, named]] : [];
+    }),
+  );
   return {
     status: "refused" as const,
     observations: JSON.stringify({
       cardFill: "refused",
       reason: refusal.reason,
       ...(field === undefined ? {} : { field }),
+      ...unanswered,
       ...(pageOrigin === undefined ? {} : { pageOrigin }),
       ...(typeof framesSearched === "number" ? { framesSearched } : {}),
     }),
@@ -280,6 +306,15 @@ export const runCardFill = <E>(input: {
   readonly billing?: { readonly [Slot in BillingSlot]?: string | undefined } | undefined;
   /** The payer's billing postal code, read when `billing` holds none. */
   readonly billingPostalCode?: string | undefined;
+  /**
+   * Refuse a card form the step can't fill whole: once the step passed its checks, and before its
+   * review, a step whose card number field's form (else, its first field's) requires a control the
+   * step names none of, one that shows, takes input and holds nothing, is refused as
+   * `fields_unfillable`, naming each by the words that label it (`inspectAutofillStep`'s
+   * `requiredLeftOf`). A field in no form is read in its whole frame when that is a frame of its
+   * own, as a payment frame is. For a host whose builds can end on it; unset, no such check.
+   */
+  readonly unfillableCheck?: boolean | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
   Effect.gen(function* () {
     const origins = input.paymentFrameOrigins ?? listedOrigins;
@@ -299,10 +334,15 @@ export const runCardFill = <E>(input: {
       return refusedWith("The host typed nothing: name a card slot besides the billing details.");
     // Never a blank: a field the payer's details leave empty stops the step, naming the field.
     const missing = billingFields.find(({ slot }) => (detail(slot)?.trim() ?? "") === "");
-    if (missing !== undefined)
-      return refusedWith(
-        `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`,
-      );
+    if (missing !== undefined) {
+      const stop = { reason: "payer_detail_missing", slot: missing.slot } as const;
+      const message = `The host typed nothing: it has no ${missing.slot.replaceAll("_", " ")} to fill.`;
+      return {
+        status: "refused",
+        observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
+        stop,
+      };
+    }
     // Typed after the host's fill, it would replace what the host typed into that field.
     const shared = (selector: string) =>
       input.step.fields.filter((field) => field.selector === selector).length > 1;
@@ -348,9 +388,22 @@ export const runCardFill = <E>(input: {
       // checks that field again before it types the code.
       postalCodeAfterCard: fillVia !== undefined,
       hostCardFill: fillVia !== undefined,
+      ...(input.unfillableCheck === true
+        ? { requiredLeftOf: Math.max(0, fields.findIndex(({ slot }) => slot === "card_number")) }
+        : {}),
     });
     if ("outcome" in inspected)
       return inspectionRefused(inspected, origins, input.checkoutOrigins);
+    const left = input.unfillableCheck === true ? (inspected.requiredLeft ?? []) : [];
+    if (left.length > 0) {
+      const stop = { reason: "fields_unfillable", fields: left } as const;
+      const message = `The host can't fill this checkout's required fields: ${left.join(", ")}. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.`;
+      return {
+        status: "refused",
+        observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
+        stop,
+      };
+    }
     const total = input.step.total;
     yield* input.review({
       step: { fields, ...(total === undefined ? {} : { total }) },
@@ -502,11 +555,27 @@ export const runCardFill = <E>(input: {
 /**
  * A run's card answers, which the host holds for that run alone: `ask` hands the script a handle in
  * place of each card answer, and the script's `fillCard` names the handles. Nothing keeps them
- * past the run.
+ * past the run. It also keeps the card the run's latest answered purchase confirm named: after one
+ * that named a card saved on the site, the caller approved no card the host fills. And once the
+ * host typed a card, a confirm that names a card saved on the site would misstate the card.
  */
 export const makeRunCardHandles = () => {
   const answers = new Map<string, { readonly value: string; readonly kind: CardSlot }>();
+  let confirmedCard: NonNullable<InputRequest["order"]>["card"];
+  let typedCard = false;
   return {
+    /** Notes the card an answered request's order names; a request with no order changes none. */
+    answered: (asked: InputRequest) => {
+      if (asked.order !== undefined) confirmedCard = asked.order.card;
+    },
+    /** Whether the latest answered purchase confirm named a card saved on the site. */
+    siteCardConfirmed: () => confirmedCard === "site_saved",
+    /** Notes a card fill that typed into the page. */
+    typed: () => {
+      typedCard = true;
+    },
+    /** Whether a request's order names a card saved on the site though the host typed a card. */
+    misnamesTypedCard: (asked: InputRequest) => typedCard && asked.order?.card === "site_saved",
     /** A new handle for one card answer. */
     issue: (value: string, kind: CardSlot) => {
       const handle = `{{card.c${answers.size + 1}}}`;
@@ -521,7 +590,13 @@ export const makeRunCardHandles = () => {
       });
       return values.length === handles.length ? values : undefined;
     },
-  } satisfies CardFillHandles & { readonly issue: (value: string, kind: CardSlot) => string };
+  } satisfies CardFillHandles & {
+    readonly issue: (value: string, kind: CardSlot) => string;
+    readonly answered: (asked: InputRequest) => void;
+    readonly siteCardConfirmed: () => boolean;
+    readonly typed: () => void;
+    readonly misnamesTypedCard: (asked: InputRequest) => boolean;
+  };
 };
 export type RunCardHandles = ReturnType<typeof makeRunCardHandles>;
 

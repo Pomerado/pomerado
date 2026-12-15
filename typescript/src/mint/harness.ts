@@ -158,13 +158,19 @@ import {
   liveTestVersion,
   LiveTestOutputChecks,
   maximumBatchCases,
+  maximumRerunMs,
   outputExcerpt,
+  outputSchemaMismatches,
+  outputSchemaMismatchRefusal,
   pendingFailureCases,
   primaryListOf,
+  publicationReviewReserveMs,
   reviewPassPercent,
   signedInTestInputLimit,
   signedInTestInputRefusal,
+  testInputKey,
   uncountedTestInputs,
+  type LiveTestCase,
   type LiveTestCasesFile,
   type LiveTestRecord,
   type LiveTestVersion,
@@ -579,6 +585,8 @@ const newObservationReasons: ReadonlySet<string> = new Set([
   "live_tests_below_threshold",
   // A counted case fails on the published source: fix the code and run the cases again, or retire it.
   "live_test_cases_failing",
+  // A case's output misses the tool's own output schema: fix every mismatch, then run the cases again.
+  "output_schema_mismatch",
 ]);
 /**
  * Publication refusals the host asks about only once in an attempt: finishing again publishes.
@@ -2807,6 +2815,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const recordDecision = (pending: Omit<PublicationDecision, "decisionId" | "decidedAt">) =>
         Effect.gen(function* () {
           const decision: PublicationDecision = {
+            // Only a refusal of the host's own publication checks sets it; no other decision is one.
+            hostChecksRefused: false,
             ...pending,
             decisionId: randomUUID(),
             decidedAt: yield* Clock.currentTimeMillis,
@@ -4804,6 +4814,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // And its refusal to fill a card again once a purchase may already have charged.
         const cardRefillRefused =
           reason === "host_refused" && dependencies.cardRefillRefused?.() === true;
+        // And its refusal of a card form whose required fields no slot of the step covers.
+        const cardFieldsRefused =
+          reason === "host_refused" && dependencies.cardFieldsUnfillable?.() === true;
         const hostCheckRefusing =
           hostRefused ||
           refillRefused ||
@@ -4811,7 +4824,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           challengeRefused ||
           signInCheckRefused ||
           signInCodeRefused ||
-          cardRefillRefused;
+          cardRefillRefused ||
+          cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
@@ -4955,7 +4969,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !challengeRefused &&
           !signInCheckRefused &&
           !signInCodeRefused &&
-          !cardRefillRefused
+          !cardRefillRefused &&
+          !cardFieldsRefused
         ) {
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
@@ -5003,6 +5018,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ...(signInCheckRefused ? [{ source: "sign_in_check" as const }] : []),
           ...(signInCodeRefused ? [{ source: "sign_in_code" as const }] : []),
           ...(cardRefillRefused ? [{ source: "card_refill" as const }] : []),
+          ...(cardFieldsRefused ? [{ source: "card_fields" as const }] : []),
           ...(liveTestsSpent ? [{ source: "live_tests_spent" as const }] : []),
           ...(challengeRefused ? [{ source: "challenge" as const }] : []),
         ];
@@ -6099,6 +6115,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         };
       });
       /**
+       * Each case Guardian denied in a live test batch, by version and case digest: the host's own
+       * reruns never send it again until the case changes or a later batch Guardian allows runs it.
+       */
+      const deniedLiveTestCases = new Set<string>();
+      const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
+        `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
+      /**
        * Whether a batch ending at `deadlineAt` has time for one case on `host`, as long as one case
        * may take there (`LiveTestHost.caseTimeoutMs`). A host that caps its batches raises that
        * limit past any deadline once its last batch ran, so no batch fits from then on.
@@ -6189,7 +6212,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           .filter((testCase) => failedHere.has(caseDigest(testCase)))
           .map((testCase) => testCase.id);
       };
-      const runLiveTests = (request: LiveTestsRequest) =>
+      /**
+       * Runs a batch of live tests. `rerun` marks the host's own batch before a publication review
+       * (`rerunUnsettledCases`): it ends by `rerun.deadlineAt` at the latest, and it leaves the
+       * minter's own state as it was, apart from the results it records: a refusal or a denial of
+       * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
+       * the batch history Guardian reads keeps only the minter's batches, and a batch the host
+       * stopped by its own deadline never marks the attempt out of time: a case that deadline
+       * stopped keeps its earlier result, stale or unrun, for a later rerun.
+       */
+      const runLiveTests = (
+        request: LiveTestsRequest,
+        rerun?: { readonly deadlineAt: number },
+      ) =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
           if (host === undefined) return yield* new MintFailure({ code: "Unavailable" });
@@ -6257,10 +6292,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               status: "source_unreadable",
               instruction: `The host could not read ${request.entrypoint} and its imports. Nothing was executed.`,
             });
-          const { deadlineAt, attemptBound } = yield* liveTestDeadline;
+          const batchDeadline = yield* liveTestDeadline;
+          const deadlineAt =
+            rerun === undefined
+              ? batchDeadline.deadlineAt
+              : Math.min(batchDeadline.deadlineAt, rerun.deadlineAt);
+          // A host rerun ended by its own deadline, not the attempt's, leaves time for others.
+          const attemptBound =
+            batchDeadline.attemptBound && deadlineAt === batchDeadline.deadlineAt;
           // A batch with less time left than one case may take could only end every case
           // inconclusive, so it runs nothing. A host's reserve past its batch cap still runs the
           // cases a failure is pending on, so the review sees them on the source it judges.
+          if (rerun !== undefined && !(yield* liveTestBatchFits(host, deadlineAt)))
+            return JSON.stringify({ kind: "host_live_tests", status: "no_time" });
           if (!(yield* liveTestBatchFits(host, deadlineAt))) {
             // No regular batch fits from here on, whether or not the reserve runs this one.
             liveTestsOutOfTime = true;
@@ -6321,12 +6365,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }).pipe(
             // The host's gate refused the batch, such as a cap on live runs.
             Effect.tapError((error) =>
-              error.recoveryGate === undefined
+              error.recoveryGate === undefined || rerun !== undefined
                 ? Effect.void
                 : recordHostRefusal("live_tests", error.code, error.recoveryGate.reason),
             ),
           );
           if (result.status === "review_denied") {
+            // A case Guardian denied as written is not sent to it again until the case changes.
+            for (const testCase of selected)
+              deniedLiveTestCases.add(deniedCaseKey(request.entrypoint, testCase));
+            if (rerun !== undefined)
+              return JSON.stringify({ kind: "host_live_tests", status: "review_denied" });
             const rationale = yield* screenRationale(result.rationale);
             yield* recordDenial({
               review: "live_tests",
@@ -6342,9 +6391,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 "Guardian denied this batch, so nothing ran. Fix what the rationale names (often an input that names or guesses a private value, or a case that would change the site), then run again.",
             });
           }
+          // Guardian allowed these cases as written, so a denial of them before stands no longer.
+          for (const testCase of selected)
+            deniedLiveTestCases.delete(deniedCaseKey(request.entrypoint, testCase));
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
-          readStepDenied = false;
-          ownRuleDenial = undefined;
+          if (rerun === undefined) {
+            readStepDenied = false;
+            ownRuleDenial = undefined;
+          }
           if (signedInBatch)
             signedInTestInputs.push(
               ...uncountedTestInputs(
@@ -6372,16 +6426,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
             // the tool, so a failure it follows on the same source and case keeps counting, with
-            // the output it returned.
-            const keepsFailure =
+            // the output it returned. A case the host's own rerun stopped at that rerun's
+            // deadline, which always falls before the attempt's, tested nothing either: its
+            // earlier result stays, stale or unrun, so a later rerun runs it again.
+            const keepsRecord =
               judged.verdict === "inconclusive" &&
-              previous?.verdict === "fail" &&
-              previous.caseDigest === caseDigest(testCase) &&
-              previous.sourceDigest === sourceDigest;
-            return [{ run, testCase, judged, keepsFailure }];
+              ((previous?.verdict === "fail" &&
+                previous.caseDigest === caseDigest(testCase) &&
+                previous.sourceDigest === sourceDigest) ||
+                (rerun !== undefined && judged.got === "deadline"));
+            return [{ run, testCase, judged, keepsRecord }];
           });
           // Every case's fields first, so each case's output check counts the whole batch.
-          for (const { run, judged } of judgedRuns.filter((entry) => !entry.keepsFailure))
+          for (const { run, judged } of judgedRuns.filter((entry) => !entry.keepsRecord))
             if (judged.output === undefined)
               liveTestFills.delete(outputKey(request.entrypoint, run.id));
             else
@@ -6399,11 +6456,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               judged.verdict === "inconclusive" &&
               (judged.got === "site_block" || judged.got === "challenge"),
           );
-          for (const { run, testCase, judged, keepsFailure } of judgedRuns) {
-            verdicts[judged.verdict] = (verdicts[judged.verdict] ?? 0) + 1;
+          for (const { run, testCase, judged, keepsRecord } of judgedRuns) {
+            // Passes count as `passed`, since a host may mask a value named `pass` as a password.
+            const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
+            verdicts[counted] = (verdicts[counted] ?? 0) + 1;
             if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
               liveTestsOutOfTime = true;
-            if (keepsFailure) continue;
+            if (keepsRecord) continue;
             const screened =
               judged.output === undefined
                 ? undefined
@@ -6543,6 +6602,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(testCase.noMatch === true ? { noMatch: true } : {}),
               ...(file.resultsList === undefined ? {} : { resultsList: file.resultsList }),
               ...(signedInBatch ? { signedIn: true as const } : {}),
+              // The longer limit the batch asked for each case, so a rerun asks for it again.
+              ...(caseMs === undefined ? {} : { caseSeconds: caseMs / 1_000 }),
               // A failure in a blocked batch, unless this case already failed on this source in a
               // batch that was not: that failure would have been flaky.
               ...(judged.verdict === "fail" &&
@@ -6553,19 +6614,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             });
           }
           batchesJudged += 1;
-          recordBatch({
-            batchId: result.reviewId ?? `live-tests-${batchesJudged}`,
-            entrypoint: request.entrypoint,
-            sourceDigest,
-            cases: judgedRuns.map(({ run, judged }) => ({
-              id: run.id,
-              verdict: judged.verdict,
-              ...(run.start === undefined ? {} : { start: run.start }),
-            })),
-          });
-          testBrowserBlocked = blockedBatch;
+          if (rerun === undefined) {
+            recordBatch({
+              batchId: result.reviewId ?? `live-tests-${batchesJudged}`,
+              entrypoint: request.entrypoint,
+              sourceDigest,
+              cases: judgedRuns.map(({ run, judged }) => ({
+                id: run.id,
+                verdict: judged.verdict,
+                ...(run.start === undefined ? {} : { start: run.start }),
+              })),
+            });
+            testBrowserBlocked = blockedBatch;
+          }
           yield* reportBestEffort(
             dependencies.diagnostics?.emit("mint.live_tests", {
+              ...(rerun === undefined ? {} : { hostRerun: true }),
               cases: selected.length,
               lanes: result.lanes,
               challengeStops: result.challengeStops ?? 0,
@@ -6699,6 +6763,138 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ),
           ),
         );
+      /**
+       * Runs again, before a read's publication review, every case whose latest result on a
+       * version that ships is stale or that never ran there, on that version's current source: a
+       * stale or unrun case tests nothing on the source being published, so publication never
+       * rests on one while time remains. It runs batches with the host's parallelism, grouped by
+       * the longer limit a case last ran with (`caseSeconds`), each of at most `maximumBatchCases`
+       * and no more than can start before the reruns' deadline, a full limit per case on each of
+       * the batch's browsers, and stops a group once none can. It keeps
+       * `publicationReviewReserveMs` of the attempt for the review and a round of fixes, taking at
+       * most `maximumRerunMs` before each publication review. It leaves out a case Guardian denied
+       * as written, a next-page case while the tool's schemas name no cursor, and, on a signed-in
+       * read, an input its batches have not run yet, which would spend the account's few. A batch Guardian denies
+       * is not sent again; one that does not run for any other reason ends the reruns. A group whose
+       * longer limit no longer fits before the reruns' deadline is skipped, never run at the host's
+       * shorter one. Each batch counts toward a host's own cap on batches, as the minter's do, so
+       * on a host that caps them the reruns may leave the minter fewer. Each batch
+       * leaves the minter's own state as it was (`runLiveTests`'s `rerun`). A failure is reported
+       * and never stops the publication.
+       */
+      const rerunUnsettledCases = (entrypoint: string, httpRuledOut: boolean) => {
+        // The running counts, which a failure partway reports as they stood.
+        const ran = { batches: 0, cases: 0, denied: 0, skipped: 0 };
+        return Effect.gen(function* () {
+          const host = dependencies.liveTests;
+          if (host === undefined || buildEffect !== "read" || liveTestsOutOfTime) return undefined;
+          const evidence = yield* liveTestsForPublication(entrypoint, httpRuledOut);
+          const read = yield* readCasesFile;
+          if (evidence === undefined || Either.isLeft(read)) return undefined;
+          const file = read.right;
+          const now = yield* Clock.currentTimeMillis;
+          const attemptLeft = dependencies.deadline?.remainingMs() ?? Number.POSITIVE_INFINITY;
+          const deadlineAt = Math.min(
+            now + maximumRerunMs,
+            now + attemptLeft - publicationReviewReserveMs,
+          );
+          const signedInRead = signedIn();
+          for (const { version, entrypoint: versionEntrypoint } of evidence.record.versions) {
+            if (versionEntrypoint === undefined) continue;
+            const shape = yield* liveTestShape(versionEntrypoint, file.resultsList);
+            const pages = "cursor" in shape && shape.cursor !== undefined;
+            const records = recordsFor(versionEntrypoint);
+            const statusOf = (id: string): unknown =>
+              Reflect.get(
+                evidence.record.cases.find((testCase) => testCase.id === id)?.results ?? {},
+                version,
+              )?.status;
+            const unsettled = file.cases.filter(
+              (testCase) =>
+                (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
+                !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
+                (testCase.next_page !== true || pages) &&
+                (!signedInRead || signedInTestInputs.includes(testInputKey(testCase.input))),
+            );
+            // Cases that last ran with the same longer limit share a batch, which asks for it.
+            const byLimit = new Map<number | null, LiveTestCase[]>();
+            for (const testCase of unsettled) {
+              const limit = records.get(testCase.id)?.caseSeconds ?? null;
+              byLimit.set(limit, [...(byLimit.get(limit) ?? []), testCase]);
+            }
+            // A signed-in read's cases run one at a time on its own browser; others on every
+            // browser the host has, as a batch with no `maxWorkers` asks.
+            const workers = signedInRead ? 1 : Math.max(1, host.maxWorkers);
+            for (const [caseSeconds, group] of byLimit) {
+              let rest = group;
+              while (rest.length > 0) {
+                // How long each case may run: the longer limit the group last ran with, or the
+                // host's own. A case that needs a longer limit than is left is left as it is,
+                // never run short.
+                const caseMs =
+                  caseSeconds === null
+                    ? ownCaseMs(host)
+                    : yield* batchCaseMs(host, deadlineAt, caseSeconds);
+                // Only as many cases as can start in time, each lane taking a full limit per
+                // case: a case the host could not start would end inconclusive, not run.
+                const startable =
+                  caseMs === undefined
+                    ? 0
+                    : Math.floor((deadlineAt - (yield* Clock.currentTimeMillis)) / caseMs) *
+                      workers;
+                if (startable <= 0) {
+                  ran.skipped += rest.length;
+                  break;
+                }
+                const batch = rest.slice(0, Math.min(maximumBatchCases, startable));
+                rest = rest.slice(batch.length);
+                const answer = yield* runLiveTests(
+                  {
+                    action: "run",
+                    entrypoint: versionEntrypoint,
+                    cases: batch.map((testCase) => testCase.id),
+                    maxWorkers: null,
+                    caseSeconds,
+                  },
+                  { deadlineAt },
+                );
+                const status: unknown = Reflect.get(Object(JSON.parse(answer)), "status");
+                if (status === "review_denied") {
+                  ran.denied += batch.length;
+                  continue;
+                }
+                if (status !== "ran") return { ...ran, stopped: String(status) };
+                ran.batches += 1;
+                ran.cases += batch.length;
+              }
+            }
+          }
+          return { ...ran, stopped: null };
+        }).pipe(
+          Effect.catchAllCause((cause) =>
+            Cause.isInterruptedOnly(cause)
+              ? Effect.failCause(cause)
+              : Effect.succeed({
+                  ...ran,
+                  stopped: "failed",
+                  failure: Reflect.get(Object(Cause.squash(cause)), "_tag") ?? "unknown",
+                }),
+          ),
+          Effect.tap((summary) =>
+            summary === undefined || (summary.batches === 0 && summary.stopped === null)
+              ? Effect.void
+              : reportBestEffort(
+                  dependencies.diagnostics?.emit("mint.live_tests_rerun", summary) ?? Effect.void,
+                  {
+                    component: "mint",
+                    operation: "diagnostics.emit",
+                    phase: "mint.live_tests_rerun",
+                    correlation: dependencies.reportCorrelation ?? "process",
+                  },
+                ),
+          ),
+        );
+      };
       /** Captures retained in this attempt, as evidence a later submission may rest on. */
       let capturesRetained = 0;
       /** Where Guardian's latest publication denial found an unsupported claim: file and bytes. */
@@ -7555,8 +7751,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         Effect.map((reason) => ({ ...override, reason })),
                       ),
                     );
+              // Stale and unrun cases run again first, so the record below holds results on the
+              // source being published wherever time allows.
+              yield* rerunUnsettledCases(
+                proposed.entrypoint,
+                proposed.httpVersion?.outcome === "ruled_out",
+              );
               // The host's own record of a read's live tests on this source goes to the review
               // as evidence, and its line to coverage. It refuses publication by itself only
+              // when a case's output misses the tool's output schema on a version that ships,
               // when the published version's cases pass below the bar on its source, or, on a
               // host that holds the review for it, when any of them fails there: the review
               // would hold it back on those failures anyway, so it is not started. Once the
@@ -7575,6 +7778,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   dependencies.liveTests,
                   (yield* liveTestDeadline).deadlineAt,
                 ));
+              // A case whose output missed the tool's own output schema fails the same way on
+              // every call like it, and code decides it: every such mismatch on every version
+              // that ships goes back at once, before any review, on every host.
+              const mismatches =
+                liveTests === undefined || !testsCanRunAgain
+                  ? []
+                  : outputSchemaMismatches(liveTests.record);
+              if (mismatches.length > 0) {
+                const reason = "output_schema_mismatch";
+                pendingDecision = hostRefusalDecision(reason, evidence.executionId, write);
+                yield* diagnose({ phase: "publication", code: "PublicationUnavailable", reason });
+                return JSON.stringify({
+                  status: "not_published",
+                  code: "PublicationUnavailable",
+                  reason,
+                  userInputRequired: false,
+                  instruction: outputSchemaMismatchRefusal(mismatches),
+                  executionContext: yield* executionContext(),
+                });
+              }
               const shortfall =
                 liveTests === undefined || !testsCanRunAgain
                   ? undefined
@@ -7655,26 +7878,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 publication._tag === "Right"
                   ? undefined
                   : (publication.left.reason ?? publication.left.review?.reason);
-              pendingDecision = {
-                outcome: publication._tag === "Right" ? "published" : "refused",
-                code: publication._tag === "Right" ? "Published" : publication.left.code,
-                ...(reason === undefined ? {} : { reason }),
-                executionId: evidence.executionId,
-                ...(reviewId === undefined ? {} : { reviewId }),
-                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
-                recovery:
-                  publication._tag === "Right"
-                    ? "none"
-                    : publication.left.reviewFailure === "InvalidOutcome"
-                      ? "correct_source"
-                      : publication.left.code === "ReviewUnavailable" ||
-                          publication.left.code === "CaptureUnavailable" ||
-                          publicationOutage(publication.left)
-                        ? "retry"
-                        : publication.left.code === "ReviewDenied"
-                          ? "guardian_feedback"
-                          : refusalRecovery(reason, buildEffect === "write"),
-              };
               // The host's own publication checks refused it, as a sign-in that fails on a new
               // browser: neither Guardian's decision nor an outage. An output the example could not
               // make available is an infrastructure gap, a refusal the host asks only once, such
@@ -7694,6 +7897,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         !httpVersionAskReasons.has(refusal.reason ?? ""),
                     );
               const hostChecksRefused = hostRefusal !== undefined;
+              pendingDecision = {
+                outcome: publication._tag === "Right" ? "published" : "refused",
+                code: publication._tag === "Right" ? "Published" : publication.left.code,
+                ...(reason === undefined ? {} : { reason }),
+                executionId: evidence.executionId,
+                ...(reviewId === undefined ? {} : { reviewId }),
+                failedChecks: publication._tag === "Right" ? [] : refusalChecks(publication.left),
+                hostChecksRefused,
+                recovery:
+                  publication._tag === "Right"
+                    ? "none"
+                    : publication.left.reviewFailure === "InvalidOutcome"
+                      ? "correct_source"
+                      : publication.left.code === "ReviewUnavailable" ||
+                          publication.left.code === "CaptureUnavailable" ||
+                          publicationOutage(publication.left)
+                        ? "retry"
+                        : publication.left.code === "ReviewDenied"
+                          ? "guardian_feedback"
+                          : refusalRecovery(reason, buildEffect === "write"),
+              };
               // A submission the host already refused, sent again with nothing changed after a
               // later finish_build got past that refusal, is refused the same way again: no new
               // host refusal, so a minter cannot make a basis for host_refused by repeating one.
@@ -7706,6 +7930,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (yield* Effect.exists(hostRefusedSubmissions, (kept) =>
                   sameSubmission(kept, proposed),
                 ));
+              // A repeat counts toward no host_refused ending, so its decision says so.
+              if (hostRefusalRepeated)
+                pendingDecision = { ...pendingDecision, hostChecksRefused: false };
               if (refusedSubmission !== undefined)
                 hostRefusedSubmissions = [...hostRefusedSubmissions, refusedSubmission].slice(
                   -rememberedRefusedSubmissions,
