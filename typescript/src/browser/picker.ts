@@ -642,9 +642,12 @@ const pickerPageCode = String.raw`(element, args) => {
  * show the choice (its own value or text, the wrapper around it that holds no other field, or a
  * hidden input's value; `options.committed`, a locator or a function of `{ label, value }`,
  * replaces that read) and keep showing it for `holdMs` after the page's requests end. Once the
- * choice has shown for `holdMs`, a request still open 2 s after it started whose method and path
- * also started apart from the picks, as a page's own long-poll or beacon recurs, holds it no
- * longer; a save the pick sent still does, for up to 8 s. A click or Enter counts only once the
+ * choice has shown for `holdMs`, a request still open 2 s after it started whose method, path and,
+ * for one that isn't a GET, GraphQL operation name also started apart from the picks, as a page's
+ * own long-poll or beacon recurs, holds it no longer; a save the pick sent still does, for up to
+ * 8 s. A save to an endpoint that tells actions apart only by a body with no operation name
+ * (JSON-RPC, an anonymous operation), on a page that also sends that endpoint other requests, may
+ * not hold it past 2 s. A click or Enter counts only once the
  * page shows it did something (the popup closed, the field's text
  * changed or the option became selected), since a field holding the typed text already shows a
  * label equal to it. A pick that did not hold, such as an editor a grid refresh resets, is picked
@@ -795,7 +798,10 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
       const gaps = [times[1] - times[0], times[2] - times[1], times[3] - times[2]];
       if (Math.min(...gaps) >= 50 && Math.max(...gaps) - Math.min(...gaps) <= Math.max(...gaps) / 2) polls.add(key);
     }
-    const route = request.method() + " " + request.url().split(/[?#]/)[0];
+    // A request that isn't a GET may name its GraphQL operation, in its body or its address, which
+    // tells a save apart from a search or a poll sent to the same address.
+    const op = request.method() === "GET" ? "" : (/"operationName"\s*:\s*"([^"]*)"/.exec(String(request.postData() ?? "").slice(0, 2048))?.[1] ?? new URL(request.url()).searchParams.get("operationName") ?? "");
+    const route = request.method() + " " + request.url().split(/[?#]/)[0] + " " + op;
     const entry = { at, endAt: null, key, route, type: request.resourceType() };
     entries.push(entry);
     if (!routes.has(route)) routes.set(route, []);
@@ -814,9 +820,10 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   page.on("requestfailed", onDone);
   const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= Math.max(since, marks.at(-1) ?? since) + causedMs);
   const pending = (since) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < pickerLimits.inflight);
-  // Whether a request's method and path also started apart from the picks, outside every pick's
-  // own window, as a page's own long-poll or beacon recurs. A save a pick sent, again on each
-  // refill, never does.
+  // Whether a request's method, path and GraphQL operation name also started apart from the picks,
+  // outside every pick's own window, as a page's own long-poll or beacon recurs. A save a pick
+  // sent, again on each refill, never does, unless its endpoint tells actions apart only by a body
+  // with no operation name (JSON-RPC, an anonymous operation) and the page also sends it others.
   const recurs = (entry) =>
     routes.get(entry.route).some((other) => other !== entry && !picks.some((pick) => other.at >= pick && other.at <= pick + causedMs));
   return {
@@ -1445,9 +1452,9 @@ const pickerEvidence = async (s, pre, option) => {
   }
 };
 // Confirms the choice holds: shown, then still shown holdMs after the page's last request.
-// Once it has shown for holdMs, a request open for longOpen (2 s) or more whose method and path
-// also started apart from the picks, such as a long-poll or a beacon of the page's own that
-// started just after the pick, is not the pick's answer and holds it no longer.
+// Once it has shown for holdMs, a request open for longOpen (2 s) or more whose method, path and
+// GraphQL operation name also started apart from the picks, such as a long-poll or a beacon of
+// the page's own that started just after the pick, is not the pick's answer and holds it no longer.
 // Returns "kept", "reverted" (shown, then lost) or "absent" (never shown in time).
 const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, option)) => {
   s.net.pick(since);

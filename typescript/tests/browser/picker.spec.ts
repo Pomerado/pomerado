@@ -990,7 +990,7 @@ test("pickValue's confirm stops waiting on a request of the page's that stays op
   await serve(
     page,
     `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
-<script>let beat = 0; setInterval(() => fetch("/api/live?n=" + beat++), 200);</script>`,
+<script>let beat = 0; setInterval(() => fetch("/api/live?n=" + beat++, { method: "POST", body: "{}" }), 200);</script>`,
     () => ({ delayMs: 6000, body: {} }),
   );
   const started = Date.now();
@@ -1014,6 +1014,23 @@ test("pickValue's confirm waits for a slow save of the pick's own that puts the 
   expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", { ...fast, refills: 1 });`)).toEqual({
     error: "not_committed",
   });
+});
+
+test("pickValue's confirm waits for a slow save that posts to the same address as the page's searches", async ({ page }) => {
+  // The page's searches and the pick's 3 s save both post to /graphql, told apart only by their
+  // operation names, then the site sets the old value back.
+  await serve(
+    page,
+    `${combobox}<script>
+const graphql = (operationName, query = "") => fetch("/graphql" + query, { method: "POST", body: JSON.stringify({ operationName, variables: { q: input.value } }) });
+input.addEventListener("input", () => graphql("Search"));
+list.addEventListener("click", async () => { await graphql("Save", "?wait=1"); input.value = ""; hidden.value = ""; });
+</script>`,
+    (params) => ({ delayMs: params.has("wait") ? 3000 : 0, body: {} }),
+  );
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", { ...fast, refills: 0 });`),
+  ).toEqual({ error: "not_committed" });
 });
 
 test("pickValue waits for debounced suggestions that show no loading sign", async ({ page }) => {
