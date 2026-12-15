@@ -56,8 +56,8 @@ separately are both applied as given, even when they're far apart.
      value the page didn't apply.
    - `InvalidInput`: the caller's value is wrong or the site does not offer it. It breaks a rule
      above, or is not among the options the page lists, such as a store missing from its
-     picker. When each value is valid but the site has nothing for the request, a read returns
-     an empty result with the site's own message.
+     picker. When the site offers each value but lists no results for them, a read returns an
+     empty result.
      For a filter or checkbox list, prefer reading the options the control offers
      before acting on one named after the caller's value, and refuse with those options when
      the value isn't there. Pass `field`, and `available`, every option the page offers
