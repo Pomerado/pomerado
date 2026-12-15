@@ -4189,6 +4189,63 @@ it.each([
   },
 );
 
+// A host whose runs try another version first, here the HTTP version with the Playwright version
+// as its fallback, names it (`LiveTestHost.firstTriedVersion`): the bar judges that version's
+// cases, and the host's reruns before the review run only its cases. The fallback's cases, which a
+// run reaches only once the first version fails, never hold the review back by themselves.
+it.each([
+  { http: "passing", reviewed: true },
+  { http: "failing", reviewed: false },
+] as const)(
+  "holds the version a host's runs try first to the bar, and reruns only its cases: $http",
+  async ({ http, reviewed }) => {
+    const playwrightFailure = { ...httpFailure, frame: "src/tool.ts:9" };
+    const { host, batches } = liveTestHost((batch) =>
+      batch > 0
+        ? {
+            "repeat-1": playwrightFailure,
+            "sort-price": playwrightFailure,
+            nothing: playwrightFailure,
+            "page-2": playwrightFailure,
+          }
+        : http === "passing"
+          ? { nothing: emptyResults }
+          : { "repeat-1": httpFailure, "sort-price": httpFailure, nothing: httpFailure, "page-2": httpFailure },
+    );
+    const published = publications();
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("live_tests", runHttp, "run_http"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose(),
+      {
+        liveTests: { ...host, firstTriedVersion: () => Effect.succeed("http" as const) },
+        deadline: Deadline.after(30 * 60_000),
+        reviewAndExecute: completedExample,
+        publish: published.publish,
+      },
+      read,
+    );
+    const root = (f.workspace as unknown as { root: string }).root;
+    await writeWorkspace(root, {
+      "src/tool.ts": toolSource,
+      "src/tool-http.mjs": httpSource,
+      "test/cases.json": JSON.stringify(cases),
+    });
+    await f.run();
+    expect(batches.map(({ entrypoint }) => entrypoint)).toEqual(["src/tool-http.mjs"]);
+    if (reviewed) expect(published.seen).toHaveLength(1);
+    else {
+      expect(published.seen).toHaveLength(0);
+      expect(resultOf(f.requests[3], "finish")["instruction"]).toContain(
+        "only 0 of 4 live test cases on src/tool-http.mjs pass on this source (0%)",
+      );
+    }
+  },
+);
+
 // Only results on the source being published count. A result from earlier code, or a case that
 // never ran, tests nothing there, so before the review the host runs every such case again on the
 // source being published, while a batch fits: publication never rests on stale results.
