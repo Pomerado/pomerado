@@ -641,10 +641,11 @@ const pickerPageCode = String.raw`(element, args) => {
  * control is blurred (`options.blur`: `"auto"`, `"tab"`, `"blur"` or `"none"`). Then the field must
  * show the choice (its own value or text, the wrapper around it that holds no other field, or a
  * hidden input's value; `options.committed`, a locator or a function of `{ label, value }`,
- * replaces that read) and keep showing it for `holdMs` after the page's requests end, a request
- * still open 2 s after it started, such as a long-poll, a stream or a stalled beacon, aside once
- * the choice has shown for `holdMs`. A click
- * or Enter counts only once the page shows it did something (the popup closed, the field's text
+ * replaces that read) and keep showing it for `holdMs` after the page's requests end. Once the
+ * choice has shown for `holdMs`, a request still open 2 s after it started whose method and path
+ * also started apart from the picks, as a page's own long-poll or beacon recurs, holds it no
+ * longer; a save the pick sent still does, for up to 8 s. A click or Enter counts only once the
+ * page shows it did something (the popup closed, the field's text
  * changed or the option became selected), since a field holding the typed text already shows a
  * label equal to it. A pick that did not hold, such as an editor a grid refresh resets, is picked
  * again up to `options.refills` times (2), leaving the field with Tab; a click that did nothing is
@@ -758,6 +759,8 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   const starts = new Map();
   const polls = new Set();
   const marks = [];
+  const picks = [];
+  const routes = new Map();
   const siteOf = (host) => {
     const labels = host.split(".");
     if (labels.length <= 2 || /^\d+$/.test(labels.at(-1))) return host;
@@ -792,8 +795,11 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
       const gaps = [times[1] - times[0], times[2] - times[1], times[3] - times[2]];
       if (Math.min(...gaps) >= 50 && Math.max(...gaps) - Math.min(...gaps) <= Math.max(...gaps) / 2) polls.add(key);
     }
-    const entry = { at, endAt: null, key, type: request.resourceType() };
+    const route = request.method() + " " + request.url().split(/[?#]/)[0];
+    const entry = { at, endAt: null, key, route, type: request.resourceType() };
     entries.push(entry);
+    if (!routes.has(route)) routes.set(route, []);
+    routes.get(route).push(entry);
     byRequest.set(request, entry);
     if (!polls.has(key)) lastSeen = at;
   };
@@ -807,10 +813,19 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   page.on("requestfinished", onDone);
   page.on("requestfailed", onDone);
   const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= Math.max(since, marks.at(-1) ?? since) + causedMs);
-  const pending = (since, maxAgeMs = pickerLimits.inflight) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < maxAgeMs);
+  const pending = (since) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < pickerLimits.inflight);
+  // Whether a request's method and path also started apart from the picks, outside every pick's
+  // own window, as a page's own long-poll or beacon recurs. A save a pick sent, again on each
+  // refill, never does.
+  const recurs = (entry) =>
+    routes.get(entry.route).some((other) => other !== entry && !picks.some((pick) => other.at >= pick && other.at <= pick + causedMs));
   return {
     mark: (at) => marks.push(at),
-    inflight: (since, maxAgeMs) => pending(since, maxAgeMs).length,
+    pick: (at) => picks.push(at),
+    inflight: (since) => pending(since).length,
+    // The requests in flight that may still answer a pick: one open longOpen or more that recurs
+    // is set aside.
+    answering: (since) => pending(since).filter((entry) => Date.now() - entry.at < pickerLimits.longOpen || !recurs(entry)).length,
     pending,
     // When the action's last caused request started or ended, or 0.
     lastAt: (since) => Math.max(0, ...caused(since).map((entry) => entry.endAt ?? entry.at)),
@@ -1430,11 +1445,12 @@ const pickerEvidence = async (s, pre, option) => {
   }
 };
 // Confirms the choice holds: shown, then still shown holdMs after the page's last request.
-// Once it has shown for holdMs, a request open for longOpen (2 s) or more, such as a long-poll, a
-// stream or a stalled beacon of the page's own that started just after the pick, is not the
-// pick's answer and holds it no longer.
+// Once it has shown for holdMs, a request open for longOpen (2 s) or more whose method and path
+// also started apart from the picks, such as a long-poll or a beacon of the page's own that
+// started just after the pick, is not the pick's answer and holds it no longer.
 // Returns "kept", "reverted" (shown, then lost) or "absent" (never shown in time).
 const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, option)) => {
+  s.net.pick(since);
   let okSince = null;
   let firstUntil = Date.now() + Math.max(s.holdMs * 2, 1000);
   while (true) {
@@ -1444,7 +1460,7 @@ const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, opti
     if (ok) {
       okSince ??= now;
       const lastRequest = s.net.lastAt(since);
-      if (now - okSince >= s.holdMs && s.net.inflight(since, pickerLimits.longOpen) === 0 && now - lastRequest >= s.holdMs) return "kept";
+      if (now - okSince >= s.holdMs && s.net.answering(since) === 0 && now - lastRequest >= s.holdMs) return "kept";
     } else {
       if (okSince !== null) return "reverted";
       if (busy) firstUntil = Math.max(firstUntil, now + s.holdMs);

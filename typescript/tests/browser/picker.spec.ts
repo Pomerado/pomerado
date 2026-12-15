@@ -1002,6 +1002,20 @@ test("pickValue's confirm stops waiting on a request of the page's that stays op
   expect(Date.now() - started).toBeLessThan(5000);
 });
 
+test("pickValue's confirm waits for a slow save of the pick's own that puts the old value back", async ({ page }) => {
+  // The pick's save takes 3 s, longer than a request of the page's own is waited for, then the
+  // site sets the old value back.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>const field = document.querySelector("select"); field.addEventListener("change", async () => { await fetch("/api/save"); field.value = "1"; });</script>`,
+    () => ({ delayMs: 3000, body: {} }),
+  );
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", { ...fast, refills: 1 });`)).toEqual({
+    error: "not_committed",
+  });
+});
+
 test("pickValue waits for debounced suggestions that show no loading sign", async ({ page }) => {
   await serve(page, `<form><label>Fruit <input id="fruit" autocomplete="off"></label><div class="suggestions"></div></form>
 <script>
