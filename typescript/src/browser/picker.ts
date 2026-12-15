@@ -641,7 +641,9 @@ const pickerPageCode = String.raw`(element, args) => {
  * control is blurred (`options.blur`: `"auto"`, `"tab"`, `"blur"` or `"none"`). Then the field must
  * show the choice (its own value or text, the wrapper around it that holds no other field, or a
  * hidden input's value; `options.committed`, a locator or a function of `{ label, value }`,
- * replaces that read) and keep showing it for `holdMs` after the page's requests end. A click
+ * replaces that read) and keep showing it for `holdMs` after the page's requests end, a request
+ * still open 2 s after it started, such as a long-poll, a stream or a stalled beacon, aside once
+ * the choice has shown for `holdMs`. A click
  * or Enter counts only once the page shows it did something (the popup closed, the field's text
  * changed or the option became selected), since a field holding the typed text already shows a
  * label equal to it. A pick that did not hold, such as an editor a grid refresh resets, is picked
@@ -728,6 +730,7 @@ const pickerLimits = Object.freeze(${JSON.stringify({
   settle: timeoutDefaults.settle,
   inflight: timeoutDefaults.answer,
   quiet: 2_000,
+  longOpen: 2_000,
   beforeSearch: 50,
 })});
 // A Playwright action that ran out of the call's budget fails as the fixed reason "timeout".
@@ -804,10 +807,10 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   page.on("requestfinished", onDone);
   page.on("requestfailed", onDone);
   const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= Math.max(since, marks.at(-1) ?? since) + causedMs);
-  const pending = (since) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < pickerLimits.inflight);
+  const pending = (since, maxAgeMs = pickerLimits.inflight) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < maxAgeMs);
   return {
     mark: (at) => marks.push(at),
-    inflight: (since) => pending(since).length,
+    inflight: (since, maxAgeMs) => pending(since, maxAgeMs).length,
     pending,
     // When the action's last caused request started or ended, or 0.
     lastAt: (since) => Math.max(0, ...caused(since).map((entry) => entry.endAt ?? entry.at)),
@@ -1427,6 +1430,9 @@ const pickerEvidence = async (s, pre, option) => {
   }
 };
 // Confirms the choice holds: shown, then still shown holdMs after the page's last request.
+// Once it has shown for holdMs, a request open for longOpen (2 s) or more, such as a long-poll, a
+// stream or a stalled beacon of the page's own that started just after the pick, is not the
+// pick's answer and holds it no longer.
 // Returns "kept", "reverted" (shown, then lost) or "absent" (never shown in time).
 const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, option)) => {
   let okSince = null;
@@ -1438,7 +1444,7 @@ const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, opti
     if (ok) {
       okSince ??= now;
       const lastRequest = s.net.lastAt(since);
-      if (!busy && now - okSince >= s.holdMs && now - lastRequest >= s.holdMs) return "kept";
+      if (now - okSince >= s.holdMs && s.net.inflight(since, pickerLimits.longOpen) === 0 && now - lastRequest >= s.holdMs) return "kept";
     } else {
       if (okSince !== null) return "reverted";
       if (busy) firstUntil = Math.max(firstUntil, now + s.holdMs);

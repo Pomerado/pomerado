@@ -984,6 +984,24 @@ test("pickValue's wait for the page to go quiet is bounded on a page that never 
   expect(Date.now() - started).toBeLessThan(9000);
 });
 
+test("pickValue's confirm stops waiting on a request of the page's that stays open", async ({ page }) => {
+  // Every 200 ms the page opens a request of its own to a new address, which the server holds
+  // open for 6 s, as a long-poll does; the pick sends none of them.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>let beat = 0; setInterval(() => fetch("/api/live?n=" + beat++), 200);</script>`,
+    () => ({ delayMs: 6000, body: {} }),
+  );
+  const started = Date.now();
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", fast);`)).toMatchObject({
+    result: { picked: true, label: "4" },
+  });
+  // The requests that started within a second of the pick hold the confirm until they have been
+  // open 2 s, about 3 s in all; waiting for them to end would take over 7 s.
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
 test("pickValue waits for debounced suggestions that show no loading sign", async ({ page }) => {
   await serve(page, `<form><label>Fruit <input id="fruit" autocomplete="off"></label><div class="suggestions"></div></form>
 <script>
