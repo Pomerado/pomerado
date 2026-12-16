@@ -14,9 +14,12 @@ interface PageCall {
 }
 
 const isLocator = (value: unknown): value is object =>
-  typeof value === "object" && value !== null && /^_?Locator$/u.test(value.constructor.name);
+  typeof value === "object" && value !== null && /^_?(?:Frame)?Locator$/u.test(value.constructor.name);
 
-/** `page`, with every call that returns a promise answered `roundTripMs` after the browser's own. */
+/**
+ * `page`, with every call that returns a promise, its locators' and frame locators' included,
+ * answered `roundTripMs` after the browser's own.
+ */
 const distant = (page: Page, roundTripMs: number) => {
   const calls: PageCall[] = [];
   const wrap = <T extends object>(target: T): T =>
@@ -76,7 +79,7 @@ const runCode = async (page: object, body: string, helpers: Record<string, unkno
 /**
  * Runs `body` after `waitCode`, with `page` `roundTripMs` from its browser. The body may measure a
  * read with `look(read)`, which says how many calls it sent and the round trips they cost, and
- * read `trips()`, the round trips of every call answered so far.
+ * read `trips()`, the round trips of every call answered so far, and `sent()`, the calls sent so far.
  */
 const runFar = async (page: Page, roundTripMs: number, body: string) => {
   const far = distant(page, roundTripMs);
@@ -87,7 +90,8 @@ const runFar = async (page: Page, roundTripMs: number, body: string) => {
     return { value, sent: calls.length, roundTrips: roundTrips(calls) };
   };
   const trips = () => roundTrips(far.calls);
-  return runCode(far.page, body, { look, trips });
+  const sent = () => far.calls.length;
+  return runCode(far.page, body, { look, trips, sent });
 };
 
 /** One look after an action at `outcomes` (names to page code), as the wait takes it. */
@@ -141,22 +145,57 @@ test.describe("the round trips of the outcome wait", () => {
     expect(look).toMatchObject({ sent: 6, roundTrips: 2 });
   });
 
-  test("before the action, what each outcome shows is noted at once", async ({ page }) => {
+  test("before the action, what the page's outcomes show is noted in one call, and a frame's in its own beside it", async ({
+    page,
+  }) => {
     await page.setContent(`<button id="save">Save</button><section id="answer"></section>
+      <iframe id="pay" srcdoc="<p class='paid'>Paid</p>"></iframe>
       <script>
-        document.querySelector("#save").onclick = () => { document.querySelector("#answer").innerHTML = '<p class="outcome7">Saved</p>'; };
+        document.querySelector("#save").onclick = () => setTimeout(() => { document.querySelector("#answer").innerHTML = '<p class="outcome7">Saved</p>'; }, 300);
       </script>`);
+    await page.frameLocator("#pay").locator(".paid").waitFor();
     const answer = await runFar(
       page,
       100,
       `let before;
-      const result = await waitForOutcomeResult({ ${locators(8)} }, {
-        action: () => { before = trips(); return page.locator("#save").click(); }, unchangedMs: 0,
+      const result = await waitForOutcomeResult({ paid: page.frameLocator("#pay").locator(".paid"), ${locators(8)} }, {
+        action: () => { before = { roundTrips: trips(), sent: sent() }; return page.locator("#save").click(); }, unchangedMs: 5000,
       });
       return { outcome: result.outcome, before };`,
     );
-    // The eight notes at once, then the page's progress signs.
-    expect(answer).toEqual({ outcome: "outcome7", before: 2 });
+    // The eight page outcomes in one call and the frame's in another, sent at once, then the
+    // page's progress signs. The frame showed Paid before the action, so it is no answer.
+    expect(answer).toEqual({ outcome: "outcome7", before: { roundTrips: 2, sent: 3 } });
+  });
+
+  test("before a commit's click, the site's messages, dialogs and text are read in one call", async ({ page }) => {
+    await page.setContent(`<button id="save">Save</button><section id="answer"></section>
+      <script>document.querySelector("#save").onclick = () => { document.querySelector("#answer").innerHTML = '<p class="outcome0">Saved</p>'; };</script>`);
+    const answer = await runFar(
+      page,
+      100,
+      `const __pomeradoCommitting = true;
+      let before;
+      const result = await waitForOutcomeResult({ ${locators(1)} }, {
+        action: () => { before = { roundTrips: trips(), sent: sent() }; return page.locator("#save").click(); }, unchangedMs: 0,
+      });
+      return { outcome: result.outcome, before };`,
+    );
+    // The outcome's note, then the site's messages in one read, then the page's progress signs.
+    expect(answer).toEqual({ outcome: "outcome0", before: { roundTrips: 3, sent: 3 } });
+  });
+
+  test("after a commit's click, the site's messages and its dialogs that say it ended the session are read in one call", async ({
+    page,
+  }) => {
+    await page.setContent(`<div role="dialog"><h2>Your session has expired</h2></div><p class="error">Payment failed</p>
+      <div role="dialog"><h2>Pick a seat</h2></div>`);
+    const look = await runFar(page, 100, `return await look(() => outcomeWaitSite.read(page));`);
+    expect(look).toMatchObject({
+      sent: 1,
+      roundTrips: 1,
+      value: { shown: [{ text: "Payment failed" }, { text: "Your session has expired" }], ended: false },
+    });
   });
 });
 
