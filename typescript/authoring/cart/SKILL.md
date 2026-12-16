@@ -250,7 +250,8 @@ where the host fills a card and the site takes a typed one, the host's card; on 
 only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
 box the page pre-ticks to save a card and read it back unticked, never asking about it. Take a
 saved address or payment method the caller names as the caller-input skill says, asking rather
-than refusing when it matches none or several. Read every saved address the page lists,
+than refusing when it matches none or several, each option labeled with everything the page shows
+for its entry so no two read alike. Read every saved address the page lists,
 opening a list it collapses behind a control, and when checkout opens on its address step with
 none selected, choose there the same way, never adding or editing an address to do so. Choose it
 for this order only, never adding or
