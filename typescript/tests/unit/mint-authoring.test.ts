@@ -1036,7 +1036,7 @@ it("has a write's last question before a commit that pays pass order, in any cha
     " ",
   );
   expect(writes).toContain(
-    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
+    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
   );
 });
 
@@ -1494,7 +1494,7 @@ it("has a write retry an expired quote once, which Guardian's reviews accept", a
   const texts = await renderedTexts("typescript/authoring");
   const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
   expect(writes).toContain(
-    "can expire before the commit, for example while the step waits for review or the caller's answer, and selecting it again can send back the quote the page already holds. So have the commit step, after the caller's yes to a purchase's final confirm asked right before it, go to the checkout page's URL again, since a reload can resend the form that loaded the page, or start the checkout again, right before its mark, then select the fresh quote, set again any earlier choice this may have reset, such as the tip or a declined add-on, and check the quote and those choices against the caller's limits, such as the cap and the same item or route, before the mark as above, all in that one step, or right before the card fill when the host fills the card.",
+    "can expire before the commit, for example while the step waits for review or the caller's answer, and selecting it again can send back the quote the page already holds. A hold that ran out, such as a reserved table's checkout timer, is the site's timer, never its refusal of the booking: never end the run as the site declining it on that page, but start the checkout again and choose the same slot once, as below; only a fresh look that shows the slot gone is that refusal. So have the commit step, after the caller's yes to a purchase's final confirm asked right before it, go to the checkout page's URL again, since a reload can resend the form that loaded the page, or start the checkout again, right before its mark, then select the fresh quote, set again any earlier choice this may have reset, such as the tip or a declined add-on, and check the quote and those choices against the caller's limits, such as the cap and the same item or route, before the mark as above, all in that one step, or right before the card fill when the host fills the card.",
   );
   expect(writes).toContain(
     "When the site answers the click by saying the quote expired or the price changed, with that proof that it created nothing, call `notCommitted` for the step with `{ siteRefused: true }`, refresh the quote the same way and check it again, then call `enteringCommit` again and click once more.",
@@ -2127,9 +2127,9 @@ it("renders the pinned standalone authoring", async () => {
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
-    ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
+    ["134495def615be164815ee4aed082d604d3e8193468c0f23b81d53305dfa705a", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["5b53a41dfff5341a7b57d5c2433516ce456561d48ad3fa36e295c20af51f0507", "caller-input"],
+    ["ef1a752b5c126409e02310143ed49f68eb17e612bb558235d9e023a8875e29c2", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],

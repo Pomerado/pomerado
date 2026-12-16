@@ -299,7 +299,18 @@ already asked for, or to solve a CAPTCHA.
      change it, and don't press again in a later step after a press failed, unless the
      host says the press never reached the site. Report it instead: a build ends with
      `report_blocked` naming it, and a run fails saying so, before the order's commit
-     mark when it can. A tool that pays never reads a field's
+     mark when it can. A booking whose site holds the slot only for minutes once its
+     checkout starts, such as a table held for 5 minutes, gets the cardholder's approval
+     before that hold whenever the page shows the amount due now before the step that
+     starts it: 0 for a card the site only holds, or a deposit shown on the slot with its
+     refund or cancellation terms. Ask the purchase's final confirm with that `total`,
+     call `approveCard({ total })` with the same amount, then in that same step choose the
+     slot, read the checkout's amount due now and, when it is that total, fill the card
+     and press pay as above; the fill asks the cardholder nothing more. When the
+     checkout's amount differs, press nothing and report it as above. A hold
+     that ran out is the site's timer, never its refusal (writes skill): choose the same
+     slot again once and go on the same way. With no such amount shown before the hold,
+     ask once the checkout shows it, as above. A tool that pays never reads a field's
      value or the page's markup, runs or plants code in the page, opens a DevTools
      session, takes an accessibility snapshot, screenshot or PDF of the page, records the
      page, or reads a request body, in any step: write every act step that way from the
