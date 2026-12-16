@@ -68,7 +68,8 @@ export interface InputRefusalDetail {
    * refused cursor's `expired`. Never page text. A kind ending `_unverified`, such as
    * `total_unverified`, says the script stopped before sending anything because the page didn't
    * show what it must check first, such as the final charge. That is never the caller's value, so
-   * a host may end it apart from the caller's input errors and check the tool.
+   * a host may end it apart from the caller's input errors and check the tool. It is not for the
+   * account's own state, such as an email address the site hasn't verified.
    */
   readonly kind?: string;
 }
