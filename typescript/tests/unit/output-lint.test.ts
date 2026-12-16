@@ -668,6 +668,8 @@ describe("advisory checks of the declared schemas", () => {
     expect(schemaChecks(undefined, output).sort()).toEqual([
       "maybe loose_text",
       "trip.legs[].carrier loose_text",
+      "trip.legs[].carrier required_item_field",
+      "trip.legs[].code required_item_field",
       "trip.tags[] loose_text",
     ]);
   });
@@ -812,6 +814,30 @@ describe("advisory checks of the declared schemas", () => {
         .filter((finding) => finding.endsWith("fixed_field"))
         .sort(),
     ).toEqual(["fee fixed_field", "tier fixed_field", "waived fixed_field"]);
+  });
+
+  it("flags a list item's required field other than its identity, a list, a flag or listed values", () => {
+    const output = contractJsonSchema(
+      Schema.Struct({
+        total: Schema.Number,
+        results: Schema.Array(
+          Schema.Struct({
+            productId: Schema.NonEmptyTrimmedString,
+            name: Schema.NonEmptyTrimmedString,
+            url: Schema.NonEmptyTrimmedString,
+            price: Schema.Number,
+            rating: Schema.NullOr(Schema.Number),
+            seller: Schema.optional(Schema.NonEmptyTrimmedString),
+            sponsored: Schema.Boolean,
+            kind: Schema.Literal("product", "group"),
+            badges: Schema.Array(Schema.NonEmptyTrimmedString),
+          }),
+        ),
+      }),
+    );
+    expect(
+      schemaChecks(undefined, output).filter((finding) => finding.endsWith("required_item_field")),
+    ).toEqual(["results[].price required_item_field"]);
   });
 
   it("never blocks, and reaches the publication notes beside the value checks", () => {

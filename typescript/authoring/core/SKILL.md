@@ -580,8 +580,9 @@ names, the record's identifier as the site shows it, and the context those depen
 shows it, such as dates, a party size or a location. Make each one required and non-null, typed
 so a value the code could not read fails the output check (`Schema.NonEmptyTrimmedString` for
 text, `Schema.Int` for a count), never optional, nullable or plain `Schema.Number`, whatever a
-description says, except as below and for a write's record later cancelled, refunded or deleted
-(publication skill). A run whose output fails its schema goes to repair.
+description says, except as below, for a list item's fields other than its identity (List items,
+below) and for a write's record later cancelled, refunded or deleted (publication skill). A run
+whose output fails its schema goes to repair.
 - The owner may settle a different form for every run: in the request's own explicit words, in
   an answer to your design question or in a task update, such as blank fields returned as empty
   strings. Publication review honours that decision as stated. Build it that way, and say in
@@ -598,8 +599,8 @@ description says, except as below and for a write's record later cancelled, refu
   when the request asks for a value some records' own pages genuinely don't show, prefer returning
   it this way, as not shown and saying so, over refusing; a price limit's check and refusal, a
   shown total and a purchase's confirm keep their rules.
-- Null never covers a needed value the page shows that the code failed to read: that throws
-  `OperationFailure` naming it. Never turn a read of one that found nothing into null
+- Outside a list's items (List items, below), null never covers a needed value the page shows
+  that the code failed to read: that throws `OperationFailure` naming it. Never turn a read of one that found nothing into null
   (`?.innerText ?? null`); a missing element is a failure, not an absence.
 - Before your first example, list the needed values. If the page may not show one, settle it
   then: find where the site shows it, on every layout its records use, or ask the owner.
@@ -665,7 +666,7 @@ not apply still end the call, as the rules above say, so tell a block from the r
 failure before listing it, as "An answer that lacks the data" says. In a call over several
 identifiers, list one the site's own answer refuses, removes or does not find as missing, and
 throw `InvalidInput` only when none was found. A part that holds a needed value makes its record
-missing. List each missing record or part apart from the ones returned, in the output's top-level
+missing, apart from a list's item (List items, below). List each missing record or part apart from the ones returned, in the output's top-level
 `missing` array: each entry's `key` is the record's identifier, its `part` names the part when
 only a part is missing, its `cause` is `site` only for the site's own answer about that record or
 part that the code names, and `read` for every other failure, and its `reason` says why. A record
@@ -673,6 +674,14 @@ returned without a listed part returns that part's fields null, and each record 
 strict as the rules here say. `missing` and a listed part's null fields are an exception to the
 rules here on unread, always-null and unfilled fields. Prefer fixing the read behind a `read`
 entry the build sees, as for a failing case.
+
+**List items.** In a list the output returns, such as search results, orders or listings, an
+item's identity is its name, id or link, and stays required. Type each of its other fields that a
+site might not show as nullable, a needed value included, such as an amount, a rating, stock or a
+date. When such a field can't be read on an item, keep the item with that field null, and say why
+in a short note field of the item when it helps. Leave out an item only when its identity can't be
+read, and count each one left out in a top-level `skipped_items`. Fail the run only when no item
+could be read; a block, a challenge or the site's rate limit still ends it, as above.
 
 **Optional sections (`include`).** Some parts of a page cost every run extra clicks or waits, or
 are large and repeated on every record: the filters, facets and sorts the site offers, each
@@ -715,15 +724,15 @@ Then, for every field:
 - Prefer parsing what the page shows into typed fields over returning a result row, card or
   itinerary as one text blob or summary, and keep every result row of the main list the page
   shows, up to the call's `limit` (pagination skill).
-- A new tool's build sees only some of a list's rows, so type each row field that is neither the
-  row's key nor a needed value as `Schema.NullOr(...)` and pass it to `waitForRows` as
-  `optional`; a row that lacks one stays in the list with that field null.
+- A new tool's build sees only some of a list's rows, so type each row field other than the row's
+  identity as `Schema.NullOr(...)` and pass it to `waitForRows` as `optional`; a row that lacks
+  one stays in the list with that field null (List items, above).
 - Read every output from the page or response on every run, so every returned field has
   observable support: never a literal, a default you invented, or a constant `null`, `[]`,
   `false`, `0` or fixed label where the page can show the value.
 - Return `null` for a field that is not a needed value only when this record's page lacks it,
   and an empty list only when the page shows none; never throw for either. When the code cannot
-  read a value the request needs, throw `OperationFailure` naming it; never return a
+  read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a
   placeholder, a label or another record's value in its place.
 - One field per fact, as the page states it, and variants as the dimensions and values the page
   lists.
