@@ -1415,7 +1415,7 @@ const lastWord = (key: string) =>
  * other than a true or false flag, a field only some of its record's alternatives declare, or one
  * named like an input field. `required_item_field`: a field of a list's items, required and not
  * nullable, other than the item's identity (a name, id, key, title, number or link, by its key's
- * last word), a list, a flag or a field that lists its values. None blocks: whether a field holds
+ * last word), a list, a flag, a field that lists its values or one of `missing`'s entries. None blocks: whether a field holds
  * a needed value is the publication review's judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
@@ -1444,6 +1444,7 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
       !field.nullable &&
       field.key !== undefined &&
       field.path.endsWith(`[].${field.key}`) &&
+      !field.path.startsWith("missing[]") &&
       !identityWords.has(lastWord(field.key)) &&
       field.shapes.length > 0 &&
       !field.shapes.some(

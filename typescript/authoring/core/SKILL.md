@@ -593,7 +593,7 @@ whose output fails its schema goes to repair.
   an input's value reuses that input's enum or pattern. Make a needed value optional or nullable
   only where the page may genuinely not show it. Trim every string you return from the site before
   returning it.
-- The one exception is a record whose own page genuinely does not show the value, such as an
+- Outside a list's items, the one exception is a record whose own page genuinely does not show the value, such as an
   item that is sold out and shows no amount, or a listing that shows no date yet. Then the value may be null only together with a
   field that says why, such as its availability, and both descriptions say so. In a new build,
   when the request asks for a value some records' own pages genuinely don't show, prefer returning
@@ -621,7 +621,7 @@ of no use to a caller.
   derive a value the page does not show, and where it shows one, such as a total or the record's
   own id, return the page's value over one the tool computes or takes from another field.
 - A field that is not a needed value is nullable, and it is null exactly when this record does
-  not show it.
+  not show it or, in a list's item, it can't be read.
 - Never declare a field the code does not read. A field that is always null, empty or fixed is
   not a disclosed limit: read it from the page, or leave the field out.
 - Return facts about the records, never about how the browser reached the page, such as the URL
@@ -644,8 +644,9 @@ of no use to a caller.
   that read empty while hidden. Prefer the page's embedded record data; otherwise open the section
   and read it back. Never guess a data key and fall back to null when it is missing.
 - Before your first example, see each nullable field filled on at least one record that should
-  have it. A field never seen filled is a wrong read: fix it or remove it. A field that says why a
-  value is absent rests on evidence that this record lacks it, never on a read that found nothing.
+  have it. A field never seen filled is a wrong read: fix it or remove it. Outside a list's items, a
+  field that says why a value is absent rests on evidence that this record lacks it, never on a
+  read that found nothing.
   In `finish_build` coverage, name for each nullable field a tested record where it was filled.
 - Return each fact once. Never add a field holding a whole row's or card's text beside the typed
   fields: give a fact they miss its own typed field, or offer the whole text only as the
@@ -671,7 +672,7 @@ missing, apart from a list's item (List items, below). List each missing record 
 only a part is missing, its `cause` is `site` only for the site's own answer about that record or
 part that the code names, and `read` for every other failure, and its `reason` says why. A record
 returned without a listed part returns that part's fields null, and each record returned stays as
-strict as the rules here say. `missing` and a listed part's null fields are an exception to the
+strict as the rules here say. `missing`, `skipped_items` and a listed part's null fields are an exception to the
 rules here on unread, always-null and unfilled fields. Prefer fixing the read behind a `read`
 entry the build sees, as for a failing case.
 
@@ -680,8 +681,9 @@ item's identity is its name, id or link, and stays required. Type each of its ot
 site might not show as nullable, a needed value included, such as an amount, a rating, stock or a
 date. When such a field can't be read on an item, keep the item with that field null, and say why
 in a short note field of the item when it helps. Leave out an item only when its identity can't be
-read, and count each one left out in a top-level `skipped_items`. Fail the run only when no item
-could be read; a block, a challenge or the site's rate limit still ends it, as above.
+read, and count each one left out in a top-level `skipped_items`. Fail the run only when the page shows
+items and none could be read; a block, a challenge or the site's rate limit still ends it, as
+above. A write's checks of the lines it changes or buys keep their rules.
 
 **Optional sections (`include`).** Some parts of a page cost every run extra clicks or waits, or
 are large and repeated on every record: the filters, facets and sorts the site offers, each
@@ -730,8 +732,8 @@ Then, for every field:
 - Read every output from the page or response on every run, so every returned field has
   observable support: never a literal, a default you invented, or a constant `null`, `[]`,
   `false`, `0` or fixed label where the page can show the value.
-- Return `null` for a field that is not a needed value only when this record's page lacks it,
-  and an empty list only when the page shows none; never throw for either. When the code cannot
+- Return `null` for a field that is not a needed value only when this record's page lacks it
+  or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot
   read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a
   placeholder, a label or another record's value in its place.
 - One field per fact, as the page states it, and variants as the dimensions and values the page
@@ -890,7 +892,8 @@ call: `readRows` and `waitForRows` read every returned row at once. A list of te
 page, such as bullets, highlights or option names, can hold blank entries the site renders
 invisibly: trim each entry and drop the empty ones, so one blank entry does not fail the result.
 A single text field that can be blank on some records is nullable, and its description says when
-(a needed value also takes a field that says why, as "Never loosen a value" says). Return a value
+(outside a list's items, a needed value also takes a field that says why, as "Never loosen a
+value" says). Return a value
 the site shows blank as null, never a question to the owner. Never select
 by a generated CSS class, a hashed or build-numbered name such as `.e-1a2b3c` or `.css-1x2y3z`:
 it changes on the site's next deploy.
@@ -1018,8 +1021,8 @@ A record read from the page is ready when each value you return is filled in and
 on two looks (`waitForValues`): two consecutive identical reads, the first included. Call it after a step
 that changed the page, and never again on a page nothing changed since. A list is ready when
 the rows you return, the first `limit` from the page's
-position (pagination skill), have their identifier and the values the request needs, filled in
-and reading the same twice (`waitForRows`); keeping every result row means every row up to that
+position (pagination skill), have their identity filled in, and each other field filled in or absent (`optional`; List
+items), reading the same twice (`waitForRows`); keeping every result row means every row up to that
 page size. A slot that is present but empty, a skeleton, `aria-busy` or reading "Loading…" is
 still loading, never absent; a slot with no identifier is not a result. A value still loading
 when the page stops progressing fails the run, optional or not: null is only for a field this

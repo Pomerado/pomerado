@@ -816,10 +816,13 @@ describe("advisory checks of the declared schemas", () => {
     ).toEqual(["fee fixed_field", "tier fixed_field", "waived fixed_field"]);
   });
 
-  it("flags a list item's required field other than its identity, a list, a flag or listed values", () => {
+  it("flags a list item's required field other than its identity, a list, a flag, listed values or a missing entry", () => {
     const output = contractJsonSchema(
       Schema.Struct({
         total: Schema.Number,
+        missing: Schema.Array(
+          Schema.Struct({ key: Schema.NonEmptyTrimmedString, reason: Schema.NonEmptyTrimmedString }),
+        ),
         results: Schema.Array(
           Schema.Struct({
             productId: Schema.NonEmptyTrimmedString,

@@ -144,7 +144,8 @@ Publication refuses a tool for any of these:
     evidence on the same page contradicts it for the same inputs: then it throws `OperationFailure`
     naming what that evidence shows ("Wrong failure");
   - a value one record lacks returns null where its field may be null, never a throw, unless it
-    is a needed value the page shows ("Wrong failure");
+    is a needed value the page shows outside a list's items ("Wrong failure"); a list item whose
+    field can't be read stays with it null ("List item read");
   - every applied filter or option is read back from the page as the value the site applied,
     such as the chosen option's label, never `true` ("Applied without readback");
   - a value chosen in a typeahead, combobox, dropdown, chip input or lookup dialog goes through
