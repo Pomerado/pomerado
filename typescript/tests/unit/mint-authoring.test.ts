@@ -2101,6 +2101,24 @@ it("has a URL input accept the site's link forms and a record found by name take
   );
 });
 
+// A checkout labeled each saved address with only part of what the page showed for it, so two of
+// a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
+// label hold everything the page shows for its entry, and its place in the list when two still
+// read alike, and the cart skill says so for a saved address or payment method.
+it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  expect(text("caller-input")).toContain(
+    "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
+  );
+  expect(text("caller-input")).toContain(
+    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+  );
+  expect(text("cart")).toContain(
+    "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
+  );
+});
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /*
@@ -2128,8 +2146,8 @@ it("renders the pinned standalone authoring", async () => {
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
-    ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["5b53a41dfff5341a7b57d5c2433516ce456561d48ad3fa36e295c20af51f0507", "caller-input"],
+    ["a6f2376ac27573e5767ec7dd1edb2e310a5fbc18d43040b40a44e89311d8635e", "cart"],
+    ["c44d338c39be091d09d6aaff82375aaf7d0bb2423e0ae66a007fd518a0491966", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
