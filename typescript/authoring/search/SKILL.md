@@ -111,8 +111,8 @@ without a click that a caller
 could reasonably use to choose among results, with full displayed values, and a maker or provider
 line in its own field. Return only the site's results for these inputs, with
 related or recommended items, the filters the site offers and each card's whole text only as
-`include` sections (core skill, optional sections). When only some cards show a fact, its field
-is nullable and null exactly on the cards that don't. A list of records whose fields are
+`include` sections (core skill, optional sections). Each field of a result other than its identity
+is nullable (core skill, list items). A list of records whose fields are
 user-defined, such as a CRM's or a table app's, follows the records skill for its output
 instead: a small default keyed by field name, with every other field through its inputs. Read
 the results once the rows you return

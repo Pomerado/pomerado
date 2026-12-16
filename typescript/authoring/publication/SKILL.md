@@ -69,7 +69,10 @@ Publication refuses a tool for any of these:
   did not return is refused (`contract_output_mismatch`). Values the request needs are required
   and non-null: never loosen one. Only a record whose own page shows no such value may return
   null, together with a field saying why; a description never excuses a nullable needed value,
-  and Guardian refuses a schema that makes one optional or nullable. The one write exception: when
+  and Guardian refuses a schema that makes one optional or nullable. A list's item is the
+  exception: its fields a site might not show, other than its identity, are nullable, and
+  Guardian refuses one that isn't, or a throw that fails the whole list over one item (core
+  skill, list items). The one write exception: when
   the commit's own response or page shows the write went through, and a later read-back of that
   same record shows it cancelled, refunded or deleted, a value that read-back can no longer show
   may be optional, and the field's description says so. No output is a constant
@@ -141,7 +144,8 @@ Publication refuses a tool for any of these:
     evidence on the same page contradicts it for the same inputs: then it throws `OperationFailure`
     naming what that evidence shows ("Wrong failure");
   - a value one record lacks returns null where its field may be null, never a throw, unless it
-    is a needed value the page shows ("Wrong failure");
+    is a needed value the page shows outside a list's items ("Wrong failure"); a list item whose
+    field can't be read stays with it null ("List item read");
   - every applied filter or option is read back from the page as the value the site applied,
     such as the chosen option's label, never `true` ("Applied without readback");
   - a value chosen in a typeahead, combobox, dropdown, chip input or lookup dialog goes through
