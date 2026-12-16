@@ -999,28 +999,30 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       );
   });
 
-  // Fails while Guardian sees only the request's intent: a substitute example or live test case on
-  // another example input the caller sent then reads as values the agent chose, and one naming a
-  // record the caller gave, such as an order number, is denied.
-  it("shows Guardian the other example inputs the caller sent with the request", async () => {
+  // Fails while Guardian sees only the request's intent and the other example inputs: an example
+  // or live test case on the caller's own example input, or on another the caller sent, then reads
+  // as values the agent chose once a compaction drops the earlier reviews, and is denied.
+  it("shows Guardian the caller's own example input and the others it sent with the request", async () => {
     const requests = readThenDecide({
       outcome: "allow",
       rationale: "Controlled source was read.",
       action: "read",
     });
+    const caller = { order: "SYNTHETIC-ORDER-1" };
     const others = [{ order: "SYNTHETIC-ORDER-2" }, { order: "SYNTHETIC-ORDER-3" }];
     await Effect.runPromise(
       makeGuardian(reviewer(markedUpstreamPolicy)).review(
         {
           ...pending,
           screenedInput: JSON.stringify(others[0]),
+          screenedCallerInput: JSON.stringify(caller),
           screenedOtherExampleInputs: JSON.stringify(others),
         },
         readEntrypoint,
       ),
     );
     expect(instructionsOf(requests[0])).toContain(
-      `trusted_request: ${JSON.stringify({ intent: pending.screenedIntent, otherExampleInputs: others })}`,
+      `trusted_request: ${JSON.stringify({ intent: pending.screenedIntent, exampleInput: caller, otherExampleInputs: others })}`,
     );
   });
 
