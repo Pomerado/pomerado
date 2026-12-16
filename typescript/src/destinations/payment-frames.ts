@@ -102,6 +102,9 @@ export const paymentFrameOrigins: readonly string[] = [
   // Cybersource: Microform Integration v2, its production host (Security Recommendations, frame-src):
   // https://developer.cybersource.com/docs/cybs/en-us/digital-accept-flex/developer/all/rest/digital-accept-flex/microform-integ-v2/microform-integ-next-steps/security-recommendations-v2.html
   "https://flex.cybersource.com",
+  // Spreedly: the iFrame payment form's number and CVV fields, served from its host
+  // (developer.spreedly.com, iFrame payment form and Securing iFrame CSP).
+  "https://core.spreedly.com",
 ];
 
 /**
