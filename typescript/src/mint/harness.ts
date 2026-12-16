@@ -418,8 +418,11 @@ const confirmMarks = (request: typeof AgentRequest.Type): ReadonlyMap<string, Co
   );
 const decodeAgentRequestJson = Schema.decodeUnknownEither(Schema.parseJson(AgentRequest));
 
-/** How the minter removes an account reference from the named part of a tool's definition. */
-const definitionFix = (section: string | undefined) =>
+/**
+ * How the minter removes an account reference from the named part of a tool's definition. A
+ * read's schema edit changes the source its example ran, so it runs the example again.
+ */
+const definitionFix = (section: string | undefined, write: boolean) =>
   section === "loginUrl"
     ? "Run authenticate again with the site's plain sign-in page as loginUrl, then call finish_build again with the same executionId."
     : section === "name" || section === "description" || section === "supportedVariants"
@@ -427,7 +430,7 @@ const definitionFix = (section: string | undefined) =>
       : section === "site"
         ? "Rewrite siteName and siteSummary in finish_build's metadata without it and call finish_build again with the same executionId."
         : section === "inputSchema" || section === "outputSchema" || section === "questions"
-          ? "Edit the operation's schemas and questions in its source without it, then call finish_build again with the same executionId."
+          ? `Edit the operation's schemas and questions in its source without it, then ${write ? "call finish_build again with the same executionId" : "run the example again and call finish_build with that new executionId"}.`
           : "Remove it from the metadata, the operation's schemas and questions, and the login URL, then call finish_build again with the same executionId.";
 
 /**
@@ -587,6 +590,8 @@ const newObservationReasons: ReadonlySet<string> = new Set([
   "live_test_cases_failing",
   // A case's output misses the tool's own output schema: fix every mismatch, then run the cases again.
   "output_schema_mismatch",
+  // A read's source changed after its example ran: run the example again on the current source.
+  "source_changed_since_example",
 ]);
 /**
  * Publication refusals the host asks about only once in an attempt: finishing again publishes.
@@ -612,6 +617,7 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "variants_unsupported",
   "contract_input_mismatch",
   "contract_output_mismatch",
+  "source_changed_since_example",
   "confirmation_undeclared",
   "commit_marks_undeclared",
   "commit_settings_invalid",
@@ -661,9 +667,11 @@ const refusalRecovery = (reason: string | undefined, write: boolean): Publicatio
   (writeCompletionReasons.has(reason) || (write && contractReasons.has(reason)))
     ? "write_completion"
     : reason !== undefined &&
-        newObservationReasons.has(reason) &&
-        // A write restores its inputs in the source and publishes its session's execution again.
-        !(write && reason === "input_contract_changed")
+        // A read's contract fix changes the source its example ran, so it needs a new example.
+        (newObservationReasons.has(reason) || contractReasons.has(reason)) &&
+        // A write restores its inputs in the source and publishes its session's execution again,
+        // and never runs its example again.
+        !(write && (reason === "input_contract_changed" || reason === "source_changed_since_example"))
       ? "new_observation"
       : "correct_source";
 /**
@@ -3755,6 +3763,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             { brokenInputs: error.brokenInputs ?? [] },
             inputContractChangedInstruction(buildEffect === "write"),
           );
+        if (error.reason === "source_changed_since_example" && buildEffect !== "write")
+          return reply(
+            error.code,
+            error.reason,
+            {},
+            "Not published: the source the entrypoint loads changed after the execution you named ran, and only code that ran publishes. Run the example again on the current source, then call finish_build with that new executionId.",
+          );
         if (error.reason === "tool_name_taken")
           return reply(
             error.code,
@@ -3828,7 +3843,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             error.code,
             error.reason,
             { section },
-            `Not published: the tool's ${section ?? "definition"} quotes this build's account reference, an opaque value the host gave this build to identify its login (such as an inspection's accountScope). It means nothing to a caller and is never published. ${definitionFix(section)} The existing example and result remain recorded.`,
+            `Not published: the tool's ${section ?? "definition"} quotes this build's account reference, an opaque value the host gave this build to identify its login (such as an inspection's accountScope). It means nothing to a caller and is never published. ${definitionFix(section, buildEffect === "write")} The existing example and result remain recorded.`,
           );
         }
         if (error.reason === "secret_handle") {
@@ -8300,7 +8315,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 // A gate refusal names its file and what matched there. It is the minter's to fix,
                 // never a review outage to retry.
                 if (error.publicationBlock !== undefined) {
-                  const feedback = publicationBlockFeedback(error.publicationBlock);
+                  const feedback = publicationBlockFeedback(
+                    error.publicationBlock,
+                    buildEffect === "write",
+                  );
                   // The file goes out as the minter knows it, under `file` below.
                   const block = Object.fromEntries(
                     Object.entries(error.publicationBlock).filter(([key]) => key !== "file"),

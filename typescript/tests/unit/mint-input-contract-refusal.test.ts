@@ -252,9 +252,9 @@ it("lets the minter run the example again with edited code after the refusal and
 });
 
 // The new reason changes nothing for the contract refusals beside it: each keeps its own
-// instruction, its own details and its source-fix recovery. Fails while a read's input mismatch
-// says to call again with the same executionId: its schema fix changes the source, which the old
-// example no longer proves.
+// instruction and its own details. A read's input mismatch says to run the example again and is
+// recorded as needing a new one: its schema fix changes the source, which the old example no
+// longer proves.
 it("keeps the existing contract refusals as they were beside the input contract refusal", async () => {
   const { recorded, publicationDecisions } = decisionLog();
   const answers: Record<string, unknown>[] = [];
@@ -281,7 +281,7 @@ it("keeps the existing contract refusals as they were beside the input contract 
   await f.run();
   expect(recorded.map(({ reason, recovery }) => [reason, recovery])).toEqual([
     ["output_obligation_weakened", "correct_source"],
-    ["contract_input_mismatch", "correct_source"],
+    ["contract_input_mismatch", "new_observation"],
     ["input_contract_changed", "new_observation"],
   ]);
   const [weakened, mismatch, changed] = answers.map((answer) => String(answer["instruction"]));
@@ -299,3 +299,33 @@ it("keeps the existing contract refusals as they were beside the input contract 
   }
   expect(changed?.endsWith(inputContractChangedInstruction(false))).toBe(true);
 });
+
+// A read publishes only the source its example ran. A host's refusal of source changed since the
+// example asks a read for that example again, and the host's record says a new one follows. A
+// write never runs again: it keeps the generic text and a source-fix recovery.
+it.each([
+  { effect: "read", purpose: "example", recovery: "new_observation", rerun: true },
+  { effect: "write", purpose: "act", recovery: "correct_source", rerun: false },
+] as const)(
+  "tells a $effect build refused for source changed since its example to rerun it: $rerun",
+  async ({ effect, purpose, recovery, rerun }) => {
+    const { recorded, publicationDecisions } = decisionLog();
+    const answers: Record<string, unknown>[] = [];
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...example, purpose });
+          answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
+        }),
+      { publicationDecisions, publish: () => Effect.fail(refusal("source_changed_since_example")) },
+    );
+    await f.run({ ...request, effect });
+    expect(answers[0]).toMatchObject({ reason: "source_changed_since_example" });
+    expect(
+      String(answers[0]?.["instruction"]).includes(
+        "Run the example again on the current source, then call finish_build with that new executionId.",
+      ),
+    ).toBe(rerun);
+    expect(recorded[0]).toMatchObject({ reason: "source_changed_since_example", recovery });
+  },
+);

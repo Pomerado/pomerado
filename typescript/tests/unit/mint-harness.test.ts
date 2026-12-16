@@ -1658,10 +1658,11 @@ it("records each publication decision, refused and published, through the host's
   );
 });
 
-// A contract mismatch is a source fix in a read, and a write the session did not demonstrate as
-// declared in a write build, which never runs the write again.
+// A contract mismatch needs a new example in a read, whose fix changes the source the example
+// ran, and is a write the session did not demonstrate as declared in a write build, which never
+// runs the write again.
 it.each([
-  { effect: "read", purpose: "example", recovery: "correct_source" },
+  { effect: "read", purpose: "example", recovery: "new_observation" },
   { effect: "write", purpose: "act", recovery: "write_completion" },
 ] as const)(
   "records a contract mismatch in a $effect build with recovery $recovery",
