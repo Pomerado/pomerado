@@ -136,9 +136,10 @@ const ScriptDelivery = Schema.Struct({
   to: Schema.optional(NameLine),
 });
 /**
- * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, and a
- * delivery's method, date and city and state, reach the caller on one line, and a long one
- * shortened (`cutTo`). An order that ships in several gives a list of deliveries, one per shipment.
+ * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
+ * delivery's method, date and city and state, and a preselected or unticked option's label, reach
+ * the caller on one line, and a long one shortened (`cutTo`). An order that ships in several gives
+ * a list of deliveries, one per shipment.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
@@ -146,6 +147,8 @@ const ScriptOrder = Schema.Struct({
   fees: Schema.optional(Schema.Array(Schema.Struct({ ...OrderFee.fields, name: NameLine }))),
   delivery: Schema.optional(Schema.Union(ScriptDelivery, Schema.Array(ScriptDelivery))),
   noFinalTotal: Schema.optional(Schema.Boolean),
+  selected: Schema.optional(Schema.Array(NameLine)),
+  unticked: Schema.optional(Schema.Array(NameLine)),
 });
 export type ScriptOrder = typeof ScriptOrder.Encoded;
 
@@ -699,7 +702,7 @@ export const makeScriptInput = (
           ...line,
           name: oneLine(line.name),
         });
-        const { fees, delivery, noFinalTotal, ...facts } = decoded.right;
+        const { fees, delivery, noFinalTotal, selected, unticked, ...facts } = decoded.right;
         // Each shipment's method, date and city and state is its own line.
         const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
           (given) => ({
@@ -717,6 +720,12 @@ export const makeScriptInput = (
           // that predates it.
           ...(fees === undefined || fees.length === 0 ? {} : { fees: fees.map(named) }),
           ...(noFinalTotal === true ? { noFinalTotal } : {}),
+          ...(selected === undefined || selected.length === 0
+            ? {}
+            : { selected: selected.map(oneLine) }),
+          ...(unticked === undefined || unticked.length === 0
+            ? {}
+            : { unticked: unticked.map(oneLine) }),
           ...(shipment === undefined
             ? {}
             : { delivery: more.length === 0 ? shipment : [shipment, ...more] }),

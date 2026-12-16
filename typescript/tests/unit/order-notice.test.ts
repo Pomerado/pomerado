@@ -100,6 +100,51 @@ describe("an order's notice", () => {
   });
 });
 
+describe("an order's preselected and unticked options", () => {
+  const lamp = {
+    currency: "USD",
+    items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+    total: "12.00",
+  };
+
+  // A long item name fills its own 200 characters, so the options the page served get sentences
+  // of their own, never a place inside the item's name.
+  it("names them in their own sentences after the order line, outside the item name's cap", () => {
+    const title = "x".repeat(200);
+    expect(
+      orderNotice(
+        decoded({
+          ...lamp,
+          items: [{ name: title, quantity: 1, price: "12.00" }],
+          selected: ["Synthetic one-year plan", 'Gift "receipt"'],
+          unticked: ["Share my details with a synthetic partner"],
+          shipping: "0.00",
+        }),
+      ),
+    ).toBe(
+      `Order: 1 × "${title}" at 12.00 USD each. Selected on the page: "Synthetic one-year plan"; "Gift \\"receipt\\"". Unticked on the page: "Share my details with a synthetic partner". Shipping: 0.00 USD. Total: 12.00 USD.`,
+    );
+    expect(orderNotice(decoded({ ...lamp, unticked: ["Save this card"] }))).toBe(
+      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Unticked on the page: "Save this card". Total: 12.00 USD.',
+    );
+    expect(orderNotice(decoded({ ...lamp, selected: [], unticked: [] }))).toBe(
+      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Total: 12.00 USD.',
+    );
+  });
+
+  it("take up to ten labels each, each one line of up to 200 characters", () => {
+    const labels = (count: number) => Array.from({ length: count }, (_, at) => `Synthetic box ${at}`);
+    for (const field of ["selected", "unticked"]) {
+      expect(refused({ ...lamp, [field]: labels(10) })).toBe(false);
+      expect(refused({ ...lamp, [field]: labels(11) })).toBe(true);
+      expect(refused({ ...lamp, [field]: ["x".repeat(200)] })).toBe(false);
+      expect(refused({ ...lamp, [field]: ["x".repeat(201)] })).toBe(true);
+      expect(refused({ ...lamp, [field]: [" "] })).toBe(true);
+      expect(refused({ ...lamp, [field]: "Synthetic box" })).toBe(true);
+    }
+  });
+});
+
 describe("an order's card", () => {
   const table = {
     currency: "USD",
@@ -327,6 +372,36 @@ describe("a script's purchase confirm", () => {
     expect(Object.keys(request.order)).toEqual(["currency", "items", "total"]);
     expect(asked({ ...request.order, noFinalTotal: false }).request?.order).toEqual(request.order);
     expect(request.notice).toBe('Order: 3 × "Synthetic shake" at 4.99 USD each. Total: 14.97 USD.');
+  });
+
+  it("puts each preselected or unticked label on one line, shortens a long one and leaves out an empty list", () => {
+    const lamp = {
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+      total: "12.00",
+    };
+    const { result, request } = asked({
+      ...lamp,
+      selected: ["  Synthetic\n one-year plan "],
+      unticked: ["x".repeat(300)],
+    });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(request.order?.selected).toEqual(["Synthetic one-year plan"]);
+    expect(request.order?.unticked).toEqual([`${"x".repeat(199)}…`]);
+    expect(request.notice).toBe(
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Selected on the page: "Synthetic one-year plan". Unticked on the page: "${"x".repeat(199)}…". Total: 12.00 USD.`,
+    );
+    expect(asksAsDeclared(request, declared)).toBe(true);
+    // The notice without them is the script's text, not the host's.
+    const without = 'Order: 1 × "Synthetic lamp" at 12.00 USD each. Total: 12.00 USD.';
+    expect(asksAsDeclared({ ...request, notice: without }, declared)).toBe(false);
+    // A host that predates them refuses the keys, so empty lists are left out.
+    const empty = asked({ ...lamp, selected: [], unticked: [] }).request;
+    expect(empty?.order && Object.keys(empty.order)).toEqual(["currency", "items", "total"]);
+    expect(empty?.notice).toBe(without);
+    const blank = asked({ ...lamp, unticked: [" "] }).result;
+    expect(Either.isLeft(blank) && blank.left.message).toContain("order.unticked[0]");
   });
 
   // A page that shows each item's price but no final total before the purchase click still asks
