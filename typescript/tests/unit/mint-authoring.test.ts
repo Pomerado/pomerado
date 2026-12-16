@@ -2125,7 +2125,7 @@ it("renders the pinned standalone authoring", async () => {
     ["8d2f064241d05a35c931bea61cfc75473bcbef7a89783cb7e104115a8165e982", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
-    ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
+    ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
     ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
     ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
