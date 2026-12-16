@@ -1803,6 +1803,14 @@ it.each([
     step: { refusalRationale: ownOptionRationale },
     absent: "refusalInstruction",
   },
+  {
+    refusal: publicationRefused("source_changed_since_example"),
+    reason: "source_changed_since_example",
+    step: {
+      refusalInstruction: expect.stringContaining("Run the example again on the current source"),
+    },
+    absent: "refusalRationale",
+  },
 ])(
   "refuses the first host_refused after a $refusal.code naming $reason, which names its fix, and accepts a second",
   async ({ refusal, reason, step, absent }) => {
@@ -1841,10 +1849,7 @@ it.each([
 
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
-it.each([
-  { refusal: "no_match_case_untested" },
-  { refusal: "source_changed_since_example" },
-])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
+it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
   const explanation = "A Pomerado check refused publication, so no tool was published.";
   const f = await fixture(
     (_request, index) =>

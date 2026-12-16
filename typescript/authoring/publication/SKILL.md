@@ -64,9 +64,9 @@ Publication refuses a tool for any of these:
 
 - **Schemas.** The input schema accepts exactly what the code accepts, every input and output
   field has its own description, every output field is typed and each constraint has a JSON
-  Schema form (core skill, the input schema). A read's schemas come from current source, so
-  fix one there, run the example again and call with that new `executionId`; a required output
-  field its example did not return is refused (`contract_output_mismatch`). Values the request needs are required
+  Schema form (core skill, the input schema). Fix a read's schema in source, run the example
+  again and call with that new `executionId`; a required output field its example did not
+  return is refused (`contract_output_mismatch`). Values the request needs are required
   and non-null: never loosen one. Only a record whose own page shows no such value may return
   null, together with a field saying why; a description never excuses a nullable needed value,
   and Guardian refuses a schema that makes one optional or nullable. The one write exception: when

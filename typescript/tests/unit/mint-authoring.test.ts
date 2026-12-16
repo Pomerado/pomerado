@@ -2151,7 +2151,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["6e306254ef74943bc8151bfedfda63c643aa2ff76552063a0756593989a7fa00", "core"],
+    ["c58f5b4fd960c3520829635794abc31cbc83c5af1fa1403425cf904a2c4c881f", "core"],
     ["8d2f064241d05a35c931bea61cfc75473bcbef7a89783cb7e104115a8165e982", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
@@ -2160,7 +2160,7 @@ it("renders the pinned standalone authoring", async () => {
     ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
     ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
     ["f149bfdb8e909bb7e02ef62b5179910b4b2f8b5c319bae04c24cdf735bfe5aca", "caller-input"],
-    ["06aa9b2011fc6d1d34ceef8def5cd57de87771f6e9ab6cc793eaf332922cefae", "publication"],
+    ["0e697c7d3c1cb11e95c8a583887202222f7c808dc77651d2e57807d46279343d", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);
@@ -2379,8 +2379,8 @@ it("renders the pinned standalone input-feedback instructions", () => {
       ]),
     ),
   ).toStrictEqual([
-    ["35632e9a6e5625a8afd864cdcee6cde0d32bceaa15c18057c3ba00c9bddd86ff", "read, 1 left"],
-    ["e15eceaa4382d2b443ad1d99d4b1b64982d74faba6601ceb0fe764925985f818", "read, 0 left"],
+    ["1a94b79fa24a04688858a40ff9dd2ac9032513c1db0a66f80f8df74897324826", "read, 1 left"],
+    ["8e76f66af49b8d1b3f11a878ffccacdb3c1130d296d94fdd95dcf18d63b8c5af", "read, 0 left"],
     ["69251e38f92d913fa76481a0b64b8e1e7fdcc432343f7aee27f05d5c75854e61", "write, 1 left"],
     ["aa9c3a9e371b8e866c38261effae2900476899a5f63d8bea12da3c15775c30f5", "write, 0 left"],
   ]);

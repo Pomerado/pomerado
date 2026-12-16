@@ -301,27 +301,31 @@ it("keeps the existing contract refusals as they were beside the input contract 
 });
 
 // A read publishes only the source its example ran. A host's refusal of source changed since the
-// example asks for that example again, and the host's record says a new one follows.
-it("tells a read to run its example again when the host refuses source changed since it", async () => {
-  const { recorded, publicationDecisions } = decisionLog();
-  const answers: Record<string, unknown>[] = [];
-  const f = await fixture(
-    (turn) =>
-      Effect.gen(function* () {
-        yield* turn.actions.execute(example);
-        answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
-      }),
-    { publicationDecisions, publish: () => Effect.fail(refusal("source_changed_since_example")) },
-  );
-  await f.run();
-  expect(answers[0]).toMatchObject({ reason: "source_changed_since_example" });
-  expect(
-    String(answers[0]?.["instruction"]).endsWith(
-      "Run the example again on the current source, then call finish_build with that new executionId.",
-    ),
-  ).toBe(true);
-  expect(recorded[0]).toMatchObject({
-    reason: "source_changed_since_example",
-    recovery: "new_observation",
-  });
-});
+// example asks a read for that example again, and the host's record says a new one follows. A
+// write never runs again: it keeps the generic text and a source-fix recovery.
+it.each([
+  { effect: "read", purpose: "example", recovery: "new_observation", rerun: true },
+  { effect: "write", purpose: "act", recovery: "correct_source", rerun: false },
+] as const)(
+  "tells a $effect build refused for source changed since its example to rerun it: $rerun",
+  async ({ effect, purpose, recovery, rerun }) => {
+    const { recorded, publicationDecisions } = decisionLog();
+    const answers: Record<string, unknown>[] = [];
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...example, purpose });
+          answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
+        }),
+      { publicationDecisions, publish: () => Effect.fail(refusal("source_changed_since_example")) },
+    );
+    await f.run({ ...request, effect });
+    expect(answers[0]).toMatchObject({ reason: "source_changed_since_example" });
+    expect(
+      String(answers[0]?.["instruction"]).includes(
+        "Run the example again on the current source, then call finish_build with that new executionId.",
+      ),
+    ).toBe(rerun);
+    expect(recorded[0]).toMatchObject({ reason: "source_changed_since_example", recovery });
+  },
+);

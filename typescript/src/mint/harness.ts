@@ -617,6 +617,7 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "variants_unsupported",
   "contract_input_mismatch",
   "contract_output_mismatch",
+  "source_changed_since_example",
   "confirmation_undeclared",
   "commit_marks_undeclared",
   "commit_settings_invalid",
@@ -668,8 +669,9 @@ const refusalRecovery = (reason: string | undefined, write: boolean): Publicatio
     : reason !== undefined &&
         // A read's contract fix changes the source its example ran, so it needs a new example.
         (newObservationReasons.has(reason) || contractReasons.has(reason)) &&
-        // A write restores its inputs in the source and publishes its session's execution again.
-        !(write && reason === "input_contract_changed")
+        // A write restores its inputs in the source and publishes its session's execution again,
+        // and never runs its example again.
+        !(write && (reason === "input_contract_changed" || reason === "source_changed_since_example"))
       ? "new_observation"
       : "correct_source";
 /**
@@ -3761,7 +3763,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             { brokenInputs: error.brokenInputs ?? [] },
             inputContractChangedInstruction(buildEffect === "write"),
           );
-        if (error.reason === "source_changed_since_example")
+        if (error.reason === "source_changed_since_example" && buildEffect !== "write")
           return reply(
             error.code,
             error.reason,
