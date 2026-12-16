@@ -31,7 +31,12 @@ import {
 } from "./files.js";
 import type { SignInRejectionMarker } from "./sign-in-rejection.js";
 import type { ListHost } from "./list-host.js";
-import { ScriptCardFillAnswer, ScriptCardFillRequest } from "./script-card-fill.js";
+import {
+  ScriptCardApprovalAnswer,
+  ScriptCardApprovalRequest,
+  ScriptCardFillAnswer,
+  ScriptCardFillRequest,
+} from "./script-card-fill.js";
 import {
   CredentialsRejected,
   OperationFailure,
@@ -211,6 +216,23 @@ export interface KernelOperationContext<
   readonly fillCard: (step: ScriptCardFillRequest) => Promise<{
     readonly outcome: "filled";
     readonly fields: readonly { readonly slot: string; readonly status: string }[];
+  }>;
+  /**
+   * Gets the cardholder's approval of the payment a later `fillCard` makes, before the step that
+   * starts the site's timed hold, such as choosing a slot whose checkout holds a table for a few
+   * minutes, on a host that fills the card from a payment method. Pass the total that `fillCard`
+   * will pass, the amount due now the page shows before that step (0 for a card the site only
+   * holds), right after the caller's yes to the purchase's final confirm with that total. The host
+   * asks the cardholder now, and clicks and types nothing. Then choose the slot, read the
+   * checkout, and call `fillCard` with the same total and press pay, in the same step: a fill on
+   * this site with that total uses the approval without asking again while it lasts, 30 minutes,
+   * also after the hold lapsed and the same slot was chosen again. It returns `{ approved: true }`,
+   * or `{ approved: false }` on a host that asks only at the fill, which then asks as before. It
+   * throws `OperationFailure`, with nothing charged, when the cardholder declined or let the
+   * approval lapse, or the host refused the total.
+   */
+  readonly approveCard: (request: ScriptCardApprovalRequest) => Promise<{
+    readonly approved: boolean;
   }>;
   /**
    * One runtime-written call that waits up to 30 s for Kernel's solver to clear a bot challenge,
@@ -470,6 +492,14 @@ interface ScriptBrowser {
    * answers behind the handles into the named fields, or says why not, with no value in either.
    */
   readonly cardFill?: (request: ScriptCardFillRequest) => Promise<ScriptCardFillAnswer>;
+  /**
+   * The host's card approval ahead of a fill, bound only by a host that fills a payment method and
+   * can ask its cardholder before the checkout shows: it asks the cardholder to approve the total
+   * now, or says why not, with no value in either.
+   */
+  readonly cardApproval?: (
+    request: ScriptCardApprovalRequest,
+  ) => Promise<ScriptCardApprovalAnswer>;
   /** Hosted HTTP authoring diagnostics; native browser scripts use the portable errors. */
   readonly scriptError?: (error: unknown, dispatch: Dispatch) => OperationFailure;
   /** The host's file service for this run, bound only when the host moves files. */
@@ -865,6 +895,38 @@ const scriptFillCard =
     }
   };
 
+/**
+ * The context's `approveCard` over the host's card approval. A host without one, or an offline
+ * run, approves nothing ahead, so the fill asks as before; a refusal charged nothing.
+ */
+const scriptApproveCard =
+  (
+    options: ScriptBrowser & { readonly deadline: Deadline },
+  ): KernelOperationContext<unknown>["approveCard"] =>
+  async (step) => {
+    const request = Schema.decodeUnknownEither(ScriptCardApprovalRequest)(step, {
+      onExcessProperty: "error",
+    });
+    if (Either.isLeft(request))
+      throw new OperationFailure(
+        "approveCard takes the total its fillCard will pass, as { total: { amount, currency } }",
+        { dispatch: "not_sent" },
+      );
+    const cardApproval = options.cardApproval;
+    if (cardApproval === undefined || options.offline === true) return { approved: false };
+    const resume = options.deadline.suspend();
+    try {
+      const answer = Schema.decodeUnknownSync(ScriptCardApprovalAnswer)(
+        await cardApproval(request.right),
+      );
+      if (answer.outcome === "refused")
+        throw new OperationFailure(answer.message, { dispatch: "not_sent" });
+      return { approved: answer.outcome === "approved" };
+    } finally {
+      resume();
+    }
+  };
+
 /** Builds the context the runtime hands a Kernel script. */
 const makeKernelOperationContext = <Input>(
   options: ScriptBrowser & {
@@ -942,6 +1004,7 @@ const makeKernelOperationContext = <Input>(
     askOne: scriptAskOne(ask),
     handOff: scriptHandOff(ask, options.questions),
     fillCard: scriptFillCard(options),
+    approveCard: scriptApproveCard(options),
     files: scriptFiles(options),
     waitPastChallenge: async ({ ready }) => {
       // The SDK accepts only a whole-millisecond request timeout.
@@ -1263,6 +1326,8 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
             calls += 1;
             return afterSignIn(() => context.fillCard(step));
           },
+          // An approval reads the page's address, so it waits for a sign-in under way too.
+          approveCard: (request) => afterSignIn(() => context.approveCard(request)),
           // Placing a file is a browser call: it waits for a sign-in under way and counts as one.
           files: {
             ...context.files,
