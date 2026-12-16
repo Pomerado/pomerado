@@ -339,9 +339,11 @@ already asked for, or to solve a CAPTCHA.
      drop or mask any a label shows, such as a saved card's last four.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
-   reads; the label of an item's offer, by seller or listing, names everything that differs
-   between the offers as the page shows it, condition included, not only seller and price.
-   Values are unique within a question. Take each option from the items the page
+   reads, with everything the page shows for its entry; the label of an item's offer, by
+   seller or listing, names everything that differs between the offers as the page shows it,
+   condition included, not only seller and price. A host may refuse a choice whose labels read
+   alike, ignoring case, accents and spacing: when two still do, add each one's place in the
+   page's list, as `entry N of M`. Values are unique within a question. Take each option from the items the page
    lists for that choice, never from other text on the page. Offer only options the page
    will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
    the run; the caller sees only the label. Mark an option that stops the write with
