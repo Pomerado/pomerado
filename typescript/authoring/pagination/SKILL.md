@@ -11,6 +11,10 @@ the request asks for the whole list in one result. A caller that wants more call
 same inputs and that cursor. No browser stays open between calls: each call is a fresh run that
 rebuilds its position from the cursor alone, signed in or not.
 
+The same holds for a list inside a larger answer, beside another list or within a record. The
+contract pages one list per tool, so return a second such list from a tool of its own, and never
+return the rows that show as the whole list.
+
 ## The contract
 
 Spread `listInputFields` into the input schema's fields and `listOutputFields` into the output

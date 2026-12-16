@@ -383,7 +383,7 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // minter reads it off the page.
   [
     "core",
-    "never just the example's value. The example's values are one case, never limits. A form can open filled in from an earlier search: first set or clear every field the code fills, and don't rely on what a field showed before. - Prefer keying only on what the caller asked for. A detail that changes from one listing to the next, such as a seating label or a room name, shouldn't decide whether the tool books or refuses unless the caller chose it. A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page. - Read results for every option the schema lists. When an option leads to a page with a different structure (other fields or sections), handle that layout too, and on a read signed out run it live as a test case (testing skill); an option that only reorders or filters the same rows needs no case of its own. Never return results for another option in its place. - A repair that finds a declared input broken, never applied or always reported unsupported fixes it in the same repair, whether or not a caller is waiting. Keeping a tool's contract means every input and output it declares works, not leaving a broken one as it was. An input whose description starts \"By design:\" is applied in the use it records, a caller's decision: keep that use and its description word for word, and change them only after asking the same design question again (the input schema, \"Inputs that tailor the answer\"). - Prefer fixing the whole class of a failure over its one instance: when the page requires a control the input has no value for, prefer making every such control a declared caller question with the page's live options over throwing for it. - Never derive a format from one sample: not an input format, an element key, a selector, a URL path or a label. A key the page showed for the example's value says nothing about the next value, as when a calendar keyed December 3 as `12-3-2026` where the tool expected `12-03-2026`. Read the format off the page for the value you need, such as the day cell whose visible label or accessible name is the caller's date, or a key the page itself lists, never a key rebuilt from the one you saw. - Inputs are values a caller knows",
+    "never just the example's value. The example's values are one case, never limits. A form can open filled in from an earlier search: first set or clear every field the code fills, and don't rely on what a field showed before. - Prefer keying only on what the caller asked for. A detail that changes from one listing to the next, such as a seating label or a room name, shouldn't decide whether the tool books or refuses unless the caller chose it. A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page. When a build, repair or change edits a tool, it may drop a check that repeats an earlier check of the same fact that the tool makes on every run that reaches it, with no action, navigation, reload or question between them. A re-check another skill asks for before a fill, a press or a commit is never such a repeat. Name in `finish_build` coverage each dropped check and the check that covers it. - Read results for every option the schema lists. When an option leads to a page with a different structure (other fields or sections), handle that layout too, and on a read signed out run it live as a test case (testing skill); an option that only reorders or filters the same rows needs no case of its own. Never return results for another option in its place. - A repair that finds a declared input broken, never applied or always reported unsupported fixes it in the same repair, whether or not a caller is waiting. Keeping a tool's contract means every input and output it declares works, not leaving a broken one as it was. An input whose description starts \"By design:\" is applied in the use it records, a caller's decision: keep that use and its description word for word, and change them only after asking the same design question again (the input schema, \"Inputs that tailor the answer\"). - Prefer fixing the whole class of a failure over its one instance: when the page requires a control the input has no value for, prefer making every such control a declared caller question with the page's live options over throwing for it. - Never derive a format from one sample: not an input format, an element key, a selector, a URL path or a label. A key the page showed for the example's value says nothing about the next value, as when a calendar keyed December 3 as `12-3-2026` where the tool expected `12-03-2026`. Read the format off the page for the value you need, such as the day cell whose visible label or accessible name is the caller's date, or a key the page itself lists, never a key rebuilt from the one you saw. - Inputs are values a caller knows",
   ],
   // The minter reads the never-loosened needed values, the facts a caller could use, typed output
   // and kept rows before it writes the schema and the parser, so a fact the code could not read
@@ -1036,7 +1036,7 @@ it("has a write's last question before a commit that pays pass order, in any cha
     " ",
   );
   expect(writes).toContain(
-    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
+    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
   );
 });
 
@@ -1187,7 +1187,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
   for (const line of [
     "When the site has other cart tools (the core skill, `reference/site-tools.json`), prefer carrying over their handling of the page states this tool shares with them.",
     "Run each refusal of the caller's own input as soon as the page shows what it needs, before any check of the page's state that fails the run.",
-    "Check only the options the tool sets or the caller asked for; read any other preselected option, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in the confirm, rather than failing.",
+    "Check only the options the tool sets or the caller asked for, never every checked box, and never fail or refuse because the page served one ticked. Before the purchase's final confirm, untick with one click a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it. Name each box unticked so in the confirm's `order` as `unticked`, and one that won't stay unticked as `selected`, leaving the caller to decide at the confirm. Read any other preselected option, a radio or required choice included, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in `order` as `selected`, rather than failing.",
     "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows each item's price but no final total before it, check the limit against the goods price, each item's price times its quantity, plus every shipping or other charge the page shows for the purchase, leaving out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is over it; never require a full pricing summary for the limit. The confirm's `order` then gives that amount as its `total`, with `noFinalTotal: true`, each shown charge on its own line, such as `shipping` or `fees`, and no `tax`. Say plainly in a refusal or output that reports the amount that it is not the full total and that tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
     "Where the build runs test cases (testing skill), prefer including an item already in the cart, an item the site shows as unavailable, an item shown at a discounted price and an item the site's search shows twice, and, for a checkout, a cart under the store's minimum, a store that is closed or not delivering now, and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on without it.",
     "and return the state the site shows, in its own words, before any commit mark,",
@@ -1195,6 +1195,15 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     'A delivery speed left unset, or asked for as "standard", takes the free option the page offers that arrives soonest, for each shipment, in place of the tier the site presents as standard; with no free option, ask the caller to choose among the offered options, each with its fee where the page shows it, and an option to stop that orders nothing, rather than refusing.',
   ]) {
     expect(text("cart")).toContain(line);
+  }
+  // A box the page served ticked is unticked or named, never a reason to fail, and the confirm
+  // names it outside any item's name.
+  for (const line of [
+    "every pre-checked box, such as one that saves the payment details, with any question about them answered, and untick a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it. Then fill the card",
+    "which everyone sees unmasked, so never the recipient, street, unit, ZIP, an email or phone number or a card's details.",
+    "and `selected` and `unticked`, up to 10 labels each of the options the page served preselected that the tool left as served and of the boxes it unticked (cart skill),",
+  ]) {
+    expect(text("caller-input")).toContain(line);
   }
   expect(text("caller-input")).toContain(
     "`available` lists only values the caller could send back unchanged in that field, each on its own, and a range goes in the message. When a refusal lists choices, list the site's standalone named options before entries from a broader list or picker.",
@@ -1494,7 +1503,7 @@ it("has a write retry an expired quote once, which Guardian's reviews accept", a
   const texts = await renderedTexts("typescript/authoring");
   const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
   expect(writes).toContain(
-    "can expire before the commit, for example while the step waits for review or the caller's answer, and selecting it again can send back the quote the page already holds. So have the commit step, after the caller's yes to a purchase's final confirm asked right before it, go to the checkout page's URL again, since a reload can resend the form that loaded the page, or start the checkout again, right before its mark, then select the fresh quote, set again any earlier choice this may have reset, such as the tip or a declined add-on, and check the quote and those choices against the caller's limits, such as the cap and the same item or route, before the mark as above, all in that one step, or right before the card fill when the host fills the card.",
+    "can expire before the commit, for example while the step waits for review or the caller's answer, and selecting it again can send back the quote the page already holds. A hold that ran out, such as a reserved table's checkout timer, is the site's timer, never its refusal of the booking: never end the run as the site declining it on that page, but start the checkout again and choose the same slot once, as below; only a fresh look that shows the slot gone is that refusal. So have the commit step, after the caller's yes to a purchase's final confirm asked right before it, go to the checkout page's URL again, since a reload can resend the form that loaded the page, or start the checkout again, right before its mark, then select the fresh quote, set again any earlier choice this may have reset, such as the tip or a declined add-on, and check the quote and those choices against the caller's limits, such as the cap and the same item or route, before the mark as above, all in that one step, or right before the card fill when the host fills the card.",
   );
   expect(writes).toContain(
     "When the site answers the click by saying the quote expired or the price changed, with that proof that it created nothing, call `notCommitted` for the step with `{ siteRefused: true }`, refresh the quote the same way and check it again, then call `enteringCommit` again and click once more.",
@@ -1542,7 +1551,7 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
     "The host fills the card and clicks nothing, so the step that calls `fillCard` goes straight on to every press after it, under the write's commit rules: any submit that sends the card, then pay. The host reviews that whole step before the cardholder approves, then runs it through with no other review.",
   );
   expect(flat("caller-input")).toContain(
-    "then fill the card and press pay in that one step, with no question between them unless the checkout itself requires one.",
+    "Then fill the card and press pay in that one step, with no question between them unless the checkout itself requires one.",
   );
   expect(flat("caller-input")).toContain(
     "such as a pickup time that moved from 12:15 to 12:30, don't go back to change it, and don't press again in a later step after a press failed, unless the host says the press never reached the site. Report it instead: a build ends with `report_blocked` naming it, and a run fails saying so, before the order's commit mark when it can.",
@@ -1632,7 +1641,7 @@ it("has a tool wait once, read once, set each choice once and keep its guards wh
     "Don't probe for things a page usually lacks, such as an empty-state message; check for them in the same wait or read as the expected state",
     "at least 30 s on a wait for something the step needs to draw or load",
     "To confirm a write, prefer the replies the site's own page already makes, observed passively, over reopening a page, and never fetch or send a request yourself to do it.",
-    "Speed never removes a refusal, a check, a question or a spending limit, nor a write's fallback. A read may drop a fallback its test cases prove unnecessary: a case where the fallback fires, such as an empty result or a refused value, shows the main path already gives its answer there. Each run that falls back to the browser spends about 30 to 60 s. On an uncertain write result, wait again and never repeat the click.",
+    "Speed never removes a refusal, a check, a question or a spending limit, nor a write's fallback, apart from a check that repeats an earlier check of the same fact that the tool makes on every run that reaches it, with nothing between them that could change it (above). A read may drop a fallback its test cases prove unnecessary: a case where the fallback fires, such as an empty result or a refused value, shows the main path already gives its answer there. Each run that falls back to the browser spends about 30 to 60 s. On an uncertain write result, wait again and never repeat the click.",
     "Check once, on the example while you build, that it matches what the page shows; the tool then reads each value once, from that data, with no wait for its rendered copy and no second read of the page to confirm it. A data response is whole when it arrives, so `waitForValues` and `waitForRows` are for values read from the page.",
   ]) {
     expect(text("core")).toContain(sentence);
@@ -1712,7 +1721,10 @@ it("has every tool's checks guard only what the caller asked for or the tool cha
     "A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page.",
   );
   expect(text("writes")).toContain(
-    "An add-on toggle, a pre-selected paid option or a lone saved payment method or address is still a choice to ask about.",
+    "An add-on toggle, a pre-selected paid option or a lone saved payment method or address is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A purchase's script unticks without asking (cart skill) a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+  );
+  expect(text("forms")).toContain(
+    "A purchase still unticks without asking (cart skill) a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
   );
   expect(text("writes")).toContain(
     'check the total, or, with no final total, the goods price and shown charges (the cart skill\'s "Minimums and refusals", for any purchase), against any limit the input sets, stop when the page shows a paid option selected that neither the input nor an answer settles, and check the items, address and payment.',
@@ -2101,6 +2113,24 @@ it("has a URL input accept the site's link forms and a record found by name take
   );
 });
 
+// A checkout labeled each saved address with only part of what the page showed for it, so two of
+// a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
+// label hold everything the page shows for its entry, and its place in the list when two still
+// read alike, and the cart skill says so for a saved address or payment method.
+it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  expect(text("caller-input")).toContain(
+    "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
+  );
+  expect(text("caller-input")).toContain(
+    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+  );
+  expect(text("cart")).toContain(
+    "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
+  );
+});
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /*
@@ -2121,15 +2151,15 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["aee6c801e78e887394c2affed724ae93bbf5a481b13c495178f4199b777244f7", "core"],
+    ["9199205a74dec945860f7418fec8401d8f26713457cb59d99d1fb4a3660a54ab", "core"],
     ["8d2f064241d05a35c931bea61cfc75473bcbef7a89783cb7e104115a8165e982", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
-    ["1fcc867cd16c8b52fb2ac8030d231b5b87d4eda5a0720b1a0ebeabfe5bab7684", "pagination"],
-    ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
-    ["64dd162c0514e505f23c6e3ae8acc992369bc5417f219bd86371c74c99f4d383", "writes"],
-    ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["5b53a41dfff5341a7b57d5c2433516ce456561d48ad3fa36e295c20af51f0507", "caller-input"],
+    ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
+    ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
+    ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
+    ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
+    ["f149bfdb8e909bb7e02ef62b5179910b4b2f8b5c319bae04c24cdf735bfe5aca", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],

@@ -250,7 +250,8 @@ where the host fills a card and the site takes a typed one, the host's card; on 
 only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
 box the page pre-ticks to save a card and read it back unticked, never asking about it. Take a
 saved address or payment method the caller names as the caller-input skill says, asking rather
-than refusing when it matches none or several. Read every saved address the page lists,
+than refusing when it matches none or several, each option labeled with everything the page shows
+for its entry so no two read alike. Read every saved address the page lists,
 opening a list it collapses behind a control, and when checkout opens on its address step with
 none selected, choose there the same way, never adding or editing an address to do so. Choose it
 for this order only, never adding or
@@ -290,9 +291,15 @@ shows none, and compares it before the order's commit mark, and
 refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
 and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
 page shows what it needs, before any check of the page's state that fails the run. Check only the
-options the tool sets or the caller asked for; read any other preselected option, except a
-membership, subscription, trial or safety default the tool turns off, as page state and name it in
-the confirm, rather than failing. Check the caller's limit against the amount the order charges
+options the tool sets or the caller asked for, never every checked box, and never fail or refuse
+because the page served one ticked. Before the purchase's final confirm, untick with one click
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Name each box
+unticked so in the confirm's `order` as `unticked`, and one that
+won't stay unticked as `selected`, leaving the caller to decide at the confirm. Read
+any other preselected option, a radio or required choice included, except a membership,
+subscription, trial or safety default the tool turns off, as page state and name it in `order` as
+`selected`, rather than failing. Check the caller's limit against the amount the order charges
 after credits, as the page shows it, before the purchase click. When the page shows each item's
 price but no final total before it, check the limit against the goods price, each item's price
 times its quantity, plus every shipping or other charge the page shows for the purchase, leaving

@@ -290,7 +290,10 @@ already asked for, or to solve a CAPTCHA.
      then runs it through with no other review. Fill the card last: first settle and read
      back everything that can change the order, such as the pickup or delivery time,
      quantities and options, and every pre-checked box, such as one that saves the payment
-     details, with any question about them answered; then fill the card and press pay in
+     details, with any question about them answered, and untick
+     a free box the page serves ticked whose only effect is beyond the order: unticking it changes
+     no item, amount, delivery or payment, and the purchase goes through without it. Then fill the
+     card and press pay in
      that one step, with no question between them unless the checkout itself requires one.
      The filled card lasts only minutes, a step that leaves or reloads the checkout clears
      it, and a host may refuse to fill it again once a request that may have charged went
@@ -299,7 +302,18 @@ already asked for, or to solve a CAPTCHA.
      change it, and don't press again in a later step after a press failed, unless the
      host says the press never reached the site. Report it instead: a build ends with
      `report_blocked` naming it, and a run fails saying so, before the order's commit
-     mark when it can. A tool that pays never reads a field's
+     mark when it can. A booking whose site holds the slot only for minutes once its
+     checkout starts, such as a table held for 5 minutes, gets the cardholder's approval
+     before that hold whenever the page shows the amount due now before the step that
+     starts it: 0 for a card the site only holds, or a deposit shown on the slot with its
+     refund or cancellation terms. Ask the purchase's final confirm with that `total`,
+     call `approveCard({ total })` with the same amount, then in that same step choose the
+     slot, read the checkout's amount due now and, when it is that total, fill the card
+     and press pay as above; the fill asks the cardholder nothing more. When the
+     checkout's amount differs, press nothing and report it as above. A hold
+     that ran out is the site's timer, never its refusal (writes skill): choose the same
+     slot again once and go on the same way. With no such amount shown before the hold,
+     ask once the checkout shows it, as above. A tool that pays never reads a field's
      value or the page's markup, runs or plants code in the page, opens a DevTools
      session, takes an accessibility snapshot, screenshot or PDF of the page, records the
      page, or reads a request body, in any step: write every act step that way from the
@@ -339,9 +353,11 @@ already asked for, or to solve a CAPTCHA.
      drop or mask any a label shows, such as a saved card's last four.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
-   reads; the label of an item's offer, by seller or listing, names everything that differs
-   between the offers as the page shows it, condition included, not only seller and price.
-   Values are unique within a question. Take each option from the items the page
+   reads, with everything the page shows for its entry; the label of an item's offer, by
+   seller or listing, names everything that differs between the offers as the page shows it,
+   condition included, not only seller and price. A host may refuse a choice whose labels read
+   alike, ignoring case, accents and spacing: when two still do, add each one's place in the
+   page's list, as `entry N of M`. Values are unique within a question. Take each option from the items the page
    lists for that choice, never from other text on the page. Offer only options the page
    will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
    the run; the caller sees only the label. Mark an option that stops the write with
@@ -366,11 +382,13 @@ already asked for, or to solve a CAPTCHA.
    checkout's `currency`, its `items` (each `name`, `quantity`, `unit` for an item sold by
    weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
-   `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
+   `noFinalTotal: true` when `total` is no final total (writes skill), `delivery`
    (`method`, `date` and `to`, the address's city and state, or a list of them, one per
-   shipment, when the order ships in several) when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
-   details. Ask it
+   shipment, when the order ships in several), and `selected` and `unticked`, up to 10 labels
+   each of the options the page served preselected that the tool left as served and of the
+   boxes it unticked (cart skill), when the checkout shows them,
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP, an email or
+   phone number or a card's details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions

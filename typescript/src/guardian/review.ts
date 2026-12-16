@@ -390,6 +390,11 @@ export interface PendingExecution {
    */
   readonly screenedOtherExampleInputs?: string;
   /**
+   * Mints only: the caller's own example input, the task's current one, screened as JSON text.
+   * Guardian reads it with the request, apart from the step's own input.
+   */
+  readonly screenedCallerInput?: string;
+  /**
    * Mints only: the caller-confirmed updates to the task that the host accepted, oldest first.
    * The effective task is `screenedIntent` with each applied in order. Every review after an
    * update reads them, and `allowedOrigins` is already rebound to a changed site.
@@ -517,6 +522,8 @@ export interface PendingExecution {
        * own input, after the host recorded the tool refusing that input with InvalidInput or
        * returning no results on it (`callerExampleEmpty`). caller_example: a write's act step
        * that runs one of the request's other example inputs, as the caller sent it (`example`).
+       * caller_input: a read's example or live test that runs the caller's own input, which the
+       * host sends as `screenedCallerInput`.
        * agent_chosen_batch: a batch of a read's live tests on inputs the minting agent chose, whose
        * submitted input lists each case's input under `cases`. recent_inputs_batch: such a batch on
        * inputs this tool's recent runs in the caller's own account sent, which a host runs again
@@ -528,6 +535,7 @@ export interface PendingExecution {
         | "intent_derived"
         | "substitute"
         | "caller_example"
+        | "caller_input"
         | "agent_chosen_batch"
         | "recent_inputs_batch";
       /** With caller_example: which of the request's other example inputs it runs, 1 for the first. */

@@ -1759,7 +1759,8 @@ it("returns the host's output issues with a contract output mismatch, at most 20
 
 // A write build's output mismatch asks for a schema its output decodes against, sends the minter to
 // the step that confirmed the write, and lets a field a later cancel, refund or delete left
-// unreadable go optional so the tool can publish. A read's text is unchanged.
+// unreadable go optional so the tool can publish. Fails while a read's says to call again with the
+// same executionId: its schema fix changes the source, which the old example no longer proves.
 it("words a write build's output mismatch apart from a read build's", async () => {
   const instructions: Record<string, string> = {};
   for (const { effect, purpose } of [
@@ -1784,7 +1785,7 @@ it("words a write build's output mismatch apart from a read build's", async () =
     await f.run({ ...request, effect });
   }
   expect(instructions).toStrictEqual({
-    read: "Not published: the script's output schema rejects the output this read's example returned. Correct the schema so that output decodes: a field the example did not return must be optional or removed. Then call finish_build again with the same executionId. The host extracts the contract offline; never run the write or the example again for this.",
+    read: "Not published: the script's output schema rejects the output this read's example returned. Correct the schema so that output decodes: a field the example did not return must be optional or removed. Then run the example again and call finish_build with that new executionId.",
     write:
       "Not published: the script's output schema rejects the output this write's confirming step returned. Correct the schema so that output decodes, such as a status value the site returned that its enum lacks. Return each missing field from the step that confirms the write, read from the commit's response or the page it left. If the commit's own response or page showed the write went through but the record was later cancelled, refunded or deleted, so a field can no longer be read, make that field optional so the tool can publish, and say why in its description. Then call finish_build again with the same executionId. The host extracts the contract offline; never run the write or the example again for this.",
   });

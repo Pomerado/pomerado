@@ -619,6 +619,25 @@ test("waitForReady, waitForRows and waitForChange close a declared screen that h
   }
 });
 
+test("a declared screen inside an open shadow root is closed when it holds a wait back", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div id="widget"></div>
+    <script>
+      const root = document.getElementById("widget").attachShadow({ mode: "open" });
+      root.innerHTML = '<div role="dialog" aria-label="Share your feedback" style="position: fixed; inset: 0; background: white">' +
+        '<button type="button" id="close" aria-label="Close feedback">×</button></div>';
+      root.getElementById("close").onclick = () => (root.querySelector("[role=dialog]").hidden = true);
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "feedback", screen: page.getByRole("dialog", { name: "Share your feedback" }),
+        close: page.getByRole("button", { name: "Close feedback" }) }]);
+      await waitForReady(page.locator("#next"), { noProgressMs: 300 });
+      return screenRecords();`),
+  ).toEqual([{ outcome: "closed", screen: "feedback", where: "during waitForReady" }]);
+});
+
 test("release() stops the set, and a later call that declares none closes nothing", async ({ page }) => {
   await page.setContent(behindSurvey);
   // A click held by the survey times out quickly; one the set clears the way for has time to.

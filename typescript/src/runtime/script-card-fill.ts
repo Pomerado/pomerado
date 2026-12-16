@@ -87,6 +87,27 @@ export const ScriptCardFillRequest = cardFillFields(
 );
 export type ScriptCardFillRequest = typeof ScriptCardFillRequest.Type;
 
+/**
+ * A script's card approval ahead of its fill (`approveCard`): the total the payment's cardholder
+ * approves now, which a later `fillCard` with the same total fills from.
+ */
+export const ScriptCardApprovalRequest = Schema.Struct({ total: CardFillTotal });
+export type ScriptCardApprovalRequest = typeof ScriptCardApprovalRequest.Type;
+
+/**
+ * The host's answer to a card approval: `approved` once the cardholder approved that total,
+ * `not_needed` when the host asks only at the fill, or `refused` when it stopped with nothing
+ * charged. `message` is why, with no value in it.
+ */
+export const ScriptCardApprovalAnswer = Schema.Union(
+  Schema.Struct({ outcome: Schema.Literal("approved", "not_needed") }),
+  Schema.Struct({
+    outcome: Schema.Literal("refused"),
+    message: Schema.String.pipe(Schema.maxLength(2_000)),
+  }),
+);
+export type ScriptCardApprovalAnswer = typeof ScriptCardApprovalAnswer.Type;
+
 /** Each field's card part and how its typing went, as the host reports it. */
 const FieldReport = Schema.Struct({
   slot: Schema.String.pipe(Schema.maxLength(32)),
