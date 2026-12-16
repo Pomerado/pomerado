@@ -95,6 +95,11 @@ describe("allowedEffectsFor", () => {
       "An add-on, optional purchase, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as a value the caller sent, the trusted intent or an answered question says, never as a value the agent added alone says; when none of them settles it, the step stops before choosing it.",
     );
     expect(derived).not.toContain("every value a step types, chooses or submits");
+    // A free box a purchase serves ticked is unticked with neither, as the cart skill says.
+    for (const text of [derived, allowedEffectsFor(live("act"))[0]])
+      expect(text).toContain(
+        "A box a purchase serves ticked that charges nothing and adds nothing the caller asked for may be unticked before its final confirm.",
+      );
     for (const purpose of ["explore", "test", "example"] as const)
       expect(allowedEffectsFor(live(purpose))[0]).toMatch(/^Authorized repeatable reads/u);
   });
