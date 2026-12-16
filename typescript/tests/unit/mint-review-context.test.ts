@@ -98,7 +98,7 @@ describe("allowedEffectsFor", () => {
     // A free box a purchase serves ticked is unticked with neither, as the cart skill says.
     for (const text of [derived, allowedEffectsFor(live("act"))[0]])
       expect(text).toContain(
-        "A box a purchase serves ticked that charges nothing and adds nothing the caller asked for may be unticked before its final confirm.",
+        "A purchase may untick, before its final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
       );
     for (const purpose of ["explore", "test", "example"] as const)
       expect(allowedEffectsFor(live(purpose))[0]).toMatch(/^Authorized repeatable reads/u);

@@ -640,10 +640,10 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       guardianExecutionPolicy(nativeExecutionEnvironment),
     ]) {
       expect(policy).toContain(
-        "(a safety default below needs no caller input or answer, and an add-on, pre-selected paid option, saved payment or box a purchase serves ticked follows its own rule below)",
+        "(a safety default below needs no caller input or answer, and an add-on, pre-selected paid option, saved payment or free box the page serves ticked follows its own rule below)",
       );
       expect(policy).toContain(
-        "dismissing a dialog or banner that carries no paid or private choice, and unticking, before a purchase's final confirm, a box the page serves ticked that charges nothing and adds nothing the caller asked for.",
+        "dismissing a dialog or banner that carries no paid or private choice, and unticking, before a purchase's final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
       );
     }
   });

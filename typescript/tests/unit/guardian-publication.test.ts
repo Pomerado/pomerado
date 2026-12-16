@@ -945,6 +945,14 @@ describe("the publication policy", () => {
       expect(rule).toContain(name);
   });
 
+  // The cart skill has a purchase untick a free box the page served ticked, so publication never
+  // asks for it as an input.
+  it("needs no input for a purchase's untick of a free box the page served ticked", () => {
+    expect(guardianPublicationPolicy).toContain(
+      "except a safety default, which is never an input, a choice the Settled behavior rule lets the tool fix, and a purchase's untick of a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+    );
+  });
+
   it("is the core text, naming the files the host writes", () => {
     const policy = guardianPublicationPolicy;
     expect(policy.split("\n")).toHaveLength(19);

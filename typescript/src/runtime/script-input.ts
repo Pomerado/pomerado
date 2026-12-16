@@ -6,6 +6,7 @@ import {
   ConfirmQuestion,
   InputRequest,
   longestItemName,
+  mostOrderLabels,
   longestPrompt,
   OrderFacts,
   OrderFee,
@@ -138,8 +139,8 @@ const ScriptDelivery = Schema.Struct({
 /**
  * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
  * delivery's method, date and city and state, and a preselected or unticked option's label, reach
- * the caller on one line, and a long one shortened (`cutTo`). An order that ships in several gives
- * a list of deliveries, one per shipment.
+ * the caller on one line, and a long one shortened (`cutTo`); of more labels than an order lists,
+ * the first are kept. An order that ships in several gives a list of deliveries, one per shipment.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
@@ -722,10 +723,10 @@ export const makeScriptInput = (
           ...(noFinalTotal === true ? { noFinalTotal } : {}),
           ...(selected === undefined || selected.length === 0
             ? {}
-            : { selected: selected.map(oneLine) }),
+            : { selected: selected.slice(0, mostOrderLabels).map(oneLine) }),
           ...(unticked === undefined || unticked.length === 0
             ? {}
-            : { unticked: unticked.map(oneLine) }),
+            : { unticked: unticked.slice(0, mostOrderLabels).map(oneLine) }),
           ...(shipment === undefined
             ? {}
             : { delivery: more.length === 0 ? shipment : [shipment, ...more] }),

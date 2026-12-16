@@ -324,6 +324,8 @@ const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
 /** The longest item name an order shows, in UTF-16 code units. */
 export const longestItemName = 200;
 const ItemName = Schema.String.pipe(Schema.pattern(/\S/u), Schema.maxLength(longestItemName));
+/** The most labels an order's `selected` or `unticked` lists. */
+export const mostOrderLabels = 10;
 /**
  * One line of an order: the item as the checkout names it, how many, its price each and the
  * line's total, as the checkout shows them. An item sold by weight or measure gives its `unit`,
@@ -420,9 +422,9 @@ export const OrderFacts = Schema.Struct({
    */
   noFinalTotal: Schema.optional(Schema.Literal(true)),
   /** The labels of the options the page served preselected that the tool left as served. */
-  selected: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(10))),
-  /** The labels of the boxes the page served ticked that the tool unticked. */
-  unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(10))),
+  selected: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
+  /** The labels of the boxes the page served ticked that the tool unticked before ordering. */
+  unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
   /**
    * The card that pays or holds the order: one saved on the caller's account on the site, or the
    * one the host fills (`fillCard`). The notice names it in the host's words (`orderCardLines`),
@@ -482,7 +484,7 @@ export const orderNotice = (
   return [
     `Order: ${items.join("; ")}.`,
     ...labels("Selected on the page", order.selected),
-    ...labels("Unticked on the page", order.unticked),
+    ...labels("Unticked before ordering", order.unticked),
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),

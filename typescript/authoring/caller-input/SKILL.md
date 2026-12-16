@@ -290,8 +290,10 @@ already asked for, or to solve a CAPTCHA.
      then runs it through with no other review. Fill the card last: first settle and read
      back everything that can change the order, such as the pickup or delivery time,
      quantities and options, and every pre-checked box, such as one that saves the payment
-     details, unticked when it adds nothing the caller asked for, with any question about them
-     answered; then fill the card and press pay in
+     details, with any question about them answered, and untick
+     a free box the page serves ticked whose only effect is beyond the order: unticking it changes
+     no item, amount, delivery or payment, and the purchase goes through without it. Then fill the
+     card and press pay in
      that one step, with no question between them unless the checkout itself requires one.
      The filled card lasts only minutes, a step that leaves or reloads the checkout clears
      it, and a host may refuse to fill it again once a request that may have charged went
@@ -374,8 +376,8 @@ already asked for, or to solve a CAPTCHA.
    shipment, when the order ships in several), and `selected` and `unticked`, up to 10 labels
    each of the options the page served preselected that the tool left as served and of the
    boxes it unticked (cart skill), when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
-   details. Ask it
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP, an email or
+   phone number or a card's details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions

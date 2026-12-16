@@ -122,10 +122,10 @@ describe("an order's preselected and unticked options", () => {
         }),
       ),
     ).toBe(
-      `Order: 1 × "${title}" at 12.00 USD each. Selected on the page: "Synthetic one-year plan"; "Gift \\"receipt\\"". Unticked on the page: "Share my details with a synthetic partner". Shipping: 0.00 USD. Total: 12.00 USD.`,
+      `Order: 1 × "${title}" at 12.00 USD each. Selected on the page: "Synthetic one-year plan"; "Gift \\"receipt\\"". Unticked before ordering: "Share my details with a synthetic partner". Shipping: 0.00 USD. Total: 12.00 USD.`,
     );
     expect(orderNotice(decoded({ ...lamp, unticked: ["Save this card"] }))).toBe(
-      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Unticked on the page: "Save this card". Total: 12.00 USD.',
+      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Unticked before ordering: "Save this card". Total: 12.00 USD.',
     );
     expect(orderNotice(decoded({ ...lamp, selected: [], unticked: [] }))).toBe(
       'Order: 1 × "Synthetic lamp" at 12.00 USD each. Total: 12.00 USD.',
@@ -390,7 +390,7 @@ describe("a script's purchase confirm", () => {
     expect(request.order?.selected).toEqual(["Synthetic one-year plan"]);
     expect(request.order?.unticked).toEqual([`${"x".repeat(199)}…`]);
     expect(request.notice).toBe(
-      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Selected on the page: "Synthetic one-year plan". Unticked on the page: "${"x".repeat(199)}…". Total: 12.00 USD.`,
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Selected on the page: "Synthetic one-year plan". Unticked before ordering: "${"x".repeat(199)}…". Total: 12.00 USD.`,
     );
     expect(asksAsDeclared(request, declared)).toBe(true);
     // The notice without them is the script's text, not the host's.
@@ -402,6 +402,22 @@ describe("a script's purchase confirm", () => {
     expect(empty?.notice).toBe(without);
     const blank = asked({ ...lamp, unticked: [" "] }).result;
     expect(Either.isLeft(blank) && blank.left.message).toContain("order.unticked[0]");
+  });
+
+  // More preselected options than an order lists never fail the confirm: the first are named.
+  it("keeps the first ten preselected or unticked labels of more", () => {
+    const lamp = {
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+      total: "12.00",
+    };
+    const labels = Array.from({ length: 12 }, (_, at) => `Synthetic box ${at}`);
+    const { result, request } = asked({ ...lamp, selected: labels, unticked: labels });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    expect(request?.order?.selected).toEqual(labels.slice(0, 10));
+    expect(request?.order?.unticked).toEqual(labels.slice(0, 10));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(asksAsDeclared(request, declared)).toBe(true);
   });
 
   // A page that shows each item's price but no final total before the purchase click still asks

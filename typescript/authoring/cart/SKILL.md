@@ -293,8 +293,10 @@ and the limit (the caller-input skill). Run each refusal of the caller's own inp
 page shows what it needs, before any check of the page's state that fails the run. Check only the
 options the tool sets or the caller asked for, never every checked box, and never fail or refuse
 because the page served one ticked. Before the purchase's final confirm, untick with one click
-each other box the page serves ticked that adds nothing the caller asked for and name it in the
-confirm's `order` as `unticked`, refusing, with its label, only when it won't stay unticked. Read
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Name each box
+unticked so in the confirm's `order` as `unticked`, and one that
+won't stay unticked as `selected`, leaving the caller to decide at the confirm. Read
 any other preselected option, a radio or required choice included, except a membership,
 subscription, trial or safety default the tool turns off, as page state and name it in `order` as
 `selected`, rather than failing. Check the caller's limit against the amount the order charges
