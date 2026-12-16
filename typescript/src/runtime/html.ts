@@ -168,6 +168,8 @@ const decodedString = (literal: string): string | undefined => {
     if (next === "x" || next === "u") {
       const braced = next === "u" && literal[index + 1] === "{";
       const close = braced ? literal.indexOf("}", index) : -1;
+      // An escape that never closes is no string; a close of -1 would slice and rewind the scan.
+      if (braced && close < 0) return undefined;
       const hex = braced
         ? literal.slice(index + 2, close)
         : literal.slice(index + 1, index + (next === "x" ? 3 : 5));
