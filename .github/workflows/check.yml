@@ -420,6 +420,12 @@ jobs:
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
+      # --with-deps runs apt-get update over every apt source, and an error from any of them fails
+      # the install. GitHub-hosted runners carry a Microsoft source that no job here uses and that
+      # sometimes answers 403, so it is removed first. Each --with-deps install in .github/ does this.
+      - name: Remove the runner's unused Microsoft apt source
+        if: runner.environment == 'github-hosted'
+        run: sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -print -delete
       # A runner that can't install packages, neither as root nor through sudo, must already hold
       # Chromium's system libraries, as a self-hosted runner's image does, so only Chromium itself
       # is installed there.
@@ -509,8 +515,11 @@ jobs:
           corepack pnpm exec vitest run --repeats 2 "${files[@]}"
       - if: needs.browser-plan.outputs.repeat-browser == 'true'
         run: corepack pnpm build
+      # Removes the runner's unused Microsoft apt source first, as the browser job does.
       - if: needs.browser-plan.outputs.repeat-browser == 'true'
-        run: corepack pnpm exec playwright install --with-deps chromium
+        run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -print -delete
+          corepack pnpm exec playwright install --with-deps chromium
       - name: Repeat the changed browser tests
         if: needs.browser-plan.outputs.repeat-browser == 'true'
         run: corepack pnpm test:browser --test-list "$RUNNER_TEMP/browser-shards/repeat.txt" --repeat-each 3 --workers=4
