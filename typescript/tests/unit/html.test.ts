@@ -144,6 +144,15 @@ window.__APP_STATE__.ready = true;</script>
     }
   });
 
+  it("skips a JSON.parse string with an unclosed braced unicode escape", () => {
+    const unclosed = `<script>window.__S = JSON.parse("\\u{41");</script>`;
+    expect(embeddedJson(unclosed, { assignment: "__S" })).toMatchObject({
+      left: { reason: "missing" },
+    });
+    const later = `<script>window.__S = JSON.parse("\\u{41"); window.__S = {"ok":1};</script>`;
+    expect(embeddedJson(later, { assignment: "__S" })).toEqual(Either.right({ ok: 1 }));
+  });
+
   it("prefers the last assignment that parses, in a script of a JavaScript type", () => {
     const filled = `<script>window.__S = {}; /* filled below */ window.__S = {"items":[1,2]};</script>
 <script type="text/template">window.__S = {"template":true}</script>
