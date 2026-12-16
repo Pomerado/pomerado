@@ -148,7 +148,10 @@ correct it, and list it in `finish_build` `assumptions`. Ask only about options 
 actually shows. A control with exactly one possible value (a select or radio group with a
 single option), or one the input or an earlier answer already settles, is no choice: never ask
 about it. An add-on toggle, a pre-selected paid option or a lone saved payment method or address
-is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A paid upsell
+is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A
+purchase's script unticks without asking (cart skill) a free box the page serves ticked whose only
+effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the
+purchase goes through without it. A paid upsell
 outside the tool's purpose, such as a membership, subscription or trial offered during a
 checkout, is not a question: the script declines it, and never accepts one without an input
 the caller set for it. A safety default (core skill, "Safety defaults") is
@@ -442,7 +445,11 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   site's words.
 - A quote the site issued earlier, such as a fare, rate, delivery time, cart price or hold, can
   expire before the commit, for example while the step waits for review or the caller's answer,
-  and selecting it again can send back the quote the page already holds. So have the commit step,
+  and selecting it again can send back the quote the page already holds. A hold that ran out,
+  such as a reserved table's checkout timer, is the site's timer, never its refusal of the
+  booking: never end the run as the site declining it on that page, but start the checkout again
+  and choose the same slot once, as below; only a fresh look that shows the slot gone is that
+  refusal. So have the commit step,
   after the caller's yes to a purchase's final confirm asked right before it, go to the checkout
   page's URL again, since a reload can resend the form that loaded the page, or start the
   checkout again, right before its mark, then select the fresh quote, set again any earlier
@@ -795,8 +802,10 @@ public schema (core's input schema rules). Only the last choice or confirm asked
 that buys or pays, once the page shows that commit's items and total, or its items and their
 prices when it shows no final total before the buying click or, on a checkout that asks for the
 card first, before the card fill, passes `order` (the caller-input
-skill). When you change a script whose last such question passes none, add it, whatever the change
-is for. Ask it right before that commit, once every step in `write.settings` and every other step
+skill). A booking whose checkout holds its slot only for minutes asks it before the step that
+starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you
+change a script whose last such question passes none, add it, whatever the change is for. Ask it
+right before that commit, or that hold, once every step in `write.settings` and every other step
 that can change the items or total has run.
 Fill `order` as the checkout shows it, every charge and credit line included: each item's real
 quantity, its `unit` when sold by weight or measure, and its price each, its line total or both;

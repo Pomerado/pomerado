@@ -252,7 +252,9 @@ it("lets the minter run the example again with edited code after the refusal and
 });
 
 // The new reason changes nothing for the contract refusals beside it: each keeps its own
-// instruction, its own details and its source-fix recovery.
+// instruction, its own details and its source-fix recovery. Fails while a read's input mismatch
+// says to call again with the same executionId: its schema fix changes the source, which the old
+// example no longer proves.
 it("keeps the existing contract refusals as they were beside the input contract refusal", async () => {
   const { recorded, publicationDecisions } = decisionLog();
   const answers: Record<string, unknown>[] = [];
@@ -285,7 +287,9 @@ it("keeps the existing contract refusals as they were beside the input contract 
   const [weakened, mismatch, changed] = answers.map((answer) => String(answer["instruction"]));
   expect(answers[0]).toMatchObject({ weakenedOutputs: [{ field: "price", change: "removed" }] });
   expect(weakened).toContain("loosens the registered tool's output contract: price was removed");
-  expect(mismatch).toContain("never run the write or the example again");
+  expect(mismatch?.slice(mismatch.indexOf("Correct the schema"))).toBe(
+    "Correct the schema, or the code that reads that input, so this input decodes, then run the example again and call finish_build with that new executionId. Keep each input the tool needs required; make one optional only when the tool can work without it.",
+  );
   for (const [answer, instruction] of [
     [answers[0], weakened],
     [answers[1], mismatch],

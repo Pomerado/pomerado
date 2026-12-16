@@ -41,9 +41,11 @@ import { consentBanners } from "./consent-banners.js";
  * What a look costs: the page's own look runs first and reads no element's style but those that may
  * be a screen. A look that closed nothing settles the page, kept and refused screens included, and
  * until something changes inside what may be a screen, a new one shows, the set grows or what the
- * step reads or acts on changes, the next looks end there. It reads the page's own document, so a
- * screen inside a shadow root may be missed, and one that shows without the document changing is
- * seen within two seconds. Before each action Playwright reads one XPath: dialogs anywhere, consent
+ * step reads or acts on changes, the next looks end there. It reads dialogs and changes in the page's
+ * own document, and the topmost element at points across the viewport through open shadow roots too,
+ * as a click's hit test does: a screen inside a shadow root is seen where it covers one of those
+ * points, and one that shows without the document changing, such as inside a shadow root, is seen
+ * within two seconds. Before each action Playwright reads one XPath: dialogs anywhere, consent
  * banners by id, and by class within three levels under the body, so a banner known only by its
  * class and nested deeper is closed by the waits but not before an action.
  */
@@ -162,9 +164,9 @@ const optionalScreenTrigger = (p) => {
 // kept or refused. A mutation observer the first look installs notes what changed since. Nothing
 // changed answers at once. Otherwise the look finds what may be a screen without reading every
 // element's style: dialogs by selector, the elements added or changed since, and the topmost element
-// at points across the viewport, each with its fixed or sticky ancestor. A change counts only inside
-// such an element: a page appending scripts, pixels or rows to its body does not. It returns "none"
-// or "check".
+// at points across the viewport, in open shadow roots too, each with its fixed or sticky ancestor.
+// A change counts only inside such an element: a page appending scripts, pixels or rows to its body
+// does not. It returns "none" or "check".
 const optionalScreenGateInPage = ({ settled, dialogs }) => {
   const key = Symbol.for("pomerado.optionalScreens.gate");
   let state = globalThis[key];
@@ -217,13 +219,20 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
     if (target.nodeType === 1 && target.isConnected && rootLike(target)) candidates.add(target);
   }
   for (const element of document.querySelectorAll(dialogs)) if (!page.has(element)) candidates.add(element);
-  // The topmost element at points across the viewport, near its edges and corners too, and its
-  // nearest fixed or sticky ancestor, the shadow hosts it sits in included.
+  // The topmost element at points across the viewport, near its edges and corners too, found
+  // through open shadow roots as a click's hit test is, and its nearest fixed or sticky ancestor,
+  // the shadow hosts it sits in included.
   const width = innerWidth;
   const height = innerHeight;
   for (const x of [0.03, 0.25, 0.5, 0.75, 0.96])
     for (const y of [0.03, 0.25, 0.5, 0.75, 0.96]) {
-      for (let element = document.elementFromPoint(x * width, y * height); element !== null && !page.has(element);
+      let hit = document.elementFromPoint(x * width, y * height);
+      for (let depth = 0; hit?.shadowRoot && depth < 8; depth += 1) {
+        const inner = hit.shadowRoot.elementFromPoint(x * width, y * height);
+        if (inner === null || inner === hit) break;
+        hit = inner;
+      }
+      for (let element = hit; element !== null && !page.has(element);
         element = element.parentElement ?? element.getRootNode()?.host ?? null)
         if (rootLike(element)) {
           candidates.add(element);
