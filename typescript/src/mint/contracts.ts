@@ -608,6 +608,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     | "contract_input_mismatch"
     /** A read's current output schema rejects the output its example returned. */
     | "contract_output_mismatch"
+    /** A read's source changed after the execution it names ran; only code that ran publishes. */
+    | "source_changed_since_example"
     /** The composed script does not run a confirm popup's action under the session's action id. */
     | "confirm_action_unmatched"
     /** The session did not demonstrate the requested write. */

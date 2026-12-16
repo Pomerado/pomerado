@@ -553,8 +553,9 @@ exception: it is optional unless the task can't run without it (below).
 - Guardian's publication review checks the schema and the code that fills it. A
   `not_published` result with reason `input_feedback` lists `account_specific_enum` and
   `input_option` findings. They are feedback, on a read or a write: correct the source
-  (make the value free-form or add the option as an input) and call `finish_build` again
-  with the same `executionId`. An input narrowed to the example's value (`example_value`)
+  (make the value free-form or add the option as an input), then call `finish_build` again
+  with the same `executionId` for a write, or run the example again and call it with that new
+  `executionId` for a read. An input narrowed to the example's value (`example_value`)
   blocks publication instead: widen the input and the code that sets it. The host reads the schemas offline from current source and checks that the
   example's or session's own input, and a read example's output, still decode. Never run a
   write again for it. After two such rounds, or if you stop
