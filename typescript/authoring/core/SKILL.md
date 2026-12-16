@@ -683,7 +683,7 @@ date. When such a field can't be read on an item, keep the item with that field 
 in a short note field of the item when it helps. Leave out an item only when its identity can't be
 read, and count each one left out in a top-level `skipped_items`. Fail the run only when the page shows
 items and none could be read; a block, a challenge or the site's rate limit still ends it, as
-above. A write's checks of the lines it changes or buys keep their rules.
+above.
 
 **Optional sections (`include`).** Some parts of a page cost every run extra clicks or waits, or
 are large and repeated on every record: the filters, facets and sorts the site offers, each
