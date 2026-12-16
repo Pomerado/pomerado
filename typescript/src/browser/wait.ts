@@ -559,16 +559,14 @@ const siteMessageCode = String.raw`
   // Runs in the page: each visible message with letters, outside links, buttons and labels and
   // wider than a pixel, its text (500 characters at most, unless whole), what its styling says (its
   // own or up to two elements around it), and whether it is an alert. Given the messages' and the
-  // dialogs' selectors in place of whole, it reads the elements that match either the four ways a
-  // commit reads them before its click, in one call: those that match each, as they are; all of
-  // them whole; and the page's text.
+  // dialogs' selectors in place of whole, it reads the elements that match either in one call:
+  // those that match each, as they are, and with ended, all of them whole and the page's text.
   const messagesInPage = function inPage(elements, whole) {
     if (typeof whole === "object" && whole !== null)
       return {
         messages: inPage(elements.filter((element) => element.matches(whole.messages))),
         dialogs: inPage(elements.filter((element) => element.matches(whole.dialogs))),
-        whole: inPage(elements, true),
-        text: document.body?.innerText ?? "",
+        ...(whole.ended ? { whole: inPage(elements, true), text: document.body?.innerText ?? "" } : {}),
       };
     const shows = (element) =>
       typeof element.checkVisibility === "function"
@@ -735,21 +733,17 @@ ${siteMessageCode}
   // Whether a message says the site ended its session.
   const endsSession = (text) => endedSession.test(words(text));
   const dialogs = '[role="dialog"], dialog, [aria-modal="true"]';
-  // The site's messages, and its dialogs that say it ended the session.
-  const read = async (page) => [
-    ...(await page.locator(messages).evaluateAll(messagesInPage)),
-    ...(await page.locator(dialogs).evaluateAll(messagesInPage)).filter((message) => endsSession(message.text)),
-  ];
-  // What read returns (shown), and whether the page's text, or the whole text of any message or
-  // dialog read the way read reads one, says the site ended its session (ended), in one page call.
-  const readBoth = async (page) => {
-    const read = await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, { messages, dialogs });
+  // In one page call, the site's messages, and its dialogs that say it ended the session (shown);
+  // with ended, also whether the page's text, or the whole text of any message or dialog read the
+  // way shown reads one, says the site ended its session (ended).
+  const read = async (page, ended = false) => {
+    const found = await page.locator(messages + ", " + dialogs).evaluateAll(messagesInPage, { messages, dialogs, ended });
     return {
-      shown: [...read.messages, ...read.dialogs.filter((message) => endsSession(message.text))],
-      ended: [read.text, ...read.whole.map((message) => message.text)].some(endsSession),
+      shown: [...found.messages, ...found.dialogs.filter((message) => endsSession(message.text))],
+      ended: ended && [found.text, ...found.whole.map((message) => message.text)].some(endsSession),
     };
   };
-  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, readBoth, messageCounts, judgeMessages };
+  return { saysError, succeeds, fieldCheckOnly, endsSession, messages, messagesInPage, read, messageCounts, judgeMessages };
 })();
 // Other sites' hosts whose requests are a bot vendor's, a captcha's or an analytics service's
 // beacons, never a site's write: each host and those below it, * one label, and with a path, only
@@ -864,7 +858,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // notes them where it is pasted, in one page call given 2 s. A page it can't read then has
       // its messages read as none new.
       if (committing) {
-        const both = await waitBounded(outcomeWaitSite.readBoth(page).catch(() => undefined), 2000);
+        const both = await waitBounded(outcomeWaitSite.read(page, true).catch(() => undefined), 2000);
         if (both !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(both.shown);
         // A session note before the click, in the page's text or whole in any message or dialog the
         // wait reads, says nothing of it; a page that can't tell counts as one.
@@ -996,7 +990,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     // request that may write leaves the commit unclear.
     const siteRefusal = async () => {
       if (state.messagesBefore === undefined || writeOpen()) return undefined;
-      const shown = await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), Math.min(1000, beforeStop()));
+      const shown = (await waitBounded(outcomeWaitSite.read(page).catch(() => undefined), Math.min(1000, beforeStop())))?.shown;
       // A form's own check of a field is the step's input, not the site's refusal, nor is a session
       // note once one showed before the click.
       const errors = shown === undefined ? []

@@ -184,6 +184,19 @@ test.describe("the round trips of the outcome wait", () => {
     // The outcome's note, then the site's messages in one read, then the page's progress signs.
     expect(answer).toEqual({ outcome: "outcome0", before: { roundTrips: 3, sent: 3 } });
   });
+
+  test("after a commit's click, the site's messages and its dialogs that say it ended the session are read in one call", async ({
+    page,
+  }) => {
+    await page.setContent(`<div role="dialog"><h2>Your session has expired</h2></div><p class="error">Payment failed</p>
+      <div role="dialog"><h2>Pick a seat</h2></div>`);
+    const look = await runFar(page, 100, `return await look(() => outcomeWaitSite.read(page));`);
+    expect(look).toMatchObject({
+      sent: 1,
+      roundTrips: 1,
+      value: { shown: [{ text: "Payment failed" }, { text: "Your session has expired" }], ended: false },
+    });
+  });
 });
 
 /**
