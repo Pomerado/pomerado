@@ -62,7 +62,10 @@ jobs:
       - run: corepack enable
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
-      - run: corepack pnpm exec playwright install --with-deps chromium
+      # Removes the runner's unused Microsoft apt source first, as check.yml's browser job does.
+      - run: |
+          sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} \; -print -delete
+          corepack pnpm exec playwright install --with-deps chromium
       # Each spec file runs in its own Playwright run with one worker per vCPU.
       - run: >-
           node tools/test-map.ts run --suite browser --workers 4

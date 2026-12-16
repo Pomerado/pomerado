@@ -324,6 +324,8 @@ const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
 /** The longest item name an order shows, in UTF-16 code units. */
 export const longestItemName = 200;
 const ItemName = Schema.String.pipe(Schema.pattern(/\S/u), Schema.maxLength(longestItemName));
+/** The most labels an order's `selected` or `unticked` lists. */
+export const mostOrderLabels = 10;
 /**
  * One line of an order: the item as the checkout names it, how many, its price each and the
  * line's total, as the checkout shows them. An item sold by weight or measure gives its `unit`,
@@ -419,6 +421,10 @@ export const OrderFacts = Schema.Struct({
    * the charges the page shows.
    */
   noFinalTotal: Schema.optional(Schema.Literal(true)),
+  /** The labels of the options the page served preselected that the tool left as served. */
+  selected: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
+  /** The labels of the boxes the page served ticked that the tool unticked before ordering. */
+  unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
   /**
    * The card that pays or holds the order: one saved on the caller's account on the site, or the
    * one the host fills (`fillCard`). The notice names it in the host's words (`orderCardLines`),
@@ -439,9 +445,11 @@ const orderCardLines = {
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
  * name, and a delivery's method, date and city and state, is quoted, so none reads as the host's
  * words. Each shipment's delivery follows the one before it after a semicolon. A line's total is
- * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order with none
+ * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. The options the page
+ * served preselected (`selected`) and the boxes the tool unticked (`unticked`) each get a sentence
+ * of their own right after the order line, outside any item's name. An order with none
  * of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
- * `delivery`, `noFinalTotal`, `card`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * `delivery`, `noFinalTotal`, `card`, `selected`, `unticked`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
  * called the total. Its card, when it names one, comes last.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
@@ -469,8 +477,14 @@ export const orderNotice = (
       .concat(delivery.to === undefined ? [] : [`to ${JSON.stringify(delivery.to)}`])
       .join(", "),
   );
+  const labels = (heading: string, given: ReadonlyArray<string> | undefined) =>
+    given === undefined || given.length === 0
+      ? []
+      : [`${heading}: ${given.map((label) => JSON.stringify(label)).join("; ")}.`];
   return [
     `Order: ${items.join("; ")}.`,
+    ...labels("Selected on the page", order.selected),
+    ...labels("Unticked before ordering", order.unticked),
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),

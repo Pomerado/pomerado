@@ -1187,7 +1187,7 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
   for (const line of [
     "When the site has other cart tools (the core skill, `reference/site-tools.json`), prefer carrying over their handling of the page states this tool shares with them.",
     "Run each refusal of the caller's own input as soon as the page shows what it needs, before any check of the page's state that fails the run.",
-    "Check only the options the tool sets or the caller asked for; read any other preselected option, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in the confirm, rather than failing.",
+    "Check only the options the tool sets or the caller asked for, never every checked box, and never fail or refuse because the page served one ticked. Before the purchase's final confirm, untick with one click a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it. Name each box unticked so in the confirm's `order` as `unticked`, and one that won't stay unticked as `selected`, leaving the caller to decide at the confirm. Read any other preselected option, a radio or required choice included, except a membership, subscription, trial or safety default the tool turns off, as page state and name it in `order` as `selected`, rather than failing.",
     "Check the caller's limit against the amount the order charges after credits, as the page shows it, before the purchase click. When the page shows each item's price but no final total before it, check the limit against the goods price, each item's price times its quantity, plus every shipping or other charge the page shows for the purchase, leaving out tax and anything the page doesn't show yet, and refuse for the limit only when that amount is over it; never require a full pricing summary for the limit. The confirm's `order` then gives that amount as its `total`, with `noFinalTotal: true`, each shown charge on its own line, such as `shipping` or `fees`, and no `tax`. Say plainly in a refusal or output that reports the amount that it is not the full total and that tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
     "Where the build runs test cases (testing skill), prefer including an item already in the cart, an item the site shows as unavailable, an item shown at a discounted price and an item the site's search shows twice, and, for a checkout, a cart under the store's minimum, a store that is closed or not delivering now, and a limit below the total. These are suggestions: a build that can't find such a case on the site goes on without it.",
     "and return the state the site shows, in its own words, before any commit mark,",
@@ -1195,6 +1195,15 @@ it("has cart tools carry over sibling handling, refuse the caller's input first 
     'A delivery speed left unset, or asked for as "standard", takes the free option the page offers that arrives soonest, for each shipment, in place of the tier the site presents as standard; with no free option, ask the caller to choose among the offered options, each with its fee where the page shows it, and an option to stop that orders nothing, rather than refusing.',
   ]) {
     expect(text("cart")).toContain(line);
+  }
+  // A box the page served ticked is unticked or named, never a reason to fail, and the confirm
+  // names it outside any item's name.
+  for (const line of [
+    "every pre-checked box, such as one that saves the payment details, with any question about them answered, and untick a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it. Then fill the card",
+    "which everyone sees unmasked, so never the recipient, street, unit, ZIP, an email or phone number or a card's details.",
+    "and `selected` and `unticked`, up to 10 labels each of the options the page served preselected that the tool left as served and of the boxes it unticked (cart skill),",
+  ]) {
+    expect(text("caller-input")).toContain(line);
   }
   expect(text("caller-input")).toContain(
     "`available` lists only values the caller could send back unchanged in that field, each on its own, and a range goes in the message. When a refusal lists choices, list the site's standalone named options before entries from a broader list or picker.",
@@ -1542,7 +1551,7 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
     "The host fills the card and clicks nothing, so the step that calls `fillCard` goes straight on to every press after it, under the write's commit rules: any submit that sends the card, then pay. The host reviews that whole step before the cardholder approves, then runs it through with no other review.",
   );
   expect(flat("caller-input")).toContain(
-    "then fill the card and press pay in that one step, with no question between them unless the checkout itself requires one.",
+    "Then fill the card and press pay in that one step, with no question between them unless the checkout itself requires one.",
   );
   expect(flat("caller-input")).toContain(
     "such as a pickup time that moved from 12:15 to 12:30, don't go back to change it, and don't press again in a later step after a press failed, unless the host says the press never reached the site. Report it instead: a build ends with `report_blocked` naming it, and a run fails saying so, before the order's commit mark when it can.",
@@ -1712,7 +1721,10 @@ it("has every tool's checks guard only what the caller asked for or the tool cha
     "A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page.",
   );
   expect(text("writes")).toContain(
-    "An add-on toggle, a pre-selected paid option or a lone saved payment method or address is still a choice to ask about.",
+    "An add-on toggle, a pre-selected paid option or a lone saved payment method or address is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A purchase's script unticks without asking (cart skill) a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+  );
+  expect(text("forms")).toContain(
+    "A purchase still unticks without asking (cart skill) a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
   );
   expect(text("writes")).toContain(
     'check the total, or, with no final total, the goods price and shown charges (the cart skill\'s "Minimums and refusals", for any purchase), against any limit the input sets, stop when the page shows a paid option selected that neither the input nor an answer settles, and check the items, address and payment.',
@@ -2101,6 +2113,24 @@ it("has a URL input accept the site's link forms and a record found by name take
   );
 });
 
+// A checkout labeled each saved address with only part of what the page showed for it, so two of
+// a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
+// label hold everything the page shows for its entry, and its place in the list when two still
+// read alike, and the cart skill says so for a saved address or payment method.
+it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  expect(text("caller-input")).toContain(
+    "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
+  );
+  expect(text("caller-input")).toContain(
+    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+  );
+  expect(text("cart")).toContain(
+    "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
+  );
+});
+
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /*
@@ -2126,10 +2156,10 @@ it("renders the pinned standalone authoring", async () => {
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
-    ["392227c0e1b0dacfad236423c1d03efb549a9f106206b8b501dc9526ef6a151f", "forms"],
-    ["134495def615be164815ee4aed082d604d3e8193468c0f23b81d53305dfa705a", "writes"],
-    ["f5fbab85c250d9e00e6fc884e2839a235ab9baa731f07360bcd9cd8efd5e30fc", "cart"],
-    ["ef1a752b5c126409e02310143ed49f68eb17e612bb558235d9e023a8875e29c2", "caller-input"],
+    ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
+    ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
+    ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
+    ["f149bfdb8e909bb7e02ef62b5179910b4b2f8b5c319bae04c24cdf735bfe5aca", "caller-input"],
     ["3a9fe1d333c0c19e9622a0fa88ff72920f5b1de3f4653e75b663a65e3cda4d2e", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],

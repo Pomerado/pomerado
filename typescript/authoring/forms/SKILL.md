@@ -307,7 +307,10 @@ specific correction when changed. Use server quote/version checks where availabl
 otherwise report the read-to-submit race. Ask about choices as `AGENTS.md` ("Try hard,
 then ask") says, and never keep or clear an add-on, pre-selected paid option or saved
 payment unasked; every optional field the flow offers is still an optional input (core
-skill, the input schema). Prefer confirming from the commit request the final click sends,
+skill, the input schema). A purchase still unticks without asking (cart skill)
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Prefer confirming
+from the commit request the final click sends,
 checked as the writes skill says, and otherwise from the confirmation the page shows after
 the click, such as a reference number, a success message or a toast, never from another
 request's 200. Match a confirmation message only against text
