@@ -830,7 +830,9 @@ that depends on them:
    wait for the values that depend on it with `waitForChange`, passing that step as `action`:
    changed, or confirmed unchanged once the page's loading sign came and went; a value read
    before the page updates belongs to the previous choice. A choice already in the requested
-   state needs no step and no wait. Compare text read back with `sameText(shown, wanted)` from
+   state needs no step and no wait. Confirm a saved choice by the site's own id for it, such as an
+   element's id or value attribute or the id in the reply to the save request, and by its wording
+   only when the site gives no id for it. Compare text read back with `sameText(shown, wanted)` from
    `pomerado/runtime`, `wanted` being the option the tool picked from the site's list when it
    picked one, the site's version of a value a write typed and the site rewrote (writes skill),
    and the caller's value otherwise. It ignores case, accents, spacing, apostrophes, periods,

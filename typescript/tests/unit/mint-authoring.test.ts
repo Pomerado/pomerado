@@ -1708,6 +1708,18 @@ it("has a check not require the page's text to match exactly", async () => {
   );
 });
 
+// A checkout confirmed a saved delivery time by rebuilding its label and comparing it with the
+// page's words, which the site wrote differently on each page, so each repair fixed one wording
+// and the next one failed. The Confirm step, which the writes and cart skills' read-backs follow,
+// confirms a saved choice by the site's own id before it compares any text.
+it("has a check confirm a saved choice by the site's own id", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const core = (texts.get("core") ?? "").replace(/\s+/g, " ");
+  expect(core).toContain(
+    "Confirm a saved choice by the site's own id for it, such as an element's id or value attribute or the id in the reply to the save request, and by its wording only when the site gives no id for it. Compare text read back with `sameText(shown, wanted)`",
+  );
+});
+
 // A check for something neither the caller asked for nor the tool changes, or one that needs the
 // page to show something a correct run may not show, stops correct runs of every kind of tool. So
 // each check guards the caller's request or the tool's own change, a write's checks only what its
@@ -2151,7 +2163,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["36cdbf144774ac4adb1b7aea6351cce7e2be7792ebc001413bb4861980608c0e", "core"],
+    ["0287800c8fb9ee043f75740fc5df9baea209bf64a6c69998803045e581ed7ae0", "core"],
     ["73931afeb75cc3a04b99780f2b394b606cc96f4e111e531fa816f40c0f4a85db", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
