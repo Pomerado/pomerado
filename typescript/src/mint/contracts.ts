@@ -323,6 +323,16 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     readonly reason?: string;
     readonly elapsedMs?: number;
   };
+  /**
+   * For `source_not_found`, the nearest folder above the path that the workspace holds (`.` for
+   * its root) and what it holds: each entry's workspace path, a folder's ending in `/`, at most
+   * `missingReadFolderEntries` of them, and how many `more` it holds past those.
+   */
+  readonly folder?: {
+    readonly path: string;
+    readonly entries: readonly string[];
+    readonly more?: number;
+  };
   readonly authorityStage?: AuthorityCheckStage;
   readonly authorityReason?: AuthorityCheckReason;
   readonly originalAuthorityFailureCode?: "AuthorityChanged";

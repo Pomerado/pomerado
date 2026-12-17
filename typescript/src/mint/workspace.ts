@@ -21,6 +21,44 @@ export const skillPagePath = /^(?:\/workspace\/)?\.agents\/([^/]+)\/SKILL\.md$/u
  */
 export const skillReadLength = 131_072;
 
+/** At most this many entries of a folder come back with a read of a path the workspace doesn't hold. */
+export const missingReadFolderEntries = 50;
+
+/**
+ * What the nearest folder above `path` that the workspace holds holds, for a read of a path it
+ * doesn't hold, so the next read can name a file that exists (`MintFailure.folder`). None when the
+ * workspace can't list folders (`SandboxSession.listDir`).
+ */
+export const nearestFolder = async (
+  workspace: SandboxSession,
+  path: string,
+): Promise<MintFailure["folder"]> => {
+  if (!workspace.listDir) return undefined;
+  const parts = path.split("/").slice(0, -1);
+  for (;;) {
+    const folder = parts.length === 0 ? "." : parts.join("/");
+    const listed = await workspace.listDir({ path: folder }).catch(() => undefined);
+    if (listed !== undefined) {
+      const entries = listed
+        .filter(({ name }) => /^[A-Za-z0-9_.-]+$/.test(name) && name !== "." && name !== "..")
+        .map(
+          ({ name, type }) =>
+            `${folder === "." ? "" : `${folder}/`}${name}${type === "dir" ? "/" : ""}`,
+        )
+        .sort();
+      return {
+        path: folder,
+        entries: entries.slice(0, missingReadFolderEntries),
+        ...(entries.length > missingReadFolderEntries
+          ? { more: entries.length - missingReadFolderEntries }
+          : {}),
+      };
+    }
+    if (parts.length === 0) return undefined;
+    parts.pop();
+  }
+};
+
 export const relativeSourcePath = (path: string): string => {
   const relative = path.startsWith("/workspace/") ? path.slice(11) : path;
   if (

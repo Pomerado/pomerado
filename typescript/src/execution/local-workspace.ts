@@ -307,6 +307,24 @@ const workspaceSession = (ports: {
           ),
         ),
       ),
+    // `.` is the workspace root.
+    listDir: ({ path }) =>
+      Effect.runPromise(
+        (path === "." ? Effect.succeed(root) : localFilePath(root, path)).pipe(
+          Effect.flatMap((target) => localPromise(() => readdir(target, { withFileTypes: true }))),
+          Effect.map((entries) =>
+            entries.map((entry) => ({
+              name: entry.name,
+              path: path === "." ? entry.name : `${path}/${entry.name}`,
+              type: entry.isDirectory()
+                ? ("dir" as const)
+                : entry.isFile()
+                  ? ("file" as const)
+                  : ("other" as const),
+            })),
+          ),
+        ),
+      ),
     materializeEntry: ({ path, entry }) => Effect.runPromise(materialize(path, entry)),
     applyManifest: (manifest) =>
       Effect.runPromise(

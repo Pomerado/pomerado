@@ -200,6 +200,7 @@ import {
 import type { MintCompletion } from "./input-feedback.js";
 import {
   makeMintWorkspace,
+  nearestFolder,
   questionOnlyWorkspace,
   relativeSourcePath,
   screenMintText,
@@ -7111,9 +7112,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         reason: "capture_not_saved",
                       });
                     // A path the workspace doesn't hold is the agent's request to correct, never
-                    // a refusal or a failure of the host.
-                    if ((await session.pathExists?.(relative)) === false)
-                      throw new MintFailure({ code: "InvalidRequest", reason: "source_not_found" });
+                    // a refusal or a failure of the host. Its answer lists what the nearest folder
+                    // holds, so the next read names a file that exists.
+                    if ((await session.pathExists?.(relative)) === false) {
+                      const folder = await nearestFolder(dependencies.workspace, relative);
+                      throw new MintFailure({
+                        code: "InvalidRequest",
+                        reason: "source_not_found",
+                        ...(folder === undefined ? {} : { folder }),
+                      });
+                    }
                     throw error;
                   }
                   if (typeof result !== "string") throw new MintFailure({ code: "Unavailable" });
