@@ -1075,7 +1075,7 @@ const openAIMinter = (
               if (reason === "source_not_found")
                 return failure?.folder === undefined
                   ? "No file exists at this path in the workspace; nothing was refused. Read only paths you wrote or the host named, and captures/index.json for the captures it holds."
-                  : "No file exists at this path in the workspace; nothing was refused. folder lists what the nearest folder that exists holds, a folder's path ending in /. Read only paths you wrote, the host named or folder lists, and captures/index.json for the captures it holds.";
+                  : "No file exists at this path in the workspace; nothing was refused. folder lists what the nearest folder holds, this path's own when it is a folder; an entry ending in / is a folder. Read only files you wrote, the host named or folder lists, and captures/index.json for the captures it holds.";
               return "Source read failed. Check the available path and range; missing evidence cannot support a claim.";
             };
             const read = tool({

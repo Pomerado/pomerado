@@ -236,11 +236,13 @@ it("reads several files in one call, in order, each as its own host read", async
   });
 });
 
-it("answers a read of a missing file with what the nearest folder that exists holds", async () => {
+it("answers a read of a missing file or a folder with what the nearest folder that exists holds", async () => {
   const f = await scripted([
     respond("read_source", { path: "src/missing.ts", offset: null, limit: null }, "sibling"),
     respond("read_source", { path: "absent/nested/file.json", offset: null, limit: null }, "root"),
     respond("read_source", { path: "many/missing.txt", offset: null, limit: null }, "capped"),
+    respond("read_source", { path: "src/", offset: null, limit: null }, "folder"),
+    respond("read_source", { path: "src", offset: null, limit: null }, "bare folder"),
   ]);
   await mkdir(join(f.root, "many"));
   for (let index = 0; index <= missingReadFolderEntries; index++)
@@ -268,6 +270,13 @@ it("answers a read of a missing file with what the nearest folder that exists ho
       more: 1,
     },
   });
+  // A folder's own path, as an entry names it or without its `/`, answers with what it holds.
+  for (const callId of ["folder", "bare folder"])
+    expect(toolResult(f.sent, callId)).toMatchObject({
+      code: "InvalidRequest",
+      reason: "source_not_found",
+      folder: { path: "src", entries: ["src/tool.ts"] },
+    });
 });
 
 it("leaves the rest of the files unread once a call's results reach the size limit", async () => {

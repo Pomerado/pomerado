@@ -25,19 +25,21 @@ export const skillReadLength = 131_072;
 export const missingReadFolderEntries = 50;
 
 /**
- * What the nearest folder above `path` that the workspace holds holds, for a read of a path it
- * doesn't hold, so the next read can name a file that exists (`MintFailure.folder`). None when the
- * workspace can't list folders (`SandboxSession.listDir`).
+ * What the nearest folder at or above `path` that the workspace holds holds, for a read of a path
+ * it holds no file at, so the next read can name a file that exists (`MintFailure.folder`). None
+ * when the workspace can't list folders (`SandboxSession.listDir`).
  */
 export const nearestFolder = async (
   workspace: SandboxSession,
   path: string,
 ): Promise<MintFailure["folder"]> => {
   if (!workspace.listDir) return undefined;
-  const parts = path.split("/").slice(0, -1);
+  const parts = path.split("/");
   for (;;) {
     const folder = parts.length === 0 ? "." : parts.join("/");
-    const listed = await workspace.listDir({ path: folder }).catch(() => undefined);
+    const listed = await Promise.resolve()
+      .then(() => workspace.listDir?.({ path: folder }))
+      .catch(() => undefined);
     if (listed !== undefined) {
       const entries = listed
         .filter(({ name }) => /^[A-Za-z0-9_.-]+$/.test(name) && name !== "." && name !== "..")
