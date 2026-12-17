@@ -253,9 +253,7 @@ exception: it is optional unless the task can't run without it (below).
   a value with the caller's input only where the page shows it in full; a summary that shows only
   part of it is unknown, not a mismatch.
   Don't require the page's text to match exactly: sites add to, shorten and reword their labels.
-  Confirm that the site saved a choice by the site's own id for it, such as an element's id or
-  value attribute or the id in the reply to the save request, and by its wording only when the
-  site gives no id. A repair's first move on a check that stopped a run where
+  A repair's first move on a check that stopped a run where
   the task went right is to loosen it, or remove it when it guards neither the caller's request nor
   the tool's own change, not to add another; a check on what a write's action depends on stays,
   and the repair fixes how it reads and matches the page. When a build, repair or change edits a
@@ -832,7 +830,9 @@ that depends on them:
    wait for the values that depend on it with `waitForChange`, passing that step as `action`:
    changed, or confirmed unchanged once the page's loading sign came and went; a value read
    before the page updates belongs to the previous choice. A choice already in the requested
-   state needs no step and no wait. Compare text read back with `sameText(shown, wanted)` from
+   state needs no step and no wait. Confirm a saved choice by the site's own id for it, such as an
+   element's id or value attribute or the id in the reply to the save request, and by its wording
+   only when the site gives no id for it. Compare text read back with `sameText(shown, wanted)` from
    `pomerado/runtime`, `wanted` being the option the tool picked from the site's list when it
    picked one, the site's version of a value a write typed and the site rewrote (writes skill),
    and the caller's value otherwise. It ignores case, accents, spacing, apostrophes, periods,
