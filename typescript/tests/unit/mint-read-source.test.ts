@@ -1,11 +1,11 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
 import { afterEach, expect, it } from "vitest";
 import type { MintDependencies } from "../../src/mint/contracts.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
-import { skillReadLength } from "../../src/mint/workspace.js";
+import { missingReadFolderEntries, skillReadLength } from "../../src/mint/workspace.js";
 import type { ModelObserverFactory } from "../../src/models/model-observer.js";
 import { makeMintContinuationFixture, portableJobSession } from "../support/mint-fixtures.js";
 
@@ -234,6 +234,49 @@ it("reads several files in one call, in order, each as its own host read", async
     offset: 7,
     limit: 7,
   });
+});
+
+it("answers a read of a missing file or a folder with what the nearest folder that exists holds", async () => {
+  const f = await scripted([
+    respond("read_source", { path: "src/missing.ts", offset: null, limit: null }, "sibling"),
+    respond("read_source", { path: "absent/nested/file.json", offset: null, limit: null }, "root"),
+    respond("read_source", { path: "many/missing.txt", offset: null, limit: null }, "capped"),
+    respond("read_source", { path: "src/", offset: null, limit: null }, "folder"),
+    respond("read_source", { path: "src", offset: null, limit: null }, "bare folder"),
+  ]);
+  await mkdir(join(f.root, "many"));
+  for (let index = 0; index <= missingReadFolderEntries; index++)
+    await writeFile(join(f.root, `many/${String(index).padStart(3, "0")}.txt`), "x");
+  await f.run();
+  expect(toolResult(f.sent, "sibling")).toMatchObject({
+    code: "InvalidRequest",
+    reason: "source_not_found",
+    folder: { path: "src", entries: ["src/tool.ts"] },
+    instruction: expect.stringContaining("folder lists"),
+  });
+  // A folder the workspace doesn't hold either answers with the nearest one above it that it does.
+  expect(toolResult(f.sent, "root")).toMatchObject({
+    reason: "source_not_found",
+    folder: { path: ".", entries: expect.arrayContaining(["many/", "src/"]) },
+  });
+  expect(toolResult(f.sent, "capped")).toMatchObject({
+    reason: "source_not_found",
+    folder: {
+      path: "many",
+      entries: Array.from(
+        { length: missingReadFolderEntries },
+        (_, index) => `many/${String(index).padStart(3, "0")}.txt`,
+      ),
+      more: 1,
+    },
+  });
+  // A folder's own path, as an entry names it or without its `/`, answers with what it holds.
+  for (const callId of ["folder", "bare folder"])
+    expect(toolResult(f.sent, callId)).toMatchObject({
+      code: "InvalidRequest",
+      reason: "source_not_found",
+      folder: { path: "src", entries: ["src/tool.ts"] },
+    });
 });
 
 it("leaves the rest of the files unread once a call's results reach the size limit", async () => {

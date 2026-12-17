@@ -200,6 +200,7 @@ import {
 import type { MintCompletion } from "./input-feedback.js";
 import {
   makeMintWorkspace,
+  nearestFolder,
   questionOnlyWorkspace,
   relativeSourcePath,
   screenMintText,
@@ -7072,7 +7073,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             ? Effect.fail(new MintFailure({ code: "ScopeDenied" }))
             : Effect.tryPromise({
                 try: async () => {
-                  const relative = relativeSourcePath(path);
+                  // A folder's path may end in `/`, as `MintFailure.folder` lists one.
+                  const relative = relativeSourcePath(
+                    path.endsWith("/") ? path.slice(0, -1) : path,
+                  );
                   const offset = range?.offset ?? 0;
                   const limit =
                     range?.limit ?? (relative.startsWith("captures/") ? 24_000 : undefined);
@@ -7110,10 +7114,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         code: "CaptureUnavailable",
                         reason: "capture_not_saved",
                       });
-                    // A path the workspace doesn't hold is the agent's request to correct, never
-                    // a refusal or a failure of the host.
-                    if ((await session.pathExists?.(relative)) === false)
-                      throw new MintFailure({ code: "InvalidRequest", reason: "source_not_found" });
+                    // A path the workspace holds no file at, a folder's included, is the agent's
+                    // request to correct, never a refusal or a failure of the host. Its answer
+                    // lists what the nearest folder holds (a folder's own), so the next read names
+                    // a file that exists.
+                    const missing = (await session.pathExists?.(relative)) === false;
+                    const folder = await nearestFolder(dependencies.workspace, relative);
+                    if (missing || folder?.path === relative)
+                      throw new MintFailure({
+                        code: "InvalidRequest",
+                        reason: "source_not_found",
+                        ...(folder === undefined ? {} : { folder }),
+                      });
                     throw error;
                   }
                   if (typeof result !== "string") throw new MintFailure({ code: "Unavailable" });
