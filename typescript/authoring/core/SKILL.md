@@ -1200,7 +1200,7 @@ section, accessible name and destination before clicking or waiting. When the pa
 than once, prefer scoping the read and the click to the container of the requested item or offer, else the
 first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more
 than one matched. A site can show the same control twice, such as a search box and its copy pinned in a sticky header: act
-on the copy in view, and never require exactly one. A readiness wait targets one specific
+on the copy in view, and don't require exactly one there. A readiness wait targets one specific
 evidenced element or page state.
 
 Never search the open web, such as Google, to find the page a task needs. Make its URL an
