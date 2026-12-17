@@ -646,7 +646,7 @@ const outcomeWaitSeen = (observations, errors = new Map()) =>
       if (kind === "url") return name + (matched ? " URL matched" : " URL not matched");
       if (kind === "check")
         return name + (matched ? " check true" : " check not true") +
-          (errors.has(name) ? ', last threw "' + outcomeWaitClean(errors.get(name)?.message ?? errors.get(name), 200) + '"' : "");
+          (errors.has(name) ? ', last threw "' + outcomeWaitClean(String(errors.get(name)), 200) + '"' : "");
       if (kind === "announced") return name + (matched ? " announced" : " no matching announcement of " + seen + " seen");
       return name + (matched ? " " + kind + " matched" : " no matching " + kind + " of " + seen + " seen");
     })
@@ -800,6 +800,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     checked: new Map(),
     checkThrows: new Map(),
     checkErrors: new Map(),
+    checkFailed: undefined,
     announcedText: new Map(),
     announceKey: candidates.some((candidate) => candidate.kind === "announced")
       ? "pomerado.outcomeAnnounce." + Date.now() + "." + Math.random() : undefined,
@@ -933,11 +934,13 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         events.hitSignal.then(() => waitBounded(reading, Math.min(outcomeWaitGraceMs, beforeStop()))),
       ]);
     };
-    const look = () =>
-      unblocked(outcomeWaitObserve(candidates, key, state, events).catch((error) => {
+    const look = () => {
+      state.checkFailed = undefined;
+      return unblocked(outcomeWaitObserve(candidates, key, state, events).catch((error) => {
         if (waitContextLost(error)) return undefined;
         throw error;
       }));
+    };
     // The page's site at the click, the code's siteDomain or else a guess from its host. A page
     // with none, such as about:blank, has no other site's request.
     const siteAtClick = options.siteDomain ?? (() => {
@@ -1172,6 +1175,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           !outcomeWaitShows(shown, observation, state, true, now);
         return result(shown, observations ?? last ?? {}, evidence, early);
       }
+      // A check that threw a third time in a row at a look no outcome shows at fails the wait.
+      if (state.checkFailed !== undefined) throw state.checkFailed;
       if (events.unnamedDialog() !== undefined) {
         const opened = events.unnamedDialog();
         // After a commit's click, one that says the write failed is the site's refusal, as
@@ -1855,8 +1860,9 @@ const waitForChange = async (fields, options = {}) => {
  *   it. A toast that comes and goes between two looks still counts.
  * - `{ check: async () => value }`: a condition of your own, true once it returns a truthy value.
  *   It has no stale rule: one already true before the action wins at the first look. A look at
- *   which it throws reads it as not true, and its third throw in a row fails the wait with that
- *   error; a wait that ends with no outcome names the last error it threw.
+ *   which it throws reads it as not true. From its third throw in a row, a look at which no
+ *   outcome shows fails the wait with that error; a wait that ends as `outcome_timeout`,
+ *   `outcome_unknown` or `outcome_refused` names the last error it threw.
  *
  * `waitForOutcomeResult(outcomes, options?)` is the same wait returning `OutcomeResult`: the
  * winning `outcome` and its `kind`, `afterMs`, `looks`, the `observations`, and `evidence` of what

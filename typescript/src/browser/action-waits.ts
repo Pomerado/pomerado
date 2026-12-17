@@ -430,12 +430,12 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
     } catch (error) {
       if (waitContextLost(error)) return { kind, matched: false };
       // A check that throws, as one reading a frame whose address is not set yet may, is not true
-      // at that look; its third throw in a row fails the wait with that error. A wait that ends
-      // with no outcome names its last.
+      // at that look. From its third throw in a row, a look at which no outcome shows fails the
+      // wait with that error. A wait that ends with no outcome names its last.
       const thrown = (state.checkThrows.get(name) ?? 0) + 1;
-      if (thrown >= 3) throw error;
       state.checkThrows.set(name, thrown);
       state.checkErrors.set(name, error);
+      if (thrown >= 3) state.checkFailed = error;
       return { kind, matched: false };
     }
   }

@@ -760,33 +760,43 @@ test.describe("outcome race after an action", () => {
     page,
   }) => {
     await site(page, { "/": recordForm("") });
-    // The check throws on its first `throws` looks, as one reading a frame whose address is not
-    // set yet does, and then finds checkout open. `quiet` never finds it.
+    // The check throws at the looks in throwsAt, as one reading a frame whose address is not set
+    // yet does, and finds checkout open from look openAt. The outcome listed before it shows from
+    // look otherAt; the wait reads it after the check at each look.
     const answer = await call(
       page,
-      `const wait = async (throws, quiet = false) => {
+      `const wait = async (throwsAt, { openAt = Infinity, otherAt = Infinity } = {}) => {
         let looks = 0;
         try {
           const result = await waitForOutcomeResult({
+            other: { check: async () => looks >= otherAt },
             open: { check: async () => {
               looks += 1;
-              if (looks <= throws) throw new TypeError("Invalid URL at look " + looks);
-              return !quiet && "checkout";
+              if (throwsAt.includes(looks)) throw new TypeError("Invalid URL at look " + looks);
+              return looks >= openAt;
             } },
           }, { noProgressMs: 600, timeout: 4000 });
-          return { outcome: result.outcome, value: result.evidence.value, looks };
+          return { outcome: result.outcome, looks };
         } catch (error) {
           return { reason: error.reason, message: error.message, looks };
         }
       };
-      return [await wait(1), await wait(3), await wait(1, true)];`,
+      return [
+        await wait([1], { openAt: 2 }),
+        await wait([1, 2, 4, 5], { openAt: 6 }),
+        await wait([1, 2, 3], { openAt: 4 }),
+        await wait([1, 2, 3], { openAt: 4, otherAt: 3 }),
+        await wait([1]),
+      ];`,
     );
-    const [once, thrice, quiet] = answer.result as Record<string, unknown>[];
-    expect(once).toEqual({ outcome: "open", value: "checkout", looks: 2 });
+    const [once, reset, thrice, shown, quiet] = answer.result as Record<string, unknown>[];
+    expect(once).toEqual({ outcome: "open", looks: 2 });
+    expect(reset).toEqual({ outcome: "open", looks: 6 });
     expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
+    expect(shown).toEqual({ outcome: "other", looks: 3 });
     expect(quiet).toMatchObject({
       reason: "outcome_unknown",
-      message: expect.stringContaining('open check not true, last threw "Invalid URL at look 1"'),
+      message: expect.stringContaining('open check not true, last threw "TypeError: Invalid URL at look 1"'),
     });
   });
 
