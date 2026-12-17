@@ -424,11 +424,19 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   if (kind === "check") {
     try {
       const value = await candidate.spec();
+      state.checkThrows.delete(name);
       if (value) state.checked.set(name, value);
       return { kind, matched: Boolean(value) };
     } catch (error) {
       if (waitContextLost(error)) return { kind, matched: false };
-      throw error;
+      // A check that throws, as one reading a frame whose address is not set yet may, is not true
+      // at that look; its third throw in a row fails the wait with that error. A wait that ends
+      // with no outcome names its last.
+      const thrown = (state.checkThrows.get(name) ?? 0) + 1;
+      if (thrown >= 3) throw error;
+      state.checkThrows.set(name, thrown);
+      state.checkErrors.set(name, error);
+      return { kind, matched: false };
     }
   }
   return outcomeWaitEventRead(candidate, events);

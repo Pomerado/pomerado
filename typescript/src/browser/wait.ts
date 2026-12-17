@@ -634,7 +634,8 @@ const siteMessageCode = String.raw`
  * `outcome_refused` after a commit's click when the page shows the site's refusal instead.
  */
 const outcomeCode = String.raw`
-const outcomeWaitSeen = (observations) =>
+// errors: the last error each check threw, if any, named after what it saw.
+const outcomeWaitSeen = (observations, errors = new Map()) =>
   Object.entries(observations)
     .map(([name, observation]) => {
       const { kind, count, visible, changed, matched, invalid, seen } = observation;
@@ -643,7 +644,9 @@ const outcomeWaitSeen = (observations) =>
           (changed === 0 && visible > 0 ? ", unchanged" : "");
       if (kind === "invalid") return name + " " + invalid + " invalid fields";
       if (kind === "url") return name + (matched ? " URL matched" : " URL not matched");
-      if (kind === "check") return name + (matched ? " check true" : " check not true");
+      if (kind === "check")
+        return name + (matched ? " check true" : " check not true") +
+          (errors.has(name) ? ', last threw "' + outcomeWaitClean(errors.get(name)?.message ?? errors.get(name), 200) + '"' : "");
       if (kind === "announced") return name + (matched ? " announced" : " no matching announcement of " + seen + " seen");
       return name + (matched ? " " + kind + " matched" : " no matching " + kind + " of " + seen + " seen");
     })
@@ -795,6 +798,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     invalidFields: new Map(),
     invalidBefore: new Map(),
     checked: new Map(),
+    checkThrows: new Map(),
+    checkErrors: new Map(),
     announcedText: new Map(),
     announceKey: candidates.some((candidate) => candidate.kind === "announced")
       ? "pomerado.outcomeAnnounce." + Date.now() + "." + Math.random() : undefined,
@@ -1224,7 +1229,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         const failure = outcomeWaitFailure(
           "outcome_timeout",
           " after " + Math.round(Math.max(0, until - begun)) + " ms: " +
-            (Object.keys(seen).length === 0 ? "the page could not be read" : outcomeWaitSeen(seen)) + "; " + progress.describe(),
+            (Object.keys(seen).length === 0 ? "the page could not be read" : outcomeWaitSeen(seen, state.checkErrors)) + "; " + progress.describe(),
           seen,
           { progress: progress.diagnostics() },
         );
@@ -1246,7 +1251,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
             " after " + (Date.now() - begun) + " ms, no outcome showing, the page shows " +
               (refused.some(outcomeWaitSite.endsSession) ? "the site ended its session, " : "the site's refusal ") +
               refused.slice(0, 3).map((text) => '"' + outcomeWaitClean(text, 160) + '"').join(", ") + ": " +
-              outcomeWaitSeen(seen) + "; " + progress.describe(),
+              outcomeWaitSeen(seen, state.checkErrors) + "; " + progress.describe(),
             seen,
             { evidence: { messages: refused }, progress: progress.diagnostics() },
           );
@@ -1256,7 +1261,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         const failure = outcomeWaitFailure(
           "outcome_unknown",
           " after " + (Date.now() - begun) + " ms, " + Math.round(noProgressMs) + " ms without progress, no outcome showing: " +
-            outcomeWaitSeen(seen) + "; " + progress.describe(),
+            outcomeWaitSeen(seen, state.checkErrors) + "; " + progress.describe(),
           seen,
           { progress: progress.diagnostics() },
         );
@@ -1849,7 +1854,9 @@ const waitForChange = async (fields, options = {}) => {
  *   `log` or `alertdialog`) announced matching text after the action, as a screen reader hears
  *   it. A toast that comes and goes between two looks still counts.
  * - `{ check: async () => value }`: a condition of your own, true once it returns a truthy value.
- *   It has no stale rule: one already true before the action wins at the first look.
+ *   It has no stale rule: one already true before the action wins at the first look. A look at
+ *   which it throws reads it as not true, and its third throw in a row fails the wait with that
+ *   error; a wait that ends with no outcome names the last error it threw.
  *
  * `waitForOutcomeResult(outcomes, options?)` is the same wait returning `OutcomeResult`: the
  * winning `outcome` and its `kind`, `afterMs`, `looks`, the `observations`, and `evidence` of what

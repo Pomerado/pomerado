@@ -756,6 +756,40 @@ test.describe("outcome race after an action", () => {
     expect(answer).toMatchObject({ outcome: "stored", kind: "check", evidence: { value: { status: "saved", id: 12 } } });
   });
 
+  test("a check that throws reads as not yet at that look, and only a third throw in a row fails the wait, with that error", async ({
+    page,
+  }) => {
+    await site(page, { "/": recordForm("") });
+    // The check throws on its first `throws` looks, as one reading a frame whose address is not
+    // set yet does, and then finds checkout open. `quiet` never finds it.
+    const answer = await call(
+      page,
+      `const wait = async (throws, quiet = false) => {
+        let looks = 0;
+        try {
+          const result = await waitForOutcomeResult({
+            open: { check: async () => {
+              looks += 1;
+              if (looks <= throws) throw new TypeError("Invalid URL at look " + looks);
+              return !quiet && "checkout";
+            } },
+          }, { noProgressMs: 600, timeout: 4000 });
+          return { outcome: result.outcome, value: result.evidence.value, looks };
+        } catch (error) {
+          return { reason: error.reason, message: error.message, looks };
+        }
+      };
+      return [await wait(1), await wait(3), await wait(1, true)];`,
+    );
+    const [once, thrice, quiet] = answer.result as Record<string, unknown>[];
+    expect(once).toEqual({ outcome: "open", value: "checkout", looks: 2 });
+    expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
+    expect(quiet).toMatchObject({
+      reason: "outcome_unknown",
+      message: expect.stringContaining('open check not true, last threw "Invalid URL at look 1"'),
+    });
+  });
+
   test("no outcome on a quiet page fails fast, naming what each outcome saw", async ({ page }) => {
     await site(page, { "/": recordForm(`await fetch("/api/ping");`) }, () => ({ body: "{}" }));
     const answer = await race(
