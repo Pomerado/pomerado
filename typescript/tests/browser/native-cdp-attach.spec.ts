@@ -169,6 +169,91 @@ test("an executor opened with warmSpare runs on the worker the last open left, a
   }
 });
 
+test("an executor's worker thread runs under the young generation limit it is opened with", async () => {
+  const browser = await devtoolsBrowser();
+  // Every worker thread this process starts from here on, and which of them have exited.
+  const started: Worker[] = [];
+  const exited = new Set<Worker>();
+  const onStart = (message: unknown) => {
+    const { worker } = message as { readonly worker: Worker };
+    started.push(worker);
+    worker.once("exit", () => exited.add(worker));
+  };
+  const running = () => started.filter((worker) => !exited.has(worker));
+  const limits = (workers: readonly Worker[]) =>
+    workers.map((worker) => worker.resourceLimits?.maxYoungGenerationSizeMb);
+  const titleAndLimits = async (executor: PlaywrightExecutor) => [
+    await title(executor),
+    limits(running()),
+  ];
+  subscribe("worker_threads", onStart);
+  try {
+    await browser.page.setContent("<title>Capped page</title>");
+    const cdp = { url: browser.url } as const;
+    expect(await native(titleAndLimits, { cdp, workerYoungGenerationMb: 8 })).toStrictEqual([
+      "Capped page",
+      [8],
+    ]);
+    // Without the option, the engine's own default.
+    const [, unset] = await native(titleAndLimits, { cdp });
+    expect(unset).toHaveLength(1);
+    expect(unset).not.toContain(8);
+  } finally {
+    unsubscribe("worker_threads", onStart);
+    await Promise.all(running().map((worker) => worker.terminate()));
+    await browser.close();
+  }
+});
+
+test("a warm spare serves only an executor opened with its young generation limit", async () => {
+  const browser = await devtoolsBrowser();
+  const started: Worker[] = [];
+  const exited = new Set<Worker>();
+  // Each worker's limit, read once it runs: an exited worker reports none.
+  const limitOf = new Map<Worker, number | undefined>();
+  const onStart = (message: unknown) => {
+    const { worker } = message as { readonly worker: Worker };
+    started.push(worker);
+    worker.once("online", () =>
+      limitOf.set(worker, worker.resourceLimits?.maxYoungGenerationSizeMb),
+    );
+    worker.once("exit", () => exited.add(worker));
+  };
+  const running = () => started.filter((worker) => !exited.has(worker));
+  const limits = (workers: readonly Worker[]) => workers.map((worker) => limitOf.get(worker));
+  subscribe("worker_threads", onStart);
+  try {
+    await browser.page.setContent("<title>Warm capped page</title>");
+    // Another library than the plain warm spare test's, so a spare it left isn't in play.
+    const warm = { cdp: { url: browser.url }, library: "patchright", warmSpare: true } as const;
+    expect(await native(title, { ...warm, workerYoungGenerationMb: 8 })).toBe("Warm capped page");
+    // The spare the open left runs under the same limit, and the next open with it takes it.
+    const [spare] = running();
+    await expect.poll(() => limits(running())).toStrictEqual([8]);
+    expect(await native(title, { ...warm, workerYoungGenerationMb: 8 })).toBe("Warm capped page");
+    await expect.poll(() => exited.has(spare!)).toBe(true);
+    // An open with another limit ends the spare left for 8 unused, runs on a worker of its own
+    // under its limit, and leaves a spare under that limit.
+    const [left] = running();
+    const before = started.length;
+    expect(await native(title, { ...warm, workerYoungGenerationMb: 16 })).toBe("Warm capped page");
+    await expect.poll(() => exited.has(left!)).toBe(true);
+    await expect.poll(() => limits(started.slice(before))).toStrictEqual([16, 16]);
+    await expect.poll(() => limits(running())).toStrictEqual([16]);
+  } finally {
+    unsubscribe("worker_threads", onStart);
+    await Promise.all(running().map((worker) => worker.terminate()));
+    await browser.close();
+  }
+});
+
+test("an executor refuses a young generation limit that is no whole number of MiB from 1 to 1024", async () => {
+  for (const workerYoungGenerationMb of [0, 1.5, 1025])
+    await expect(native(title, { workerYoungGenerationMb })).rejects.toThrow(
+      "workerYoungGenerationMb must be an integer from 1 to 1024",
+    );
+});
+
 test("CDP attach refuses a target id the browser doesn't have", async () => {
   const browser = await devtoolsBrowser();
   try {

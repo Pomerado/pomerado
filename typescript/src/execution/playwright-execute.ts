@@ -65,6 +65,16 @@ export interface PlaywrightOptions {
    * running.
    */
   readonly warmSpare?: boolean;
+  /**
+   * The most the executor's worker thread lets its young generation grow to, in MiB, for a host
+   * that keeps many executors open at once. V8 grows a thread's young generation with its
+   * allocation rate, up to its default ceiling, and keeps that size once grown, so a thread that
+   * only allocated quickly for a while keeps the memory it needed then. A low limit keeps each
+   * thread's resident size small at the cost of more frequent minor garbage collections. An
+   * integer from 1 to 1024; the engine's default when absent. A warm spare serves only executors
+   * opened with its limit.
+   */
+  readonly workerYoungGenerationMb?: number;
 }
 /**
  * An answered script and which watched values its typing calls delivered, by index, each with the
@@ -122,6 +132,12 @@ const duration = (value: number, name: string) => {
 const resultLimit = (value: number) => {
   if (!Number.isInteger(value) || value <= 0 || value > 67_108_864)
     throw new Error("resultLimitBytes must be a positive integer and at most 67108864 bytes");
+  return value;
+};
+
+const youngGenerationLimit = (value: number) => {
+  if (!Number.isInteger(value) || value < 1 || value > 1024)
+    throw new Error("workerYoungGenerationMb must be an integer from 1 to 1024");
   return value;
 };
 
@@ -368,29 +384,41 @@ const workerUrl = new URL(
   import.meta.url.endsWith(".ts") ? "./playwright-worker.ts" : "./playwright-worker.js",
   import.meta.url,
 );
-/** A worker thread for an executor; its options come with it, or later for a warm one. */
-const startWorker = (workerData: unknown) =>
+/**
+ * A worker thread for an executor; its options come with it, or later for a warm one. Its young
+ * generation is limited to `youngGenerationMb` when set.
+ */
+const startWorker = (workerData: unknown, youngGenerationMb: number | undefined) =>
   new Worker(workerUrl, {
     // Generated browser code must not inherit host model or provider credentials.
     env: {},
     // Parent entrypoint flags such as --input-type do not apply to this file entrypoint.
     execArgv: [],
     workerData,
+    ...(youngGenerationMb === undefined
+      ? {}
+      : { resourceLimits: { maxYoungGenerationSizeMb: youngGenerationMb } }),
   });
 
 /** A warm worker waiting for its executor, and whether it ended before one took it. */
 interface SpareWorker {
   readonly worker: Worker;
+  /** The young generation limit it was started with, fixed for its life. */
+  readonly youngGenerationMb: number | undefined;
   ended: boolean;
   readonly onEnd: () => void;
 }
 /** One spare per library, for executors opened with `warmSpare`. */
 const spareWorkers = new Map<PlaywrightLibrary, SpareWorker>();
 
-const startSpare = (library: PlaywrightLibrary) => {
-  const worker = startWorker({ warm: { library } } satisfies typeof NativeWorkerWarm.Encoded);
+const startSpare = (library: PlaywrightLibrary, youngGenerationMb: number | undefined) => {
+  const worker = startWorker(
+    { warm: { library } } satisfies typeof NativeWorkerWarm.Encoded,
+    youngGenerationMb,
+  );
   const spare: SpareWorker = {
     worker,
+    youngGenerationMb,
     ended: false,
     onEnd: () => {
       spare.ended = true;
@@ -404,19 +432,27 @@ const startSpare = (library: PlaywrightLibrary) => {
 };
 
 /**
- * The worker for an executor with `options`: the library's spare when one is waiting, sent them as
- * its attach message, else a new one started with them. With `warm`, a new spare starts after it. A
- * spare that fails to start only leaves the next executor to start its own: it never fails this one.
- * A spare whose library fails to load exits, which drops it before an executor takes it.
+ * The worker for an executor with `options`: the library's spare when one is waiting with the same
+ * young generation limit, sent them as its attach message, else a new one started with them; a
+ * spare with another limit is ended unused. With `warm`, a new spare starts after it, with the
+ * executor's limit. A spare that fails to start only leaves the next executor to start its own: it
+ * never fails this one. A spare whose library fails to load exits, which drops it before an
+ * executor takes it.
  */
-const takeWorker = (options: typeof NativeWorkerOptions.Encoded, warm: boolean) => {
+const takeWorker = (
+  options: typeof NativeWorkerOptions.Encoded,
+  warm: boolean,
+  youngGenerationMb: number | undefined,
+) => {
   const spare = spareWorkers.get(options.library);
   spareWorkers.delete(options.library);
-  const worker =
-    spare === undefined || spare.ended ? startWorker(options) : attachSpare(spare, options);
+  const fits = spare !== undefined && !spare.ended && spare.youngGenerationMb === youngGenerationMb;
+  // A spare is started for one limit and keeps it, so one for another limit only holds memory.
+  if (spare !== undefined && !spare.ended && !fits) void spare.worker.terminate().catch(() => 0);
+  const worker = fits ? attachSpare(spare, options) : startWorker(options, youngGenerationMb);
   if (warm)
     try {
-      startSpare(options.library);
+      startSpare(options.library, youngGenerationMb);
     } catch {
       // The next executor starts its own worker instead.
     }
@@ -457,6 +493,13 @@ export const makePlaywrightExecutor = (
     });
     const callsAtOnce = yield* Effect.try({
       try: () => callsLimit(options.callsAtOnce ?? 1),
+      catch: asError,
+    });
+    const youngGenerationMb = yield* Effect.try({
+      try: () =>
+        options.workerYoungGenerationMb === undefined
+          ? undefined
+          : youngGenerationLimit(options.workerYoungGenerationMb),
       catch: asError,
     });
     if (options.endpoint !== undefined && options.cdp !== undefined)
@@ -509,6 +552,7 @@ export const makePlaywrightExecutor = (
                 }),
           },
           options.warmSpare === true,
+          youngGenerationMb,
         ),
       catch: asError,
     });
