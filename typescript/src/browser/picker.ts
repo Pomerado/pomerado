@@ -1389,15 +1389,17 @@ const pickerCommit = async (s, found, method) => {
       return false;
     }
   }
-  // A dialog a click leaves open wants its Select or OK button, or a double click on the row.
+  // A dialog a click leaves open wants its Select or OK button, or a double click on the row. A
+  // page that moved on with the pick (s.moved) shows no dialog.
   if (found.popupKind === "dialog") {
+    const look = () => pickerEval(s, "scan", {}, false).catch((error) => (s.moved ? {} : Promise.reject(error)));
     const until = Math.min(s.until, Date.now() + s.settleMs * 2);
     while (Date.now() < until) {
-      const scan = await pickerEval(s, "scan", {}, false);
+      const scan = await look();
       if (!scan.popup || scan.kind !== "dialog") return true;
       await pickerSleep(40);
     }
-    const scan = await pickerEval(s, "scan", {}, false);
+    const scan = await look();
     if (!scan.popup) return true;
     if (s.options.confirm) await s.options.confirm.click(s.act());
     else if (scan.confirm) await pickerTag(s, "data-pomerado-pick-confirm", s.token).click(s.act());
