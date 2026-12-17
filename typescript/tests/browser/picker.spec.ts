@@ -55,6 +55,17 @@ test("pickValue types into an ARIA combobox and clicks the matching option", asy
   expect(await submitted(page)).toEqual({ person: "3" });
 });
 
+test("pickValue counts a pick whose option opens its own page as done, with no wait for the field that went", async ({ page }) => {
+  await serve(page, combobox.replace("hidden.value = option.dataset.value;", 'location.href = "/person/" + option.dataset.value;'), undefined, { "/person/3": "<h1>Jordan Reyes</h1>" });
+  const started = Date.now();
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", fast);`),
+  ).toMatchObject({ result: { picked: true, label: "Jordan Reyes", refills: 0 } });
+  // Waiting for the field to come back would take the action's 5 s.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await page.waitForURL("**/person/3");
+});
+
 // A place search that lists matches for the typed words, and a name search behind "See more
 // results" with other place data, as some ride and map sites show.
 const moreResults = `

@@ -1922,11 +1922,12 @@ it("has a read return what it could read over failing for one record or part", a
 
 // A page that showed the same control twice, once per offer, matched both copies, and repairs kept
 // failing on the second match instead of scoping to the requested offer's container. A checkout
-// that also kept a hidden or disabled copy of its submit made tools refuse or act on that copy.
+// that also kept a hidden or disabled copy of its submit made tools refuse or act on that copy, and
+// a tool threw when a search box and its copy pinned in a sticky header both showed.
 it("has a tool scope a control the page repeats to the requested item's container", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
-    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more than one matched.",
+    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more than one matched. A site can show the same control twice, such as a search box and its copy pinned in a sticky header: act on the copy in view, and don't require exactly one there.",
   );
 });
 
@@ -2163,7 +2164,7 @@ it("renders the pinned standalone authoring", async () => {
       .filter(([path]) => path !== "reference/publication-review.md")
       .map(([path, text]) => [sha256(text), `workspace/${path}`]),
   ]).toStrictEqual([
-    ["0287800c8fb9ee043f75740fc5df9baea209bf64a6c69998803045e581ed7ae0", "core"],
+    ["77626a6613165006064a1517d0de467fbf446d65ac9f81fa676445945a50da94", "core"],
     ["73931afeb75cc3a04b99780f2b394b606cc96f4e111e531fa816f40c0f4a85db", "search"],
     ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],

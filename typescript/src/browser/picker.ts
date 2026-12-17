@@ -736,6 +736,7 @@ const pickerLimits = Object.freeze(${JSON.stringify({
   quiet: 2_000,
   longOpen: 2_000,
   beforeSearch: 50,
+  gone: 300,
 })});
 // A Playwright action that ran out of the call's budget fails as the fixed reason "timeout".
 const pickerTimedOut = (error, s) =>
@@ -909,9 +910,13 @@ const pickerEval = async (s, phase, extra = {}, waitListbox = true) => {
     valueAttributes: s.options.valueAttributes ?? [],
     ...extra,
   };
-  // The control's element is kept between reads and found again once the page replaced it.
+  // The control's element is kept between reads and found again once the page replaced it. After
+  // a pick (s.url, the frame's address before it), a control that went with a page that navigated,
+  // or is not back within one short read, means the page moved on with the pick, as a suggestion
+  // that opens its own page does: the pick is done (s.moved), and every later read ends at once.
   const wait = phase === "cleanup" ? 500 : s.act().timeout;
   const run = async () => {
+    if (s.moved) throw pickerFailure("timeout");
     s.handle ??= await s.control.elementHandle({ timeout: wait });
     const answer = await s.handle.evaluate(pickerRun, args).catch((error) => {
       if (/not attached|detached|context was destroyed|Target closed/i.test(String(error?.message))) return { installed: true, detached: true };
@@ -919,7 +924,15 @@ const pickerEval = async (s, phase, extra = {}, waitListbox = true) => {
     });
     if (!answer.detached) return answer;
     await s.handle.dispose().catch(() => undefined);
-    s.handle = await s.control.elementHandle({ timeout: wait });
+    s.handle = null;
+    const picked = s.url !== undefined;
+    s.moved = picked && (s.frame.isDetached() || s.frame.url() !== s.url);
+    if (!s.moved) s.handle = await s.control.elementHandle({ timeout: picked ? Math.min(wait, pickerLimits.gone) : wait }).catch((error) => {
+      if (!picked) throw error;
+      s.moved = true;
+      return null;
+    });
+    if (s.moved) throw pickerFailure("timeout");
     return s.handle.evaluate(pickerRun, args);
   };
   try {
@@ -1376,15 +1389,17 @@ const pickerCommit = async (s, found, method) => {
       return false;
     }
   }
-  // A dialog a click leaves open wants its Select or OK button, or a double click on the row.
+  // A dialog a click leaves open wants its Select or OK button, or a double click on the row. A
+  // page that moved on with the pick (s.moved) shows no dialog.
   if (found.popupKind === "dialog") {
+    const look = () => pickerEval(s, "scan", {}, false).catch((error) => (s.moved ? {} : Promise.reject(error)));
     const until = Math.min(s.until, Date.now() + s.settleMs * 2);
     while (Date.now() < until) {
-      const scan = await pickerEval(s, "scan", {}, false);
+      const scan = await look();
       if (!scan.popup || scan.kind !== "dialog") return true;
       await pickerSleep(40);
     }
-    const scan = await pickerEval(s, "scan", {}, false);
+    const scan = await look();
     if (!scan.popup) return true;
     if (s.options.confirm) await s.options.confirm.click(s.act());
     else if (scan.confirm) await pickerTag(s, "data-pomerado-pick-confirm", s.token).click(s.act());
@@ -1396,7 +1411,7 @@ const pickerCommit = async (s, found, method) => {
   return true;
 };
 const pickerBlur = async (s, mode, field) => {
-  if (mode === "none") return;
+  if (mode === "none" || s.moved) return;
   if (mode === "tab") {
     await (field ?? s.control).press("Tab", s.act()).catch(() => undefined);
     return;
@@ -1461,6 +1476,7 @@ const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, opti
   let okSince = null;
   let firstUntil = Date.now() + Math.max(s.holdMs * 2, 1000);
   while (true) {
+    if (s.moved) return "kept";
     const ok = await shows();
     const now = Date.now();
     const busy = s.net.inflight(since) > 0;
@@ -1595,6 +1611,7 @@ const pickValue = async (control, wanted, options = {}) => {
     let acted = false;
     for (let attempt = 0; ; attempt++) {
       const { method, blur } = pickerTry(options, attempt, switches);
+      s.url = undefined;
       const found = await pickerFind(s, spellings);
       if (found.status === "refused") {
         await pickerClose(s, found.field);
@@ -1602,6 +1619,7 @@ const pickValue = async (control, wanted, options = {}) => {
       }
       const pre = await pickerState(s);
       const since = pickerMark(s);
+      s.url = s.frame.url();
       const committed = await pickerCommit(s, found, method);
       acted ||= committed;
       const did = committed && (await pickerEvidence(s, pre, found.option));
