@@ -253,7 +253,9 @@ exception: it is optional unless the task can't run without it (below).
   a value with the caller's input only where the page shows it in full; a summary that shows only
   part of it is unknown, not a mismatch.
   Don't require the page's text to match exactly: sites add to, shorten and reword their labels.
-  A repair's first move on a check that stopped a run where
+  Confirm that the site saved a choice by the site's own id for it, such as an element's id or
+  value attribute or the id in the reply to the save request, and by its wording only when the
+  site gives no id. A repair's first move on a check that stopped a run where
   the task went right is to loosen it, or remove it when it guards neither the caller's request nor
   the tool's own change, not to add another; a check on what a write's action depends on stays,
   and the repair fixes how it reads and matches the page. When a build, repair or change edits a
