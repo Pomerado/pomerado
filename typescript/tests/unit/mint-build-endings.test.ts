@@ -619,6 +619,25 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
   });
 });
 
+// A host whose intent is its own brief, such as a failure repair's, names the caller's words apart
+// in `callerInstruction`: words of the brief alone cite nothing the caller asked.
+it("refuses caller_input that quotes only the host's brief", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("report_blocked", {
+          reason: "caller_input",
+          explanation: conflictExplanation,
+          intent: "The request says to stop if the facts contradict each other or their cited source.",
+        }),
+      ][index] ?? prose("Stopping."),
+    {},
+    { ...stopOnConflict, callerInstruction: "" },
+  );
+  await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
+});
+
 // A real site gap keeps its own reason, with no citation, beside a request that could stop itself.
 it("still ends a site gap as site_lacks_capability", async () => {
   const explanation = "The site offers no way to create this kind of order.";

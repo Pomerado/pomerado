@@ -1375,6 +1375,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const initialPrompt = yield* screenMintText(dependencies, {
         ...request,
         siteOrigin: undefined,
+        callerInstruction: undefined,
       });
       const businessInputTypes = dependencies.capabilityQuestion
         ? undefined
@@ -4887,7 +4888,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // the owner picked, which the build then checked and met, ends as the caller's own rule.
         if (
           reason === "caller_input" &&
-          !citesCallerRequest(intent, request.intent, taskState.businessInput) &&
+          !citesCallerRequest(
+            intent,
+            request.callerInstruction ?? request.intent,
+            taskState.businessInput,
+          ) &&
           !citesConfirmedUpdate(intent, taskState.updates)
         )
           return refused(
