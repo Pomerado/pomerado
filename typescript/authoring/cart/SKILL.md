@@ -289,7 +289,8 @@ A purchase, through a cart's checkout or a product page's own buy button, that t
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and
 returns the refusal its output schema declares, `reason: "over_price_limit"`, giving the total
-and the limit, never throws it (the caller-input and writes skills). Run each refusal of the
+and the limit, before its first commit mark rather than throwing it (the caller-input and writes
+skills). Run each refusal of the
 caller's own input as soon as the page shows what it needs, before any check of the page's
 state that fails the run. Check only the
 options the tool sets or the caller asked for, never every checked box, and never fail or refuse

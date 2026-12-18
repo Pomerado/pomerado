@@ -43,12 +43,17 @@ const Placed = Schema.Struct({
   }),
 });
 // A total over the caller's limit is a refusal the output declares and the write returns before
-// its mark, never throws: a run with a limit below the price then tests the write without buying.
+// its first mark, never throws: a run with a limit below the price then tests the write without
+// buying. Its values are optional strings, so a change can add it to a published tool's output.
 const OverPriceLimit = Schema.Struct({
   status: Schema.Literal("refused"),
   reason: Schema.Literal("over_price_limit"),
-  total_minor: Schema.Int.annotations({ description: "Order total the review showed" }),
-  max_total_minor: Schema.Int.annotations({ description: "The caller's limit" }),
+  total: Schema.optional(
+    Schema.String.annotations({ description: "Order total the review showed, in minor units" }),
+  ),
+  limit: Schema.optional(
+    Schema.String.annotations({ description: "The caller's max_total_minor" }),
+  ),
 });
 export const OrderOutcome = Schema.Union(Placed, OverPriceLimit);
 const RequiredField = Schema.Struct({
@@ -268,14 +273,14 @@ export const checkReview = async ({ kernel, sessionId, input, errors }: Context)
   // failure, never the caller's input.
   if (!sameText(review.item, input.item))
     throw new errors.OperationFailure("review_item_mismatch", { dispatch: "not_sent" });
-  // Over the caller's own limit is the declared refusal with both values, returned before the
-  // mark so the run reports that it changed nothing.
+  // Over the caller's own limit is the declared refusal with both values, which the write returns
+  // before its first mark, so the run reports that it changed nothing.
   if (input.max_total_minor !== undefined && review.total_minor > input.max_total_minor)
     return {
       status: "refused" as const,
       reason: "over_price_limit" as const,
-      total_minor: review.total_minor,
-      max_total_minor: input.max_total_minor,
+      total: String(review.total_minor),
+      limit: String(input.max_total_minor),
     };
   return review.total_minor;
 };
@@ -349,7 +354,12 @@ export const placeAndConfirm = async (context: FillContext, checkedTotal: number
     if (!(await askAndFill(context, "Review", result.blocked)))
       throw new errors.OperationFailure("not_confirmed", { dispatch: "not_sent" });
     const recheckedTotal = await checkReview(context);
-    if (typeof recheckedTotal !== "number") return recheckedTotal;
+    // After a mark, even one recorded unsent, the refusal is thrown, never returned.
+    if (typeof recheckedTotal !== "number")
+      throw new errors.InvalidInput(
+        `The order total is ${recheckedTotal.total}, over max_total_minor ${recheckedTotal.limit}`,
+        { field: "max_total_minor", kind: "over_price_limit" },
+      );
     enteringCommit("place-order");
     result = await clickPlace(context, recheckedTotal);
   }

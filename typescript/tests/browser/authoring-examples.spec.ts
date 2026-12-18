@@ -2762,12 +2762,7 @@ test("write-session example returns its declared refusal of a total over the cal
   const refused = await runExample(page, placeOrder, input, { siteOrigin: origin });
   // The caller reads the total the page showed beside the limit, as a refusal the output declares.
   expect(refused.result).toEqual(
-    Either.right({
-      status: "refused",
-      reason: "over_price_limit",
-      total_minor: 3750,
-      max_total_minor: 2500,
-    }),
+    Either.right({ status: "refused", reason: "over_price_limit", total: "3750", limit: "2500" }),
   );
   // The refusal came before the mark, so the run shows nothing sent and no order exists.
   expect(refused.commits).toEqual([{ name: "place-order", state: "not_sent" }]);

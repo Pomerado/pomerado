@@ -613,7 +613,7 @@ it("lets a host replace when a write's declared refusal completes the run", asyn
     (texts.get(name) ?? "").replace(/\s+/g, " ");
   const local = await renderedTexts("typescript/authoring");
   expect(text(local, "writes")).toContain(
-    'with those choices. Before any commit mark is entered, the run reports that it changed nothing, so throw a refusal before the mark. A write may instead declare its refusals in its output schema: a branch that requires `status` `"refused"` and a `reason` from a listed set of stable lowercase codes, such as `over_price_limit`, beside the values the caller needs, such as the total and the limit, with no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own branch of the output\'s top-level union, and prefer a listed `status` on every other branch, such as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it, never throws it, so a run with the limit below the price tests it without buying; a host may refuse to publish a paying one without it. Returned before the first commit mark, or after only steps named in `write.settings`, a declared refusal completes the run with that output and reports the write not applied. A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change. See `references/write-session.ts`',
+    'with those choices. Before any commit mark is entered, the run reports that it changed nothing, so throw a refusal before the mark. A write may instead declare its refusals in its output schema: a branch that requires `status` `"refused"` and a `reason` from a listed set of stable lowercase codes, such as `over_price_limit`, beside the values the caller needs, such as the total and the limit, with no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own branch of the output\'s top-level union, and prefer a listed `status` on every other branch, such as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it before its first commit mark rather than throwing it, so a run with the limit below the price tests it without buying; a host may refuse to publish a paying one without it. Returned before the first commit mark, or after only steps named in `write.settings`, a declared refusal completes the run with that output and reports the write not applied. A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change. See `references/write-session.ts`',
   );
   expect(text(local, "publication")).toContain(
     "never a login; - a write runs every check that can refuse, such as a limit on its total, before the mark of the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output schema declares before its first mark, never in an undeclared output shape; one that takes a price limit returns `over_price_limit` that way; - a composed write",
@@ -1805,7 +1805,7 @@ it("has a write follow the site's substitute only when the caller's task asks fo
   const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
   // The refusal rule, which leaves a site's no to the rule below, and the exception right after it.
   expect(writes).toContain(
-    "- When one of those checks rules the task out, such as a total over the caller's limit, a variant the page does not offer or no control for the action at all, the script refuses before the mark with `InvalidInput` (the caller-input skill, \"Throw the error that matches what happened\"), or returns a refusal its output schema declares before its first mark (below).",
+    "- When one of those checks rules the task out, such as a total over the caller's limit (its `over_price_limit` is returned, below), a variant the page does not offer or no control for the action at all, the script refuses before the mark with `InvalidInput` (the caller-input skill, \"Throw the error that matches what happened\"), or returns a refusal its output schema declares before its first mark (below).",
   );
   expect(writes).toContain(
     "A report of the form's fields, its validation messages or the options to pick from is a refusal (`InvalidInput` with `available`) or a failure (`OperationFailure`), not the write's output.",
@@ -1868,7 +1868,7 @@ it("has a tool return the site's no to a valid request as a declared refusal quo
     "A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change.",
   );
   expect(text("caller-input")).toContain(
-    "- A write whose total is over the caller's price limit, such as `max_total`: return the refusal its output schema declares, `status` `\"refused\"` and `reason` `\"over_price_limit\"` beside the total the page shows and the limit, before the mark of the commit it guards (writes skill), never throw it.",
+    "- A write whose total is over the caller's price limit, such as `max_total`, before its first commit mark: return the refusal its output schema declares, `status` `\"refused\"` and `reason` `\"over_price_limit\"` beside the total the page shows and the limit (writes skill), never throw it.",
   );
   expect(text("caller-input")).toContain(
     "- A write that declines the task because the caller's own value otherwise rules it out, such as a product number whose page names another item than the caller's: `InvalidInput`, thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason as a stable lowercase token such as `item_mismatch`, and `available` where the page lists choices,",
@@ -2190,9 +2190,9 @@ it("renders the pinned standalone authoring", async () => {
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
-    ["28253d5f896c4dcfa11dd4b4c166835217b784643a79123b671d95de40f6d230", "writes"],
-    ["8df2f568705f058a0ca271c234658361edf3ae6d68169c5de73f73f9ef3f5ce3", "cart"],
-    ["146bba4f7438b836fa9aabaa8cccd4185a2c5f79a685c7dd20505a58f00edf91", "caller-input"],
+    ["b54752276ba9226ed2600daa19d70ea5b24ce0aa3bab548f533b51d0ed2b50f2", "writes"],
+    ["a2074b8fb06e23f0b882b124745d2e034ef5791d38d8cba8b3a4eb650a086228", "cart"],
+    ["c22d3183178b177450d8ac20fce01b87d44c85608cd9e160f73dddd80e9dc827", "caller-input"],
     ["0f57525a15e7569ca197ae927e872da9ae5914a5ed8416626d3800a90181d099", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
