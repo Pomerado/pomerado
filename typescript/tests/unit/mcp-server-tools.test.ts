@@ -71,6 +71,7 @@ const listed = (effect: "read" | "write") =>
 it("marks a write tool as neither idempotent nor read-only", async () => {
   const tool = await listed("write");
   expect(tool.annotations).toEqual({
+    title: "Write fixture",
     readOnlyHint: false,
     openWorldHint: true,
     idempotentHint: false,
@@ -81,6 +82,7 @@ it("marks a write tool as neither idempotent nor read-only", async () => {
 it("marks a read tool as read-only and idempotent, so clients may run several at once", async () => {
   const tool = await listed("read");
   expect(tool.annotations).toEqual({
+    title: "Read fixture",
     readOnlyHint: true,
     openWorldHint: true,
     idempotentHint: true,
@@ -115,16 +117,51 @@ const writeHints = {
 it("marks a job's answer and cancel tools as writes, and its read as read-only", async () => {
   const tools = await listedTools(makeIntegrationMcp({ artifact, deployment: deployment("read") }));
   const hints = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
-  expect(hints["get_job"]).toEqual({ readOnlyHint: true });
-  expect(hints["provide_input"]).toEqual(writeHints);
-  expect(hints["cancel_job"]).toEqual(writeHints);
+  expect(hints["get_job"]).toEqual({ title: "Get job", readOnlyHint: true });
+  expect(hints["provide_input"]).toEqual({ title: "Provide input", ...writeHints });
+  expect(hints["cancel_job"]).toEqual({ title: "Cancel job", ...writeHints });
+  expect(tools.map((tool) => tool.title)).toEqual(tools.map((tool) => tool.annotations?.title));
 });
 
 it("marks the mint tool as a write", async () => {
   const tools = await listedTools(
     makePomeradoMcp({ prepare: () => Effect.die("A listing prepares nothing") }),
   );
-  expect(tools.find((tool) => tool.name === "mint")?.annotations).toEqual(writeHints);
+  expect(tools.find((tool) => tool.name === "mint")?.annotations).toEqual({
+    title: "Mint integration",
+    ...writeHints,
+  });
+});
+
+it("answers a failed job read through get_job as an error", async () => {
+  const result = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* makePomeradoMcp({
+          prepare: () => Effect.fail(new Error("Nothing to prepare")),
+        });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        yield* Effect.promise(() => server.connect(serverTransport));
+        const client = new Client({ name: "pomerado-unit", version: "1.0.0" });
+        yield* Effect.acquireRelease(
+          Effect.promise(() => client.connect(clientTransport)),
+          () => Effect.promise(() => client.close()),
+        );
+        const started = yield* Effect.promise(() =>
+          client.callTool({
+            name: "mint",
+            arguments: { name: "fixture", ...deployment("read").request },
+          }),
+        );
+        const { job_id } = started.structuredContent as { job_id: string };
+        return yield* Effect.promise(() =>
+          client.callTool({ name: "get_job", arguments: { job_id, wait_seconds: 5 } }),
+        );
+      }),
+    ),
+  );
+  expect(result.structuredContent).toMatchObject({ status: "failed" });
+  expect(result.isError).toBe(true);
 });
 
 it("describes a tool's input by its own description, its fields listed beside it", async () => {
