@@ -3655,9 +3655,10 @@ const sentCodeBy = <E extends YieldableError, V extends string, L extends Autofi
  * box, where the box typed last shows no more, gets the code there, as a code screen a recipe never
  * recorded does (`unrecordedCode`), once and only while no code may have gone out, and the replay
  * goes on; a caller that records such a page itself (`codeRowByPlace: false`) gets the unknown
- * state. Such a page that shows again where it was found refused that code, with or without an
- * error: it gets one more code, never the refused one nor the host's own generator's, as a recipe
- * replay's code retry there (`codeShownAgain`), and the replay goes on, unless the site's own answer
+ * state. Such a page that shows again where it was found, but for a box with no submit whose send
+ * was not seen, refused that code, with or without an error: it gets one more code, never the
+ * refused one nor the host's own generator's, as a recipe replay's code retry there
+ * (`codeShownAgain`), and the replay goes on, unless the site's own answer
  * names a locked account (`hosted.siteAnswer`, read on the texts the page didn't show before the code
  * went in), which ends it (`account_locked`) with no code asked again, as in a code state; shown once
  * more, it is the unknown state. One that then signs in names the page (`unrecordedCode`). Where the state acted in

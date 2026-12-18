@@ -98,17 +98,19 @@ const codeLookDue = <E extends YieldableError, V extends string, L extends Autof
 
 /**
  * Whether the marker wait ends at an unrecorded code screen, for a replay that asked to
- * (`endAtUnrecordedCode`): any other replay reads nothing more than its marker checks. `look`
- * holds when the next look is due.
+ * (`endAtUnrecordedCode`) or whose recorded code screen never showed (`codeScreenMissing`), as
+ * one the recipe never recorded may show in its place: any other replay reads nothing more than
+ * its marker checks. `look` holds when the next look is due.
  */
 export const endsAtCodeScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
   replay: Replay<E, V, L>,
   url: string | undefined,
   look: { next: number },
+  codeScreenMissing: boolean,
 ) =>
   Effect.gen(function* () {
-    if (input.endAtUnrecordedCode !== true) return false;
+    if (input.endAtUnrecordedCode !== true && !codeScreenMissing) return false;
     // Read after the check, which may take a while, so the look keeps to its own pace.
     const now = yield* Clock.currentTimeMillis;
     if (!codeLookDue(replay, url, now, look.next)) return false;
@@ -119,13 +121,14 @@ export const endsAtCodeScreen = <E extends YieldableError, V extends string, L e
 /**
  * The last code step whose field shows again. An unrecorded code screen shows again only where it
  * was found: a code field on another screen is the site's next one, not a refusal of the code the
- * first took.
+ * first took. One whose page was seen to send no code (`unrecordedCodeUnseen`) never shows again.
  */
 export const codeShownAgain = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
   Effect.gen(function* () {
     const shown = yield* replay.shownAgain("code");
     const unrecorded = replay.progress.unrecordedCodeScreen;
     if (shown === undefined || unrecorded === undefined) return shown;
+    if (replay.progress.unrecordedCodeUnseen) return undefined;
     const here = yield* input.hooks.inspect({
       fields: shown.fields,
       ...(shown.popup === undefined ? {} : { popup: shown.popup }),
@@ -142,8 +145,11 @@ export const codeShownAgain = <E extends YieldableError, V extends string, L ext
  * generator's (see `runReplayStep`). The screen this replay last submitted still showing is the
  * site's answer to it, such as a password screen shown again or a refused recovery code, so a code
  * box on it takes no code. A fill that typed no code leaves the sign-in as it was, its step dropped
- * from the screens that ran; one that typed it and sent nothing stops, as the code it holds would
- * count as sent there.
+ * from the screens that ran. One that typed it into a field with no submit runs, as the page's own
+ * send counts once the replay goes on, whether or not the fill saw it (`settleCarried`), so the
+ * marker wait and the full check decide, as for a recorded field that sends itself; with no send
+ * seen, that screen showing again asks no other code (`codeShownAgain`). One that typed it behind a
+ * submit that sent nothing stops, as the code it holds would count as sent there.
  * On a recorded emailed link's screen (`onLinkScreen`), the recording says the site emails, so the
  * code never comes from the host's generator, and a code nobody gave leaves the link's question to
  * ask (`link_code_unanswered`), as nothing was typed.
@@ -178,8 +184,11 @@ export const runFoundCodeScreen = <E extends YieldableError, V extends string, L
       replay.progress.linkCodeScreen = undefined;
       return failed;
     }
-    if (failed === undefined && replay.sent.maySent.has("code")) {
+    // A box with no submit sends itself, maybe after the fill's look for that send: it went out
+    // once the replay goes on (`settleCarried`), as a recorded one does.
+    if (failed === undefined && (replay.sent.maySent.has("code") || found.step.submit === undefined)) {
       replay.progress.unrecordedCodeStep = kept;
+      replay.progress.unrecordedCodeUnseen = !replay.sent.maySent.has("code");
       return "ran" as const;
     }
     if (replay.sent.maySent.has("code") || replay.state.filled.has("code"))
