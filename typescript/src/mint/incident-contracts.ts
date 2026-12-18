@@ -4,11 +4,14 @@ import { FailureDetailSchema, type FailureDetail } from "../runtime/failure-deta
 /**
  * Host-side gaps the mint continued past instead of stopping (design §3.7): a capture that
  * stayed unavailable after one retry, a replaced browser's final capture that failed, page
- * dialogs the host resolved conservatively, and a browser create Kernel rate-limited.
+ * dialogs the host resolved conservatively, a browser create Kernel rate-limited, a browser start
+ * the host retried, and one it refused because the scope it would live in had closed.
  */
 type HostIncidentReason =
   | "proxy_swapped"
   | "kernel_rate_limited"
+  | "browser_startup_retried"
+  | "browser_scope_closed"
   | "capture_unavailable_after_retry"
   | "capture_background_unavailable"
   | "capture_final_unavailable"
@@ -23,7 +26,7 @@ export interface HostIncident {
   readonly source: "host";
   /**
    * `proxy_swap` is an ordinary egress move, recorded so the gap it leaves is visible; `browser`
-   * is a browser start Kernel slowed, recorded so the wait is visible.
+   * is a browser start Kernel slowed, the host retried or the host refused.
    */
   readonly kind: "capture_unavailable" | "dialog" | "proxy_swap" | "browser";
   readonly reason: HostIncidentReason;
@@ -72,6 +75,8 @@ export const MintIncident = Schema.Union(
     reason: Schema.Literal(
       "proxy_swapped",
       "kernel_rate_limited",
+      "browser_startup_retried",
+      "browser_scope_closed",
       "capture_unavailable_after_retry",
       "capture_background_unavailable",
       "capture_final_unavailable",
