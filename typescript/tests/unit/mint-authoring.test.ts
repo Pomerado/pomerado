@@ -1572,6 +1572,23 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
   );
 });
 
+// A booking site that shows its amount due now or its cancellation terms only once its checkout
+// holds the slot gets its confirm asked there, as the caller-input skill said, but the publication
+// review then refused the card approval and fill after the yes on that hold. So after the yes the
+// tool chooses the same slot again for a fresh hold and pays on it, approveCard included, and
+// Guardian's approveCard rule allows that.
+it("has a booking whose terms show only once the slot is held confirm there, then pay on a fresh hold", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const callerInput = (texts.get("caller-input") ?? "").replace(/\s+/g, " ");
+  expect(callerInput).toContain(
+    "When the amount due now, or its refund or cancellation terms, show only once the hold has started, choose the slot, then ask the purchase's final confirm on that checkout with its amount due now as `total`, its prompt quoting the terms it shows. Never fill on that hold, which came before the yes: after the yes, call `approveCard({ total })` as above, then in that same step choose the same slot again for a fresh hold, read the checkout's amount due now and, when it is that total, fill the card and press pay as above.",
+  );
+  expect(callerInput).not.toContain("ask once the checkout shows it");
+  expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+    "or a deposit with the refund or cancellation terms that confirm quoted. When the page showed that amount or those terms only on the checkout of a hold taken before that confirm, where that confirm was asked, allow approveCard when the same step then chooses the same slot again for a fresh hold and fills and pays on that fresh hold, never on the hold taken before the yes. Judge the fill and pay press after it",
+  );
+});
+
 // Guardian judges a save setting by what the page shows a person, and an earlier execution's
 // change by its commit record and source, not by a test attribute or a guess.
 it("has Guardian judge saved payment and earlier writes only from what shows them", () => {
@@ -2172,7 +2189,7 @@ it("renders the pinned standalone authoring", async () => {
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
     ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
     ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
-    ["f149bfdb8e909bb7e02ef62b5179910b4b2f8b5c319bae04c24cdf735bfe5aca", "caller-input"],
+    ["8434fb1e8a660e374b5b010d16be1e6fe72d066ef75e7ecc85006321ab987568", "caller-input"],
     ["c881e89c59c7019afe5565d9e974f5532c0780647fd0c5543bddfe293ee93280", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
