@@ -1268,8 +1268,8 @@ test.describe("readiness before acting", () => {
       };
       const settle = async (wait, counted) => {
         try {
-          await wait();
-          return { looks: counted.looks };
+          const result = await wait();
+          return { looks: counted.looks, waitedFor: result.waitedFor };
         } catch (error) {
           return { reason: error.reason, message: error.message, looks: counted.looks };
         }
@@ -1292,13 +1292,13 @@ test.describe("readiness before acting", () => {
       return [await until([1], 2), await until([1, 2, 3], 4), await until([1], Infinity), pending, url];`,
     );
     const [once, thrice, quiet, pending, url] = answer.result as Record<string, unknown>[];
-    expect(once).toEqual({ looks: expect.any(Number) });
+    expect(once).toEqual({ looks: expect.any(Number), waitedFor: ["until"] });
     expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
     expect(quiet).toMatchObject({
       reason: "not_ready",
       message: expect.stringContaining('until() last threw "TypeError: Invalid URL at look 1"'),
     });
-    expect(pending).toEqual({ looks: 0 });
+    expect(pending).toEqual({ looks: 0, waitedFor: ["pending"] });
     expect(url).toEqual({ looks: 2 });
   });
 
