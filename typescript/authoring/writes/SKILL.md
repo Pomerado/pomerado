@@ -803,7 +803,9 @@ that buys or pays, once the page shows that commit's items and total, or its ite
 prices when it shows no final total before the buying click or, on a checkout that asks for the
 card first, before the card fill, passes `order` (the caller-input
 skill). A booking whose checkout holds its slot only for minutes asks it before the step that
-starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you
+starts that hold instead, when the page shows the amount due now before it (caller-input skill).
+When the page shows that amount or its terms only once that hold has started, ask it on that checkout,
+then choose the same slot again after the yes and pay on that fresh hold (caller-input skill). When you
 change a script whose last such question passes none, add it, whatever the change is for. Ask it
 right before that commit, or that hold, once every step in `write.settings` and every other step
 that can change the items or total has run.
