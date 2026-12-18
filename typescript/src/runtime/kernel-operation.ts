@@ -211,7 +211,10 @@ export interface KernelOperationContext<
    * processor's origin. It clicks nothing: submit the payment in the same step's calls right
    * after it, under the write's commit rules. It returns `outcome: "filled"` with each field's
    * part and status, and throws `OperationFailure`, with no value in it, when it filled nothing
-   * or not every field.
+   * or not every field. After a purchase confirm whose order named the card `site_saved_code`,
+   * name only card_cvc, with `savedCard`, the saved card's brand and last four as the page shows
+   * them: the host types that card's security code from the payment method only when the saved
+   * card is that payment method.
    */
   readonly fillCard: (step: ScriptCardFillRequest) => Promise<{
     readonly outcome: "filled";
@@ -880,7 +883,7 @@ const scriptFillCard =
     });
     if (Either.isLeft(request))
       throw new OperationFailure(
-        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total",
+        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total, and savedCard only beside the card_cvc slot alone",
         { dispatch: "not_sent" },
       );
     const resume = options.deadline.suspend();

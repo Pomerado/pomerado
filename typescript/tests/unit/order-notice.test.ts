@@ -161,6 +161,9 @@ describe("an order's card", () => {
     expect(orderNotice(decoded({ ...table, card: "host_filled" }))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: the payment card you gave for this run.',
     );
+    expect(orderNotice(decoded({ ...table, card: "site_saved_code" }))).toBe(
+      'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.',
+    );
     expect(orderNotice(decoded(table))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD.',
     );
@@ -461,7 +464,7 @@ describe("a script's purchase confirm", () => {
     const other = asked({ ...table, card: "host_filled" }).request;
     if (other === undefined) throw new Error("the order was not asked");
     expect(asksAsDeclared({ ...other, notice }, declared)).toBe(false);
-    // Only the two sources are cards an order names.
+    // Only the listed sources are cards an order names.
     const wallet = asked({ ...table, card: "wallet" }).result;
     expect(Either.isLeft(wallet) && wallet.left.code).toBe("InvalidOptions");
     expect(Either.isLeft(wallet) && wallet.left.message).toContain("order.card");

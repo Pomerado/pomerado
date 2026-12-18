@@ -1014,7 +1014,8 @@ export type SignInStep = typeof SignInStep.Type;
 /**
  * A host card-fill step: the payment card fields on the checkout showing now, each with the card
  * handle the host types into it, or each with its card slot and the checkout's total for a host
- * that fills a payment method. It clicks nothing. Each handle is a card answer's, named once.
+ * that fills a payment method, with the saved card as the page shows it when the step names only
+ * its security code (`savedCard`). It clicks nothing. Each handle is a card answer's, named once.
  */
 export const CardFillStep = cardFillFields(
   Schema.Struct({
