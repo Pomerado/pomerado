@@ -673,7 +673,8 @@ const awaitIndicator = <E extends YieldableError, V extends string, L extends Au
   });
 
 /**
- * A code screen that came back: the caller types a new code, never one from the host's generator.
+ * A code screen that came back: a new code goes in, the host's own, else the caller's, never one
+ * the site refused, and each retry counts toward the two, sent or not.
  * What was sent does not decide the rest, the screen does: every other password or
  * code field it shows empty is filled again, as a site that empties the whole screen needs, and a
  * field that still holds a value is left as it is. A password goes out at most twice this way.

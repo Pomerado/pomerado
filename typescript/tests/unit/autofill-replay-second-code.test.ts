@@ -542,6 +542,8 @@ it("counts a host code retried with no send seen toward the code limit", async (
   let made = 0;
   const code = () => Effect.sync(() => ({ slot: "code" as const, value: `10000${(made += 1)}` }));
   const { outcome } = await replay(twoCodes(phoneStep, refused), site.hooks, [], [], { code });
-  expect(outcome).toEqual(Either.right(expect.objectContaining({ reason: "code_rejected" })));
+  expect(outcome).toEqual(
+    Either.right(expect.objectContaining({ outcome: "unclear", reason: "code_rejected" })),
+  );
   expect(site.codes()).toEqual(["100001", "100002", "100003"]);
 });
