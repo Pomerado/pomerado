@@ -1121,6 +1121,12 @@ const byControl = <E extends YieldableError, V extends string, L extends Autofil
         if (moved !== undefined) {
           run.input = { ...run.input, library: moved.library };
           run.mainTab = true;
+          // The recipe this replay built moves too: its checks and marker reads take each state's
+          // step from it, by the state's place in the library.
+          const steps = run.as.recipe.steps as AutofillRecipeStep[];
+          for (const [index, step] of steps.entries())
+            if (moved.library.states[index]?.step.popup === undefined)
+              steps[index] = withoutPopup(step);
         }
         return { state: taken, inspection, by: "control" } satisfies Shown;
       }
@@ -1137,8 +1143,9 @@ const withoutPopup = <S extends { readonly popup?: unknown }>({ popup: _popup, .
  * in the main tab, as a login page may show in its main tab the screens a site's link opens in a
  * pop-up: the library with every state of that pop-up in the main tab, its look and step without
  * the pop-up, as a host's check of a pop-up's steps in the main tab moves them, with that state
- * and its controls as they show there, on its own origin (`shownOn`); else none. Only once in a
- * replay (`mainTab`), and only where `byControl` looks, before anything may have been sent.
+ * and its controls as they show there, on its own origin (`shownOn`); else none, the state's
+ * refusal kept as `popup_missing`. Only once in a replay (`mainTab`), and only where `byControl`
+ * looks, before anything may have been sent.
  */
 const inMainTab = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1149,15 +1156,20 @@ const inMainTab = <E extends YieldableError, V extends string, L extends Autofil
     const origin = state.step.popup?.origin;
     if (origin === undefined || fingerprint.popup === true || run.mainTab) return undefined;
     const { library } = run.input;
-    const states = library.states.map((other) =>
+    const states = library.states.map((other): StateEntry =>
       other.step.popup?.origin === origin
         ? { ...other, fingerprint: withoutPopup(other.fingerprint), step: withoutPopup(other.step) }
         : other,
     );
     const moved = states[library.states.indexOf(state)] as StateEntry;
+    const { refused } = run;
     const inspection = yield* shownOn(run, moved, resolved(run, moved.step));
-    if (typeof inspection === "string") return undefined;
-    return { state: moved, inspection, library: { ...library, states } };
+    if (typeof inspection !== "string")
+      return { state: moved, inspection, library: { ...library, states } };
+    // Why the state was not the page stays that no pop-up opened.
+    run.refused = refused;
+    run.checks.set(state.key, "popup_missing");
+    return undefined;
   });
 
 /**
