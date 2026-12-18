@@ -1036,7 +1036,7 @@ it("has a write's last question before a commit that pays pass order, in any cha
     " ",
   );
   expect(writes).toContain(
-    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
+    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When the page shows that amount or its terms only once that hold has started, ask it on that checkout, then choose the same slot again after the yes and pay on that fresh hold (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
   );
 });
 
@@ -1569,6 +1569,23 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
   );
   expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
     "On a checkout that asks for the card before it shows a final total, check instead that the step's total is the caller's limit, or with no limit the amount it shows so far, each item's price times its quantity plus the shipping or fees it shows, with no tax, and that this amount is within the step's total; at the pay press below, the final total, when the page shows one, need only be no more than that step's total.",
+  );
+});
+
+// A booking site that shows its amount due now or its cancellation terms only once its checkout
+// holds the slot gets its confirm asked there, as the caller-input skill said, but the publication
+// review then refused the card approval and fill after the yes on that hold. So after the yes the
+// tool chooses the same slot again for a fresh hold and pays on it, approveCard included, and
+// Guardian's approveCard rule allows that.
+it("has a booking whose terms show only once the slot is held confirm there, then pay on a fresh hold", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const callerInput = (texts.get("caller-input") ?? "").replace(/\s+/g, " ");
+  expect(callerInput).toContain(
+    "When the amount due now, or its refund or cancellation terms, show only once the hold has started, choose the slot, then ask the purchase's final confirm on that checkout with its amount due now as `total`, its prompt quoting the terms it shows. Never fill on that hold, which came before the yes: after the yes, call `approveCard({ total })` as above, then in that same step choose the same slot again for a fresh hold, read the checkout's amount due now and, when it is that total, fill the card and press pay as above.",
+  );
+  expect(callerInput).not.toContain("ask once the checkout shows it");
+  expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+    "or a deposit with the refund or cancellation terms that confirm quoted; or, where the page showed that amount or those terms only on the checkout of an earlier hold, where that confirm was asked, when the same step then chooses the same slot again for a fresh hold and fills and pays on it, never on the earlier hold. Judge the fill and pay press after it by the rules above, and allow choosing the same slot again once after the site's hold ran out, which is its timer, not a refusal, besides choosing it again for the fresh hold above.",
   );
 });
 
@@ -2170,9 +2187,9 @@ it("renders the pinned standalone authoring", async () => {
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
-    ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
+    ["ba54f88380fcfe2a6ae83ed7a945d13d87eef34d9eb6aae36a8ee813a1077334", "writes"],
     ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
-    ["6e7970e149d6f712f777b466b2c723c9da8fad08b5d44e9cf618881962d8aad4", "caller-input"],
+    ["1923bafdbd576910becd1e540673a54e61833a48b215b1d419dbd074ccfd4081", "caller-input"],
     ["c881e89c59c7019afe5565d9e974f5532c0780647fd0c5543bddfe293ee93280", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
