@@ -187,6 +187,11 @@ export const isTwoFactorOption = (
  *   no code marker after its code went in, before it asks for another code, given the page's
  *   visible texts, normalized, that it did not show as the state showed (`page`), for `locked`:
  *   a modal dialog's first, and text under aria-hidden or inert last.
+ * - `landingEnds`: for a replay of a site sign-in's states, whether it ends on a page it would end
+ *   on as an unknown state at the step wait, of text alone or of boxes no known state holds or
+ *   grows into, once that page held still and the host's early challenge look found none there,
+ *   as the host reads that page: true ends it there as the step wait would. Asked once for each
+ *   such page. Absent, or false, the page gets the whole step wait.
  */
 /**
  * What a site's own answer to a submitted credential screen that came back says, as a host reads
@@ -226,6 +231,7 @@ export interface HostedSignIn<
   readonly resubmit?: ((session: ReplaySession<E, V, L>) => ClearThenResubmit<E, V>) | undefined;
   readonly allowedChoices?: readonly SignInChoice[] | undefined;
   readonly siteAnswer?: ((page?: readonly string[]) => Effect.Effect<SiteAnswer | undefined>) | undefined;
+  readonly landingEnds?: Effect.Effect<boolean> | undefined;
 }
 
 export interface AutofillReplayInput<

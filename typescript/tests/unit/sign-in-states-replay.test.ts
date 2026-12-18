@@ -2596,6 +2596,20 @@ const timed = (site: ReturnType<typeof scriptedSite>) => {
   return { timedSite: { ...site, hooks: { ...site.hooks, fill } }, at };
 };
 
+it("ends on a page no state knows once it held still and the host ends there, long before the step wait", async () => {
+  const unknown: Screen = { path: "/sign-in", boxes: [], texts: ["no account has that email"] };
+  const site = scriptedSite({ start: emailScreen, unknown }, () => "unknown");
+  let asked = 0;
+  const landingEnds = Effect.sync(() => ++asked > 0);
+  const none = Effect.succeed(undefined);
+  const { ended, endedAt } = await replayOnClock(site, twoStates, none, Effect.void, true, false, {
+    hosted: { landingEnds },
+  });
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(asked).toBe(1);
+  expect(endedAt).toBeLessThan(5_000);
+});
+
 it("looks at a checkpoint page once it held still, long before the step wait, through the host's click again, and signs in", async () => {
   const site = scriptedSite({ start: checkpoint, email: emailScreen, password: passwordScreen }, toPassword);
   const { looks, challenge } = lookingAt(site, "start", "email");

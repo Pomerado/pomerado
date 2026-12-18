@@ -2072,7 +2072,9 @@ const endsEarly = <E extends YieldableError, V extends string, L extends Autofil
  * still `quietMs` at the step wait, or before it where the code probe or a caller that goes on
  * from the page relies on it (`endsEarly`); a page of
  * text alone, one a known state may still grow into, or one a known state's controls have not
- * shown on, gets the whole step wait, as a slow page is no unknown state. The host's challenge
+ * shown on, gets the whole step wait, as a slow page is no unknown state; where no known state
+ * has it, the host may end on it once it held still and the early look found no challenge there
+ * (`hosted.landingEnds`), as the step wait would. The host's challenge
  * look runs on such a page once it held still `quietMs`, and `landingSettleMs` at least, once for
  * each page it holds, and always at the step wait's end, as at a recipe screen (`challengeLook`):
  * never early for a host that reads no page state, or where a known state sits in a pop-up. A look
@@ -2162,6 +2164,9 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
       stood = false;
       // A page with boxes no known state has or holds, at the step wait (`endsEarly`).
       let unknownBoxes = false;
+      // A page it would end on as an unknown state at the step wait, which the host may end on
+      // before it (`landingEnds`).
+      let unknown = false;
       if (read !== undefined) {
         back = undefined;
         observed = read;
@@ -2414,6 +2419,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
               replay.progress.landedInPlace = true;
             if (yield* replay.endedCantTell(undefined)) return cantTellEnd(run, marker);
           }
+          unknown = refused === undefined && back === undefined;
         } else if (
           refused === undefined &&
           !(markerLast && drawing) &&
@@ -2434,6 +2440,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           }
           // At the step wait it ends after the host's deadline look, as any page there does.
           unknownBoxes = capped;
+          unknown = back === undefined;
         }
       }
       const waited = at - start >= replay.timing.stepWaitMs;
@@ -2457,7 +2464,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
         } else if (waited) {
           waitedOut = !unknownBoxes;
           break;
-        }
+        } else if (unknown && (yield* run.input.hosted?.landingEnds ?? Effect.succeed(false))) break;
       } else if (waited) {
         waitedOut = !unknownBoxes;
         break;
