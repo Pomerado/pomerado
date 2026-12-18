@@ -304,12 +304,15 @@ export interface AutofillReplayInput<
   readonly onScreen?: ((recorded: SignInRecipeStep) => Effect.Effect<void, E>) | undefined;
 }
 
-/** Asks the caller one host-written question and returns its answer. */
+/**
+ * Asks the caller one host-written question and returns its answer. Each run of it is a request of
+ * its own, under a new id, so a question asked again is never taken for the one before.
+ */
 export const askOne = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures">,
   question: Question,
 ) =>
-  input.ask({ id: randomUUID(), source: "system", questions: [question] }).pipe(
+  Effect.suspend(() => input.ask({ id: randomUUID(), source: "system", questions: [question] })).pipe(
     Effect.mapError(input.failures.unanswered),
     Effect.map((answers) => answers[question.id]),
   );

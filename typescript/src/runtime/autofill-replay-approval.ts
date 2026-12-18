@@ -179,7 +179,7 @@ export const confirmPush = <E extends YieldableError>(
 
 /**
  * A look at a recorded approval's page (`confirmApproval`), read without navigating: the page shows
- * the signed-in marker (`checkHere`) or the next recorded screen (`next`), on its page with its
+ * the signed-in marker (`checkHere`) or a later recorded screen (`later`), on its page with its
  * controls shown, which is `landed` once the page has left the approval's page (`approvalPage`).
  * On the approval's page, which a site may keep for the screens after it, that is `other`, and
  * anything else is `shown`. Any page nobody recorded, such as one saying the request expired, or one
@@ -189,22 +189,24 @@ export const approvalLanded = <E extends YieldableError, V extends string, L ext
   input: AutofillReplayInput<E, V, L>,
   replay: Replay<E, V, L>,
   approvalPage: string,
-  next: SignInRecipeStep | undefined,
+  later: readonly SignInRecipeStep[],
 ) =>
   Effect.gen(function* () {
     const here = yield* replay.checkHere;
     const { url } = here;
     if (url === undefined) return "other" as const;
-    const moved =
-      here.signedIn ||
-      (next !== undefined &&
+    let moved = here.signedIn;
+    for (const next of later) {
+      if (moved) break;
+      moved =
         replay.matchesRecorded(url, next) &&
         !(
           "outcome" in
           (yield* input.hooks.inspect(
             replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
           ))
-        ));
+        );
+    }
     if (pageMatches(url, { page: approvalPage }))
       return moved ? ("other" as const) : ("shown" as const);
     return moved ? ("landed" as const) : ("other" as const);

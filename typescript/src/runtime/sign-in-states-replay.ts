@@ -3164,11 +3164,14 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
       }
       noteExactSent(replay, step, full, here);
       if (method !== undefined && replay.progress.chosen === "push") {
-        // A yes waits while the page keeps the look the press left (`confirmPush`), but not in a
-        // pop-up in place, where the read is the page that opened it (`inPopup`).
+        // A yes waits while the page keeps the look the press left (`confirmPush`), but not on a
+        // look a state of the login's has, which the replay acts in as before, nor in a pop-up in
+        // place, where the read is the page that opened it (`inPopup`).
         const left = inPopup(run, state) ? undefined : yield* input.observe;
+        const known = (look: StateFingerprint) =>
+          input.library.states.some((other) => forLogin(run, other) && plainly(other, look));
         const look =
-          left === undefined
+          left === undefined || known(left.fingerprint)
             ? Effect.succeed("other" as const)
             : Effect.map(input.observe, (observed) =>
                 observed !== undefined && sameFingerprint(observed.fingerprint, left.fingerprint)

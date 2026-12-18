@@ -960,9 +960,11 @@ it.each([
   ["never lands", Number.POSITIVE_INFINITY, [0, 95_000], 190_000],
 ] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt, endsAt) => {
   const asked: number[] = [];
-  const ask = makeInputAsker(() =>
+  const requests = new Set<string>();
+  const ask = makeInputAsker((request) =>
     Effect.gen(function* () {
       asked.push(yield* Clock.currentTimeMillis);
+      requests.add(request.id);
       yield* Effect.sleep(Duration.seconds(5));
       return { approved: { confirmed: true } } as InputAnswers;
     }),
@@ -983,6 +985,8 @@ it.each([
   );
   expect(ended.approved).toBe(true);
   expect(asked).toEqual(askedAt);
+  // Each ask is a request of its own.
+  expect(requests.size).toBe(askedAt.length);
   expect(ended.at).toBeGreaterThanOrEqual(endsAt);
   expect(ended.at).toBeLessThan(endsAt + 3_000);
 });
@@ -1253,6 +1257,42 @@ it.each([
   expect(steps(fake).filter((step) => step === "ask:approved")).toHaveLength(asks);
   expect(ended.at).toBeGreaterThanOrEqual(landsAt);
   expect(ended.at).toBeLessThan(landsAt + 3_000);
+});
+
+// A site that keeps one address for its screens: once a later recorded screen shows there after the
+// yes, the replay goes on to it, though the screen right after the push's was never shown.
+it("goes on once a later recorded screen shows on the push's page after the yes", { timeout: 10_000 }, async () => {
+  const screens = { login: loginScreen, method: ["#by-push", "#by-text"], approve: [] as string[], account: [] };
+  const fake = scriptedSite({
+    entry: "login",
+    screens,
+    fill: (page, values) =>
+      page === "login" && signedLogin(values)
+        ? { next: "method" }
+        : page === "method"
+          ? { next: "approve" }
+          : { next: "account", signIn: true },
+  });
+  const trusted = { ...fake, approve: () => void screens.approve.push("#trust") };
+  const { result } = await signIn(
+    recipe(
+      loginStep,
+      pushStep,
+      { ...codeStep, page: `${origin}/approve` },
+      { page: `${origin}/approve`, fields: [], submit: "#trust" },
+    ),
+    trusted,
+    { method: "option_0" },
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual([
+    "ask:missing_credentials",
+    "fill:login",
+    "ask:method",
+    "fill:method",
+    "ask:approved",
+    "fill:approve",
+  ]);
 });
 
 it("fails RecipeFailed when the owner declines a push they picked", async () => {

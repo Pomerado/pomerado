@@ -2533,6 +2533,37 @@ it.each([
   expect(endedAt).toBeLessThan(landsAt + 3_000);
 });
 
+// A push's page a sign-in learned, with a button the person presses once they approved: the replay
+// presses it right after the yes, with no wait and no second question.
+it("presses a learned push page's button right after the yes", async () => {
+  const methods: Screen = { path: "/verify", boxes: [], buttons: ["#push", "#text"], texts: ["how should we check it's you"] };
+  const pushed: Screen = { path: "/verify", boxes: [], buttons: ["#done"], texts: ["approve on your phone, then press done"] };
+  const next: Readonly<Record<string, string>> = { "#continue": "methods", "#push": "pushed", "#done": "home" };
+  const site = scriptedSite({ start: emailScreen, methods, pushed }, (_at, clicked) => next[clicked]);
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    {
+      fingerprint: arrival(methods),
+      step: stepAt("/verify", [], "#push", {
+        methods: [
+          { method: "push" as const, selector: "#push" },
+          { method: "sms" as const, selector: "#text" },
+        ],
+      }),
+    },
+    { fingerprint: arrival(pushed), step: stepAt("/verify", [], "#done") },
+  ]);
+  const asked: string[] = [];
+  const { ended, endedAt } = await replayOnClock(site, library, undefined, Effect.void, true, false, {
+    choices: { method: "push" },
+    asked,
+  });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#push", "#done"]);
+  expect(asked).toEqual(["approved"]);
+  expect(endedAt).toBeLessThan(30_000);
+});
+
 const checkpoint: Screen = { path: "/sign-in", boxes: [], buttons: ["#go-on"], texts: ["press the button to go on"] };
 const twoStates = libraryOf([
   { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
