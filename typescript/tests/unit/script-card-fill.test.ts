@@ -278,11 +278,95 @@ describe("a script's card questions and fillCard", () => {
     }).toEqual(expected);
   });
 
+  // A site may ask for the security code of the card saved on the caller's account. After a
+  // confirm naming that card with its code from the payment card the host fills, the host types
+  // that code and nothing else, into the one field the step names.
+  const codeOnly = {
+    fields: [{ selector: "#cvc", slot: "card_cvc" }],
+    total: { amount: "0", currency: "USD" },
+    savedCard: { brand: "Visa", last4: "1002" },
+  };
+  const savedCardCodeRefusal =
+    "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step.";
+  it.each<[string, unknown, { called: boolean; message?: string }]>([
+    ["only the security code's field", codeOnly, { called: true }],
+    ["every card field", slots, { called: false, message: savedCardCodeRefusal }],
+    [
+      "the security code and a billing detail",
+      { ...codeOnly, savedCard: undefined, fields: [...codeOnly.fields, { selector: "#zip", slot: "billing_postal_code" }] },
+      { called: false, message: savedCardCodeRefusal },
+    ],
+  ])("after a confirm naming the saved card with its code, fills a step that names %s only if it is the code alone", async (_, step, expected) => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    let called = false;
+    const { result } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          await ask({ confirm_order: { order: { currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card: "site_saved_code" } } });
+          return fillCard(${JSON.stringify(step)});
+        }`,
+      ),
+      () =>
+        Effect.sync(() => {
+          called = true;
+          return filledOutcome(["card_cvc"]);
+        }),
+      confirm as ScriptQuestionDeclarations,
+    );
+    expect({
+      called,
+      ...(Either.isLeft(result) ? { message: result.left.message } : {}),
+    }).toEqual(expected);
+  });
+
+  // A security code alone goes into the card the site holds, which still pays, so a later confirm
+  // may name that card again.
+  it("asks a confirm naming the saved card with its code after the host typed only that code", async () => {
+    const confirm = { confirm_order: { type: "confirm", prompt: "Book under the terms shown?" } };
+    const order = `{ currency: "USD", items: [{ name: "Synthetic table", quantity: 1, price: "0" }], total: "0", card: "site_saved_code" }`;
+    const { result, asked } = await run(
+      operation(
+        `{name:"pay",input:Schema.Unknown,output:Schema.Unknown,questions:${JSON.stringify(confirm)}}`,
+        `async ({ ask, fillCard }) => {
+          await ask({ confirm_order: { order: ${order} } });
+          await fillCard(${JSON.stringify(codeOnly)});
+          await ask({ confirm_order: { order: ${order} } });
+          return "asked";
+        }`,
+      ),
+      () => Effect.succeed(filledOutcome(["card_cvc"])),
+      confirm as ScriptQuestionDeclarations,
+    );
+    if (Either.isLeft(result)) throw result.left;
+    expect([result.right.output, asked.length]).toEqual(["asked", 2]);
+  });
+
+  it("passes the saved card the page shows to the host with a code-only step", async () => {
+    const seen: ScriptCardFillRequest[] = [];
+    const { result } = await run(filling(codeOnly), ({ step }) =>
+      Effect.sync(() => {
+        seen.push(step);
+        return filledOutcome(["card_cvc"]);
+      }),
+    );
+    if (Either.isLeft(result)) throw result.left;
+    expect(seen).toEqual([codeOnly]);
+  });
+
   // Once the host typed a card, a confirm naming a card saved on the site would misstate in the
   // host's words the card that pays, so it reaches nobody and the tool's code is at fault.
   it.each<[string, unknown]>([
     [
       "site_saved",
+      {
+        code: "InvalidOptions",
+        message:
+          "Script question confirm_order could not be asked because its order names a card saved on the site after the host typed a card; name that card host_filled.",
+      },
+    ],
+    [
+      "site_saved_code",
       {
         code: "InvalidOptions",
         message:
@@ -331,6 +415,8 @@ describe("a script's card questions and fillCard", () => {
       },
     ],
     ["gives a total with a thousands separator", { ...slots, total: { amount: "1,234.56", currency: "USD" } }],
+    ["names a saved card beside the card's other fields", { ...slots, savedCard: { brand: "Visa", last4: "1002" } }],
+    ["names a saved card with more than its last four", { fields: [{ selector: "#cvc", slot: "card_cvc" }], total: slots.total, savedCard: { brand: "Visa", last4: "41111002" } }],
   ])("refuses a request that %s, before the host", async (_, request) => {
     let called = false;
     const { result } = await run(filling(request), () =>

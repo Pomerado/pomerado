@@ -401,6 +401,15 @@ already asked for, or to solve a CAPTCHA.
    once the run knows which card pays, such as after reading whether the account has a
    saved card or after the caller chose one: after a confirm that named `"site_saved"`, the
    host fills no card.
+   A site may ask for the security code of the card saved on the account, such as to
+   confirm that card at checkout. On a host that fills a payment method, name that card
+   `"site_saved_code"`: the saved card pays, and the host types only its security code
+   from the payment card it fills. Then call `fillCard` naming only the security code's
+   field (`card_cvc`), the `total` as above, and `savedCard: { brand, last4 }`, the saved
+   card's brand and last four digits as the page shows them. The host types that code
+   only when that card is the one it fills, and fills nothing else after that confirm.
+   When the page shows no brand and last four for the saved card, fill nothing and stop
+   before the commit mark, saying the site asks for the saved card's security code.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;

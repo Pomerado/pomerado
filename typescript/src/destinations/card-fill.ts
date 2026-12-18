@@ -41,7 +41,8 @@ import type { CardFillTotal, ScriptCardFillAnswer } from "../runtime/script-card
 /**
  * A card-fill step as the minter names it: each field's own selector and its card handle, or each
  * field's selector and card slot with the checkout's total, and the pop-up the checkout is in, if
- * the site opened one.
+ * the site opened one. A step that names only the security code's slot may name the card saved on
+ * the site whose code it is, as the checkout shows it (`savedCard`).
  */
 export interface CardFillFields {
   readonly popup?: AutofillPopup | undefined;
@@ -50,9 +51,20 @@ export interface CardFillFields {
     | { readonly selector: string; readonly slot: CardSlot }
   )[];
   readonly total?: CardFillTotal | undefined;
+  readonly savedCard?: SavedCardShown | undefined;
 }
 
-/** What Guardian reviews of a card-fill step: handles or slots, the total and the screen's labels, never a value. */
+/** A card saved on the site as its checkout shows it: its brand and last four digits. */
+export interface SavedCardShown {
+  readonly brand: string;
+  readonly last4: string;
+}
+
+/**
+ * What the host reviews of a card-fill step: handles or slots, the total, the screen's labels and
+ * the saved card the step names, never a value. The host checks that saved card against the
+ * payment method it fills and leaves it out of what a model reviews.
+ */
 export interface CardFillReview {
   readonly step: {
     readonly fields: readonly {
@@ -61,6 +73,7 @@ export interface CardFillReview {
       readonly handle?: string;
     }[];
     readonly total?: CardFillTotal;
+    readonly savedCard?: SavedCardShown;
   };
   /** The page the fields are on, origin and path only. */
   readonly page: string;
@@ -404,9 +417,13 @@ export const runCardFill = <E>(input: {
         stop,
       };
     }
-    const total = input.step.total;
+    const { total, savedCard } = input.step;
     yield* input.review({
-      step: { fields, ...(total === undefined ? {} : { total }) },
+      step: {
+        fields,
+        ...(total === undefined ? {} : { total }),
+        ...(savedCard === undefined ? {} : { savedCard }),
+      },
       page: inspected.page,
       screen: inspected.screen,
     });
@@ -556,8 +573,10 @@ export const runCardFill = <E>(input: {
  * A run's card answers, which the host holds for that run alone: `ask` hands the script a handle in
  * place of each card answer, and the script's `fillCard` names the handles. Nothing keeps them
  * past the run. It also keeps the card the run's latest answered purchase confirm named: after one
- * that named a card saved on the site, the caller approved no card the host fills. And once the
- * host typed a card, a confirm that names a card saved on the site would misstate the card.
+ * that named a card saved on the site, the caller approved no card the host fills, and after one
+ * that named it with its security code from the card the host fills, only that code. And once the
+ * host typed a card, not only its code, a confirm that names a card saved on the site would
+ * misstate the card.
  */
 export const makeRunCardHandles = () => {
   const answers = new Map<string, { readonly value: string; readonly kind: CardSlot }>();
@@ -570,12 +589,18 @@ export const makeRunCardHandles = () => {
     },
     /** Whether the latest answered purchase confirm named a card saved on the site. */
     siteCardConfirmed: () => confirmedCard === "site_saved",
-    /** Notes a card fill that typed into the page. */
+    /**
+     * Whether the latest answered purchase confirm named a card saved on the site with its
+     * security code from the card the host fills, so the host types only that code.
+     */
+    siteCardCodeConfirmed: () => confirmedCard === "site_saved_code",
+    /** Notes a card fill that typed a card into the page, not only its security code. */
     typed: () => {
       typedCard = true;
     },
     /** Whether a request's order names a card saved on the site though the host typed a card. */
-    misnamesTypedCard: (asked: InputRequest) => typedCard && asked.order?.card === "site_saved",
+    misnamesTypedCard: (asked: InputRequest) =>
+      typedCard && (asked.order?.card === "site_saved" || asked.order?.card === "site_saved_code"),
     /** A new handle for one card answer. */
     issue: (value: string, kind: CardSlot) => {
       const handle = `{{card.c${answers.size + 1}}}`;
@@ -594,6 +619,7 @@ export const makeRunCardHandles = () => {
     readonly issue: (value: string, kind: CardSlot) => string;
     readonly answered: (asked: InputRequest) => void;
     readonly siteCardConfirmed: () => boolean;
+    readonly siteCardCodeConfirmed: () => boolean;
     readonly typed: () => void;
     readonly misnamesTypedCard: (asked: InputRequest) => boolean;
   };

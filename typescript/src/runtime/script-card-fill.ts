@@ -22,6 +22,20 @@ const CardFillTotal = Schema.Struct({
 });
 export type CardFillTotal = typeof CardFillTotal.Type;
 
+/**
+ * The card saved on the caller's account on the site as its checkout shows it, its brand and last
+ * four digits, which a host that fills a payment method checks against that payment method before
+ * it types only its security code into that card's field.
+ */
+const SavedCard = Schema.Struct({
+  brand: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(40)),
+  last4: Schema.String.pipe(Schema.pattern(/^\d{4}$/u)),
+});
+
+/** Whether a step's fields are only the security code's, by slot. */
+export const namesOnlyCardCode = (fields: readonly { readonly slot?: string | undefined }[]) =>
+  fields.length === 1 && fields[0]?.slot === "card_cvc";
+
 /** One to `most` card fields, each its own selector, none naming the same card part twice. */
 const cardFields = <A, I>(
   field: Schema.Schema<A, I>,
@@ -42,8 +56,9 @@ const cardFields = <A, I>(
  * handle once; or each the card slot a host fills from a payment method, each slot once, with the
  * checkout's total. Slots name at least one part of the card besides the payer's billing details,
  * and a checkout that splits the expiry into a month and a year field names both, and no whole
- * expiry. On a checkout the site opened in a pop-up, either names that pop-up as a sign-in step
- * does.
+ * expiry. A step that names only the security code's slot may name the card saved on the site
+ * whose code it is (`savedCard`), as the checkout shows it. On a checkout the site opened in a
+ * pop-up, either names that pop-up as a sign-in step does.
  */
 export const cardFillFields = <Handled extends { readonly handle: string }, I>(
   handleField: Schema.Schema<Handled, I>,
@@ -62,9 +77,13 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
         cardSlots.length,
       ),
       total: CardFillTotal,
+      savedCard: Schema.optional(SavedCard),
     }).pipe(
       Schema.filter((step) => step.fields.some((field) => !isBillingSlot(field.slot)), {
         message: () => "name a card slot besides the billing details",
+      }),
+      Schema.filter((step) => step.savedCard === undefined || namesOnlyCardCode(step.fields), {
+        message: () => "name a saved card only with the security code's field alone",
       }),
       Schema.filter(
         (step) => {
@@ -80,7 +99,8 @@ export const cardFillFields = <Handled extends { readonly handle: string }, I>(
 
 /**
  * What a script sends: one to five card fields with a card handle each, or one field per card slot,
- * at least one a part of the card besides the payer's billing details, with the total.
+ * at least one a part of the card besides the payer's billing details, with the total, and with
+ * only the security code's slot the saved card whose code it is.
  */
 export const ScriptCardFillRequest = cardFillFields(
   Schema.Struct({ selector: Selector, handle: Schema.String.pipe(Schema.pattern(runCardHandlePattern)) }),

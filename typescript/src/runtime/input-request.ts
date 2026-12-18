@@ -485,12 +485,14 @@ export const OrderFacts = Schema.Struct({
   /** The labels of the boxes the page served ticked that the tool unticked before ordering. */
   unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
   /**
-   * The card that pays or holds the order: one saved on the caller's account on the site, or the
-   * one the host fills (`fillCard`). The notice names it in the host's words (`orderCardLines`),
-   * so the question's prompt never does, and a host fills no card after a confirm that named the
-   * site's.
+   * The card that pays or holds the order: one saved on the caller's account on the site, the one
+   * the host fills (`fillCard`), or the one saved on the site with its security code typed from
+   * the one the host fills (`site_saved_code`), for a site that asks to confirm that code. The
+   * notice names it in the host's words (`orderCardLines`), so the question's prompt never does.
+   * A host fills no card after a confirm that named the site's, and only that code after one that
+   * named the site's with its code.
    */
-  card: Schema.optional(Schema.Literal("site_saved", "host_filled")),
+  card: Schema.optional(Schema.Literal("site_saved", "host_filled", "site_saved_code")),
 });
 export type OrderFacts = typeof OrderFacts.Type;
 
@@ -498,6 +500,8 @@ export type OrderFacts = typeof OrderFacts.Type;
 const orderCardLines = {
   site_saved: "Card: a card saved on your account on this site.",
   host_filled: "Card: the payment card you gave for this run.",
+  site_saved_code:
+    "Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.",
 } as const satisfies Record<NonNullable<OrderFacts["card"]>, string>;
 
 /**

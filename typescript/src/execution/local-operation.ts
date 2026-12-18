@@ -23,7 +23,11 @@ import {
   scriptAnswers,
   scriptCardFillAnswer,
 } from "../destinations/card-fill.js";
-import type { ScriptCardFillAnswer, ScriptCardFillRequest } from "../runtime/script-card-fill.js";
+import {
+  namesOnlyCardCode,
+  type ScriptCardFillAnswer,
+  type ScriptCardFillRequest,
+} from "../runtime/script-card-fill.js";
 import {
   sessionSignInAnswerMs,
   sessionSignInFillMs,
@@ -236,6 +240,21 @@ export const answerSessionSignIn = (
 const siteCardConfirmedRefusal =
   "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one.";
 
+/**
+ * Why a card fill after a purchase confirm that named a card saved on the site with its security
+ * code from the card the host fills fills nothing unless it names only that code's field.
+ */
+const siteCardCodeOnlyRefusal =
+  "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step.";
+
+/** Whether a card-fill step names only the security code's field, by slot or by its handle's card part. */
+const codeOnlyStep = (step: ScriptCardFillRequest, handles: RunCardHandles) =>
+  namesOnlyCardCode(
+    step.fields.map((field) => ({
+      slot: "slot" in field ? field.slot : handles.kindOf(field.handle),
+    })),
+  );
+
 /** Why a purchase confirm naming a card saved on the site isn't asked once the host typed a card. */
 const typedCardMisnamed = (request: InputRequest) => {
   const ids = request.questions.map((question) => question.id);
@@ -367,10 +386,19 @@ const handleRequest = (
           typed: false,
           message: siteCardConfirmedRefusal,
         } satisfies ScriptCardFillAnswer);
+      // The caller approved the saved card with only its security code from the host's card.
+      const codeOnly = codeOnlyStep(message.step, cardHandles);
+      if (cardHandles.siteCardCodeConfirmed() && !codeOnly)
+        return Effect.succeed({
+          outcome: "refused",
+          typed: false,
+          message: siteCardCodeOnlyRefusal,
+        } satisfies ScriptCardFillAnswer);
       return suspended(deadline, cardFill({ step: message.step, handles: cardHandles })).pipe(
         Effect.map((outcome) => {
           const answer = scriptCardFillAnswer(outcome);
-          if (answer.outcome === "filled" || answer.typed) cardHandles.typed();
+          // A security code alone goes into the card the site holds, which still pays.
+          if ((answer.outcome === "filled" || answer.typed) && !codeOnly) cardHandles.typed();
           return answer;
         }),
       );

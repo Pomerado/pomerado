@@ -161,6 +161,9 @@ describe("an order's card", () => {
     expect(orderNotice(decoded({ ...table, card: "host_filled" }))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: the payment card you gave for this run.',
     );
+    expect(orderNotice(decoded({ ...table, card: "site_saved_code" }))).toBe(
+      'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.',
+    );
     expect(orderNotice(decoded(table))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD.',
     );
