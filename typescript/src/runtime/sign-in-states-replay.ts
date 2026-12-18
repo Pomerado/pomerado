@@ -2,7 +2,7 @@ import { Clock, Duration, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import { type AutofillRecipeStep, handsOffSignIn, type RejectedMarker } from "../destinations/autofill-recipe.js";
 import { handOffPrompt, type SignInMethodChoice } from "../destinations/autofill-contracts.js";
-import { urlOrigin, withCheck } from "../destinations/autofill-refusal.js";
+import { urlOrigin } from "../destinations/autofill-refusal.js";
 import { resolvedPage } from "../destinations/sign-in-recipe.js";
 import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
 import {
@@ -56,6 +56,16 @@ import {
 import { settleCarried, type StepValues } from "./autofill-replay-fill.js";
 import { landingSettleMs, type OffScreens } from "./autofill-replay-pages.js";
 import { codeShownAgain, stillShows, unrecordedCode } from "./autofill-replay-code-screen.js";
+import {
+  enterMs,
+  noteSubmits,
+  pageSentCode,
+  pressAfterTyping,
+  type ReadBefore,
+  readNothing,
+  submitsBy,
+  submitsChanged as changedSubmits,
+} from "./autofill-replay-enter.js";
 import { entryCantTell, entryShape, holdsShown, inPlaceShape, inspectSettled, notShownYet } from "./autofill-replay-screens.js";
 import { alreadySignedIn, makeReplay, type Replay, workspaceOf } from "./autofill-replay-session.js";
 import {
@@ -73,7 +83,6 @@ import { admitScreen, noteExactSent } from "./autofill-replay-workspace.js";
 import { codeRowFields, isCodeRowByPlace } from "./autofill-unrecorded-code.js";
 import { isExtraSecret, isIdentifier, provesLogin, screenSubmit, submittedLoginProof } from "./autofill-state.js";
 import { type AutofillLogin, guessRefused } from "./autofill-values.js";
-import { sameSite } from "./same-site.js";
 import { workspaceHost } from "./workspace-origin.js";
 
 // A sign-in replayed from a library of states, never from a recipe: the page is looked at again
@@ -91,7 +100,7 @@ export interface StatesQuiet {
   readonly capMs: number;
   readonly enterMs?: number | undefined;
 }
-export const statesQuiet = { quietMs: 1_000, capMs: 15_000, enterMs: 3_000 } satisfies StatesQuiet;
+export const statesQuiet = { quietMs: 1_000, capMs: 15_000, enterMs } satisfies StatesQuiet;
 /** How many states one replay acts in at most. */
 export const maximumStateVisits = 12;
 
@@ -2800,67 +2809,9 @@ const sendsOnPress = <E extends YieldableError, V extends string, L extends Auto
 };
 
 /**
- * How a control's form submits, as a reading judged it, in what may put a typed value where no
- * reading judged it: whether its submission goes by GET (`submitMethod`), as the host's guard
- * judges it; whether its form or a control in it names GET (`explicitGet`), which a control that
- * never submits it may name all along; and the origins of its destinations.
- */
-type Submits = { readonly get: boolean; readonly namesGet: boolean; readonly origins: string };
-const submitsBy = (target: AutofillInspection["targets"]["fields"][number] | undefined): Submits => ({
-  get: target?.submitMethod === "get",
-  namesGet: target?.explicitGet === true,
-  origins: JSON.stringify([...new Set((target?.actions ?? []).map(urlOrigin))].sort()),
-});
-
-/**
- * What a state's readings found before typing: each box typed, by its selector, with a step that
- * reads it alone and how its form submitted before it was typed (`boxes`); how the submission of
- * the state's submit, or of its key, went before its first box was typed, where a reading found it
- * (`submit`); and when its typing began (`since`), from which a press after it asks whether the
- * page sent the code itself (`pageSentCode`).
- */
-type ReadBefore = {
-  readonly boxes: Map<string, { readonly step: AutofillStep; readonly submits: Submits }>;
-  submit?: Submits;
-  readonly since: number;
-};
-const readNothing = (since: number): ReadBefore => ({ boxes: new Map(), since });
-
-/**
- * Notes how each box of `step` submits, as `inspection` found it, unless a reading before did, and,
- * before the first box, how its submit's submission goes, unless a reading before did.
- */
-const noteSubmits = (readBefore: ReadBefore, step: AutofillStep, inspection: AutofillInspection) => {
-  const { submit } = inspection.targets;
-  if (readBefore.boxes.size === 0 && readBefore.submit === undefined && submit !== null)
-    readBefore.submit = submitsBy(submit);
-  for (const [at, field] of step.fields.entries())
-    if (!readBefore.boxes.has(field.selector))
-      readBefore.boxes.set(field.selector, {
-        step: { fields: [field], ...(step.popup === undefined ? {} : { popup: step.popup }) },
-        submits: submitsBy(inspection.targets.fields[at]),
-      });
-};
-
-/**
- * Whether a press on a reading of the page after a box was typed (`inspection`, of `step`) could
- * send what was typed where no reading judged it: a box typed before whose form now submits by
- * GET, names GET, or goes to other origins than the reading before that box was typed found, read
- * from `inspection` where `step` holds the box and read again alone, typing nothing, where it
- * doesn't; or a submit whose own submission now goes by GET where the reading of it before the
- * state's first box was typed found otherwise (`submit`), or, with no such reading, where the
- * first box typed was read otherwise, as a page that turns its form or its button to GET once a
- * box was typed; a submit in a form that went by GET all along, as a form with no method whose
- * page sends it with its own code, beside a box typed outside it, goes on. The host
- * judges each reading as it finds it, so a press on such a reading would send what was typed by
- * GET or elsewhere. A box `step` types for the first time is the host's own to judge in
- * `inspection`. A box the page no longer shows, or no longer lets be typed, has no reading again,
- * and one its reading again refuses as sitting or sending off the site counts as changed. A change
- * of where on the same origins a form posts sends nothing anywhere new, and goes on. A press so
- * refused is kept, in `state`, for the step event of the replay's end (`refusedState`): a reading
- * again's own refusal as it is, else the check `submits_changed` with the part that turned
- * (`submit_method`, `form_method` or `form_action`) and the kind of where it now sends
- * (`destinationKind`), value-free.
+ * Whether a press in `state` could send what was typed where no reading judged it
+ * (`submitsChanged` in autofill-replay-enter.ts), its refusal kept, in `state`, for the step event
+ * of the replay's end (`refusedState`).
  */
 const submitsChanged = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -2869,54 +2820,9 @@ const submitsChanged = <E extends YieldableError, V extends string, L extends Au
   step: AutofillStep,
   inspection: AutofillInspection,
 ) =>
-  Effect.gen(function* () {
-    const refuse = (refusal: AutofillRefusal) => {
-      run.refused = { state: state.key, refusal };
-      return true;
-    };
-    const turnedTo = (part: string, siteOrigin: string, actions: readonly string[] = []) =>
-      refuse(
-        withCheck({ outcome: "refused", reason: "credential_target_refused" }, "submits_changed", {
-          part,
-          destinationKind: destinationKind(siteOrigin, actions),
-        }),
-      );
-    const [first] = readBefore.boxes.values();
-    const before = readBefore.submit ?? first?.submits;
-    if (before === undefined) return false;
-    const { submit } = inspection.targets;
-    if (submit?.submitMethod === "get" && !before.get)
-      return turnedTo("submit_method", inspection.siteOrigin, submit.actions);
-    const turned = (before: Submits, now: Submits) =>
-      (now.get && !before.get) || (now.namesGet && !before.namesGet)
-        ? "form_method"
-        : now.origins !== before.origins
-          ? "form_action"
-          : undefined;
-    for (const [selector, typed] of readBefore.boxes) {
-      const at = step.fields.findIndex((field) => field.selector === selector);
-      const read = at === -1 ? yield* run.input.hooks.inspect(typed.step) : inspection;
-      if ("outcome" in read) {
-        if (read.reason === "credential_target_refused") return refuse(read);
-        continue;
-      }
-      const target = read.targets.fields[at === -1 ? 0 : at];
-      const part = turned(typed.submits, submitsBy(target));
-      if (part !== undefined) return turnedTo(part, read.siteOrigin, target?.actions);
-    }
-    return false;
+  changedSubmits(run.input.hooks, readBefore, step, inspection, (refusal) => {
+    run.refused = { state: state.key, refusal };
   });
-
-/**
- * Where a press would send what was typed, by kind alone, for a log: another site than the one
- * the reading judged against (`other_site`), else nowhere a web origin names, such as a script or
- * no destination at all (`unverified`), else that site (`same_site`).
- */
-const destinationKind = (siteOrigin: string, urls: readonly string[]) => {
-  const parsed = urls.map((url) => (urlOrigin(url).includes("//") ? URL.parse(url) : null));
-  if (parsed.some((url) => url !== null && !sameSite(siteOrigin, url))) return "other_site";
-  return parsed.length === 0 || parsed.includes(null) ? "unverified" : "same_site";
-};
 
 /** Whether the page no longer shows a control of `step`, as the host's inspection finds it. */
 const goneFrom = <E extends YieldableError, V extends string, L extends AutofillLogin>(
@@ -3243,25 +3149,6 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
   });
 
 /**
- * Whether the page itself sent `code`, which the replay typed and holds unsent, from `since` on,
- * as the host's own reading of the tab's requests tells right before a press after it
- * (`codeSent`); no with no code, on a host without it, or when it fails.
- */
-const pageSentCode = <E extends YieldableError, V extends string, L extends AutofillLogin>(
-  run: Run<E, V, L>,
-  since: number,
-  code: string | undefined,
-) => {
-  const { codeSent } = run.input.hooks;
-  return code === undefined || codeSent === undefined
-    ? Effect.succeed(false)
-    : Effect.flatten(Effect.try(() => codeSent({ since, code }))).pipe(
-        // error-reporting-allow: typed-recovery a host that can't tell whether the page sent the code leaves the press as without the hook
-        Effect.orElseSucceed(() => false),
-      );
-};
-
-/**
  * A state's press with the boxes it typed, by the host's click again (`resubmit`), which types
  * nothing, as the fill that typed them would press: each box must still hold what was typed, and
  * each box of a split code one character, the submit is found in their form and guarded for them,
@@ -3283,7 +3170,7 @@ const clickAgain = <E extends YieldableError, V extends string, L extends Autofi
 ) =>
   Effect.gen(function* () {
     const { replay, input } = run;
-    if (code === true || (yield* pageSentCode(run, since, code)))
+    if (code === true || (yield* pageSentCode(run.input.hooks, since, code)))
       return yield* input.emit({ stage: "key_skipped", key: "submit", reason: "page_sent" });
     replay.firstCause.submitted();
     const report = yield* resubmit({ step: press, inspection });
@@ -3297,32 +3184,15 @@ const clickAgain = <E extends YieldableError, V extends string, L extends Autofi
 /**
  * After typing a state that names no submit nor submit key, whose page was to send what was typed
  * itself, as a code box that sends on its last digit, while what it typed is still held unsent:
- * once the page held (`held`), `enterMs` from the typing, the look it had then (`stateAfter`), with
- * the state's boxes and every box it typed still holding something, and no recorded error marker
- * of a state acted in shows, Enter in the last field, once, by the host's click again, which types
- * nothing (`resubmit`), as a keyed step's would. A fill that may have sent what it typed, as when
- * the page sent the code itself (the host's `codeSent`), gets none, however long the site takes to
- * answer it; nor does one whose code the page sent itself since the typing began, as the host's
- * reading of the tab's requests right before the press tells (`pageSentCode`); nor does a page that
- * moved, or could not be read, at once. Never where the host
- * refuses the key, nor where the field's form shows a submit control, nor on a host with no click
- * again. On a host that tells a code the page sent itself (`checksCodeSent`), a step whose every
- * field takes a code gets its Enter even in a box in no form, whose page's own script may listen
- * for it (`codeKey`), and when no request left the page from that Enter until it settled
- * (`requestSent`) and the page then held once more, Tab in that box, once, for a page that sends
- * the code as the focus leaves the box: Tab types nothing and repeats no key a page may already
- * have sent the code on. Another host presses no key in a code box in no form. A press that may
- * have gone out is heard as `retried`, and one not made as `key_skipped`, with why: the page's own
- * send, the host's refusal, a submit control, a host that can't tell a code the page sent, or a
- * request the Enter sent. The Enter that may have gone out sends what was typed, and after a code
- * typed again (`retry`) counts as one try of the code retry bound, as a submit would; the Tab
- * counts nothing more. A state whose page sent what was typed itself as it was recorded
- * (`pageSends`) gets its own submit or submit key there in place of Enter, under the same holds,
- * whatever its form shows, and no Tab after it, but only on a host that tells a code the page sent
- * itself (`checksCodeSent`): another host presses nothing there. Neither key, nor that submit,
- * goes where the reading for it finds a box typed in a form that now submits by GET, names GET or
- * goes to other origins than the reading before the box was typed found, or a submit now going by
- * GET (`readBefore`, `submitsChanged`): that is
+ * Enter, then Tab, once the page held (`pressAfterTyping`), `enterMs` from the typing, the look it
+ * had then (`stateAfter`), with the state's boxes and every box it typed still holding something,
+ * and no recorded error marker of a state acted in shows. A fill that may have sent what it typed,
+ * as when the page sent the code itself (the host's `codeSent`), gets none, however long the site
+ * takes to answer it. A state whose page sent what was typed itself as it was recorded
+ * (`pageSends`) gets its own submit or submit key there in place of Enter, whatever its form shows.
+ * Neither key, nor that submit, goes where the reading for it finds a box typed in a form that now
+ * submits by GET, names GET or goes to other origins than the reading before the box was typed
+ * found, or a submit now going by GET (`readBefore`, `submitsChanged`): that is
  * `credential_target_refused`, which ends the replay. The replay then waits for the next state as
  * after any typing.
  */
@@ -3336,75 +3206,34 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
 ) =>
   Effect.gen(function* () {
     const { replay, input } = run;
-    const { resubmit } = input.hooks;
     const own = state.step.pageSends === true && hostSubmits(step);
-    if (resubmit === undefined || (hostSubmits(step) && !own) || step.fields.length === 0) return;
-    const skipped = (key: "Enter" | "Tab" | "submit", reason: string) =>
-      input.emit({ stage: "key_skipped", key, reason });
+    if (input.hooks.resubmit === undefined || (hostSubmits(step) && !own) || step.fields.length === 0) return;
     // The slots the sign-in holds as typed until they go out (`filled`), which a date of birth,
     // ZIP, recovery code or private answer never is.
     const kept = step.fields.filter((field) => !isExtraSecret(field.slot) && field.slot !== "private_answer");
     if (!kept.some((field) => replay.state.filled.has(field.slot)))
-      return kept.length === 0 ? undefined : yield* skipped(own ? "submit" : "Enter", "page_sent");
+      return kept.length === 0
+        ? undefined
+        : yield* input.emit({ stage: "key_skipped", key: own ? "submit" : "Enter", reason: "page_sent" });
     const typed = (read: ObservedState) => read.boxes.filter((box) => !box.empty).length;
     const first = yield* input.observe;
     if (first === undefined) return;
     const look = stateAfter(reached, first);
     if (!sameBoxes(look, reached.fingerprint) || typed(first) === 0) return;
-    const held = Effect.gen(function* () {
-      const since = yield* now;
-      for (;;) {
-        const marked = yield* markersShown(run);
-        if (marked === "unavailable" || marked.length > 0) return false;
-        if ((yield* now) - since >= (run.quiet.enterMs ?? statesQuiet.enterMs)) return true;
-        yield* pause(run);
-        const read = yield* input.observe;
-        if (read === undefined || !sameFingerprint(stateAfter(reached, read), look) || typed(read) < typed(first))
-          return false;
-      }
+    return yield* pressAfterTyping(run.as, replay, step, {
+      own,
+      enterMs: run.quiet.enterMs ?? statesQuiet.enterMs,
+      marked: Effect.map(markersShown(run), (marked) => marked === "unavailable" || marked.length > 0),
+      still: Effect.map(
+        input.observe,
+        (read) => read !== undefined && sameFingerprint(stateAfter(reached, read), look) && typed(read) >= typed(first),
+      ),
+      shown: (keyed) => shownOn(run, state, keyed),
+      changed: (keyed, here) => submitsChanged(run, state, readBefore, keyed, here),
+      since: readBefore.since,
+      retry,
+      sent: (here) => noteExactSent(replay, state.step, step, here),
     });
-    if (!(yield* held)) return;
-    const codeOnly = step.fields.every((field) => field.slot === "code");
-    const keyed: AutofillStep = own
-      ? { fields: step.fields, ...screenSubmit(step) }
-      : {
-          fields: step.fields,
-          ...(step.popup === undefined ? {} : { popup: step.popup }),
-          submitKey: "Enter",
-          ...(codeOnly ? { codeKey: "Enter" as const } : {}),
-        };
-    const here = yield* shownOn(run, state, keyed);
-    if (typeof here === "string") return yield* skipped(own ? "submit" : "Enter", here);
-    if (!own && (here.screen.submitKey?.submitControls ?? 0) > 0)
-      return yield* skipped("Enter", "submit_control");
-    // Nothing else shows that a page sent its code itself, or that a box in no form did: a host
-    // that can't tell presses nothing.
-    const checked = input.hooks.checksCodeSent === true;
-    if (!checked && (own || (codeOnly && (here.targets.submit?.submitMethod ?? null) === null)))
-      return yield* skipped(own ? "submit" : "Enter", "no_code_sent_check");
-    if (yield* submitsChanged(run, state, readBefore, keyed, here)) return "credential_target_refused" as const;
-    if (yield* pageSentCode(run, readBefore.since, replay.state.filled.get("code"))) return yield* skipped(own ? "submit" : "Enter", "page_sent");
-    const pressed = yield* resubmit({ step: keyed, inspection: here });
-    const sent = maySend(pressed);
-    if (sent) yield* input.emit({ stage: "retried", reason: own ? "submit_after_typing" : "enter_after_typing" });
-    yield* input.emit(stepDiagnostic(keyed, pressed));
-    if (!sent) return;
-    settleCarried(replay);
-    replay.progress.anythingSent = true;
-    input.sent.current = true;
-    noteExactSent(replay, state.step, step, here);
-    if (retry && step.fields.some((field) => field.slot === "code")) replay.codeAttempts.current += 1;
-    // A press whose answer was lost may have had the page send the code, as one a request left on.
-    if (own || !codeOnly || !checked || pressed.outcome !== "filled") return;
-    if (pressed.requestSent === true) return yield* skipped("Tab", "request_sent");
-    if (!(yield* held)) return;
-    const tabbed: AutofillStep = { ...keyed, codeKey: "Tab" };
-    const shown = yield* shownOn(run, state, tabbed);
-    if (typeof shown === "string") return yield* skipped("Tab", shown);
-    if (yield* submitsChanged(run, state, readBefore, tabbed, shown)) return "credential_target_refused" as const;
-    const nudged = yield* resubmit({ step: tabbed, inspection: shown });
-    if (maySend(nudged)) yield* input.emit({ stage: "retried", reason: "tab_after_enter" });
-    yield* input.emit(stepDiagnostic(tabbed, nudged));
   });
 
 /**
