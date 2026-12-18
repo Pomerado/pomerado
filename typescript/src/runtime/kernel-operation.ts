@@ -227,8 +227,9 @@ export interface KernelOperationContext<
    * checkout, and call `fillCard` with the same total and press pay, in the same step: a fill on
    * this site with that total uses the approval without asking again while it lasts, 30 minutes,
    * also after the hold lapsed and the same slot was chosen again. It returns `{ approved: true }`,
-   * or `{ approved: false, asksAtFill: true }` when the host can't approve this card ahead or asks
-   * only at the fill: go on the same way, since the fill then asks the cardholder. It throws
+   * or `{ approved: false, asksAtFill: true }` when the host approved nothing ahead, such as for a
+   * card it can approve only at the fill: go on the same way, since the fill then gets any approval
+   * the card needs, asking the cardholder there. It throws
    * `OperationFailure`, with nothing charged, when the cardholder declined or let the approval
    * lapse, or the host refused the total.
    */
@@ -896,12 +897,13 @@ const scriptFillCard =
     }
   };
 
-/** What `approveCard` answers when the host approved nothing ahead, so its fill asks instead. */
-const asksAtFill = { approved: false, asksAtFill: true } as const;
+/** What `approveCard` answers when the host approved nothing ahead, so its fill gets any approval. */
+const asksAtFill = () => ({ approved: false, asksAtFill: true }) as const;
 
 /**
  * The context's `approveCard` over the host's card approval. A host without one, or an offline
- * run, approves nothing ahead, so the fill asks as before; a refusal charged nothing.
+ * run, approves nothing ahead, so the fill asks as before (offline, `fillCard` fails as not sent);
+ * a refusal charged nothing.
  */
 const scriptApproveCard =
   (
@@ -917,7 +919,7 @@ const scriptApproveCard =
         { dispatch: "not_sent" },
       );
     const cardApproval = options.cardApproval;
-    if (cardApproval === undefined || options.offline === true) return asksAtFill;
+    if (cardApproval === undefined || options.offline === true) return asksAtFill();
     const resume = options.deadline.suspend();
     try {
       const answer = Schema.decodeUnknownSync(ScriptCardApprovalAnswer)(
@@ -925,7 +927,7 @@ const scriptApproveCard =
       );
       if (answer.outcome === "refused")
         throw new OperationFailure(answer.message, { dispatch: "not_sent" });
-      return answer.outcome === "approved" ? { approved: true } : asksAtFill;
+      return answer.outcome === "approved" ? { approved: true } : asksAtFill();
     } finally {
       resume();
     }

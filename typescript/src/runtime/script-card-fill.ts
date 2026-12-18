@@ -97,7 +97,7 @@ export type ScriptCardApprovalRequest = typeof ScriptCardApprovalRequest.Type;
 /**
  * The host's answer to a card approval: `approved` once the cardholder approved that total,
  * `not_needed` when it approves nothing ahead, such as a card it can approve only at the fill, so
- * its fill asks the cardholder instead (the script's `asksAtFill`), or `refused` when it stopped
+ * its fill gets any approval the card needs instead (the script's `asksAtFill`), or `refused` when it stopped
  * with nothing charged. `message` is why, with no value in it.
  */
 export const ScriptCardApprovalAnswer = Schema.Union(
