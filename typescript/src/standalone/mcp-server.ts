@@ -74,7 +74,10 @@ const completedResult = (output: unknown): CallToolResult => ({
       ? Object.fromEntries(Object.entries(output))
       : { result: output },
 });
-const jobResult = (view: McpJobView) => completedResult(view);
+// A job that failed, a write that may have applied included, is never a success, so it is an error
+// result whose job tells the client whether to resubmit, whichever tool reads it.
+const jobResult = (view: McpJobView): CallToolResult =>
+  view.status === "failed" ? { ...completedResult(view), isError: true } : completedResult(view);
 const toolResponse = (
   effect: Effect.Effect<CallToolResult, Error>,
   signal: AbortSignal,
@@ -106,13 +109,14 @@ const helperTools = (
   server.registerTool(
     "get_job",
     {
+      title: "Get job",
       description: `Observe an existing job without starting or replaying work. Returns promptly when input is needed or the job finishes. ${
         kept
           ? "A job started with an idempotency_key is kept in the tool's folder for a day, so it is found after a restart, with its status but not its output. Other jobs are local and disappear when this MCP process stops."
           : "Jobs are local and disappear when this MCP process stops."
       }`,
       inputSchema: standard(GetJob),
-      annotations: { readOnlyHint: true },
+      annotations: { title: "Get job", readOnlyHint: true },
     },
     (input, context) =>
       toolResponse(
@@ -126,10 +130,11 @@ const helperTools = (
   server.registerTool(
     "provide_input",
     {
+      title: "Provide input",
       description:
         'Answer the current job questions using its request_id and answers keyed by question ID. A choice is an option id; with allowOther, {"other": text} instead; with allowNote, {"option": id, "note": text}. A multi_choice is an array of option ids, or {"options": [ids]} with "other" (allowOther) or "note" (allowNote). A browser_handoff hands the open browser window to the user: show them its prompt and any notice, and answer {"done": true} only after they say they finished the step there. Secret answers sent here are visible to your MCP client and model; ask the user before sending them. No login or secret is saved.',
       inputSchema: standard(ProvideInput),
-      annotations: writeHints,
+      annotations: { title: "Provide input", ...writeHints },
     },
     (input, context) =>
       toolResponse(
@@ -141,10 +146,11 @@ const helperTools = (
   server.registerTool(
     "cancel_job",
     {
+      title: "Cancel job",
       description:
         "Cancel a local job and wait for resource cleanup. A website action already dispatched may have taken effect. Cancellation never retries it.",
       inputSchema: standard(JobId),
-      annotations: writeHints,
+      annotations: { title: "Cancel job", ...writeHints },
     },
     (input, context) =>
       toolResponse(
@@ -185,10 +191,11 @@ export const makePomeradoMcp = (options: PomeradoMcpOptions) =>
     server.registerTool(
       "mint",
       {
+        title: "Mint integration",
         description:
           "Mint a local, directly hostable MCP integration from a website and task. Choose read or write explicitly; ask the user before choosing write. name is a lowercase directory name using underscores within the configured output root. Starts once and returns a job ID; use get_job and provide_input to continue it.",
         inputSchema: standard(MintRequest),
-        annotations: writeHints,
+        annotations: { title: "Mint integration", ...writeHints },
       },
       (input, context) =>
         toolResponse(
@@ -347,12 +354,16 @@ export const makeIntegrationMcp = (options: IntegrationMcpOptions) =>
       return yield* Effect.fail(
         new Error("The integration tool name conflicts with a job helper."),
       );
+    // A deployment carries no title, so its name reads as one: search_stays is "Search stays".
+    const title =
+      deployment.name.charAt(0).toUpperCase() + deployment.name.slice(1).replaceAll("_", " ");
     server.registerTool(
       deployment.name,
       {
+        title,
         description: `${deployment.description}\nReturns the operation result, or a job ID when input or more time is needed. Continue that job with get_job/provide_input; never repeat a possible write to poll it.${write ? `\n${writeRetry}` : ""}`,
         inputSchema,
-        annotations: write ? writeHints : readHints,
+        annotations: { title, ...(write ? writeHints : readHints) },
       },
       (input, context) =>
         toolResponse(
@@ -376,13 +387,9 @@ export const makeIntegrationMcp = (options: IntegrationMcpOptions) =>
             );
             const view = yield* jobs.get(started.job_id, waitMs);
             // A rejoined job that finished before a restart has no output to answer with.
-            const result =
-              view.status === "completed" && "output" in view
-                ? completedResult(view.output)
-                : jobResult(started.rejoined === true ? { ...view, rejoined: true } : view);
-            // A run that failed, a write that may have applied included, is never a success, so
-            // it is an error result whose job tells the client whether to resubmit.
-            return view.status === "failed" ? { ...result, isError: true } : result;
+            return view.status === "completed" && "output" in view
+              ? completedResult(view.output)
+              : jobResult(started.rejoined === true ? { ...view, rejoined: true } : view);
           }),
           context.mcpReq.signal,
           "run",
