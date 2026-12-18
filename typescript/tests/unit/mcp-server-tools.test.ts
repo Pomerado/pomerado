@@ -14,7 +14,6 @@ vi.mock("../../src/standalone/pomerado.js", async () => {
     build: "incomplete",
     summary: "The site was unavailable.",
     stopReason: "site_unavailable",
-    executions: [],
   };
   return { createPomerado: () => Effect.succeed({ mint: () => Effect.succeed(stopped) }) };
 });

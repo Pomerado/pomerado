@@ -79,9 +79,7 @@ const completedResult = (output: unknown): CallToolResult => ({
 // ended without an integration, whose output says why.
 const jobResult = (view: McpJobView, kind: McpJobKind): CallToolResult =>
   view.status === "failed" ||
-  (kind === "mint" &&
-    view.status === "completed" &&
-    (view.output as { integration?: unknown }).integration === undefined)
+  (kind === "mint" && view.status === "completed" && !("integration" in (view.output as object)))
     ? { ...completedResult(view), isError: true }
     : completedResult(view);
 const toolResponse = (
