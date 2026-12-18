@@ -82,7 +82,8 @@ The workflow checks the variable and secret first and fails with an error naming
 Known limits:
 
 - A dispatch evaluates many commits in one run, so it isn't serialized with the runs for each commit. If a review lands while a dispatch runs, the dispatch can post a verdict that is seconds old. The next event on that pull request, or another dispatch, corrects it.
-- When GitHub holds a fork's workflow runs until a maintainer approves them, the Approval review run waits too, and so does the gate. The pull request has no `Approval` status until then, so it can't merge either way.
+- When GitHub holds a fork's workflow runs for a maintainer's approval, the gate may post its verdict at once or only after the approval. Either way the pull request needs a code owner's approval to pass.
+- GitHub runs no `pull_request` workflow while a pull request has a merge conflict, so the gate skips a head pushed then. If the conflict clears without a push, dispatch the gate.
 - The gate doesn't handle `merge_group` events, so a merge queue's commits get no `Approval`. Before `main` adopts a merge queue, the gate needs a `merge_group` path, or the ruleset needs to stop requiring `Approval` on queue commits. Every pull request in a queue has already passed the gate at its head commit.
 
 ## CI runners
