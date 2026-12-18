@@ -211,7 +211,10 @@ export type SignInStatesOutcome<V extends string = string> = AutofillReplayOutco
 };
 
 interface Run<E extends YieldableError, V extends string, L extends AutofillLogin> {
-  readonly input: SignInStatesReplayInput<E, V, L>;
+  /** The replay's input, its library with a pop-up's states in the main tab once `mainTab`. */
+  input: SignInStatesReplayInput<E, V, L>;
+  /** Whether a pop-up's states moved to the main tab, which a replay does once (`inMainTab`). */
+  mainTab: boolean;
   readonly as: AutofillReplayInput<E, V, L>;
   readonly replay: Replay<E, V, L>;
   readonly quiet: StatesQuiet;
@@ -1103,17 +1106,58 @@ const byControl = <E extends YieldableError, V extends string, L extends Autofil
       else run.checks.set(state.key, check);
     }
     for (const state of ranked(run, pressing, here, next)) {
-      const inspection = yield* shownOn(run, state, resolved(run, state.step));
+      const found = yield* shownOn(run, state, resolved(run, state.step));
+      const moved =
+        found === "popup_missing" ? yield* inMainTab(run, state, fingerprint) : undefined;
+      const inspection = moved?.inspection ?? found;
+      const taken = moved?.state ?? state;
       // The live address as the inspection read it, whose hash a host's marker check may leave out.
       if (
         typeof inspection !== "string" &&
         inspection.url !== undefined &&
         hashless(inspection.url) &&
-        at(inspection.page, state.step)
-      )
-        return { state, inspection, by: "control" } satisfies Shown;
+        at(inspection.page, taken.step)
+      ) {
+        if (moved !== undefined) {
+          run.input = { ...run.input, library: moved.library };
+          run.mainTab = true;
+        }
+        return { state: taken, inspection, by: "control" } satisfies Shown;
+      }
     }
     return undefined;
+  });
+
+/** A look or a step without its pop-up, as the main tab shows it. */
+const withoutPopup = <S extends { readonly popup?: unknown }>({ popup: _popup, ...rest }: S) =>
+  rest;
+
+/**
+ * A known state in a pop-up whose controls found no pop-up open (`popup_missing`) on a page read
+ * in the main tab, as a login page may show in its main tab the screens a site's link opens in a
+ * pop-up: the library with every state of that pop-up in the main tab, its look and step without
+ * the pop-up, as a host's check of a pop-up's steps in the main tab moves them, with that state
+ * and its controls as they show there, on its own origin (`shownOn`); else none. Only once in a
+ * replay (`mainTab`), and only where `byControl` looks, before anything may have been sent.
+ */
+const inMainTab = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  run: Run<E, V, L>,
+  state: StateEntry,
+  fingerprint: StateFingerprint,
+) =>
+  Effect.gen(function* () {
+    const origin = state.step.popup?.origin;
+    if (origin === undefined || fingerprint.popup === true || run.mainTab) return undefined;
+    const { library } = run.input;
+    const states = library.states.map((other) =>
+      other.step.popup?.origin === origin
+        ? { ...other, fingerprint: withoutPopup(other.fingerprint), step: withoutPopup(other.step) }
+        : other,
+    );
+    const moved = states[library.states.indexOf(state)] as StateEntry;
+    const inspection = yield* shownOn(run, moved, resolved(run, moved.step));
+    if (typeof inspection === "string") return undefined;
+    return { state: moved, inspection, library: { ...library, states } };
   });
 
 /**
@@ -1744,11 +1788,13 @@ const asksSecret = (observed: ObservedState | undefined) =>
 
 /**
  * Whether a page that can't tell may sign in, as the recipe replay's screen wait decides
- * (`landedCantTell`): never in place (`inPlace`), as a task's page can't tell; never on a browser
- * that started empty before a password or code of the library went in (`loginUnproved`), nor
- * `early`, before the step wait ends, after a state whose press leads to a code or an approval, as
- * a code screen's wait never ends so; at its end a site may have skipped its code, as the recipe
- * replay's settle allows.
+ * (`landedCantTell`): never in place (`inPlace`), as a task's page can't tell; never once a
+ * pop-up's states moved to the main tab (`mainTab`), as a pop-up that hands its sign-in back to the
+ * page that opened it leaves the main tab on a page that can't tell, signed in or not; never on a
+ * browser that started empty before a password or code of the library went in (`loginUnproved`),
+ * nor `early`, before the step wait ends, after a state whose press leads to a code or an
+ * approval, as a code screen's wait never ends so; at its end a site may have skipped its code, as
+ * the recipe replay's settle allows.
  */
 const mayCantTell = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1756,7 +1802,7 @@ const mayCantTell = <E extends YieldableError, V extends string, L extends Autof
   early: boolean,
 ) => {
   const { hooks, library } = run.input;
-  if (run.input.inPlace === true) return false;
+  if (run.input.inPlace === true || run.mainTab) return false;
   const unproved =
     hooks.startedEmpty === true &&
     hooks.signedInBefore !== true &&
@@ -3553,6 +3599,7 @@ export const replaySignInStates = <
     const as: AutofillReplayInput<E, V, L> = { ...held, recipe };
     const run: Run<E, V, L> = {
       input: held,
+      mainTab: false,
       as,
       replay: makeReplay(as),
       quiet: input.quiet ?? statesQuiet,
