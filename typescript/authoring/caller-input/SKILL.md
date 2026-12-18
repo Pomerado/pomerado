@@ -111,15 +111,21 @@ separately are both applied as given, even when they're far apart.
    - A read whose site says no to the whole request, such as a product it no longer sells,
      prefers returning that no as a declared refusal with `site_message` over throwing (writes
      skill).
-   - A write that declines the task because the caller's own limit or value rules it out, such
-     as a total over the caller's price limit or a product number whose page names another item
-     than the caller's: `InvalidInput`, thrown before the mark of the commit it
-     guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason
-     as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available`
-     where the page lists choices, and give in the message the values the caller needs, such as
-     the total the page shows beside the limit. That is a refusal: the run reports why, and that
-     it changed nothing unless an earlier marked step ran, and the caller can run again with
-     corrected input. It differs from a failure, a tool that broke, and from a write that may
+   - A write whose total is over the caller's price limit, such as `max_total`: return the
+     refusal its output schema declares, `status` `"refused"` and `reason` `"over_price_limit"`
+     beside the total the page shows and the limit, before the mark of the commit it guards
+     (writes skill), never throw it. A run with the limit below the price then tests the tool
+     without buying, and a host may refuse to publish a paying write whose output doesn't
+     declare it.
+   - A write that declines the task because the caller's own value otherwise rules it out, such
+     as a product number whose page names another item than the caller's: `InvalidInput`,
+     thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the
+     caller would change, `kind`, the reason as a stable lowercase token such as
+     `item_mismatch`, and `available` where the page lists choices, and give in the message the
+     values the caller needs, such as what the page shows beside the caller's value. That is a
+     refusal: the run reports why, and that it changed nothing unless an earlier marked step
+     ran, and the caller can run again with corrected input. It differs from a failure, a tool
+     that broke, and from a write that may
      have changed the site and could not confirm it (both below). A write returns a refusal as
      its output only when its output schema declares that refusal, and only where the writes
      skill says one completes the run, such as before its first mark: any other output a write

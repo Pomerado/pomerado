@@ -898,11 +898,13 @@ mark. A write may instead declare its refusals in its output schema: a branch th
 `over_price_limit`, beside the values the caller needs, such as the total and the limit, with
 no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own
 branch of the output's top-level union, and prefer a listed `status` on every other branch, such
-as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. Returned
-before the first commit mark, or after only steps named in `write.settings`, a declared refusal
-completes the run with that output and reports the write not applied. A refusal returned in a
-shape the schema does not declare, or returned or thrown after a mark outside `write.settings`,
-reports a possible change.
+as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write
+that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it,
+never throws it, so a run with the limit below the price tests it without buying; a host may
+refuse to publish a paying one without it. Returned before the first commit mark, or after only
+steps named in `write.settings`, a declared refusal completes the run with that output and
+reports the write not applied. A refusal returned in a shape the schema does not declare, or
+returned or thrown after a mark outside `write.settings`, reports a possible change.
 pomerado:section writes.declared-refusal:end -->
 
 See `references/write-session.ts` for two steps and the composed script, and
