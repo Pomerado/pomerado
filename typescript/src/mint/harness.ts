@@ -656,6 +656,7 @@ const rationaleStepReasons: ReadonlySet<string> = new Set([
   "list_limit_untested",
   "metadata_not_english",
   "own_option_pick",
+  "missing_execution_receipt",
 ]);
 /** How many host-refused submissions an attempt remembers, the latest kept, to tell a repeat. */
 const rememberedRefusedSubmissions = 8;
@@ -7661,11 +7662,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   !refusedWithChoices(evidence) &&
                   (evidence.status !== "completed" || !evidence.resultRef)) ||
                 purposes.get(evidence.executionId) === "authenticate" ||
-                purposes.get(evidence.executionId) === "test" ||
                 purposes.get(evidence.executionId) === "command" ||
-                // A write maintenance's inspection or residual step is its repair receipt.
+                // A write maintenance's inspection or residual step is its repair receipt, and a
+                // test run is one where the host allows it.
                 (!repair &&
-                  (purposes.get(evidence.executionId) === "inspect" ||
+                  (purposes.get(evidence.executionId) === "test" ||
+                    purposes.get(evidence.executionId) === "inspect" ||
                     purposes.get(evidence.executionId) === "residual"))
               ) {
                 const reason = !evidence

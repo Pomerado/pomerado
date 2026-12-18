@@ -1752,6 +1752,13 @@ const ownOptionPick = new MintFailure({
   reason: "own_option_pick" as NonNullable<MintFailure["reason"]>,
   review: { outcome: "deny", rationale: ownOptionRationale },
 });
+const missingReceiptRationale =
+  "Name a run this attempt made in finish_build, then call finish_build again.";
+const missingReceipt = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "missing_execution_receipt",
+  review: { outcome: "deny", rationale: missingReceiptRationale },
+});
 
 // A host refusal whose instruction or rationale names the step that fixes it is no reason the
 // build cannot go on: the first host_refused report after it is refused with that step, and a
@@ -1820,6 +1827,12 @@ it.each([
     refusal: ownOptionPick,
     reason: "own_option_pick",
     step: { refusalRationale: ownOptionRationale },
+    absent: "refusalInstruction",
+  },
+  {
+    refusal: missingReceipt,
+    reason: "missing_execution_receipt",
+    step: { refusalRationale: missingReceiptRationale },
     absent: "refusalInstruction",
   },
   {
