@@ -232,7 +232,8 @@ const owner = (fake: ScriptedSite, answers: Answers = {}) => {
 };
 
 const fastTiming: AutofillReplayTiming = { stepWaitMs: 60, pollMs: 2 };
-const signIn = (
+/** A run's sign-in on `fake`, not yet run, and the owner's prompts as it asks them. */
+const signInRun = (
   recipe: SignInRecipe,
   fake: ScriptedSite,
   answers: Answers = {},
@@ -241,23 +242,26 @@ const signIn = (
 ) => {
   const secrets = makeRunSecrets();
   const { ask, prompts } = owner(fake, answers);
-  return Effect.runPromise(
-    Effect.either(
-      signInForRun({
-        recipe,
-        entryUrl: `${origin}/${fake.state.page}`,
-        browser: fake.browser,
-        login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
-        ask,
-        secrets,
-        markerSettle: { within: Duration.millis(20), interval: Duration.millis(5) },
-        site,
-        siteOrigin: origin,
-        timing,
-        ...(allowCantTell ? { allowCantTell } : {}),
-      }),
-    ),
-  ).then((result) => ({ result, prompts }));
+  const run = Effect.either(
+    signInForRun({
+      recipe,
+      entryUrl: `${origin}/${fake.state.page}`,
+      browser: fake.browser,
+      login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
+      ask,
+      secrets,
+      markerSettle: { within: Duration.millis(20), interval: Duration.millis(5) },
+      site,
+      siteOrigin: origin,
+      timing,
+      ...(allowCantTell ? { allowCantTell } : {}),
+    }),
+  );
+  return { run, prompts };
+};
+const signIn = (...args: Parameters<typeof signInRun>) => {
+  const { run, prompts } = signInRun(...args);
+  return Effect.runPromise(run).then((result) => ({ result, prompts }));
 };
 /** The owner's questions and the fills, in order, without the page loads. */
 const steps = (fake: ScriptedSite) => fake.trace.filter((entry) => !entry.startsWith("open:"));
@@ -956,9 +960,11 @@ it.each([
   ["never lands", Number.POSITIVE_INFINITY, [0, 95_000], 190_000],
 ] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt, endsAt) => {
   const asked: number[] = [];
-  const ask = makeInputAsker(() =>
+  const requests = new Set<string>();
+  const ask = makeInputAsker((request) =>
     Effect.gen(function* () {
       asked.push(yield* Clock.currentTimeMillis);
+      requests.add(request.id);
       yield* Effect.sleep(Duration.seconds(5));
       return { approved: { confirmed: true } } as InputAnswers;
     }),
@@ -979,6 +985,8 @@ it.each([
   );
   expect(ended.approved).toBe(true);
   expect(asked).toEqual(askedAt);
+  // Each ask is a request of its own.
+  expect(requests.size).toBe(askedAt.length);
   expect(ended.at).toBeGreaterThanOrEqual(endsAt);
   expect(ended.at).toBeLessThan(endsAt + 3_000);
 });
@@ -1207,6 +1215,84 @@ it("asks the owner to confirm a push once they pick it, then checks the sign-in"
     "ask:approved",
   ]);
   expect(prompts.at(-1)).toBe("Approve the sign-in request example.test sent you, then confirm here.");
+});
+
+// A site may take a push the owner picked a while after their yes: the page the push's press left
+// is watched for about 90 s, and one that still shows it then has the owner asked once more, and
+// only once.
+it.each([
+  ["lands 60 s after the yes", 60_000, 1],
+  ["still shows 90 s after the yes", 110_000, 2],
+] as const)("watches a picked push the owner said yes to that %s", async (_case, landsAt, asks) => {
+  const fake = approvalSite("method");
+  const confirm = fake.browser.confirm;
+  // The owner's yes signs nothing in: the site takes the push at `landsAt` on the test clock.
+  const late: ScriptedSite = {
+    ...fake,
+    approve: () => undefined,
+    browser: {
+      ...fake.browser,
+      confirm: (...args) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          if (now >= landsAt && !fake.state.signedIn) fake.approve();
+          return confirm(...args);
+        }),
+    },
+  };
+  const { run } = signInRun(recipe(loginStep, pushStep), late, { method: "option_0" }, {
+    stepWaitMs: 30_000,
+    pollMs: 1_000,
+  });
+  const ended = await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = yield* Effect.fork(run);
+      for (let seconds = 0; seconds < 600; seconds++) {
+        if (Option.isSome(yield* Fiber.poll(running))) break;
+        yield* TestClock.adjust(Duration.seconds(1));
+      }
+      return { result: yield* Fiber.join(running), at: yield* Clock.currentTimeMillis };
+    }).pipe(Effect.provide(TestContext.TestContext)),
+  );
+  expect(ended.result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake).filter((step) => step === "ask:approved")).toHaveLength(asks);
+  expect(ended.at).toBeGreaterThanOrEqual(landsAt);
+  expect(ended.at).toBeLessThan(landsAt + 3_000);
+});
+
+// A site that keeps one address for its screens: once a later recorded screen shows there after the
+// yes, the replay goes on to it, though the screen right after the push's was never shown.
+it("goes on once a later recorded screen shows on the push's page after the yes", { timeout: 10_000 }, async () => {
+  const screens = { login: loginScreen, method: ["#by-push", "#by-text"], approve: [] as string[], account: [] };
+  const fake = scriptedSite({
+    entry: "login",
+    screens,
+    fill: (page, values) =>
+      page === "login" && signedLogin(values)
+        ? { next: "method" }
+        : page === "method"
+          ? { next: "approve" }
+          : { next: "account", signIn: true },
+  });
+  const trusted = { ...fake, approve: () => void screens.approve.push("#trust") };
+  const { result } = await signIn(
+    recipe(
+      loginStep,
+      pushStep,
+      { ...codeStep, page: `${origin}/approve` },
+      { page: `${origin}/approve`, fields: [], submit: "#trust" },
+    ),
+    trusted,
+    { method: "option_0" },
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual([
+    "ask:missing_credentials",
+    "fill:login",
+    "ask:method",
+    "fill:method",
+    "ask:approved",
+    "fill:approve",
+  ]);
 });
 
 it("fails RecipeFailed when the owner declines a push they picked", async () => {

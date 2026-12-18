@@ -38,8 +38,8 @@ import {
   approvalNumber,
   approvalScreen,
   confirmApproval,
+  confirmPush,
   openPastedLink,
-  pushSignIn,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
 import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
@@ -200,21 +200,6 @@ const screenFor = <E extends YieldableError, V extends string, L extends Autofil
       ...(recorded.popup === undefined ? {} : { popup: recorded.popup }),
     };
   });
-
-/** An approval happens off the page: the caller confirms it, and a "no" stops the replay. */
-const confirmPush = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
-  askOne(input, {
-    id: "approved",
-    type: "confirm",
-    prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
-    signIn: pushSignIn,
-  }).pipe(
-    Effect.map((approved) =>
-      approved?.type === "confirm" && approved.value.confirmed
-        ? ("continue" as const)
-        : replay.outcome("push_declined"),
-    ),
-  );
 
 /** Wait for a resolved step's screen, and admit it only on the recorded screen's own origin. */
 const awaitRecordedScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
@@ -510,7 +495,7 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
         input,
         recorded.approval,
         number,
-        approvalLanded(input, replay, inspection.page, later[0]),
+        approvalLanded(input, replay, inspection.page, later),
         replay.timing.pollMs,
       );
       if (!approved) return replay.outcome("approval_declined");
@@ -573,9 +558,20 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
         return yield* openAnsweredLink(input, replay, answer.returned.inspection);
       if (answer?.said === "refused") return replay.outcome("credential_screen_returned");
     }
-    // An approval happens off the page: the caller confirms it, then the screens go on.
-    if (replay.progress.chosen === "push" && recorded.methods !== undefined)
-      return yield* confirmPush(input, replay);
+    // An approval happens off the page: the caller confirms it, and a yes waits while the page the
+    // press left still shows (`confirmPush`), as a recorded approval's page (`approvalLanded`), then
+    // the screens go on. A no stops the replay. A method screen in a pop-up isn't watched, as the
+    // page read is the one that opened it.
+    if (replay.progress.chosen === "push" && recorded.methods !== undefined) {
+      const { url } = recorded.popup === undefined ? yield* replay.checkHere : { url: undefined };
+      const look =
+        url === undefined
+          ? Effect.succeed("other" as const)
+          : approvalLanded(input, replay, url, later);
+      return (yield* confirmPush(input, look, replay.timing.pollMs))
+        ? ("continue" as const)
+        : replay.outcome("push_declined");
+    }
     return "continue" as const;
   });
 
