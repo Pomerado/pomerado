@@ -354,6 +354,7 @@ export const pickMethod = <E extends YieldableError, V extends string, L extends
         type: "choice",
         prompt: `How should ${input.site} confirm it's you?`,
         options,
+        signIn: { purpose: "choose_sign_in_method" },
       },
       ...(offered === undefined ? [] : [offered]),
     ];

@@ -39,6 +39,7 @@ import {
   approvalScreen,
   confirmApproval,
   openPastedLink,
+  pushSignIn,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
 import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
@@ -206,6 +207,7 @@ const confirmPush = <E extends YieldableError, V extends string, L extends Autof
     id: "approved",
     type: "confirm",
     prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
+    signIn: pushSignIn,
   }).pipe(
     Effect.map((approved) =>
       approved?.type === "confirm" && approved.value.confirmed
@@ -412,6 +414,7 @@ const handOffScreen = <E extends YieldableError, V extends string, L extends Aut
       type: "browser_handoff",
       prompt: handOffPrompt(input.site),
       show_inputs: [],
+      signIn: { purpose: "other" },
     });
     if (done?.type !== "browser_handoff") return replay.outcome("approval_declined");
     // The page as every recorded screen names it: origin and path.

@@ -2110,7 +2110,7 @@ export interface BuildAssumption {
  * the request the caller reads is a plain confirm. Only the host closes a question on its own.
  */
 export const ProposedConfirmQuestion = Schema.Struct({
-  ...ConfirmQuestion.omit("closesOnItsOwn").fields,
+  ...ConfirmQuestion.omit("closesOnItsOwn", "signIn").fields,
   endsBuild: Schema.optional(Schema.Boolean),
   narrowsRequest: Schema.optional(Schema.Boolean),
   confirmsReview: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),
@@ -2127,9 +2127,9 @@ export const AgentRequest = Schema.Struct({
     Schema.Union(
       ProposedChoiceQuestion,
       ProposedMultiChoiceQuestion,
-      TextQuestion,
+      TextQuestion.omit("signIn"),
       ProposedConfirmQuestion,
-      SecretQuestion,
+      SecretQuestion.omit("signIn"),
       FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
