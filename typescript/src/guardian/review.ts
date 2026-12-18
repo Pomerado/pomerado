@@ -379,6 +379,14 @@ export interface PendingExecution {
     readonly path: string;
     readonly description: string;
   };
+  /**
+   * The step runs another revision of the operation files, under the same paths, than the one
+   * earlier reviews in this conversation read, such as a tool's published revision beside the
+   * working copy. Its files are compared with no earlier read, so none is listed unchanged or as a
+   * diff from that read, which would show the other revision's text as an edit. The host's
+   * description of the step says which revision runs.
+   */
+  readonly otherRevision?: boolean;
   // Intent and input have already crossed the trusted privacy broker. Observations carry the
   // published login URL raw, exactly as stored.
   readonly screenedIntent: string;
@@ -1676,7 +1684,7 @@ export const makeGuardian = (
             if (retained._tag === "Left") yield* gap(retained.left);
           }
           const { unchanged, changed } =
-            session === undefined
+            session === undefined || pending.otherRevision === true
               ? { unchanged: [], changed: [] }
               : yield* sourceChanges(
                   sourceLedger(session.history()),
