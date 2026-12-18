@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -376,10 +378,11 @@ test("prewarmPlaywrightSpare starts one spare, resolves once its library loaded,
 });
 
 test("prewarmPlaywrightSpare fails when its spare ends before its library loads, and leaves no spare", async () => {
-  // Ends each spare as soon as it runs, before its library loads, as one whose load fails exits.
+  // Ends each spare as soon as it starts, before its library can load, as one whose load fails
+  // exits.
   let ending = true;
   const workers = watchWorkers((worker) => {
-    if (ending) worker.once("online", () => void worker.terminate());
+    if (ending) void worker.terminate();
   });
   try {
     const prewarm = prewarmPlaywrightSpare({ library: "playwright", workerYoungGenerationMb: 22 });
@@ -390,6 +393,41 @@ test("prewarmPlaywrightSpare fails when its spare ends before its library loads,
     expect(workers.log).toStrictEqual(["start 0", "start 1", "loaded 1"]);
   } finally {
     await workers.stop();
+  }
+});
+
+test("awaiting prewarmPlaywrightSpare keeps the process running until the spare loads, and an interrupted wait doesn't", async () => {
+  // The spare is the process's only handle. An interrupted wait must leave it unreferenced, and an
+  // awaited one must hold the process until the load, then let it exit.
+  const script = `import { Effect, Fiber } from 'effect';
+import { prewarmPlaywrightSpare } from './dist/typescript/src/execution/playwright-execute.js';
+const prewarm = prewarmPlaywrightSpare({ library: 'playwright', workerYoungGenerationMb: 26 });
+await Effect.runPromise(Fiber.interrupt(Effect.runFork(prewarm)));
+await Effect.runPromise(prewarm);
+console.log('loaded');`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+    env: { PATH: process.env["PATH"] ?? "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  let errors = "";
+  child.stdout.on("data", (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  child.stderr.on("data", (chunk: Buffer) => {
+    errors += chunk.toString();
+  });
+  // A spare left referenced keeps the child waiting for an executor that never comes.
+  const timer = setTimeout(() => child.kill(), 15_000);
+  try {
+    const [code, signal]: readonly unknown[] = await once(child, "close");
+    expect({ code, signal, output }, errors).toStrictEqual({
+      code: 0,
+      signal: null,
+      output: "loaded\n",
+    });
+  } finally {
+    clearTimeout(timer);
   }
 });
 

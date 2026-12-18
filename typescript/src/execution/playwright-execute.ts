@@ -412,6 +412,10 @@ interface SpareWorker {
   readonly youngGenerationMb: number | undefined;
   /** Done once its library has loaded, or failed once it ended before that. */
   readonly loaded: Deferred.Deferred<void, Error>;
+  /** How many `prewarmPlaywrightSpare` calls await its load; it holds the process while any do. */
+  waiters: number;
+  /** Whether an executor took it, which then holds the process through it. */
+  taken: boolean;
   ended: boolean;
 }
 /** One spare per library, for executors opened with `warmSpare`. */
@@ -431,6 +435,8 @@ const startSpare = (library: PlaywrightLibrary, youngGenerationMb: number | unde
     worker,
     youngGenerationMb,
     loaded: Deferred.unsafeMake<void, Error>(FiberId.none),
+    waiters: 0,
+    taken: false,
     ended: false,
   };
   const onMessage = (message: unknown) => {
@@ -491,6 +497,7 @@ const takeWorker = (
 
 /** A spare an executor takes, out of the map already, and sent the executor's options. */
 const attachSpare = (spare: SpareWorker, options: typeof NativeWorkerOptions.Encoded) => {
+  spare.taken = true;
   spare.worker.ref();
   spare.worker.postMessage({ kind: "attach", options } satisfies typeof NativeWorkerAttach.Encoded);
   return spare.worker;
@@ -503,9 +510,10 @@ const attachSpare = (spare: SpareWorker, options: typeof NativeWorkerOptions.Enc
  * one. A host that limits how many executors open at once can call it before the first open, so
  * that open skips the load, and await it after each open made with `warmSpare`, so the next
  * spare's load counts against the same limit. It fails when the spare ends before its library
- * loads; the ended spare is dropped, so the next call or open starts another. Interrupting the
- * wait leaves the spare loading for the next open, unreferenced, so it never keeps the process
- * running.
+ * loads; the ended spare is dropped, so the next call or open starts another. While a call waits,
+ * the spare keeps the process running, so a process with nothing else to do still sees the load
+ * finish. Once the last waiting call stops, resolved, failed or interrupted, the spare stays
+ * loading or loaded for the next open, unreferenced, so it never keeps the process running.
  */
 export const prewarmPlaywrightSpare = (
   options: Pick<PlaywrightOptions, "library" | "workerYoungGenerationMb"> = {},
@@ -525,7 +533,20 @@ export const prewarmPlaywrightSpare = (
       try: () => ensureSpare(library, youngGenerationMb),
       catch: asError,
     });
-    return yield* Deferred.await(spare.loaded);
+    // The first waiter references the spare and the last one to stop waiting, however it stops,
+    // unreferences it, unless an executor took it meanwhile.
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        spare.waiters += 1;
+        if (spare.waiters === 1 && !spare.taken) spare.worker.ref();
+      }),
+      () => Deferred.await(spare.loaded),
+      () =>
+        Effect.sync(() => {
+          spare.waiters -= 1;
+          if (spare.waiters === 0 && !spare.taken) spare.worker.unref();
+        }),
+    );
   });
 
 /**
