@@ -458,6 +458,7 @@ describe("a script's card questions and fillCard", () => {
     ["names a saved card beside the card's other fields", { ...slots, savedCard: { brand: "Visa", last4: "1002" } }],
     ["names a saved card with more than its last four", { fields: [{ selector: "#cvc", slot: "card_cvc" }], total: slots.total, savedCard: { brand: "Visa", last4: "41111002" } }],
     ["names a saved card's digits in its brand", { fields: [{ selector: "#cvc", slot: "card_cvc" }], total: slots.total, savedCard: { brand: "Visa 4111 1111", last4: "1002" } }],
+    ["names a saved card's full-width digits in its brand", { fields: [{ selector: "#cvc", slot: "card_cvc" }], total: slots.total, savedCard: { brand: "Visa ４１１１", last4: "1002" } }],
   ])("refuses a request that %s, before the host", async (_, request) => {
     let called = false;
     const { result } = await run(filling(request), () =>

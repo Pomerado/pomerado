@@ -602,7 +602,7 @@ export const publicationPurchaseOrderPolicy =
  * and the saved card the page shows, which the host checks against the payment card.
  */
 export const publicationSavedCardCodePolicy =
-  "A purchase's final confirm whose order names the card `site_saved_code` approves only that saved card's security code from the payment card the host fills: a fillCard after it, before another confirm that passes `order`, that names any slot but `card_cvc`, or no `savedCard`, the saved card's brand and last four as the page shows them, is a confirmation finding at that fillCard, and so is a fillCard that names `savedCard` after a confirm whose order named any other card or before any such confirm.";
+  "A purchase's final confirm whose order names the card `site_saved_code` approves only that saved card's security code from the payment card the host fills: a fillCard after it, before another confirm that passes `order`, that names any slot but `card_cvc`, or no `savedCard`, the saved card's brand and last four as the page shows them, is a confirmation finding at that fillCard, and so is a fillCard that names `savedCard` when the latest confirm before it that passes `order` named another card, or no such confirm came before it.";
 
 /**
  * A choice the caller approved can show a time that moves with the clock, such as an
