@@ -700,10 +700,12 @@ const retryCode = <E extends YieldableError, V extends string, L extends Autofil
     if ("outcome" in inspected) return "none" as const;
     // Whether the site showed its code refusal, or only the code screen came back.
     yield* input.emit({ stage: "retried", reason: "code", refusalShown: rejected === "code" });
-    return (
-      (yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code")) ??
-      ("retried" as const)
-    );
+    const tries = replay.codeAttempts.current;
+    const failed = yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code");
+    if (failed !== undefined) return failed;
+    // A box that sends itself shows no send: the code still counts, as a replay of states counts it.
+    if (replay.codeAttempts.current === tries) replay.codeAttempts.current += 1;
+    return "retried" as const;
   });
 
 /**

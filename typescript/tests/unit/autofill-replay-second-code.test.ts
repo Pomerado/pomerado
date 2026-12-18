@@ -8,6 +8,7 @@ import type {
 } from "../../src/destinations/autofill-step.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { replayAutofillRecipe } from "../../src/runtime/autofill-replay.js";
+import type { HostedSignIn } from "../../src/runtime/autofill-replay-steps.js";
 import type { AutofillHooks } from "../../src/runtime/autofill-state.js";
 import type { InputAnswers } from "../../src/runtime/input-request.js";
 
@@ -142,6 +143,7 @@ const replay = (
   hooks: AutofillHooks<TestFailure>,
   answers: string[],
   events: Readonly<Record<string, unknown>>[] = [],
+  hosted?: HostedSignIn<TestFailure>,
 ) => {
   const codes = [...answers];
   const asked: string[] = [];
@@ -178,6 +180,7 @@ const replay = (
         },
         timing: { stepWaitMs: 60, pollMs: 2 },
         sent: { current: false },
+        ...(hosted === undefined ? {} : { hosted }),
       }).pipe(Effect.scoped),
     ),
   ).then((outcome) => ({ outcome, asked: asked.filter((id) => id === "code").length }));
@@ -519,3 +522,26 @@ it.each([
     expect(events).toContainEqual({ stage: "retried", reason: "code", refusalShown: shown });
   },
 );
+
+it("counts a host code retried with no send seen toward the code limit", async () => {
+  const site = scriptedSite({
+    screens: { ...screens, text: ["#text-code", "#text-code-error"] },
+    // The code box sends itself with no send the host sees; a fifth code would sign in.
+    sent: "none",
+    fill: (screen, _values, count) =>
+      screen === "sign-in"
+        ? { next: "text" }
+        : count === 4
+          ? { next: "home", signIn: true }
+          : { markers: ["#text-code-error"] },
+  });
+  const refused = {
+    ...textCodeStep,
+    rejectedMarkers: [{ slot: "code" as const, selector: "#text-code-error" }],
+  };
+  let made = 0;
+  const code = () => Effect.sync(() => ({ slot: "code" as const, value: `10000${(made += 1)}` }));
+  const { outcome } = await replay(twoCodes(phoneStep, refused), site.hooks, [], [], { code });
+  expect(outcome).toEqual(Either.right(expect.objectContaining({ reason: "code_rejected" })));
+  expect(site.codes()).toEqual(["100001", "100002", "100003"]);
+});
