@@ -62,7 +62,11 @@ const fakeHost = (captured?: readonly CapturedDownload[]) => {
  */
 const collectAll = async (
   hook: FileHostHook,
-  options: { readonly max?: number; readonly limits?: FileLimits } = {},
+  options: {
+    readonly max?: number;
+    readonly limits?: FileLimits;
+    readonly skipsOverCap?: boolean;
+  } = {},
 ) => {
   const calls: string[] = [];
   const kernel: KernelExecuteClient = {
@@ -82,6 +86,7 @@ const collectAll = async (
       siteOrigin: "https://example.test",
       resolve: () => undefined,
       ...(options.limits === undefined ? {} : { limits: options.limits }),
+      ...(options.skipsOverCap === undefined ? {} : { skipsOverCap: options.skipsOverCap }),
     }),
   );
   const operation = defineOperation(
@@ -195,6 +200,29 @@ describe("files.collectAll", () => {
       dispatch: "unknown",
     });
     expect(overRun.files.overCap?.()).toEqual({ limit: "run", maxBytes: 1024, maxFiles: 2 });
+  });
+
+  it("leaves a download over the caps out and keeps the rest on a host that skips them", async () => {
+    const { output } = await collectAll(
+      fakeHost([
+        finished("a.csv", csv.repeat(4)),
+        finished("b.csv", csv),
+        finished("c.csv", csv),
+        finished("d.csv", csv),
+      ]).hook,
+      {
+        limits: { fileBytes: csv.length * 2, runFiles: 10, runBytes: csv.length * 2 },
+        skipsOverCap: true,
+      },
+    );
+    expect(output).toMatchObject({
+      downloads: [
+        { failed: "too_large", name: "a.csv" },
+        { file: { $file: { name: "b.csv" } } },
+        { file: { $file: { name: "c.csv" } } },
+        { failed: "run_limit", name: "d.csv" },
+      ],
+    });
   });
 
   it("fails a download past what the run's caps leave as over the run cap, whether or not it ended", async () => {
