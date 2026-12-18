@@ -260,7 +260,7 @@ Guardian reviews five built-in kinds of request: execution, question, task updat
 - A saved integration runs as its own MCP stdio server. Its `mcp.mjs` launcher loads the Pomerado installation that minted it and serves the integration's folder, as `pomerado-mcp serve --artifact` does.
 - The server validates each call's input against the integration's input schema before it runs anything.
 - A read tool is marked read-only and idempotent, so a client may run it without asking and run several at once. The tool of a write, `provide_input`, `cancel_job` and `mint` are marked as writes, and `get_job` as read-only.
-- A call whose run failed returns an error result (`isError`) with its job, `structuredContent` included, a write that may have applied as well.
+- A failed job is an error result (`isError`) with its job, `structuredContent` included, a write that may have applied as well, whichever tool returns it: the integration's tool, `get_job`, `provide_input`, `cancel_job` or `mint`.
 - The tool's input carries its own description. A summary of its fields is added only when they aren't listed beside it, as for an input that is a reference.
   - It serves that schema in one canonical form. A reference is inlined where it can be, and an input that recurses keeps its references, with its definitions at the call schema's root.
 - A run asks only the questions publication reviewed, which `pomerado.json` keeps, even when there are none. Any other ask fails as `Undeclared` and asks nobody. An integration saved by an earlier release has none recorded, so it asks only what its entrypoint declares, read as a step's questions are.
