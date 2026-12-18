@@ -730,6 +730,14 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
 export const MintRequest = Schema.Struct({
   mode: Schema.Literal("mint", "maintenance"),
   intent: Schema.String.pipe(Schema.minLength(1)),
+  /**
+   * The caller's own words, when `intent` holds more than them, such as a repair's intent that is
+   * the host's own brief: what a `caller_input` ending's intent may quote to cite the caller's
+   * request (`citesCallerRequest`). Empty when the caller wrote none, such as for a failure
+   * repair, so only the input's field names cite it. Absent, `intent` is the caller's words. The
+   * minter never reads it.
+   */
+  callerInstruction: Schema.optional(Schema.String),
   businessInput: Schema.Unknown,
   /**
    * More example inputs the caller sent beside `businessInput`, in the caller's order. A read's

@@ -101,7 +101,8 @@ const oneLook = (outcomes: string) => `
   const key = "pomerado.outcomeWait.test";
   for (const candidate of candidates) if (candidate.kind === "locator") await outcomeWaitNote(candidate.locator, key);
   const state = { goneSeen: new Set(), goneSince: new Map(), invalidFields: new Map(), invalidBefore: new Map(),
-    checked: new Map(), announcedText: new Map(), urlBefore: page.url(), actedAt: Date.now() };
+    checked: new Map(), checkThrows: new Map(), checkErrors: new Map(), announcedText: new Map(), urlBefore: page.url(),
+    actedAt: Date.now() };
   const events = outcomeWaitEvents(candidates);
   try {
     return await look(() => outcomeWaitObserve(candidates, key, state, events));
