@@ -421,6 +421,15 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
     expect(checksOf(results(null), { alsoTested: [fieldFill(results("Dishwasher safe"))] })).toEqual([]);
   });
 
+  it("judges a true or false list field across every tested run", () => {
+    const results = (...flags: boolean[]) => ({ results: flags.map((ad, index) => ({ title: `Mug ${index}`, ad })) });
+    expect(checksOf(results(true, true, true))).toEqual(["results[].ad constant_field"]);
+    expect(checksOf(results(true), { alsoTested: [fieldFill(results(true, true))] })).toEqual([
+      "results[].ad constant_field",
+    ]);
+    expect(checksOf(results(true, true, true), { alsoTested: [fieldFill(results(false))] })).toEqual([]);
+  });
+
   it("leaves a list's own paging fields alone", () => {
     const page = {
       results: [{ title: "Mug" }],
