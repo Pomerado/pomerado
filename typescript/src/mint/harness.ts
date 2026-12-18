@@ -876,6 +876,12 @@ const submittedEntrypoint = (args: string): string | undefined => {
   return typeof entrypoint === "string" ? entrypoint : undefined;
 };
 
+/** The parts a recovered `finish_build`'s arguments list as left out, if any. */
+const submittedLeftOut = (args: string): PublicationRequest["leftOut"] => {
+  const parsed = Schema.decodeUnknownEither(Schema.parseJson(PublicationRequest))(args);
+  return parsed._tag === "Left" ? undefined : parsed.right.leftOut;
+};
+
 /** The other example input a recovered act step's arguments name (`example`), else 0. */
 const submittedExample = (args: string): number => {
   const parsed = decodeJsonObject(args);
@@ -2307,10 +2313,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           return assumptions;
         });
+      // A left-out part that screening would change may carry private data: drop it.
+      const screenLeftOut = (proposedLeftOut: PublicationRequest["leftOut"] = []) =>
+        Effect.filter(proposedLeftOut, (entry) =>
+          Effect.map(
+            Effect.all([
+              screenMintText(dependencies, entry.part),
+              screenMintText(dependencies, entry.reason),
+            ]),
+            ([part, reason]) => part === entry.part && reason === entry.reason,
+          ),
+        );
       const publicationResult = (
         published: MintCompletion,
         coverage: string,
         assumptions: readonly BuildAssumption[] = [],
+        leftOut: NonNullable<PublicationRequest["leftOut"]> = [],
       ) =>
         Effect.gen(function* () {
           terminal = {
@@ -2321,6 +2339,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             ...("artifact" in published ? { artifact: published.artifact } : {}),
             summary: coverage,
             ...(assumptions.length === 0 ? {} : { assumptions }),
+            ...(leftOut.length === 0 ? {} : { leftOut }),
           };
           return JSON.stringify({
             status: "published",
@@ -7754,6 +7773,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               }
               const minterCoverage = yield* screenMintText(dependencies, proposed.coverage);
               const assumptions = yield* screenAssumptions(proposed.assumptions);
+              const leftOut = yield* screenLeftOut(proposed.leftOut);
               const readBackUnavailable = withheld
                 ? yield* screenMintText(dependencies, proposed.readBackUnavailable ?? "")
                 : undefined;
@@ -8432,7 +8452,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       : " A fresh reviewed example read requires an available live host and host repeatableRead:true within the same input/account after confirmed executor cleanup. Otherwise never repeat the example or a write step that may have committed."),
                 );
               }
-              return yield* publicationResult(publication.right, coverage, assumptions);
+              return yield* publicationResult(publication.right, coverage, assumptions, leftOut);
             }).pipe(recordPublicationDecision),
           ),
         // One open request at a time: the execution permit is held while the caller decides.
@@ -9901,6 +9921,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                                   recoveredTool.publication.coverage,
                                 ),
                                 yield* screenAssumptions(recoveredTool.publication.assumptions),
+                                yield* screenLeftOut(submittedLeftOut(call.arguments)),
                               );
                               return { result: recoveredTool.result ?? result };
                             }
