@@ -2602,12 +2602,14 @@ it("ends on a page no state knows once it held still and the host ends there, lo
   let asked = 0;
   const landingEnds = Effect.sync(() => ++asked > 0);
   const none = Effect.succeed(undefined);
-  const { ended, endedAt } = await replayOnClock(site, twoStates, none, Effect.void, true, false, {
+  const { ended, endedAt, events } = await replayOnClock(site, twoStates, none, Effect.void, true, false, {
     hosted: { landingEnds },
   });
   expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
   expect(asked).toBe(1);
   expect(endedAt).toBeLessThan(5_000);
+  // The step wait's own last pass runs at once, its deadline look included.
+  expect(lookEvents(events).map((event) => event.look)).toEqual(["early", "deadline"]);
 });
 
 it("looks at a checkpoint page once it held still, long before the step wait, through the host's click again, and signs in", async () => {
