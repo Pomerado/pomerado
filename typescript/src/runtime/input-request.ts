@@ -196,14 +196,18 @@ export type SignInChannel = typeof SignInChannel.Type;
 export const longestSignInDestination = 80;
 /**
  * A host's sign-in question's purpose, and where known, its channel and the destination the site
- * showed, only in the masked form the site itself showed, such as `(•••) •••-1234`. Only the host
- * marks a question so, never the minting agent.
+ * showed, only in the masked form the site itself showed, such as `(•••) •••-1234`, on one line.
+ * Only the host marks a question so, never the minting agent (`AgentRequest`) or a script
+ * (`asksAsDeclared`).
  */
 export const SignInAsk = Schema.Struct({
   purpose: SignInPurpose,
   channel: Schema.optional(SignInChannel),
   destination: Schema.optional(
-    Schema.String.pipe(Schema.minLength(1), Schema.maxLength(longestSignInDestination)),
+    Schema.String.pipe(
+      Schema.pattern(/^[^\r\n]*\S[^\r\n]*$/u),
+      Schema.maxLength(longestSignInDestination),
+    ),
   ),
 });
 export type SignInAsk = typeof SignInAsk.Type;

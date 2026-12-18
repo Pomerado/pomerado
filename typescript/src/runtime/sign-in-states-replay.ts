@@ -49,9 +49,9 @@ import { recordedRejections } from "./autofill-rejection.js";
 import {
   approvalNumber,
   approvalScreen,
-  approvalSignIn,
   confirmApproval,
   openPastedLink,
+  pushSignIn,
 } from "./autofill-replay-approval.js";
 import { settleCarried, type StepValues } from "./autofill-replay-fill.js";
 import { landingSettleMs, type OffScreens } from "./autofill-replay-pages.js";
@@ -3158,7 +3158,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
           id: "approved",
           type: "confirm",
           prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
-          signIn: approvalSignIn("device"),
+          signIn: pushSignIn,
         });
         if (approved?.type !== "confirm" || !approved.value.confirmed)
           return stopped(run, "push_declined");

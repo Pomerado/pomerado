@@ -38,13 +38,16 @@ export const approvalNumber = <E>(
 };
 
 /**
- * A sign-in approval's purpose and channel (`SignInAsk`): an emailed link's email, else the
- * notification the site sent its app or a device signed in to it.
+ * A sign-in approval's purpose (`SignInAsk`), with an emailed link's channel; a device's request
+ * may have come by the site's app or a text, so its channel is unknown.
  */
-export const approvalSignIn = (approval: AutofillApproval | undefined): SignInAsk => ({
-  purpose: "approve_on_another_device",
-  channel: approval === "email_link" ? "email" : "app",
-});
+export const approvalSignIn = (approval: AutofillApproval | undefined): SignInAsk =>
+  approval === "email_link"
+    ? { purpose: "approve_on_another_device", channel: "email" }
+    : { purpose: "approve_on_another_device" };
+
+/** A push confirm's purpose: the approval the site sent its app, by the push method picked. */
+export const pushSignIn: SignInAsk = { purpose: "approve_on_another_device", channel: "app" };
 
 /** A device approval's confirmation, naming the number to pick when its screen showed one. */
 export const withApprovalNumber = (prompt: string, number: string | undefined) =>

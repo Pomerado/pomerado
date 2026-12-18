@@ -550,7 +550,7 @@ it("confirms an approval after a sent identifier, records it as version 2, and v
       id: "approved",
       type: "confirm",
       prompt: "Approve the site's sign-in request on your device, then confirm here.",
-      signIn: { purpose: "approve_on_another_device", channel: "app" },
+      signIn: { purpose: "approve_on_another_device" },
     },
   ]);
   expect(published?.recipe).toMatchObject({

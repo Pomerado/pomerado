@@ -37,9 +37,9 @@ import {
   approvalLanded,
   approvalNumber,
   approvalScreen,
-  approvalSignIn,
   confirmApproval,
   openPastedLink,
+  pushSignIn,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
 import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
@@ -207,7 +207,7 @@ const confirmPush = <E extends YieldableError, V extends string, L extends Autof
     id: "approved",
     type: "confirm",
     prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
-    signIn: approvalSignIn("device"),
+    signIn: pushSignIn,
   }).pipe(
     Effect.map((approved) =>
       approved?.type === "confirm" && approved.value.confirmed
