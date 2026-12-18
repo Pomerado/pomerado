@@ -112,10 +112,11 @@ separately are both applied as given, even when they're far apart.
      prefers returning that no as a declared refusal with `site_message` over throwing (writes
      skill).
    - A write whose total is over the caller's price limit, such as `max_total`, before its first
-     commit mark: return the refusal its output schema declares, `status` `"refused"` and
-     `reason` `"over_price_limit"` beside the total the page shows and the limit (writes skill),
-     never throw it. A run with the limit below the price then tests the tool without buying,
-     and a host may refuse to publish a paying write whose output doesn't declare it.
+     commit mark, or after only setting steps (`write.settings`): return the refusal its output
+     schema declares, `status` `"refused"` and `reason` `"over_price_limit"` beside the total the
+     page shows and the limit (writes skill), never throw it. A run with the limit below the
+     price then tests the tool without buying, and a host may refuse to publish a paying write
+     whose output doesn't declare it.
    - A write that declines the task because the caller's own value otherwise rules it out, such
      as a product number whose page names another item than the caller's: `InvalidInput`,
      thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the
