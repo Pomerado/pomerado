@@ -461,11 +461,12 @@ await Effect.runPromise(
     if (port === null) return yield* Effect.fail(new Error("Native worker requires parent IPC"));
     const loadChromium = (library: string) =>
       promise(async () => ((await import(library)) as typeof import("playwright")).chromium);
-    // A warm worker loads its library before its executor knows the browser, then takes its
-    // options from the one attach message, the only message sent before it answers ready.
+    // A warm worker loads its library before its executor knows the browser and says so, then
+    // takes its options from the one attach message, the only message sent before it answers ready.
     const warm = Schema.decodeUnknownOption(NativeWorkerWarm)(workerData);
     const preloaded =
       warm._tag === "Some" ? yield* loadChromium(warm.value.warm.library) : undefined;
+    if (preloaded !== undefined) port.postMessage({ kind: "loaded" });
     const options =
       warm._tag === "Some"
         ? yield* Effect.async<unknown>((resume) => {
