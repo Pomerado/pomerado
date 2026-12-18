@@ -69,7 +69,7 @@ The [approval gate workflow](../.github/workflows/approval.yml) posts the `Appro
 - Any other pull request passes once a user that `.github/CODEOWNERS` lists, who also has write permission, approves its current head commit. That includes a maintainer's pull request from a fork, since the fork's owner can push to it without write access here. An approval of an earlier commit stops counting after a push. The pull request fails while any reviewer with write permission has changes requested.
 - When several open pull requests share a head commit, the commit passes if any of them passes.
 
-It runs when a pull request opens, reopens, gets a push or leaves draft, and again after each submitted or dismissed review. A maintainer re-evaluates every open pull request with `gh workflow run approval.yml --repo Pomerado/pomerado --ref main`, for example after a GitHub outage left a pull request without the status.
+It runs when a pull request opens, reopens, gets a push or leaves draft, and again after each submitted or dismissed review. GitHub blocks `pull_request_target` on public repositories by default, so each of these events reaches the gate through the [Approval review workflow](../.github/workflows/approval-review.yml), whose completed run starts the gate on `main` through `workflow_run`. A maintainer re-evaluates every open pull request with `gh workflow run approval.yml --repo Pomerado/pomerado --ref main`, for example after a GitHub outage left a pull request without the status.
 
 The status comes from a dedicated approval GitHub App, and the ruleset on `main` requires `Approval` from that App. A workflow that a pull request adds runs as GitHub Actions, so a job or status it names `Approval` can't satisfy the rule. Setting this up takes, once, in this order:
 
@@ -82,6 +82,8 @@ The workflow checks the variable and secret first and fails with an error naming
 Known limits:
 
 - A dispatch evaluates many commits in one run, so it isn't serialized with the runs for each commit. If a review lands while a dispatch runs, the dispatch can post a verdict that is seconds old. The next event on that pull request, or another dispatch, corrects it.
+- When GitHub holds a fork's workflow runs for a maintainer's approval, the gate may post its verdict at once or only after the approval. Either way the pull request needs a code owner's approval to pass.
+- GitHub runs no `pull_request` workflow while a pull request has a merge conflict, so the gate skips a head pushed then. If the conflict clears without a push, dispatch the gate.
 - The gate doesn't handle `merge_group` events, so a merge queue's commits get no `Approval`. Before `main` adopts a merge queue, the gate needs a `merge_group` path, or the ruleset needs to stop requiring `Approval` on queue commits. Every pull request in a queue has already passed the gate at its head commit.
 
 ## CI runners

@@ -4,8 +4,8 @@
 # tools/approval-gate.ts holds the rules, and typescript/tests/unit/approval-gate.test.ts tests them.
 # docs/RELEASING.md lists the known limits, including that merge_group events aren't handled.
 #
-# A pull request can't change this gate. pull_request_target, workflow_run and workflow_dispatch all
-# run this file and the script as they are on the default branch.
+# A pull request can't change this gate. workflow_run and workflow_dispatch both run this file and
+# the script as they are on the default branch.
 # The job checks out that trusted commit only, never a pull request's code, and reads each fact from
 # GitHub's API.
 #
@@ -15,15 +15,14 @@
 # approval-gate environment, which only this job uses and which deploys only from main.
 # docs/RELEASING.md describes the App, the environment and the ruleset.
 #
-# Reviews don't trigger pull_request_target, and a pull_request_review run uses the pull request's
-# own copy of its workflow with a read-only token for a fork. So approval-review.yml only marks
-# that a review was submitted or dismissed, and its completion starts this workflow again here.
+# GitHub blocks pull_request_target on public repositories by default, and pull_request and
+# pull_request_review runs use the pull request's own copy of their workflow, with a read-only token
+# for a fork. So approval-review.yml only marks that a pull request opened, reopened, got a push or
+# left draft, or that a review was submitted or dismissed, and its completion starts this workflow.
 # A maintainer can also dispatch this workflow on main to evaluate every open pull request again,
 # for example after an API outage.
 name: Approval gate
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review]
   workflow_run:
     workflows: [Approval review]
     types: [completed]
@@ -34,8 +33,7 @@ permissions: {}
 # it has a group of its own and isn't serialized with them.
 concurrency:
   group: >-
-    approval-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha
-    || github.run_id }}
+    approval-${{ github.event.workflow_run.head_sha || github.run_id }}
   cancel-in-progress: false
 jobs:
   approval:
