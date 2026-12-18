@@ -366,9 +366,13 @@ jobs:
   # Posts to the maintainers' alerts channel when a canary or a promotion fails. The slack-alerts
   # environment deploys only from main and holds the incoming webhook and the on-call mention.
   # It holds a secret, so it runs on a GitHub-hosted runner, a fresh machine for every job.
+  # A job that runs past its time limit ends cancelled, not failed, and can leave the whole run
+  # cancelled, which failure() skips. So the alert also runs when a needed job was cancelled.
   alert:
     needs: [version, check, canary, promote]
-    if: failure() && github.repository == 'Pomerado/pomerado'
+    if: >-
+      always() && github.repository == 'Pomerado/pomerado'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: slack-alerts
@@ -387,7 +391,7 @@ jobs:
           if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-canary\.(0|[1-9][0-9]*))?$ ]]; then
             VERSION="(an invalid version)"
           fi
-          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<<"$NEEDS")
+          failed=$(jq -r '[to_entries[] | select(.value.result | IN("failure", "cancelled")) | .key] | join(", ")' <<<"$NEEDS")
           if [ "$EVENT" = push ]; then
             what="pomerado canary ${VERSION:-(no version)} from ${SHA:0:12} failed"
           else

@@ -126,7 +126,7 @@ Changes go under `Unreleased`. The pull request that bumps `version` renames `Un
 
 ## Failures
 
-A failed canary or promotion posts to the maintainers' alerts channel from the `slack-alerts` environment, with a link to the run. A broken canary gets fixed by the next merge. npm never accepts the same version twice.
+A canary or promotion that fails, or runs past a time limit, posts to the maintainers' alerts channel from the `slack-alerts` environment, with a link to the run. A broken canary gets fixed by the next merge. npm never accepts the same version twice.
 
 ## Verifying a release
 
