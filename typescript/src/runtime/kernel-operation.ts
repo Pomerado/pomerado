@@ -227,13 +227,15 @@ export interface KernelOperationContext<
    * checkout, and call `fillCard` with the same total and press pay, in the same step: a fill on
    * this site with that total uses the approval without asking again while it lasts, 30 minutes,
    * also after the hold lapsed and the same slot was chosen again. It returns `{ approved: true }`,
-   * or `{ approved: false }` on a host that asks only at the fill, which then asks as before. It
-   * throws `OperationFailure`, with nothing charged, when the cardholder declined or let the
-   * approval lapse, or the host refused the total.
+   * or `{ approved: false, asksAtFill: true }` when the host approved nothing ahead, such as for a
+   * card it can approve only at the fill: go on the same way, since the fill then gets any approval
+   * the card needs, asking the cardholder there. It throws
+   * `OperationFailure`, with nothing charged, when the cardholder declined or let the approval
+   * lapse, or the host refused the total.
    */
-  readonly approveCard: (request: ScriptCardApprovalRequest) => Promise<{
-    readonly approved: boolean;
-  }>;
+  readonly approveCard: (
+    request: ScriptCardApprovalRequest,
+  ) => Promise<{ readonly approved: true } | { readonly approved: false; readonly asksAtFill: true }>;
   /**
    * One runtime-written call that waits up to 30 s for Kernel's solver to clear a bot challenge,
    * polling `ready`, a code body that returns true once the page is usable. It throws
@@ -895,9 +897,13 @@ const scriptFillCard =
     }
   };
 
+/** What `approveCard` answers when the host approved nothing ahead, so its fill gets any approval. */
+const asksAtFill = () => ({ approved: false, asksAtFill: true }) as const;
+
 /**
  * The context's `approveCard` over the host's card approval. A host without one, or an offline
- * run, approves nothing ahead, so the fill asks as before; a refusal charged nothing.
+ * run, approves nothing ahead, so the fill gets any approval the card needs, as before (offline,
+ * `fillCard` fails as not sent); a refusal charged nothing.
  */
 const scriptApproveCard =
   (
@@ -913,7 +919,7 @@ const scriptApproveCard =
         { dispatch: "not_sent" },
       );
     const cardApproval = options.cardApproval;
-    if (cardApproval === undefined || options.offline === true) return { approved: false };
+    if (cardApproval === undefined || options.offline === true) return asksAtFill();
     const resume = options.deadline.suspend();
     try {
       const answer = Schema.decodeUnknownSync(ScriptCardApprovalAnswer)(
@@ -921,7 +927,7 @@ const scriptApproveCard =
       );
       if (answer.outcome === "refused")
         throw new OperationFailure(answer.message, { dispatch: "not_sent" });
-      return { approved: answer.outcome === "approved" };
+      return answer.outcome === "approved" ? { approved: true } : asksAtFill();
     } finally {
       resume();
     }

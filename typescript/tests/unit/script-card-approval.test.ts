@@ -9,6 +9,7 @@ import { defineOperation } from "../../src/runtime/operation.js";
 import type {
   ScriptCardApprovalAnswer,
   ScriptCardApprovalRequest,
+  ScriptCardFillRequest,
 } from "../../src/runtime/script-card-fill.js";
 
 /** A page that takes no call: an approval reads nothing from it. */
@@ -34,22 +35,39 @@ const approving = (request: unknown) =>
     }),
   );
 
+/**
+ * A script written as the caller-input skill says: it stops only on a refusal, which throws, and
+ * goes on to fill the card on any answer, the host asking at the fill when it approved nothing.
+ */
+const approvingThenFilling = defineOperation(
+  { input: Schema.Struct({}), output: Schema.Unknown },
+  async ({ approveCard, fillCard }) => {
+    const approval = await approveCard({ total });
+    if (!approval.approved && approval.asksAtFill !== true)
+      throw new Error("The card wasn't approved");
+    return fillCard({ fields: [{ selector: "#number", slot: "card_number" }], total });
+  },
+);
+
 const run = async (
   request: unknown,
   cardApproval?: (request: ScriptCardApprovalRequest) => Promise<ScriptCardApprovalAnswer>,
   // A clock that stands still unless a test moves it.
   deadline = Deadline.after(60_000, () => 0),
+  script: typeof approvingThenFilling = approving(request),
+  cardFill?: (request: ScriptCardFillRequest) => Promise<{ outcome: "filled"; fields: [] }>,
 ) => {
   const journal = await Effect.runPromise(makeEffectJournal);
   return Effect.runPromiseExit(
     Effect.scoped(
       executeKernelOperation(
-        approving(request),
+        script,
         {},
         {
           kernel: noCalls,
           sessionId: "session-1",
           ...(cardApproval === undefined ? {} : { cardApproval }),
+          ...(cardFill === undefined ? {} : { cardFill }),
         },
       ).pipe(
         Effect.provideService(ExecutionContext, {
@@ -86,11 +104,28 @@ describe("a script's approveCard", () => {
     expect(seen).toEqual([{ total }]);
   });
 
-  it("approves nothing ahead on a host that asks only at the fill", async () => {
-    expect(await run({ total })).toEqual(Exit.succeed({ approved: false, remainingMs: 60_000 }));
+  it("approves nothing ahead on a host that asks only at the fill, and says the fill asks", async () => {
+    const asksAtFill = { approved: false, asksAtFill: true, remainingMs: 60_000 };
+    expect(await run({ total })).toEqual(Exit.succeed(asksAtFill));
     expect(await run({ total }, async () => ({ outcome: "not_needed" }))).toEqual(
-      Exit.succeed({ approved: false, remainingMs: 60_000 }),
+      Exit.succeed(asksAtFill),
     );
+  });
+
+  it("lets a script go on to the fill when the host asks the cardholder there", async () => {
+    const filled: ScriptCardFillRequest[] = [];
+    const exit = await run(
+      { total },
+      async () => ({ outcome: "not_needed" }),
+      undefined,
+      approvingThenFilling,
+      async (request) => {
+        filled.push(request);
+        return { outcome: "filled", fields: [] };
+      },
+    );
+    expect(exit).toEqual(Exit.succeed({ outcome: "filled", fields: [] }));
+    expect(filled).toEqual([{ fields: [{ selector: "#number", slot: "card_number" }], total }]);
   });
 
   it("fails as not sent with the host's reason when the host refused", async () => {

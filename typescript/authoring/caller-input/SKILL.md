@@ -309,7 +309,11 @@ already asked for, or to solve a CAPTCHA.
      refund or cancellation terms. Ask the purchase's final confirm with that `total`,
      call `approveCard({ total })` with the same amount, then in that same step choose the
      slot, read the checkout's amount due now and, when it is that total, fill the card
-     and press pay as above; the fill asks the cardholder nothing more. When the
+     and press pay as above; the fill asks the cardholder nothing more. An answer of
+     `{ approved: false, asksAtFill: true }` means the host approved nothing ahead and its
+     fill gets any approval the card needs instead, asking the cardholder there when the
+     card needs it: go on the same way, and never stop or report on it, since only a
+     refusal, which throws, stops the purchase. When the
      checkout's amount differs, press nothing and report it as above. A hold
      that ran out is the site's timer, never its refusal (writes skill): choose the same
      slot again once and go on the same way. When the amount due now, or its refund or
