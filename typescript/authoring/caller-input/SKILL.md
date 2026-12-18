@@ -312,8 +312,14 @@ already asked for, or to solve a CAPTCHA.
      and press pay as above; the fill asks the cardholder nothing more. When the
      checkout's amount differs, press nothing and report it as above. A hold
      that ran out is the site's timer, never its refusal (writes skill): choose the same
-     slot again once and go on the same way. With no such amount shown before the hold,
-     ask once the checkout shows it, as above. A tool that pays never reads a field's
+     slot again once and go on the same way. When the amount due now, or its refund or
+     cancellation terms, show only once the hold has started, choose the slot, then ask
+     the purchase's final confirm on that checkout with its amount due now as `total`,
+     its prompt quoting the terms it shows. Never fill on that hold, which came before
+     the yes: after the yes, call `approveCard({ total })` as above, then in that same
+     step choose the same slot again for a fresh hold, read the checkout's amount due
+     now and, when it is that total, fill the card and press pay as above. A tool that
+     pays never reads a field's
      value or the page's markup, runs or plants code in the page, opens a DevTools
      session, takes an accessibility snapshot, screenshot or PDF of the page, records the
      page, or reads a request body, in any step: write every act step that way from the
