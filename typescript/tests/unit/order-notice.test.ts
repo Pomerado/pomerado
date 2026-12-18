@@ -464,7 +464,7 @@ describe("a script's purchase confirm", () => {
     const other = asked({ ...table, card: "host_filled" }).request;
     if (other === undefined) throw new Error("the order was not asked");
     expect(asksAsDeclared({ ...other, notice }, declared)).toBe(false);
-    // Only the two sources are cards an order names.
+    // Only the listed sources are cards an order names.
     const wallet = asked({ ...table, card: "wallet" }).result;
     expect(Either.isLeft(wallet) && wallet.left.code).toBe("InvalidOptions");
     expect(Either.isLeft(wallet) && wallet.left.message).toContain("order.card");

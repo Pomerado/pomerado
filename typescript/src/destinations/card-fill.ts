@@ -20,7 +20,11 @@ import {
   paymentFrameOrigins as listedOrigins,
 } from "./payment-frames.js";
 import type { InputRequest, ValidAnswers } from "../runtime/input-request.js";
-import type { CardFillTotal, ScriptCardFillAnswer } from "../runtime/script-card-fill.js";
+import {
+  type CardFillTotal,
+  namesOnlyCardCode,
+  type ScriptCardFillAnswer,
+} from "../runtime/script-card-fill.js";
 
 /**
  * A host card-fill step: the caller's card answers typed into a checkout's card fields the way a
@@ -335,6 +339,10 @@ export const runCardFill = <E>(input: {
     const fillVia = slotted ? input.fillVia : undefined;
     if (slotted && fillVia === undefined)
       return refusedWith("This host doesn't fill payment methods.");
+    if (input.step.savedCard !== undefined && !namesOnlyCardCode(input.step.fields))
+      return refusedWith(
+        "The host typed nothing: a step names a saved card (savedCard) only with the security code's field (card_cvc) alone.",
+      );
     const detail = (slot: BillingSlot) =>
       input.billing?.[slot] ??
       (slot === "billing_postal_code" ? input.billingPostalCode : undefined);

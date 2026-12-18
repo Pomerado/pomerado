@@ -23,18 +23,18 @@ const CardFillTotal = Schema.Struct({
 export type CardFillTotal = typeof CardFillTotal.Type;
 
 /**
- * The card saved on the caller's account on the site as its checkout shows it, its brand and last
- * four digits, which a host that fills a payment method checks against that payment method before
- * it types only its security code into that card's field.
+ * The card saved on the caller's account on the site as its checkout shows it, its brand, with no
+ * digit in it, and last four digits, which a host that fills a payment method checks against that
+ * payment method before it types only its security code into that card's field.
  */
 const SavedCard = Schema.Struct({
-  brand: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(40)),
+  brand: Schema.String.pipe(Schema.pattern(/^\D{1,40}$/u)),
   last4: Schema.String.pipe(Schema.pattern(/^\d{4}$/u)),
 });
 
 /** Whether a step's fields are only the security code's, by slot. */
-export const namesOnlyCardCode = (fields: readonly { readonly slot?: string | undefined }[]) =>
-  fields.length === 1 && fields[0]?.slot === "card_cvc";
+export const namesOnlyCardCode = (fields: readonly object[]) =>
+  fields.length === 1 && fields.every((field) => "slot" in field && field.slot === "card_cvc");
 
 /** One to `most` card fields, each its own selector, none naming the same card part twice. */
 const cardFields = <A, I>(
