@@ -28,7 +28,11 @@ export type CardFillTotal = typeof CardFillTotal.Type;
  * payment method before it types only its security code into that card's field.
  */
 const SavedCard = Schema.Struct({
-  brand: Schema.String.pipe(Schema.pattern(/^\P{Nd}{1,40}$/u)),
+  brand: Schema.String.pipe(
+    Schema.pattern(/^\D{1,40}$/u),
+    // Any script's digit too, kept out of the pattern a model's tool schema carries.
+    Schema.filter((brand) => !/\p{Nd}/u.test(brand)),
+  ),
   last4: Schema.String.pipe(Schema.pattern(/^\d{4}$/u)),
 });
 
