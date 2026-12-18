@@ -226,6 +226,8 @@ export const downloadUrlMaxLength = 2048;
  * - `over_max`: the download began after the call's `max` downloads.
  * - `executable`: the download is a program.
  * - `unavailable`: the host could not read the downloaded file.
+ * - `too_large`, `run_limit`: the download is over the host's per-file cap, or over what the
+ *   run's caps leave, and the host leaves it out rather than failing the call.
  */
 export const DownloadFailureReason = Schema.Literal(
   "canceled",
@@ -233,6 +235,8 @@ export const DownloadFailureReason = Schema.Literal(
   "over_max",
   "executable",
   "unavailable",
+  "too_large",
+  "run_limit",
 );
 export type DownloadFailureReason = typeof DownloadFailureReason.Type;
 
@@ -360,12 +364,12 @@ export interface ScriptFiles {
    * every one that began ended with no new one beginning for a moment. Each entry is the
    * collected `file`, returned as an output `FileOutput` as `collect` returns it, or `failed`
    * with the reason it holds no file (`canceled`, `unfinished`, `over_max`, `executable`,
-   * `unavailable`) and the browser's suggested `name`. `url` is the download's `http:` or
+   * `unavailable`, `too_large`, `run_limit`) and the browser's suggested `name`. `url` is the download's `http:` or
    * `https:` address when the browser reported one, for telling which item started it; never put
    * it in the output as the file. `max` bounds how many downloads it takes, by default what the
    * run's caps leave; each one past it is `over_max`. A download over the host's per-file cap,
    * or over what the run's caps leave, throws the same `OperationFailure` naming the cap that
-   * `collect` throws. No download at all, or an invalid one, throws as `collect` does. A host that cannot take every download throws an `OperationFailure` before
+   * `collect` throws, or, on a host that leaves it out, is `too_large` or `run_limit`. No download at all, or an invalid one, throws as `collect` does. A host that cannot take every download throws an `OperationFailure` before
    * the trigger runs.
    */
   readonly collectAll: (
