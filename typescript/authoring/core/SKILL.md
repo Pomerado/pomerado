@@ -265,9 +265,9 @@ exception: it is optional unless the task can't run without it (below).
   different structure (other fields or sections), handle that layout too, and on a read signed
   out run it live as a test case (testing skill); an option that only reorders or filters the
   same rows needs no case of its own. Never return results for another option in its place.
-  A choice the site asks for before it shows the data is an input too: left out, the tool reads
-  each option's data itself when there are three or fewer and the call needs them all, and
-  otherwise returns the options the site offers.
+  In a read, a choice the site asks for before it shows the data is an input too: left out, the
+  tool returns the options the site offers instead of asking, and reads each option's data itself
+  only when there are three or fewer in the call and its answer needs them all.
 - A repair that finds a declared input broken, never applied or always reported unsupported
   fixes it in the same repair, whether or not a caller is waiting. Keeping a tool's contract
   means every input and output it declares works, not leaving a broken one as it was. An input
@@ -649,9 +649,9 @@ of no use to a caller.
   and read it back. Never guess a data key and fall back to null when it is missing.
 - Before your first example, see each nullable field filled on at least one record that should
   have it. A field never seen filled is a wrong read: fix it or remove it. A field that says why a
-  value is absent rests on a page this run loaded that shows this record lacks it, never on a read
-  or search that found nothing; such a failure throws, goes in `missing` or, in a list's item, is
-  noted as unread.
+  value is absent rests on a page or response this run loaded that shows this record lacks it,
+  never on a read or search that found nothing; such a failure throws, goes in `missing` or, in a
+  list's item, is noted as unread.
   In `finish_build` coverage, name for each nullable field a tested record where it was filled.
 - Return each fact once. Never add a field holding a whole row's or card's text beside the typed
   fields: give a fact they miss its own typed field, or offer the whole text only as the
