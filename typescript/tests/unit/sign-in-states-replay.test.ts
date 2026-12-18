@@ -1592,6 +1592,26 @@ it("takes an approval on another page of its recorded origin, as a recipe's appr
   expect(Date.now() - began).toBeLessThan(5_000);
 });
 
+// The site takes the owner's yes well after it, past a screen's wait, on an approval found on another
+// page of its recorded origin: the replay waits for that page to move on.
+it("waits after the yes for an approval taken on another page of its recorded origin", { timeout: 10_000 }, async () => {
+  const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) },
+  ]);
+  const shown: Screen = { path: "/approve/a7f3", boxes: [], texts: ["approve the sign-in on ~ ~"] };
+  let yesAt: number | undefined;
+  const named = () => {
+    if (yesAt !== undefined && Date.now() - yesAt > 600) site.site.screen = "home";
+    return shown;
+  };
+  const site = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
+  const ended = await replay(site, library, { approve: () => void (yesAt = Date.now()) });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(ended.asked).toEqual(["approved"]);
+});
+
 it("goes on once an approval signs the page in, with no answer", { timeout: 10_000 }, async () => {
   const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
   const library = libraryOf([

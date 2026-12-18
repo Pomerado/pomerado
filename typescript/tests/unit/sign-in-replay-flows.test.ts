@@ -949,11 +949,12 @@ it("goes on once a recorded approval signs the page in, with no answer", { timeo
 
 // A site may take an approval a while after the owner says they gave it: after the yes, the page is
 // watched for about 90 s and the replay goes on as soon as it lands, and a page that still shows
-// the approval's screen then has the owner asked once more.
+// the approval's screen then has the owner asked once more, and only once.
 it.each([
-  ["lands 60 s after the yes", 65_000, [0]],
-  ["still shows 90 s after the yes, and lands after the second", 110_000, [0, 95_000]],
-] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt) => {
+  ["lands 60 s after the yes", 65_000, [0], 65_000],
+  ["still shows 90 s after the yes, and lands after the second", 110_000, [0, 95_000], 110_000],
+  ["never lands", Number.POSITIVE_INFINITY, [0, 95_000], 190_000],
+] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt, endsAt) => {
   const asked: number[] = [];
   const ask = makeInputAsker(() =>
     Effect.gen(function* () {
@@ -978,8 +979,31 @@ it.each([
   );
   expect(ended.approved).toBe(true);
   expect(asked).toEqual(askedAt);
-  expect(ended.at).toBeGreaterThanOrEqual(landsAt);
-  expect(ended.at).toBeLessThan(landsAt + 3_000);
+  expect(ended.at).toBeGreaterThanOrEqual(endsAt);
+  expect(ended.at).toBeLessThan(endsAt + 3_000);
+});
+
+// A site that keeps the approval's address for the screen after it: once that screen shows there,
+// the replay goes on, with no wait for the address to change and no second question.
+it("goes on once the next screen shows on the approval's own page after the yes", { timeout: 10_000 }, async () => {
+  const screens = { login: loginScreen, approve: [] as string[], account: [] };
+  const fake = scriptedSite({
+    entry: "login",
+    screens,
+    fill: (page, values) =>
+      page === "login" && signedLogin(values) ? { next: "approve" } : { next: "account", signIn: true },
+  });
+  const trusted = { ...fake, approve: () => void screens.approve.push("#trust") };
+  const { result } = await signIn(
+    recipe(
+      loginStep,
+      { page: `${origin}/approve`, fields: [], approval: "device" },
+      { page: `${origin}/approve`, fields: [], submit: "#trust" },
+    ),
+    trusted,
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved", "fill:approve"]);
 });
 
 // A site's approval page holds a code of its own for each sign-in, so the page a new browser shows

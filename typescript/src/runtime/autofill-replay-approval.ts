@@ -133,11 +133,12 @@ export const confirmApproval = <E extends YieldableError>(
   });
 
 /**
- * A look at a recorded approval's page (`confirmApproval`), read without navigating: it landed once
- * the page has left the approval's page (`approvalPage`) and shows the signed-in marker
- * (`checkHere`) or the next recorded screen (`next`), on its page with its controls shown. The
- * approval's page, whatever it shows, is `shown`, and any page nobody recorded, such as one saying
- * the request expired, or one the look couldn't place, is `other`.
+ * A look at a recorded approval's page (`confirmApproval`), read without navigating: the page shows
+ * the signed-in marker (`checkHere`) or the next recorded screen (`next`), on its page with its
+ * controls shown, which is `landed` once the page has left the approval's page (`approvalPage`).
+ * On the approval's page, which a site may keep for the screens after it, that is `other`, and
+ * anything else is `shown`. Any page nobody recorded, such as one saying the request expired, or one
+ * the look couldn't place, is `other`.
  */
 export const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -149,13 +150,19 @@ export const approvalLanded = <E extends YieldableError, V extends string, L ext
     const here = yield* replay.checkHere;
     const { url } = here;
     if (url === undefined) return "other" as const;
-    if (pageMatches(url, { page: approvalPage })) return "shown" as const;
-    if (here.signedIn) return "landed" as const;
-    if (next === undefined || !replay.matchesRecorded(url, next)) return "other" as const;
-    const shown = yield* input.hooks.inspect(
-      replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
-    );
-    return "outcome" in shown ? ("other" as const) : ("landed" as const);
+    const moved =
+      here.signedIn ||
+      (next !== undefined &&
+        replay.matchesRecorded(url, next) &&
+        !(
+          "outcome" in
+          (yield* input.hooks.inspect(
+            replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
+          ))
+        ));
+    if (pageMatches(url, { page: approvalPage }))
+      return moved ? ("other" as const) : ("shown" as const);
+    return moved ? ("landed" as const) : ("other" as const);
   });
 
 /**

@@ -2592,12 +2592,14 @@ const methodFor = <E extends YieldableError, V extends string, L extends Autofil
  * A look at an approval's page (`confirmApproval`), read without opening anything: it landed once a
  * marker that may sign the replay in shows (`markersNow`), or the page has, in place of the
  * approval's look, the look of a state a sign-in learned right after it that this replay has not
- * acted in. The approval's look is `shown`, and any page nobody recorded, such as one saying the
- * request expired, or one the look couldn't observe, is `other`.
+ * acted in. The approval's look, or the look the replay found it on (`arrived`), as on another page
+ * of its recorded origin, is `shown`, and any page nobody recorded, such as one saying the request
+ * expired, or one the look couldn't observe, is `other`.
  */
 const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
   state: StateEntry,
+  arrived: StateFingerprint,
 ) =>
   Effect.gen(function* () {
     const { input, replay } = run;
@@ -2609,7 +2611,8 @@ const approvalLanded = <E extends YieldableError, V extends string, L extends Au
     }
     const observed = yield* input.observe;
     if (observed === undefined) return "other" as const;
-    if (sameFingerprint(observed.fingerprint, state)) return "shown" as const;
+    if (sameFingerprint(observed.fingerprint, state) || sameFingerprint(observed.fingerprint, arrived))
+      return "shown" as const;
     const { states, transitions } = input.library;
     const next = new Set(transitions.filter((t) => t.from === state.key).map((t) => t.to));
     return states.some(
@@ -2628,6 +2631,7 @@ const approve = <E extends YieldableError, V extends string, L extends AutofillL
   run: Run<E, V, L>,
   state: StateEntry,
   inspection: AutofillInspection,
+  arrived: StateFingerprint,
 ) =>
   Effect.gen(function* () {
     const { replay, input, as } = run;
@@ -2646,7 +2650,8 @@ const approve = <E extends YieldableError, V extends string, L extends AutofillL
       step.approval === "device"
         ? yield* approvalNumber(input.hooks, step.matchSelector, inspection.page, step.popup)
         : undefined;
-    if (!(yield* confirmApproval(input, step.approval, number, approvalLanded(run, state), replay.timing.pollMs)))
+    const look = approvalLanded(run, state, arrived);
+    if (!(yield* confirmApproval(input, step.approval, number, look, replay.timing.pollMs)))
       return stopped(run, "approval_declined");
     replay.state.steps.push({
       page: inspection.page,
@@ -2940,7 +2945,8 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         return stopped(run, valuesNeeded);
       if (step.choice !== undefined && !(input.hosted?.allowedChoices ?? []).includes(step.choice))
         return stopped(run, "sign_in_choice_not_allowed", { choice: step.choice });
-      if (step.approval !== undefined) return (yield* approve(run, state, inspection)) ?? acted();
+      if (step.approval !== undefined)
+        return (yield* approve(run, state, inspection, reached.fingerprint)) ?? acted();
       const full = actedStep(run, state, reached.fingerprint);
       let fuller: { readonly state: StateEntry; readonly observed: ObservedState } | undefined;
       const groups = actions(full.fields.filter((field) => !typed.has(field.slot)));
