@@ -150,7 +150,9 @@ export interface AutofillStepRequest {
   readonly option?: string | undefined;
   /** The own close, reject or accept control of a notice that covers the screen (`AutofillStep`). */
   readonly dismiss?: string | undefined;
-  /** The owner's answers that allowed `dismiss`, or picked the method `submit` takes. */
+  /**
+   * The owner's answers that allowed `dismiss`, or picked the method `submit` takes (`AutofillStep`).
+   */
   readonly confirmedBy?: readonly string[] | undefined;
   /** The action with a lasting effect on the account the submit takes (`AutofillStep`). */
   readonly choice?: SignInChoice | undefined;
@@ -203,8 +205,7 @@ export interface AutofillStep<Slot extends FillSlot = AutofillSlot> {
   /**
    * The ids of this build's answered questions where the owner allowed `dismiss` to accept a
    * notice that is not a cookie banner, or, on a method choice, picked the method `submit` takes.
-   * The recorded step leaves that dismiss out, so a run never clicks it, and a run picks again from
-   * the methods.
+   * The recorded step leaves the dismiss of a step that cites answers out, so a run never clicks it.
    */
   readonly confirmedBy?: readonly string[] | undefined;
   /**
