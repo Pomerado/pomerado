@@ -288,9 +288,11 @@ site's message about it among the answers of the add's wait as a refusal.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and
-refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
-and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
-page shows what it needs, before any check of the page's state that fails the run. Check only the
+returns the refusal its output schema declares, `reason: "over_price_limit"`, giving the total
+and the limit, before its first commit mark, or after only setting steps (`write.settings`),
+rather than throwing it (the caller-input and writes skills). Run each refusal of the
+caller's own input as soon as the page shows what it needs, before any check of the page's
+state that fails the run. Check only the
 options the tool sets or the caller asked for, never every checked box, and never fail or refuse
 because the page served one ticked. Before the purchase's final confirm, untick with one click
 a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
