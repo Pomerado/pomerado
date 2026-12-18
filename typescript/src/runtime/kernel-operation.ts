@@ -902,8 +902,8 @@ const asksAtFill = () => ({ approved: false, asksAtFill: true }) as const;
 
 /**
  * The context's `approveCard` over the host's card approval. A host without one, or an offline
- * run, approves nothing ahead, so the fill asks as before (offline, `fillCard` fails as not sent);
- * a refusal charged nothing.
+ * run, approves nothing ahead, so the fill gets any approval the card needs, as before (offline,
+ * `fillCard` fails as not sent); a refusal charged nothing.
  */
 const scriptApproveCard =
   (
