@@ -47,7 +47,7 @@ export const approvalSignIn = (approval: AutofillApproval | undefined): SignInAs
     : { purpose: "approve_on_another_device" };
 
 /** A push confirm's purpose: the approval the site sent its app, by the push method picked. */
-export const pushSignIn: SignInAsk = { purpose: "approve_on_another_device", channel: "app" };
+const pushSignIn: SignInAsk = { purpose: "approve_on_another_device", channel: "app" };
 
 /** A device approval's confirmation, naming the number to pick when its screen showed one. */
 export const withApprovalNumber = (prompt: string, number: string | undefined) =>
@@ -124,11 +124,29 @@ const stillShown = (look: Effect.Effect<ApprovalLook, unknown>, pollMs: number) 
   });
 
 /**
- * An off-page approval's confirmation (`askApproval`). An approval the page shows landed while its
- * question is open goes on at once. A yes goes on once the page leaves the approval's screen, since
- * a site may take the approval a while after the caller gives it: a screen still shown
+ * An approval off the page, confirmed by the caller (`ask`: true for a yes, `landed` once its
+ * question closed on its own). A yes goes on once the page leaves the approval's screen, since a
+ * site may take the approval a while after the caller gives it: a screen still shown
  * `approvalSettleMs` after the yes (`stillShown`) has the caller asked once more, the same
  * question, whose own yes waits the same way and then goes on. A no declines. True to go on.
+ */
+const confirmOffPage = <E, R>(
+  ask: Effect.Effect<boolean | "landed", E, R>,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
+) =>
+  Effect.gen(function* () {
+    for (let asks = 0; asks < 2; asks++) {
+      const said = yield* ask;
+      if (said !== true) return said === "landed";
+      if (!(yield* stillShown(look, pollMs))) return true;
+    }
+    return true;
+  });
+
+/**
+ * An off-page approval's confirmation (`askApproval`), which goes on at once when the page shows it
+ * landed while its question is open, and otherwise as `confirmOffPage` says.
  */
 export const confirmApproval = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
@@ -136,15 +154,28 @@ export const confirmApproval = <E extends YieldableError>(
   number: string | undefined,
   look: Effect.Effect<ApprovalLook, unknown>,
   pollMs: number,
+) => confirmOffPage(askApproval(input, approval, number, look), look, pollMs);
+
+/**
+ * A push the caller picked at a method choice, confirmed with a question that never closes on its
+ * own: a yes waits while the page still shows what the method's press left (`look`), as an
+ * approval's does (`confirmOffPage`). A no declines. True to go on.
+ */
+export const confirmPush = <E extends YieldableError>(
+  input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
 ) =>
-  Effect.gen(function* () {
-    for (let asks = 0; asks < 2; asks++) {
-      const said = yield* askApproval(input, approval, number, look);
-      if (said !== true) return said === "landed";
-      if (!(yield* stillShown(look, pollMs))) return true;
-    }
-    return true;
-  });
+  confirmOffPage(
+    askOne(input, {
+      id: "approved",
+      type: "confirm",
+      prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
+      signIn: pushSignIn,
+    }).pipe(Effect.map((answer) => answer?.type === "confirm" && answer.value.confirmed)),
+    look,
+    pollMs,
+  );
 
 /**
  * A look at a recorded approval's page (`confirmApproval`), read without navigating: the page shows

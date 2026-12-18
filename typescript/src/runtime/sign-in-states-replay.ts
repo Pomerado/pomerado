@@ -50,8 +50,8 @@ import {
   approvalNumber,
   approvalScreen,
   confirmApproval,
+  confirmPush,
   openPastedLink,
-  pushSignIn,
 } from "./autofill-replay-approval.js";
 import { settleCarried, type StepValues } from "./autofill-replay-fill.js";
 import { landingSettleMs, type OffScreens } from "./autofill-replay-pages.js";
@@ -3164,14 +3164,18 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
       }
       noteExactSent(replay, step, full, here);
       if (method !== undefined && replay.progress.chosen === "push") {
-        const approved = yield* askOne(input, {
-          id: "approved",
-          type: "confirm",
-          prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
-          signIn: pushSignIn,
-        });
-        if (approved?.type !== "confirm" || !approved.value.confirmed)
-          return stopped(run, "push_declined");
+        // A yes waits while the page keeps the look the press left (`confirmPush`), but not in a
+        // pop-up in place, where the read is the page that opened it (`inPopup`).
+        const left = inPopup(run, state) ? undefined : yield* input.observe;
+        const look =
+          left === undefined
+            ? Effect.succeed("other" as const)
+            : Effect.map(input.observe, (observed) =>
+                observed !== undefined && sameFingerprint(observed.fingerprint, left.fingerprint)
+                  ? ("shown" as const)
+                  : ("other" as const),
+              );
+        if (!(yield* confirmPush(input, look, replay.timing.pollMs))) return stopped(run, "push_declined");
       }
       return acted(press, method);
     }

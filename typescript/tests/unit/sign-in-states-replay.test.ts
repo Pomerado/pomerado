@@ -2434,6 +2434,8 @@ const replayOnClock = (
     readonly hosted?: HostedSignIn<TestFailure>;
     /** How the host says the login signs in; a code login holds no password. */
     readonly loginWay?: SignInStatesReplayInput["loginWay"];
+    /** The owner answers every question, each asked one noted here, and confirms with a yes. */
+    readonly asked?: string[];
   } = {},
 ) => {
   const events: Readonly<Record<string, unknown>>[] = [];
@@ -2456,11 +2458,21 @@ const replayOnClock = (
           ...(extra.choices === undefined ? {} : { choices: extra.choices }),
           ...(extra.loginWay === undefined ? {} : { loginWay: extra.loginWay }),
           ask: makeInputAsker((request) =>
-            codes
-              ? Effect.succeed(
-                  Object.fromEntries(request.questions.map((question) => [question.id, "246810"])) as InputAnswers,
+            extra.asked !== undefined
+              ? Effect.sync(
+                  () =>
+                    Object.fromEntries(
+                      request.questions.map((question) => {
+                        extra.asked?.push(question.id);
+                        return [question.id, question.type === "confirm" ? { confirmed: true } : "246810"];
+                      }),
+                    ) as InputAnswers,
                 )
-              : Effect.dieMessage("Unexpected question"),
+              : codes
+                ? Effect.succeed(
+                    Object.fromEntries(request.questions.map((question) => [question.id, "246810"])) as InputAnswers,
+                  )
+                : Effect.dieMessage("Unexpected question"),
           ),
           broker: { register: () => Effect.void, registeredSecretMatches: () => Effect.succeed([]) },
           site: "example.test",
@@ -2485,6 +2497,41 @@ const replayOnClock = (
     }).pipe(Effect.provide(TestContext.TestContext)),
   );
 };
+
+// A site may take a push the owner picked a while after their yes: the page the push's press left
+// is watched for about 90 s, and one that still shows it then has the owner asked once more, and
+// only once.
+it.each([
+  ["lands 60 s in", 60_000, ["approved"]],
+  ["still shows 90 s after the yes", 110_000, ["approved", "approved"]],
+] as const)("watches a picked push the owner said yes to that %s", async (_case, landsAt, asks) => {
+  const methods: Screen = { path: "/verify", boxes: [], buttons: ["#push", "#text"], texts: ["how should we check it's you"] };
+  const pushed: Screen = { path: "/verify", boxes: [], texts: ["approve the sign-in on your phone"] };
+  const site = scriptedSite({ start: emailScreen, methods, pushed }, (_at, clicked) =>
+    clicked === "#continue" ? "methods" : clicked === "#push" ? "pushed" : undefined,
+  );
+  const byMethod = stepAt("/verify", [], "#text", {
+    methods: [
+      { method: "push" as const, selector: "#push" },
+      { method: "sms" as const, selector: "#text" },
+    ],
+  });
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(methods), step: byMethod },
+  ]);
+  const lands = Effect.sleep(Duration.millis(landsAt)).pipe(Effect.andThen(() => void (site.site.screen = "home")));
+  const asked: string[] = [];
+  const { ended, endedAt } = await replayOnClock(site, library, undefined, lands, true, false, {
+    choices: { method: "push" },
+    asked,
+  });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#push"]);
+  expect(asked).toEqual(asks);
+  expect(endedAt).toBeGreaterThanOrEqual(landsAt);
+  expect(endedAt).toBeLessThan(landsAt + 3_000);
+});
 
 const checkpoint: Screen = { path: "/sign-in", boxes: [], buttons: ["#go-on"], texts: ["press the button to go on"] };
 const twoStates = libraryOf([
