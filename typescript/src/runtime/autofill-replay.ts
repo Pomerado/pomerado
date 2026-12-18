@@ -673,7 +673,8 @@ const awaitIndicator = <E extends YieldableError, V extends string, L extends Au
   });
 
 /**
- * A code screen that came back: the caller types a new code, never one from the host's generator.
+ * A code screen that came back: a new code goes in, the host's own, else the caller's, never one
+ * the site refused, and each retry counts toward the two, sent or not.
  * What was sent does not decide the rest, the screen does: every other password or
  * code field it shows empty is filled again, as a site that empties the whole screen needs, and a
  * field that still holds a value is left as it is. A password goes out at most twice this way.
@@ -700,10 +701,12 @@ const retryCode = <E extends YieldableError, V extends string, L extends Autofil
     if ("outcome" in inspected) return "none" as const;
     // Whether the site showed its code refusal, or only the code screen came back.
     yield* input.emit({ stage: "retried", reason: "code", refusalShown: rejected === "code" });
-    return (
-      (yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code")) ??
-      ("retried" as const)
-    );
+    const tries = replay.codeAttempts.current;
+    const failed = yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code");
+    if (failed !== undefined) return failed;
+    // A box that sends itself shows no send: the code still counts, as a replay of states counts it.
+    if (replay.codeAttempts.current === tries) replay.codeAttempts.current += 1;
+    return "retried" as const;
   });
 
 /**
