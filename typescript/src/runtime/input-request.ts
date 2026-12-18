@@ -158,7 +158,57 @@ const ownWords = {
   /** The caller may add `note`, their own clarification, beside the options they pick. */
   allowNote: Schema.optional(Schema.Boolean),
 };
-const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords });
+/**
+ * What a sign-in question asks for, so a program that answers questions can tell them apart:
+ * - `verification_code`: a code the site sent, or an authenticator app's code.
+ * - `approve_on_another_device`: an approval the person gives outside the job, such as in the
+ *   site's app or by opening an emailed link.
+ * - `choose_sign_in_method`: how the site should confirm it's the person, such as text or email.
+ * - `corrected_password`: the password again, after the site refused it.
+ * - `corrected_username`: the email, phone, username or other identifier again, after the site
+ *   refused it.
+ * - `other`: any other sign-in question, such as a first login, a security answer or a link.
+ */
+export const SignInPurpose = Schema.Literal(
+  "verification_code",
+  "approve_on_another_device",
+  "choose_sign_in_method",
+  "corrected_password",
+  "corrected_username",
+  "other",
+);
+export type SignInPurpose = typeof SignInPurpose.Type;
+/**
+ * Where the site sent what a sign-in question asks for: a text message, an email, an
+ * authenticator app, a notification in the site's app or on a device signed in to it, a WhatsApp
+ * message or a voice call.
+ */
+export const SignInChannel = Schema.Literal(
+  "text",
+  "email",
+  "authenticator",
+  "app",
+  "whatsapp",
+  "voice",
+);
+export type SignInChannel = typeof SignInChannel.Type;
+/** The longest destination a sign-in question names, as the site masked it. */
+export const longestSignInDestination = 80;
+/**
+ * A host's sign-in question's purpose, and where known, its channel and the destination the site
+ * showed, only in the masked form the site itself showed, such as `(•••) •••-1234`. Only the host
+ * marks a question so, never the minting agent.
+ */
+export const SignInAsk = Schema.Struct({
+  purpose: SignInPurpose,
+  channel: Schema.optional(SignInChannel),
+  destination: Schema.optional(
+    Schema.String.pipe(Schema.minLength(1), Schema.maxLength(longestSignInDestination)),
+  ),
+});
+export type SignInAsk = typeof SignInAsk.Type;
+const signInField = { signIn: Schema.optional(SignInAsk) };
+const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords, ...signInField });
 export const ChoiceQuestion = ChoiceFields.pipe(Schema.filter((question) => recommendationOffered(question), recommendationMessage));
 const MultiChoiceFields = Schema.Struct({ ...multiChoiceFields, ...ownWords });
 export const MultiChoiceQuestion = MultiChoiceFields.pipe(
@@ -185,6 +235,7 @@ export const TextQuestion = Schema.Struct({
   maxLength: Schema.optional(Length),
   /** The text its asker recommends (see `choiceFields`). */
   recommended: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(maximumAnswerLength))),
+  ...signInField,
 });
 export const ConfirmQuestion = Schema.Struct({
   ...base,
@@ -201,6 +252,7 @@ export const ConfirmQuestion = Schema.Struct({
    * approval's once the page shows it landed. Until then the caller's answer counts as ever.
    */
   closesOnItsOwn: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 /**
  * A one-time code, a TOTP code, other private text or a part of a payment card; masked everywhere
@@ -219,6 +271,7 @@ export const SecretQuestion = Schema.Struct({
     "billing_postal_code",
   ),
   maxLength: Schema.optional(Length),
+  ...signInField,
 });
 export type SecretKind = typeof SecretQuestion.Type.secretKind;
 /** A website login. Only the host raises it, and its answer goes only to the credential store. */
@@ -258,6 +311,7 @@ export const CredentialQuestion = Schema.Struct({
    * the site, or want only what it shows signed out. Absent, a login is the only answer.
    */
   allowDecline: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 
 /**
@@ -299,6 +353,7 @@ export const BrowserHandoffQuestion = Schema.Struct({
   ...base,
   type: Schema.Literal("browser_handoff"),
   show_inputs: ShownInputs,
+  ...signInField,
 });
 
 /**

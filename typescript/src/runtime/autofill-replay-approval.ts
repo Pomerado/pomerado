@@ -15,6 +15,7 @@ import { returnedCredential, type Replay } from "./autofill-replay-session.js";
 import { askOne, type AutofillReplayInput } from "./autofill-replay-steps.js";
 import { type AutofillHooks, screenSubmit } from "./autofill-state.js";
 import type { AutofillLogin } from "./autofill-values.js";
+import type { SignInAsk } from "./input-request.js";
 
 /**
  * The number a device approval's screen shows for the owner to pick, read once from its
@@ -35,6 +36,15 @@ export const approvalNumber = <E>(
     Effect.orElseSucceed(() => undefined),
   );
 };
+
+/**
+ * A sign-in approval's purpose and channel (`SignInAsk`): an emailed link's email, else the
+ * notification the site sent its app or a device signed in to it.
+ */
+export const approvalSignIn = (approval: AutofillApproval | undefined): SignInAsk => ({
+  purpose: "approve_on_another_device",
+  channel: approval === "email_link" ? "email" : "app",
+});
 
 /** A device approval's confirmation, naming the number to pick when its screen showed one. */
 export const withApprovalNumber = (prompt: string, number: string | undefined) =>
@@ -70,6 +80,7 @@ export const confirmApproval = <E extends YieldableError>(
               number,
             ),
       closesOnItsOwn: true,
+      signIn: approvalSignIn(approval),
     }).pipe(Effect.map((answer) => answer?.type === "confirm" && answer.value.confirmed)),
     Effect.gen(function* () {
       for (;;) {
@@ -124,6 +135,7 @@ export const openPastedLink = <E extends YieldableError, V extends string, L ext
       type: "secret",
       secretKind: "private_text",
       prompt: pastedLinkPrompt(input.site),
+      signIn: { purpose: "other", channel: "email" },
     });
     if (answer?.type !== "secret") return "approval_declined" as const;
     const link = pastedSignInLink(answer.value, screen);
