@@ -775,7 +775,7 @@ test.describe("outcome race after an action", () => {
               if (throwsAt.includes(looks)) throw new TypeError("Invalid URL at look " + looks);
               return looks >= openAt;
             } },
-          }, { noProgressMs: 600, timeout: 4000 });
+          }, { noProgressMs: 1500, timeout: 4000 });
           return { outcome: result.outcome, looks };
         } catch (error) {
           return { reason: error.reason, message: error.message, looks };
@@ -1247,6 +1247,59 @@ test.describe("readiness before acting", () => {
     );
     expect(answer.waitedFor).toEqual(["until"]);
     expect(answer.looks).toBeGreaterThanOrEqual(4);
+  });
+
+  test("an until(), pending or URL function that throws reads as not yet at that look, and only a third throw in a row fails the wait", async ({
+    page,
+  }) => {
+    // Each check throws at the looks in throwsAt, as one reading a frame whose address is not set
+    // yet does, and is true from look readyAt.
+    await page.setContent(`<button>Save</button>`);
+    const answer = await call(
+      page,
+      `const check = (throwsAt, readyAt) => {
+        const counted = { looks: 0 };
+        counted.run = () => {
+          counted.looks += 1;
+          if (throwsAt.includes(counted.looks)) throw new TypeError("Invalid URL at look " + counted.looks);
+          return counted.looks >= readyAt;
+        };
+        return counted;
+      };
+      const settle = async (wait, counted) => {
+        try {
+          await wait();
+          return { looks: counted.looks };
+        } catch (error) {
+          return { reason: error.reason, message: error.message, looks: counted.looks };
+        }
+      };
+      const save = page.getByRole("button", { name: "Save" });
+      const until = (throwsAt, readyAt) => {
+        const counted = check(throwsAt, readyAt);
+        const options = { until: async () => counted.run(), noProgressMs: 1500, timeout: 4000 };
+        return settle(() => waitForReady(save, options), counted);
+      };
+      await page.evaluate(() => { window.looks = 0; });
+      const pending = await settle(() => waitForReady(save, { pending: () => {
+        window.looks += 1;
+        if (window.looks === 1) throw new TypeError("Invalid URL");
+        return 0;
+      }, noProgressMs: 1500, timeout: 4000 }), { looks: 0 });
+      const moved = check([1], 2);
+      const url = await settle(() => waitForOutcomeResult({ moved: { url: () => moved.run() } },
+        { noProgressMs: 1500, timeout: 4000 }), moved);
+      return [await until([1], 2), await until([1, 2, 3], 4), await until([1], Infinity), pending, url];`,
+    );
+    const [once, thrice, quiet, pending, url] = answer.result as Record<string, unknown>[];
+    expect(once).toEqual({ looks: expect.any(Number) });
+    expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
+    expect(quiet).toMatchObject({
+      reason: "not_ready",
+      message: expect.stringContaining('until() last threw "TypeError: Invalid URL at look 1"'),
+    });
+    expect(pending).toEqual({ looks: 0 });
+    expect(url).toEqual({ looks: 2 });
   });
 
   test("waitReport lists the readiness wait beside the outcome wait", async ({ page }) => {

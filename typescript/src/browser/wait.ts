@@ -634,19 +634,18 @@ const siteMessageCode = String.raw`
  * `outcome_refused` after a commit's click when the page shows the site's refusal instead.
  */
 const outcomeCode = String.raw`
-// errors: the last error each check threw, if any, named after what it saw.
+// errors: the last error each check or URL function threw, if any, named after what it saw.
 const outcomeWaitSeen = (observations, errors = new Map()) =>
   Object.entries(observations)
     .map(([name, observation]) => {
       const { kind, count, visible, changed, matched, invalid, seen } = observation;
+      const threw = errors.has(name) ? ', last threw "' + outcomeWaitClean(String(errors.get(name)), 200) + '"' : "";
       if (kind === undefined || kind === "gone")
         return name + (kind === "gone" ? " (gone) " : " ") + visible + " visible of " + count +
           (changed === 0 && visible > 0 ? ", unchanged" : "");
       if (kind === "invalid") return name + " " + invalid + " invalid fields";
-      if (kind === "url") return name + (matched ? " URL matched" : " URL not matched");
-      if (kind === "check")
-        return name + (matched ? " check true" : " check not true") +
-          (errors.has(name) ? ', last threw "' + outcomeWaitClean(String(errors.get(name)), 200) + '"' : "");
+      if (kind === "url") return name + (matched ? " URL matched" : " URL not matched") + threw;
+      if (kind === "check") return name + (matched ? " check true" : " check not true") + threw;
       if (kind === "announced") return name + (matched ? " announced" : " no matching announcement of " + seen + " seen");
       return name + (matched ? " " + kind + " matched" : " no matching " + kind + " of " + seen + " seen");
     })
@@ -1175,8 +1174,6 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           !outcomeWaitShows(shown, observation, state, true, now);
         return result(shown, observations ?? last ?? {}, evidence, early);
       }
-      // A check that threw a third time in a row at a look no outcome shows at fails the wait.
-      if (state.checkFailed !== undefined) throw state.checkFailed;
       if (events.unnamedDialog() !== undefined) {
         const opened = events.unnamedDialog();
         // After a commit's click, one that says the write failed is the site's refusal, as
@@ -1194,6 +1191,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         finish({ reason }, failure.message);
         throw failure;
       }
+      // A check or URL function that threw a third time in a row at a look no outcome other than a
+      // pending one shows at fails the wait.
+      if (state.checkFailed !== undefined) throw state.checkFailed;
       // A look that decides nothing samples the page's progress, unless the early release above did.
       if (!sampled) {
         await sampleProgress();
@@ -1836,7 +1836,8 @@ const waitForChange = async (fields, options = {}) => {
  *   action, and unchanged, follow the same `unchangedMs` rule as a locator.
  * - `{ url }`: the page's URL matches a string (the whole URL, its path, or path and query), a
  *   RegExp or a function of the `URL`. After an `action` it counts only once the page navigated,
- *   by a document load or a route change, so an edit page whose URL already matched waits.
+ *   by a document load or a route change, so an edit page whose URL already matched waits. A
+ *   function that throws reads as not matched at that look, as a `check` that throws does.
  * - `{ response }`: a response arrived, from before the action, that a function of the Playwright
  *   `Response` accepts, or that matches `{ method, url, status, navigation }` (`status` a number,
  *   `[low, high]` or a function). It races the page's answers, so a request the site batches,
@@ -1861,8 +1862,8 @@ const waitForChange = async (fields, options = {}) => {
  * - `{ check: async () => value }`: a condition of your own, true once it returns a truthy value.
  *   It has no stale rule: one already true before the action wins at the first look. A look at
  *   which it throws reads it as not true. From its third throw in a row, a look at which no
- *   outcome shows fails the wait with that error; a wait that ends as `outcome_timeout`,
- *   `outcome_unknown` or `outcome_refused` names the last error it threw.
+ *   outcome other than a `pending` one shows fails the wait with that error; a wait that ends as
+ *   `outcome_timeout`, `outcome_unknown` or `outcome_refused` names the last error it threw.
  *
  * `waitForOutcomeResult(outcomes, options?)` is the same wait returning `OutcomeResult`: the
  * winning `outcome` and its `kind`, `afterMs`, `looks`, the `observations`, and `evidence` of what
@@ -1911,7 +1912,9 @@ const waitForChange = async (fields, options = {}) => {
  * `aria-busy` around it, no spinner inside it), in the same place on two looks, and what a click
  * at its centre would hit is the control itself, not an overlay. It also waits while an `overlays`
  * locator shows, while `pending` (a function run in the page, such as
- * `() => window.jQuery?.active ?? 0`) returns a truthy count, and until `until()` is true. Once
+ * `() => window.jQuery?.active ?? 0`) returns a truthy count, and until `until()` is true. A
+ * `pending` or `until()` that throws holds the control back at that look; its third throw in a row
+ * fails the wait with that error, and a wait that ends not ready names the last error it threw. Once
  * anything held it back, ready must hold for `stableMs` (default `settle`), so a spinner that
  * flickers off between two requests does not count as gone. `expand` names the toggle of the
  * control's section: it clicks it once while the control is hidden and the toggle says the
