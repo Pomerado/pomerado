@@ -75,9 +75,13 @@ const completedResult = (output: unknown): CallToolResult => ({
       : { result: output },
 });
 // A job that failed, a write that may have applied included, is never a success, so it is an error
-// result whose job tells the client whether to resubmit, whichever tool reads it.
-const jobResult = (view: McpJobView): CallToolResult =>
-  view.status === "failed" ? { ...completedResult(view), isError: true } : completedResult(view);
+// result whose job tells the client whether to resubmit, whichever tool reads it. So is a mint that
+// ended without an integration, whose output says why.
+const jobResult = (view: McpJobView, kind: McpJobKind): CallToolResult =>
+  view.status === "failed" ||
+  (kind === "mint" && view.status === "completed" && !("integration" in (view.output as object)))
+    ? { ...completedResult(view), isError: true }
+    : completedResult(view);
 const toolResponse = (
   effect: Effect.Effect<CallToolResult, Error>,
   signal: AbortSignal,
@@ -122,7 +126,7 @@ const helperTools = (
       toolResponse(
         jobs
           .get(input.job_id, input.wait_seconds === undefined ? waitMs : input.wait_seconds * 1000)
-          .pipe(Effect.map(jobResult)),
+          .pipe(Effect.map((view) => jobResult(view, kind))),
         context.mcpReq.signal,
         kind,
       ),
@@ -138,7 +142,9 @@ const helperTools = (
     },
     (input, context) =>
       toolResponse(
-        jobs.provide(input.job_id, input.request_id, input.answers).pipe(Effect.map(jobResult)),
+        jobs
+          .provide(input.job_id, input.request_id, input.answers)
+          .pipe(Effect.map((view) => jobResult(view, kind))),
         context.mcpReq.signal,
         kind,
       ),
@@ -154,7 +160,7 @@ const helperTools = (
     },
     (input, context) =>
       toolResponse(
-        jobs.cancel(input.job_id).pipe(Effect.map(jobResult)),
+        jobs.cancel(input.job_id).pipe(Effect.map((view) => jobResult(view, kind))),
         context.mcpReq.signal,
         kind,
       ),
@@ -230,7 +236,7 @@ export const makePomeradoMcp = (options: PomeradoMcpOptions) =>
                 return { build: result.build, integration };
               }),
             )
-            .pipe(Effect.map(jobResult)),
+            .pipe(Effect.map((view) => jobResult(view, "mint"))),
           context.mcpReq.signal,
           "mint",
         ),
@@ -389,7 +395,7 @@ export const makeIntegrationMcp = (options: IntegrationMcpOptions) =>
             // A rejoined job that finished before a restart has no output to answer with.
             return view.status === "completed" && "output" in view
               ? completedResult(view.output)
-              : jobResult(started.rejoined === true ? { ...view, rejoined: true } : view);
+              : jobResult(started.rejoined === true ? { ...view, rejoined: true } : view, "run");
           }),
           context.mcpReq.signal,
           "run",
