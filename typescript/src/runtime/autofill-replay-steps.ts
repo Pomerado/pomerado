@@ -281,7 +281,8 @@ export interface AutofillReplayInput<
   /**
    * The marker wait after the screens ends at a code screen the recipe never recorded
    * (`unrecordedCodeShown`), looking for one between its marker checks: for a caller that hands
-   * over at such a screen. Every other replay never looks, and waits.
+   * over at such a screen. Every other replay looks so only once a recorded code screen never
+   * showed, and otherwise waits.
    */
   readonly endAtUnrecordedCode?: boolean;
   /** Set once a submit may have sent the login, for a caller whose replay failed part way. */

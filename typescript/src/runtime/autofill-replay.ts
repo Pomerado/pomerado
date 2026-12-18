@@ -631,10 +631,15 @@ const runScreens = <E extends YieldableError, V extends string, L extends Autofi
  * (`cantTellHere`) for the last check to decide from, as it does at once on the shared entry
  * address a screen's wait already found settled there (`landedInPlace`). A page that reads signed
  * out, such as the marker's own path, waits out a marker drawn late.
- * A caller that hands over at a code screen the recipe never recorded stops once the page is one
- * (`endsAtCodeScreen`), which the probe after the wait answers.
+ * A caller that hands over at a code screen the recipe never recorded, or a replay whose recorded
+ * code screen never showed (`codeScreenMissing`), stops once the page is one (`endsAtCodeScreen`),
+ * which the probe after the wait answers.
  */
-const awaitIndicator = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
+const awaitIndicator = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  codeScreenMissing: boolean,
+) =>
   Effect.gen(function* () {
     const until = (yield* Clock.currentTimeMillis) + replay.timing.stepWaitMs;
     const mayCantTell = input.hooks.confirmCantTell !== undefined;
@@ -647,7 +652,8 @@ const awaitIndicator = <E extends YieldableError, V extends string, L extends Au
       if (now >= until) return { shown: false } as const;
       const check = yield* replay.checkHere;
       if (check.signedIn) return { shown: true } as const;
-      if (yield* endsAtCodeScreen(input, replay, check.url, look)) return { shown: false } as const;
+      if (yield* endsAtCodeScreen(input, replay, check.url, look, codeScreenMissing))
+        return { shown: false } as const;
       if (
         replay.progress.landedInPlace &&
         cantTellInPlace(check, input.recipe, replay.matchesRecorded, input.entryUrl)
@@ -767,16 +773,22 @@ const lastCheck = <E extends YieldableError, V extends string, L extends Autofil
  * After the screens, the recipe's own sign-in check decides: the marker on the
  * page, a code screen answered first (a refused code's retry, else one the recipe never recorded:
  * see `retryCode` and `unrecordedCode`), then the full check on the page as it is, once it settled. A
- * check that fails ends the replay with its reason, such as a password the site rejected.
+ * check that fails ends the replay with its reason, such as a password the site rejected. After a
+ * recorded code screen that never showed (`codeScreenMissing`), the marker wait ends at a code
+ * screen the recipe never recorded (`awaitIndicator`), so its code goes in with no wait of its own.
  */
-const settle = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
+const settle = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  codeScreenMissing = false,
+) =>
   Effect.gen(function* () {
     const probed = { current: false };
     while (true) {
       // A screen that submitted itself, such as a code box on its last digit, sent its values:
       // they count before the code retry and the unrecorded-code probe decide.
       settleCarried(replay);
-      const waited = yield* awaitIndicator(input, replay);
+      const waited = yield* awaitIndicator(input, replay, codeScreenMissing);
       if (!replay.progress.anythingSent)
         return replay.state.steps.some((step) => step.approval === "handoff")
           ? yield* signedInByHandOff(input, replay)
@@ -872,7 +884,7 @@ const walkScreens = <E extends YieldableError, V extends string, L extends Autof
     }
     if ("notShown" in stopped) return { failed: refusedScreen(input, replay, stopped.notShown) };
     if (!("codeScreenMissing" in stopped)) return stopped;
-    const settled = yield* settle(input, replay);
+    const settled = yield* settle(input, replay, true);
     if (settled.outcome === "signed_in") return settled;
     const ending = replay.sent.maySent.has("code")
       ? Effect.succeed(settled)
