@@ -508,6 +508,7 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
         recorded.approval,
         number,
         approvalLanded(input, replay, inspection.page, later[0]),
+        replay.timing.pollMs,
       );
       if (!approved) return replay.outcome("approval_declined");
       replay.state.steps.push({

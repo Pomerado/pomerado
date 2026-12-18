@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import {
   approvalNumberOf,
@@ -43,20 +43,32 @@ export const withApprovalNumber = (prompt: string, number: string | undefined) =
 /** How often an off-page approval's question looks at the page while it waits for the caller. */
 const approvalLookMs = 2_000;
 
+/** How long the page has to leave an off-page approval's screen once the caller says they approved. */
+const approvalSettleMs = 90_000;
+
 /**
- * An off-page approval's confirmation, for a device's request or an emailed link whose waiting page
- * moves on by itself, which closes on its own (`closesOnItsOwn`): while it is open the page is
- * looked at every `approvalLookMs`, and once `landed` finds the approval landed the question closes
- * and the replay goes on as after the caller's yes. A look that fails, or finds the approval's screen
- * or any other page, waits on, so only the caller's answer or the question's own end ends the wait
- * otherwise, and a no declines. True to go on. A device approval names the number its screen shows
- * (`withApprovalNumber`).
+ * What a look at an off-page approval's page found: the approval landed, its screen still shows, or
+ * anything else, such as a page nobody recorded or one the look couldn't read.
  */
-export const confirmApproval = <E extends YieldableError>(
+export type ApprovalLook = "landed" | "shown" | "other";
+
+/** One look at an approval's page; a look that fails in any way finds `other`. */
+const lookOnce = (look: Effect.Effect<ApprovalLook, unknown>) =>
+  Effect.catchAllCause(look, () => Effect.succeed<ApprovalLook>("other"));
+
+/**
+ * One ask of an off-page approval's confirmation, for a device's request or an emailed link whose
+ * waiting page moves on by itself, which closes on its own (`closesOnItsOwn`): while it is open the
+ * page is looked at every `approvalLookMs`, and once `look` finds the approval landed the question
+ * closes (`landed`). A look that fails, or finds anything else, waits on, so only the caller's
+ * answer (true for a yes) or the question's own end ends it otherwise. A device approval names the
+ * number its screen shows (`withApprovalNumber`).
+ */
+const askApproval = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
   approval: AutofillApproval | undefined,
   number: string | undefined,
-  landed: Effect.Effect<boolean, unknown>,
+  look: Effect.Effect<ApprovalLook, unknown>,
 ) =>
   Effect.raceFirst(
     askOne(input, {
@@ -75,17 +87,57 @@ export const confirmApproval = <E extends YieldableError>(
       for (;;) {
         yield* Effect.sleep(approvalLookMs);
         // A look that fails in any way, as one the page's navigation cut short, waits on.
-        if (yield* Effect.catchAllCause(landed, () => Effect.succeed(false))) return true;
+        if ((yield* lookOnce(look)) === "landed") return "landed" as const;
       }
     }),
   );
 
 /**
- * Whether a recorded approval landed while its question is open (`confirmApproval`), read without
- * navigating: the page has left the approval's page (`approvalPage`) and shows the signed-in marker
+ * Whether an off-page approval's screen still shows `approvalSettleMs` after the caller's yes: the
+ * page is looked at at once and every `pollMs`, as the replay looks for a screen, and the wait ends
+ * as soon as a look finds it landed, or anything but the approval's screen, as every yes went on
+ * before, a failed look too. It clicks and sends nothing.
+ */
+const stillShown = (look: Effect.Effect<ApprovalLook, unknown>, pollMs: number) =>
+  Effect.gen(function* () {
+    const until = (yield* Clock.currentTimeMillis) + approvalSettleMs;
+    for (;;) {
+      if ((yield* lookOnce(look)) !== "shown") return false;
+      const now = yield* Clock.currentTimeMillis;
+      if (now >= until) return true;
+      yield* Effect.sleep(Math.min(pollMs, until - now));
+    }
+  });
+
+/**
+ * An off-page approval's confirmation (`askApproval`). An approval the page shows landed while its
+ * question is open goes on at once. A yes goes on once the page leaves the approval's screen, since
+ * a site may take the approval a while after the caller gives it: a screen still shown
+ * `approvalSettleMs` after the yes (`stillShown`) has the caller asked once more, the same
+ * question, whose own yes waits the same way and then goes on. A no declines. True to go on.
+ */
+export const confirmApproval = <E extends YieldableError>(
+  input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
+  approval: AutofillApproval | undefined,
+  number: string | undefined,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
+) =>
+  Effect.gen(function* () {
+    for (let asks = 0; asks < 2; asks++) {
+      const said = yield* askApproval(input, approval, number, look);
+      if (said !== true) return said === "landed";
+      if (!(yield* stillShown(look, pollMs))) return true;
+    }
+    return true;
+  });
+
+/**
+ * A look at a recorded approval's page (`confirmApproval`), read without navigating: it landed once
+ * the page has left the approval's page (`approvalPage`) and shows the signed-in marker
  * (`checkHere`) or the next recorded screen (`next`), on its page with its controls shown. The
- * approval's page, whatever it shows, and any page nobody recorded, such as one saying the request
- * expired, is not.
+ * approval's page, whatever it shows, is `shown`, and any page nobody recorded, such as one saying
+ * the request expired, or one the look couldn't place, is `other`.
  */
 export const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -96,13 +148,14 @@ export const approvalLanded = <E extends YieldableError, V extends string, L ext
   Effect.gen(function* () {
     const here = yield* replay.checkHere;
     const { url } = here;
-    if (url === undefined || pageMatches(url, { page: approvalPage })) return false;
-    if (here.signedIn) return true;
-    if (next === undefined || !replay.matchesRecorded(url, next)) return false;
+    if (url === undefined) return "other" as const;
+    if (pageMatches(url, { page: approvalPage })) return "shown" as const;
+    if (here.signedIn) return "landed" as const;
+    if (next === undefined || !replay.matchesRecorded(url, next)) return "other" as const;
     const shown = yield* input.hooks.inspect(
       replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
     );
-    return !("outcome" in shown);
+    return "outcome" in shown ? ("other" as const) : ("landed" as const);
   });
 
 /**

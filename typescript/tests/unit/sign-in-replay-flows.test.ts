@@ -1,4 +1,4 @@
-import { Duration, Effect, Either } from "effect";
+import { Clock, Duration, Effect, Either, Fiber, Option, TestClock, TestContext } from "effect";
 import { expect, it } from "vitest";
 import type {
   AutofillInspection,
@@ -11,6 +11,7 @@ import { appendSignInStates } from "../../src/destinations/sign-in-states.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { makeRunSecrets } from "../../src/inputs/secrets.js";
 import { replayAutofillRecipe } from "../../src/runtime/autofill-replay.js";
+import { confirmApproval } from "../../src/runtime/autofill-replay-approval.js";
 import type { AutofillHooks } from "../../src/runtime/autofill-state.js";
 import type { InputAnswers, Question } from "../../src/runtime/input-request.js";
 import {
@@ -944,6 +945,41 @@ it("goes on once a recorded approval signs the page in, with no answer", { timeo
   );
   expect(result).toEqual(Either.right({ alreadySignedIn: false }));
   expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved"]);
+});
+
+// A site may take an approval a while after the owner says they gave it: after the yes, the page is
+// watched for about 90 s and the replay goes on as soon as it lands, and a page that still shows
+// the approval's screen then has the owner asked once more.
+it.each([
+  ["lands 60 s after the yes", 65_000, [0]],
+  ["still shows 90 s after the yes, and lands after the second", 110_000, [0, 95_000]],
+] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt) => {
+  const asked: number[] = [];
+  const ask = makeInputAsker(() =>
+    Effect.gen(function* () {
+      asked.push(yield* Clock.currentTimeMillis);
+      yield* Effect.sleep(Duration.seconds(5));
+      return { approved: { confirmed: true } } as InputAnswers;
+    }),
+  );
+  const look = Effect.map(Clock.currentTimeMillis, (now) => (now >= landsAt ? ("landed" as const) : ("shown" as const)));
+  const failed = () => new SignInRunFailed({ code: "NeedsInput", reason: "approved" });
+  const ended = await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = yield* Effect.fork(
+        confirmApproval({ ask, failures: { unanswered: failed, unavailable: failed }, site }, "device", undefined, look, 1_000),
+      );
+      for (let seconds = 0; seconds < 600; seconds++) {
+        if (Option.isSome(yield* Fiber.poll(running))) break;
+        yield* TestClock.adjust(Duration.seconds(1));
+      }
+      return { approved: yield* Fiber.join(running), at: yield* Clock.currentTimeMillis };
+    }).pipe(Effect.provide(TestContext.TestContext)),
+  );
+  expect(ended.approved).toBe(true);
+  expect(asked).toEqual(askedAt);
+  expect(ended.at).toBeGreaterThanOrEqual(landsAt);
+  expect(ended.at).toBeLessThan(landsAt + 3_000);
 });
 
 // A site's approval page holds a code of its own for each sign-in, so the page a new browser shows

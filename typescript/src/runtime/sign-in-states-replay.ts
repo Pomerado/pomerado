@@ -2589,11 +2589,11 @@ const methodFor = <E extends YieldableError, V extends string, L extends Autofil
   });
 
 /**
- * Whether an approval landed while its question is open (`confirmApproval`), read without opening
- * anything: a marker that may sign the replay in shows (`markersNow`), or the page has, in place of
- * the approval's look, the look of a state a sign-in learned right after it that this replay has not
- * acted in. The approval's look, and any page nobody recorded, such as one saying the request
- * expired, is not.
+ * A look at an approval's page (`confirmApproval`), read without opening anything: it landed once a
+ * marker that may sign the replay in shows (`markersNow`), or the page has, in place of the
+ * approval's look, the look of a state a sign-in learned right after it that this replay has not
+ * acted in. The approval's look is `shown`, and any page nobody recorded, such as one saying the
+ * request expired, or one the look couldn't observe, is `other`.
  */
 const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -2604,15 +2604,19 @@ const approvalLanded = <E extends YieldableError, V extends string, L extends Au
     for (const marker of markersNow(run)) {
       const onPage = { selector: marker.selector, urlPath: marker.urlPath };
       if (onPage.selector === undefined && onPage.urlPath === undefined) continue;
-      if ((yield* input.hooks.check(onPage, run.as.recipe.steps, replay.state.steps)).signedIn) return true;
+      if ((yield* input.hooks.check(onPage, run.as.recipe.steps, replay.state.steps)).signedIn)
+        return "landed" as const;
     }
     const observed = yield* input.observe;
-    if (observed === undefined || sameFingerprint(observed.fingerprint, state)) return false;
+    if (observed === undefined) return "other" as const;
+    if (sameFingerprint(observed.fingerprint, state)) return "shown" as const;
     const { states, transitions } = input.library;
     const next = new Set(transitions.filter((t) => t.from === state.key).map((t) => t.to));
     return states.some(
       (known) => next.has(known.key) && !run.visited.includes(known.key) && plainly(known, observed.fingerprint),
-    );
+    )
+      ? ("landed" as const)
+      : ("other" as const);
   });
 
 /**
@@ -2642,7 +2646,7 @@ const approve = <E extends YieldableError, V extends string, L extends AutofillL
       step.approval === "device"
         ? yield* approvalNumber(input.hooks, step.matchSelector, inspection.page, step.popup)
         : undefined;
-    if (!(yield* confirmApproval(input, step.approval, number, approvalLanded(run, state))))
+    if (!(yield* confirmApproval(input, step.approval, number, approvalLanded(run, state), replay.timing.pollMs)))
       return stopped(run, "approval_declined");
     replay.state.steps.push({
       page: inspection.page,
