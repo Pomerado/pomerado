@@ -2166,7 +2166,7 @@ it("renders the pinned standalone authoring", async () => {
   ]).toStrictEqual([
     ["7c5561848e652f9b2335c3e66ef949f29acc10691538e38e6ddec1a51bfe819b", "core"],
     ["73931afeb75cc3a04b99780f2b394b606cc96f4e111e531fa816f40c0f4a85db", "search"],
-    ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
+    ["3f8f801f04b9a8e1c10c97cc3ea730bcc17f147baadd0184eb7921f7701cb548", "auth"],
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],

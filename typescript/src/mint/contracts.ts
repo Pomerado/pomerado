@@ -872,9 +872,11 @@ export const SignInStep = Schema.Union(
     dismiss: Schema.optional(SignInSelector),
     /**
      * The answered questions of this build where the owner allowed `dismiss` to accept a notice
-     * that blocks the sign-in and is not a cookie banner. The host refuses a step that names a
-     * question with no answer in this build or one the owner declined, and the recipe leaves that
-     * dismiss out, so runs never accept the notice.
+     * that blocks the sign-in and is not a cookie banner, or, on a method choice, picked the method
+     * `submit` takes. The host refuses a step that names a question with no answer in this build or
+     * one the owner declined, and the recipe leaves that dismiss out, so runs never accept the
+     * notice. A step with neither names none: a plain click recorded with the owner's pick would
+     * replay that one pick on every run.
      */
     confirmedBy: Schema.optional(ConfirmedBy),
     /**
@@ -895,6 +897,16 @@ export const SignInStep = Schema.Union(
           !step.fields.some((field) => field.selector === step.dismiss) &&
           !(step.methods ?? []).some((option) => option.selector === step.dismiss)),
       { message: () => "dismiss names the covering notice's own control, none of the step's" },
+    ),
+    Schema.filter(
+      (step) =>
+        (step.confirmedBy ?? []).length === 0 ||
+        step.dismiss !== undefined ||
+        step.methods !== undefined,
+      {
+        message: () =>
+          "confirmedBy cites the answers that allowed dismiss, or the owner's pick of a method choice: send a pick among the screen's ways to sign in as a method choice, every method in methods, and any other step without confirmedBy",
+      },
     ),
     Schema.filter(
       (step) =>
