@@ -4991,6 +4991,45 @@ it("presses in place a pop-up screen that only presses, once the typed one befor
   expect(site.clicks).toEqual(["#next", "#keep"]);
 });
 
+it("signs in through pop-up states in the main tab when no pop-up opens and their controls show there, by a marker only", async () => {
+  const inTab = { popup: { opener: "primary", origin } } as const;
+  const rejected = { rejectedMarkers: [{ selector: "#wrong", slot: "password" }] };
+  const library = libraryOf([
+    { fingerprint: { ...arrival(emailScreen), popup: true }, step: stepAt("/sign-in", [email], "#continue", inTab) },
+    { fingerprint: { ...arrival(passwordScreen), popup: true }, step: stepAt("/password", [password], "#go", { ...inTab, ...rejected }) },
+  ]);
+  // The login page shows the form in its main tab: no pop-up ever opens.
+  const missing: AutofillRefusal = { outcome: "refused", reason: "popup_missing", target: "popup" };
+  const inPopup = (step: { readonly popup?: unknown }) => step.popup !== undefined;
+  // A pop-up that hands its sign-in back to the page that opened it ends on a page that can't tell.
+  const handedBack: Screen = { path: "/done", boxes: [], texts: ["you may close this window"] };
+  const wrong: Screen = { ...passwordScreen, errors: ["#wrong"], texts: ["that password is not right"] };
+  const screens = { start: emailScreen, password: passwordScreen, handed_back: handedBack, wrong };
+  const ends = [
+    ["home", { outcome: "signed_in" }],
+    ["handed_back", { outcome: "unclear", reason: "unknown_state" }],
+    ["wrong", { outcome: "unclear", reason: "password_rejected" }],
+  ] as const;
+  for (const [after, end] of ends) {
+    const site = scriptedSite(screens, (_at, clicked) =>
+      clicked === "#continue" ? "password" : clicked === "#go" ? after : undefined,
+    );
+    const hooks: AutofillHooks<TestFailure> = {
+      ...site.hooks,
+      confirmCantTell: () => Effect.void,
+      inspect: (step) => (inPopup(step) ? Effect.succeed(missing) : site.hooks.inspect(step)),
+      fill: (asked) => (inPopup(asked.step) ? Effect.succeed(missing) : site.hooks.fill(asked)),
+      // A marker looked for in a pop-up never shows, as none is open.
+      markerVisible: (selector, page, popup) =>
+        (popup === undefined ? site.hooks.markerVisible?.(selector, page) : undefined) ?? Effect.succeed(false),
+    };
+    const ended = await replay({ ...site, hooks }, library);
+    expect(ended).toMatchObject({ ...end, visited: library.states.map((state) => state.key) });
+    expect(site.fills).toEqual(["email", "password"]);
+    expect(site.clicks).toEqual(["#continue", "#go"]);
+  }
+});
+
 // A known state's controls, a hand-off, a page drawn in phases and a value-free check get the waits
 // a recipe screen's wait gives them.
 
