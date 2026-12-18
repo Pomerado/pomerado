@@ -1,6 +1,7 @@
 import { Clock, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
-import type { AutofillInspection, AutofillStep } from "../destinations/autofill-step.js";
+import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
+import type { AutofillInspection, AutofillRefusal, AutofillStep } from "../destinations/autofill-step.js";
 import { report } from "./sign-in-telemetry.js";
 import { recordedRejections } from "./autofill-rejection.js";
 import { enterMs, noteSubmits, pressAfterTyping, readNothing, submitsChanged } from "./autofill-replay-enter.js";
@@ -143,7 +144,8 @@ export const codeShownAgain = <E extends YieldableError, V extends string, L ext
  * once the fill typed it (`pressAfterTyping`), as in a known state whose page was to send the code
  * itself: once the page held, the box still on the page it was found on and holding what was
  * typed, and no recorded error marker showing. A press where the box's form turned to GET or to
- * another origin since it was found is `credential_target_refused`.
+ * another origin since it was found is `credential_target_refused`, its step event saying which
+ * check fired.
  */
 const enterInFoundBox = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -153,6 +155,7 @@ const enterInFoundBox = <E extends YieldableError, V extends string, L extends A
 ) => {
   const readBefore = readNothing(since);
   noteSubmits(readBefore, found.step, found.inspection);
+  let refused: AutofillRefusal | undefined;
   // The box as found, on its page and holding what was typed, or why not.
   const here = (step: AutofillStep) =>
     Effect.map(input.hooks.inspect(step), (read) =>
@@ -162,7 +165,7 @@ const enterInFoundBox = <E extends YieldableError, V extends string, L extends A
           ? "screen_changed"
           : read,
     );
-  return pressAfterTyping(input, replay, found.step, {
+  const pressed = pressAfterTyping(input, replay, found.step, {
     enterMs,
     marked: Effect.map(
       recordedRejections(input.hooks, replay.resolvedSteps(), input.correlation),
@@ -170,9 +173,17 @@ const enterInFoundBox = <E extends YieldableError, V extends string, L extends A
     ),
     still: Effect.map(here(found.step), (read) => typeof read !== "string"),
     shown: here,
-    changed: (step, read) => submitsChanged(input.hooks, readBefore, step, read),
+    changed: (step, read) =>
+      submitsChanged(input.hooks, readBefore, step, read, (refusal) => {
+        refused = refusal;
+      }),
     since,
   });
+  return Effect.tap(pressed, (ended) =>
+    ended === undefined || refused === undefined
+      ? Effect.void
+      : input.emit({ stage: "step", outcome: "refused", reason: refused.reason, ...refusalEvidence(refused) }),
+  );
 };
 
 /**
@@ -187,10 +198,11 @@ const enterInFoundBox = <E extends YieldableError, V extends string, L extends A
  * from the screens that ran. One that typed it into a field with no submit runs, as the page's own
  * send counts once the replay goes on, whether or not the fill saw it (`settleCarried`), so the
  * marker wait and the full check decide, as for a recorded field that sends itself; with no send
- * seen, that screen showing again asks no other code (`codeShownAgain`). Its page sending no code
- * once the fill typed it, it first gets Enter, then Tab, as a known state whose page was to send
- * the code itself does (`enterInFoundBox`). One that typed it behind a submit that sent nothing
- * stops, as the code it holds would count as sent there.
+ * seen as the fill typed it, that screen showing again asks no other code (`codeShownAgain`), even
+ * after the keys below, which may have sent nothing. Its page sending no code once the fill typed
+ * it, it first gets Enter, then Tab, as a known state whose page was to send the code itself does
+ * (`enterInFoundBox`). One that typed it behind a submit that sent nothing stops, as the code it
+ * holds would count as sent there.
  * On a recorded emailed link's screen (`onLinkScreen`), the recording says the site emails, so the
  * code never comes from the host's generator, and a code nobody gave leaves the link's question to
  * ask (`link_code_unanswered`), as nothing was typed.
@@ -221,12 +233,14 @@ export const runFoundCodeScreen = <E extends YieldableError, V extends string, L
     const before = replay.progress.ran.length;
     const since = yield* Clock.currentTimeMillis;
     const failed = yield* replay.runStep(found.step, found.inspection);
+    // Whether the fill saw the page send the code, before any key below counts it as maybe sent.
+    const seen = replay.sent.maySent.has("code");
     if (failed === "link_code_unanswered") {
       replay.progress.unrecordedCodeScreen = earlier;
       replay.progress.linkCodeScreen = undefined;
       return failed;
     }
-    if (failed === undefined && found.step.submit === undefined && !replay.sent.maySent.has("code")) {
+    if (failed === undefined && found.step.submit === undefined && !seen) {
       const refused = yield* enterInFoundBox(input, replay, found, since);
       if (refused !== undefined) return refused;
     }
@@ -234,7 +248,7 @@ export const runFoundCodeScreen = <E extends YieldableError, V extends string, L
     // once the replay goes on (`settleCarried`), as a recorded one does.
     if (failed === undefined && (replay.sent.maySent.has("code") || found.step.submit === undefined)) {
       replay.progress.unrecordedCodeStep = kept;
-      replay.progress.unrecordedCodeUnseen = !replay.sent.maySent.has("code");
+      replay.progress.unrecordedCodeUnseen = !seen;
       return "ran" as const;
     }
     if (replay.sent.maySent.has("code") || replay.state.filled.has("code"))
