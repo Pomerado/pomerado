@@ -1195,10 +1195,10 @@ describe("the publication policy", () => {
   });
 
   // A host line that asks for a live case keeps these rules' exceptions, so a build with no time
-  // or batches left, or a signed-in read, is never denied for a case it can't add.
-  it("judges a live case a host line asks for as any gap, exceptions included", () => {
+  // or batches left, a signed-in read or a write is never denied for a case it can't add.
+  it("judges a live case another policy line asks for as any gap, exceptions included", () => {
     const rule =
-      "A host's policy line that asks for a live case is judged by these rules, their exceptions included, unless the line says otherwise: a missing case is a gap noted in the rationale only when outOfTime is true or the only such cases were inconclusive, or in maintenance when neither the repaired failure nor the repair's changes touch what it covers; with noRunsLeft it is the narrowing finding above; and a signed-in read gets no finding for it.";
+      "Any other policy line that asks for a live case is judged by these rules, their exceptions included, unless that line says otherwise.";
     expect(publicationLiveTestsPolicy).toContain(rule);
   });
 
