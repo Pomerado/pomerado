@@ -20,6 +20,7 @@ GITLEAKS=/path/to/gitleaks bash tools/ci-scan.sh secrets
 ```
 
 - Browser tests run the built `dist/`, so build before you run them.
+- `typescript/tests/unit/mint-authoring.test.ts` pins a digest of each skill, workspace file and instruction a minting model reads, in its `__snapshots__/` file. After an intended change to them, or a merge conflict in that file, run `corepack pnpm pins:update`, which writes them again from the rendered text.
 - Tests use synthetic sites and scripted model responses. They need no model key, and no test may call a real model.
 - CI runs gitleaks 8.30.1.
 - CI runs a browser test that fails once more, in a fresh process, and reports one that passes then as flaky. Fix a flaky test at its cause. While a fix is under way, list the test in `typescript/tests/browser/quarantine.json` with `test` (as CI names it, `file › title`), `owner` (a GitHub login) and `issue` (a public issue's URL), and its failures warn instead of failing CI. Remove the entry with the fix. CI fails while an entry names a test that no longer exists.
