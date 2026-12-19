@@ -17,8 +17,13 @@
  *   `.git/config` for the steps after it.
  * - Every `actions/setup-node` has its own `timeout-minutes`, and comes as a pair: a first try with
  *   an `id` and `continue-on-error: true`, then a second try that runs only
- *   `if: steps.<id>.outcome != 'success'`. The two are the same apart from `name`, `id`, `if` and
- *   `continue-on-error`, so a retry never installs another Node. check.yml says why.
+ *   `if: steps.<id>.outcome != 'success'`, or `if: (<first try's if>) && steps.<id>.outcome !=
+ *   'success'` when the first try has an `if:` of its own, since a skipped try's outcome is
+ *   `skipped`. The two are the same apart from `name`, `id`, `if` and `continue-on-error`, so a
+ *   retry never installs another Node. check.yml says why.
+ * - A workflow step that uses a local `./` action comes after an `actions/checkout` in its job
+ *   that runs whenever the step does, with no `if:` or the step's own, and isn't sparse, so the
+ *   action's files are there.
  *
  * It reads `.github/workflows/`, `.github/actions/` and a root `action.yml`, one line at a time.
  *
@@ -170,22 +175,42 @@ const stepLists = (text: string): Step[][] => {
   return lists;
 };
 
+const checkout = (step: Step | undefined): boolean =>
+  (step?.keys.get("uses") ?? "").startsWith("actions/checkout@");
 const setupNode = (step: Step | undefined): boolean =>
   (step?.keys.get("uses") ?? "").startsWith("actions/setup-node@");
 const firstTry = (step: Step | undefined): boolean =>
   setupNode(step) && step?.keys.get("continue-on-error") === "true";
 
-/** The steps' findings in one workflow or action: its checkouts and its setup-node pairs. */
+/** The steps' findings in a workflow or action: checkouts, local actions and setup-node pairs. */
 export function scanWorkflowSteps(path: string, text: string): Finding[] {
   const findings: Finding[] = [];
+  // A composite action has no job of its own: the job that calls it checks out the repository.
+  const workflow = /^jobs:/m.test(text);
   for (const steps of stepLists(text))
     steps.forEach((step, index) => {
       const add = (message: string): void => {
         findings.push({ path, line: step.line, message });
       };
-      const checkout = (step.keys.get("uses") ?? "").startsWith("actions/checkout@");
-      if (checkout && step.inputs.get("persist-credentials") !== "false")
+      const reference = step.keys.get("uses") ?? "";
+      if (checkout(step) && step.inputs.get("persist-credentials") !== "false")
         add("checks out without persist-credentials: false, which leaves the token in .git/config");
+      if (
+        workflow &&
+        reference.startsWith("./") &&
+        !steps
+          .slice(0, index)
+          .some(
+            (earlier) =>
+              checkout(earlier) &&
+              !earlier.inputs.has("sparse-checkout") &&
+              (!earlier.keys.has("if") || earlier.keys.get("if") === step.keys.get("if")),
+          )
+      )
+        add(
+          `uses ${reference} with no checkout before it that runs whenever it does and isn't ` +
+            "sparse, so the action's files may not be there",
+        );
       if (!setupNode(step)) return;
       if (!step.keys.has("timeout-minutes"))
         add("runs actions/setup-node with no timeout-minutes of its own");
@@ -194,7 +219,10 @@ export function scanWorkflowSteps(path: string, text: string): Finding[] {
         if (!setupNode(steps[index + 1]))
           add("is a first setup-node try with continue-on-error, so a second try must follow it");
       } else if (firstTry(before)) {
-        const condition = `steps.${before?.keys.get("id") ?? "<id>"}.outcome != 'success'`;
+        const outcome = `steps.${before?.keys.get("id") ?? "<id>"}.outcome != 'success'`;
+        // A skipped first try's outcome is `skipped`, so the second keeps the first's condition.
+        const own = before?.keys.get("if")?.replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/, "$1");
+        const condition = own === undefined ? outcome : `(${own}) && ${outcome}`;
         if (step.keys.get("if") !== condition)
           add(`is a second setup-node try, which must run only if: ${condition}`);
         if (step.body !== before?.body)

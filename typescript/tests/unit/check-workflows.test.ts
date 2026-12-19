@@ -116,10 +116,56 @@ describe("workflow supply-chain check", () => {
       ...step("Set up Node", []),
       ...step("Set up Node", first),
       "      - run: node --version",
+      "  c:",
+      "    steps:",
+      ...step("Set up Node", ["if: inputs.node", ...first]),
+      ...step("Set up Node, second try", second),
+      ...step("Set up Node", ["if: ${{ inputs.node }}", ...first]),
+      ...step("Set up Node, second try", [
+        "if: (inputs.node) && steps.node.outcome != 'success'",
+        "timeout-minutes: 3",
+      ]),
     ].join("\n");
     expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
-      29, 42, 46, 46, 53,
+      29, 42, 46, 46, 53, 70,
     ]);
+  });
+
+  it("flags a local action with no whole checkout before it that runs whenever it does", () => {
+    const checkout = (keys: string[], inputs: string[] = []): string[] => [
+      `      - uses: actions/checkout@${sha} # v7.0.1`,
+      ...keys.map((key) => `        ${key}`),
+      "        with:",
+      "          persist-credentials: false",
+      ...inputs.map((input) => `          ${input}`),
+    ];
+    const ready = "if: steps.ready.outputs.ok == 'true'";
+    const workflow = [
+      "jobs:",
+      "  a:",
+      "    steps:",
+      "      - uses: ./.github/actions/setup",
+      "  b:",
+      "    steps:",
+      ...checkout([ready]),
+      "      - uses: ./.github/actions/setup",
+      `      - ${ready}`,
+      "        uses: ./.github/actions/setup",
+      "  c:",
+      "    steps:",
+      ...checkout([], ["sparse-checkout: tools"]),
+      "      - uses: ./.github/actions/setup",
+      "  d:",
+      "    steps:",
+      ...checkout([]),
+      "      - if: always()",
+      "        uses: ./.github/actions/setup",
+    ].join("\n");
+    expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
+      4, 11, 20,
+    ]);
+    const composite = "runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/setup";
+    expect(scanWorkflowSteps("action.yml", composite)).toEqual([]);
   });
 
   it("finds nothing in this repository's workflows", () => {
