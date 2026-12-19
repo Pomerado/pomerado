@@ -51,6 +51,8 @@ import {
   cutToLimit,
   GuardianAction,
   GuardianRefusal,
+  GuardianRefusalGround,
+  guardianRefusalGrounds,
   guardianRefusals,
   PublicationFinding,
   PublicationReason,
@@ -58,7 +60,6 @@ import {
 } from "./review-contracts.js";
 import type {
   FindingResponse,
-  GuardianRefusalGround,
   PublicationScope,
   PublicationFileBlock,
 } from "./review-contracts.js";
@@ -227,6 +228,11 @@ export const GuardianDecision = Schema.Struct({
    * reviewer that predates it, the host counts the refusal as `final`. Other kinds have none.
    */
   refusal: Schema.optional(Schema.suspend(() => GuardianRefusal)),
+  /**
+   * The host fact an execution deny or escalate rests on, as Guardian names it, kept for the host's
+   * records only. Absent when it rests on none. Other outcomes and kinds have none.
+   */
+  refusalGround: Schema.optional(Schema.suspend(() => GuardianRefusalGround)),
   /**
    * An execution or recovery allow's note for the agent, such as a doubt about which page value
    * the request asks for. It never blocks the step; the host returns it with the allow. Other
@@ -1029,19 +1035,25 @@ const decodeDecision = (raw: unknown) =>
 export const writeOutOfAuthority =
   "Out of authority: this review labelled the execution a write, and this step has no write authority. A read build, and every step outside a write build's write session, may only read. Change the source so it makes no persistent change on the website, or end the build if the task needs one.";
 
-/**
- * An execution decision with its refusal kept only on a deny or escalate, and only when it is one
- * Guardian may return. Any other value, as an older or confused reviewer may send, counts as none:
- * the decision still decodes, and the host reads the refusal as `final`, as before the field.
- */
-const knownRefusal = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || !("refusal" in raw)) return raw;
-  const { refusal, ...rest } = raw as Record<string, unknown>;
-  return Reflect.get(raw, "outcome") !== "allow" &&
-    guardianRefusals.some((known) => known === refusal)
-    ? raw
-    : rest;
+/** `raw` with its `field` kept only on a deny or escalate, and only when `known` lists it. */
+const knownOnRefusal = (raw: unknown, field: string, known: readonly string[]): unknown => {
+  if (typeof raw !== "object" || raw === null || !(field in raw)) return raw;
+  const { [field]: value, ...rest } = raw as Record<string, unknown>;
+  return Reflect.get(raw, "outcome") !== "allow" && known.some((one) => one === value) ? raw : rest;
 };
+
+/**
+ * An execution decision with its refusal kind and ground each kept only on a deny or escalate, and
+ * only when it is one Guardian may return. Any other value, as an older or confused reviewer may
+ * send, counts as none: the decision still decodes, and the host reads the refusal as `final`, as
+ * before the field.
+ */
+const knownRefusal = (raw: unknown): unknown =>
+  knownOnRefusal(
+    knownOnRefusal(raw, "refusal", guardianRefusals),
+    "refusalGround",
+    guardianRefusalGrounds,
+  );
 
 /**
  * Whether a refusal's own rationale rests on the step's allowed effects, as a misread of the read
