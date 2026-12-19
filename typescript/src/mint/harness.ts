@@ -8200,7 +8200,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         );
                   if (rationale === "") namedStepRationales.delete(error.reason);
                   else namedStepRationales.set(error.reason, rationale);
-                }
+                } else if (error.code === "PublicationUnavailable" && error.reason !== undefined)
+                  // One its host no longer marks clears an earlier marked one's rationale.
+                  namedStepRationales.delete(error.reason);
                 if (review !== undefined)
                   yield* recordDenial({
                     review: "publication",
