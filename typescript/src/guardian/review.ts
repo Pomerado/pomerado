@@ -51,6 +51,8 @@ import {
   cutToLimit,
   GuardianAction,
   GuardianRefusal,
+  GuardianRefusalGround,
+  guardianRefusalGrounds,
   guardianRefusals,
   PublicationFinding,
   PublicationReason,
@@ -58,7 +60,6 @@ import {
 } from "./review-contracts.js";
 import type {
   FindingResponse,
-  GuardianRefusalGround,
   PublicationScope,
   PublicationFileBlock,
 } from "./review-contracts.js";
@@ -227,6 +228,11 @@ export const GuardianDecision = Schema.Struct({
    * reviewer that predates it, the host counts the refusal as `final`. Other kinds have none.
    */
   refusal: Schema.optional(Schema.suspend(() => GuardianRefusal)),
+  /**
+   * The host fact an execution deny or escalate rests on, as Guardian names it, kept for the host's
+   * records only. Absent when it rests on none. Other outcomes and kinds have none.
+   */
+  refusalGround: Schema.optional(Schema.suspend(() => GuardianRefusalGround)),
   /**
    * An execution or recovery allow's note for the agent, such as a doubt about which page value
    * the request asks for. It never blocks the step; the host returns it with the allow. Other
@@ -1043,6 +1049,16 @@ const knownRefusal = (raw: unknown): unknown => {
     : rest;
 };
 
+/** An execution decision with its refusal ground kept as `knownRefusal` keeps its refusal kind. */
+const knownGround = (raw: unknown): unknown => {
+  if (typeof raw !== "object" || raw === null || !("refusalGround" in raw)) return raw;
+  const { refusalGround, ...rest } = raw as Record<string, unknown>;
+  return Reflect.get(raw, "outcome") !== "allow" &&
+    guardianRefusalGrounds.some((known) => known === refusalGround)
+    ? raw
+    : rest;
+};
+
 /**
  * Whether a refusal's own rationale rests on the step's allowed effects, as a misread of the read
  * grant does. A hold the execution policy asks the owner for on another ground names that ground.
@@ -1171,7 +1187,7 @@ const siteRequiredStep = (pending: PendingExecution): boolean => {
  * denial, except for a step the site requires before the task (`siteRequiredStep`).
  */
 const decodeExecution = (pending: PendingExecution) => (raw: unknown) =>
-  decodeDecision(knownRefusal(raw)).pipe(
+  decodeDecision(knownGround(knownRefusal(raw))).pipe(
     Effect.flatMap((decision) =>
       decision.outcome !== "allow"
         ? Effect.succeed(decision)
