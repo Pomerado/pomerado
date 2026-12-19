@@ -67,6 +67,22 @@ describe("generated browser execution compatibility", () => {
     ).resolves.toEqual({ success: true, result: 300 });
   });
 
+  it("gives the executor a request deadline's spare whole seconds past the script's limit as its grace", async () => {
+    const kernel = makeKernelCompatibility("owned", (_code, _timeoutSec, graceSec) =>
+      Effect.succeed({ success: true, result: graceSec ?? null }),
+    );
+    const graceOf = (timeout?: number) =>
+      kernel.browsers.playwright.execute(
+        "owned",
+        { code: "return await page.title();", timeout_sec: 30 },
+        timeout === undefined ? {} : { timeout },
+      );
+    await expect(graceOf(35_000)).resolves.toEqual({ success: true, result: 5 });
+    await expect(graceOf(900_000)).resolves.toEqual({ success: true, result: 300 });
+    await expect(graceOf(30_500)).resolves.toEqual({ success: true, result: null });
+    await expect(graceOf()).resolves.toEqual({ success: true, result: null });
+  });
+
   it.each([0, -1, NaN, Infinity, 301])(
     "rejects script timeout %s before website execution",
     async (timeout_sec) => {
