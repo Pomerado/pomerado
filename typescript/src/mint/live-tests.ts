@@ -377,7 +377,13 @@ export type LiveTestInconclusiveReason =
    * The site blocked the browser's egress, such as an edge refusal of the page's own data call
    * or a bot vendor's block page, so the case tested nothing about the tool.
    */
-  | "site_block";
+  | "site_block"
+  /**
+   * The site challenged the browser during the case and the host cleared the challenge, but the
+   * case could not run again after it, so it tested nothing about the tool. Unlike `challenge`,
+   * the browser got past it, so it is no reason to stop using the browser.
+   */
+  | "challenge_cleared";
 
 /** What one run of a case's input showed. Outputs stay with the host until judged. */
 export type LiveTestOutcome =
@@ -561,6 +567,7 @@ const inconclusiveDetail: Readonly<Record<LiveTestInconclusiveReason, string>> =
   asked: "The script asked a question, which nobody answers during a test. A read that needs an answer from its caller declares the question; run cases that do not need one.",
   no_next_page: "Page 1 returned no cursor, so the host could not run a next page. Use a query with more than one page of results, or fix how the tool returns its cursor.",
   site_block: "The site refused this test browser the page or its data call, or showed a block page, so the case tested nothing about the tool. That is the site's refusal, not a script failure, and the script needs no change for it. It counts neither as a pass nor a fail toward review. The host opened this browser for testing, so a caller's rule about stopping at blocks, which is about the tool's own runs, does not cover it. Prefer going on: publish with this case inconclusive and say so in coverage.",
+  challenge_cleared: "The site challenged this browser during the case and the host cleared it, but the case could not run again after it. It does not count against the tool.",
 };
 
 /** The start of an obvious refusal's message (`errors.InvalidInput`). */
