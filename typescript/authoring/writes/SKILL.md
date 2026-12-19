@@ -673,11 +673,13 @@ commit's answer gave, not only by being the newest entry.
 
 Before a commit, and any confirm asked for it, never open a page the task doesn't pass through
 only to note the records already there, to check again a fact the checkout or review page shows,
-or to find which existing order the write joins; ask that confirm with what that page shows, and
-take the list read before a create's write ("The session") only from a page the task passes
-through. When the commit's answer confirms the write but gives no number or time, the tool may
-read the account's order or record list once after it, match the records the site dates today by
-the write's items and total, and leave the identifier null unless exactly one matches.
+or to find which existing order the write joins; ask that confirm with what the task's own pages
+show, and take the list read before a create's write ("The session") only from a page the task
+passes through. When the commit's answer confirms the write but shows no number or time, the tool
+may read the account's order or record list once after it and match the records the site dates
+today by what the write entered and any total it showed. When not exactly one matches, return the
+identifier null with a field saying why, as for a value the record's page doesn't show (core
+skill), since the commit's answer showed none.
 
 A structured value has one exact reading: an option or record the tool picks, a yes or no, a
 number, date, time or amount, an email, a phone number, or a reference code or ID the caller
