@@ -135,7 +135,8 @@ Publication refuses a tool for any of these:
   and its signed-in cases, and gets the same host record of the
   cases it ran signed in; the review judges a failing case but never a gap. A write reports its
   one run, the act session, and lists what that run did not exercise as untested without testing
-  it; the review judges that run alone.
+  it; the review judges that run alone. `leftOut` lists each part of the request the tool leaves
+  out, with why.
 - **Errors.** A thrown message states the cause the code observed, such as a status or a missing
   element, never a guessed one.
 - **Edge cases.** Review misses these most often, so check each before every `finish_build`; the
@@ -241,7 +242,8 @@ pomerado:section publication.saved-files:end -->.
    <!-- pomerado:section publication.declared-refusal:start
 - a write runs every check that can refuse, such as a limit on its total, before the mark of
      the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output
-     schema declares before its first mark, never in an undeclared output shape;
+     schema declares before its first mark, never in an undeclared output shape; one that takes
+     a price limit returns `over_price_limit` that way;
 pomerado:section publication.declared-refusal:end -->
    - a composed write reproduces the session's flow and returns the confirmation or read-back it
      declares, without committing twice; among its checks, a before-and-after comparison that
