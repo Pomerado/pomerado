@@ -93,12 +93,25 @@ export interface TypingWatch {
   readonly typed: () => ReadonlySet<number>;
 }
 
+/**
+ * `BrowserExecute` with the grace Kernel's client waits past Kernel's own `timeout_sec`. Given
+ * `graceSec`, a call whose code is still running at `timeoutSec` while the browser answers gets
+ * Kernel's answer to it, `{ success: false, error: "Execution timed out" }`, and the executor
+ * stops, which ends the code, as Kernel ends the call; only a call left unanswered `graceSec`
+ * longer fails, as uncertain. Without it, a call still running at `timeoutSec` fails then.
+ */
+export type NativeExecute = (
+  code: string,
+  timeoutSec?: number,
+  graceSec?: number,
+) => Effect.Effect<BrowserExecuteResponse, Error>;
+
 export interface PlaywrightExecutor {
   readonly sessionId: string;
   readonly targetId: string;
   /** The IANA zone the page ran in when the executor started, a script's `browserTimeZone`. */
   readonly timeZone?: string;
-  readonly executeResponse: BrowserExecute;
+  readonly executeResponse: NativeExecute;
   /** Runs page code as `executeResponse` does, watching which of `values` it types `where`. */
   readonly watchTyping: (
     values: readonly string[],
@@ -248,6 +261,16 @@ const stopFromCallback = <A>(
       resume(Effect.fail(Exit.isFailure(exit) ? asError(Cause.squash(exit.cause)) : reason)),
   });
 
+/** Kernel's answer to a call still running at its limit: the executor stops, ending its code. */
+const answeredTimeout = (owner: NativeOwnership) =>
+  stopNative(
+    owner,
+    new Error("Native browser execution timed out and was stopped"),
+    new Error(
+      "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
+    ),
+  ).pipe(Effect.as({ success: false, error: "Execution timed out" }));
+
 const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeoutMs: number) =>
   Effect.async<{ targetId: string; timeZone?: string }, Error>((resume) => {
     const fail = (error: Error) => {
@@ -283,7 +306,9 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
         complete?.(
           reply.kind === "failure"
             ? Effect.fail(new Error(reply.error))
-            : Effect.succeed(reply.value),
+            : reply.kind === "timeout"
+              ? answeredTimeout(owner)
+              : Effect.succeed(reply.value),
         );
       }
     });
@@ -306,12 +331,18 @@ const dispatchNative = (
   worker: Worker,
   payload: NativePayload,
   timeoutSec: number,
+  graceSec?: number,
 ) =>
   Effect.gen(function* () {
     yield* Effect.try({
       try: () => {
         if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300)
           throw new Error("timeout_sec must be an integer between 1 and 300");
+        if (
+          graceSec !== undefined &&
+          (!Number.isInteger(graceSec) || graceSec < 1 || graceSec > 300)
+        )
+          throw new Error("graceSec must be an integer between 1 and 300");
         if (owner.stopped)
           throw new Error("Native executor invalidated; execution was not replayed");
       },
@@ -332,13 +363,14 @@ const dispatchNative = (
             "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
           ),
         );
-      }, timeoutSec * 1_000);
+      }, (timeoutSec + (graceSec ?? 0)) * 1_000);
       owner.pending.set(id, (result) => {
         clearTimeout(timer);
         resume(result);
       });
       try {
-        worker.postMessage({ id, ...payload });
+        // Given a grace, the worker answers at `timeoutSec` itself, as Kernel does.
+        worker.postMessage({ id, ...payload, ...(graceSec === undefined ? {} : { timeoutSec }) });
       } catch (cause) {
         clearTimeout(timer);
         owner.pending.delete(id);
@@ -516,10 +548,10 @@ export const makePlaywrightExecutor = (
     const ready = yield* bindNativeWorker(owner, worker, startupTimeoutMs);
     // A plain call takes one place; a typing watch or credential call takes them all and runs alone.
     const gate = yield* makeCallGate(callsAtOnce);
-    const call = (payload: NativePayload, timeoutSec: number) =>
-      dispatchNative(owner, worker, payload, timeoutSec).pipe(gate(payload));
-    const executeResponse: BrowserExecute = (code, timeoutSec = 60) =>
-      call({ kind: "execute", code }, timeoutSec).pipe(
+    const call = (payload: NativePayload, timeoutSec: number, graceSec?: number) =>
+      dispatchNative(owner, worker, payload, timeoutSec, graceSec).pipe(gate(payload));
+    const executeResponse: NativeExecute = (code, timeoutSec = 60, graceSec) =>
+      call({ kind: "execute", code }, timeoutSec, graceSec).pipe(
         Effect.flatMap((response) => Schema.decodeUnknown(BrowserExecuteResponse)(response)),
         Effect.mapError(asError),
       );

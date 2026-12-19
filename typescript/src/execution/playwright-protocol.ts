@@ -18,6 +18,11 @@ export const NativeWorkerRequest = Schema.Union(
      * frame (`typed`).
      */
     watch: Schema.optional(Schema.Array(Schema.String)),
+    /**
+     * Kernel's `timeout_sec`: once the code has run this long, the worker answers the call as
+     * timed out (`timeout`) while the browser still answers. Absent, only the code's end answers.
+     */
+    timeoutSec: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -48,6 +53,8 @@ export const NativeWorkerReply = Schema.Union(
   Schema.Struct({ kind: Schema.Literal("disconnected") }),
   Schema.Struct({ kind: Schema.Literal("response"), id: Schema.String, value: Schema.Unknown }),
   Schema.Struct({ kind: Schema.Literal("failure"), id: Schema.String, error: Schema.String }),
+  /** The call's code was still running at its `timeoutSec`. */
+  Schema.Struct({ kind: Schema.Literal("timeout"), id: Schema.String }),
 );
 export const PlaywrightLibrary = Schema.Literal("playwright", "patchright");
 export type PlaywrightLibrary = typeof PlaywrightLibrary.Type;
