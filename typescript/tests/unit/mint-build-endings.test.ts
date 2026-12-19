@@ -1759,6 +1759,13 @@ const missingReceipt = new MintFailure({
   reason: "missing_execution_receipt",
   review: { outcome: "deny", rationale: missingReceiptRationale },
 });
+const savedCasesDeniedRationale =
+  "Guardian denied running this source on a, b. Change the code so that running it on those inputs only reads, then call finish_build again.";
+const savedCasesDenied = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "regression_inputs_not_rerun" as NonNullable<MintFailure["reason"]>,
+  review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+});
 
 // A host refusal whose instruction or rationale names the step that fixes it is no reason the
 // build cannot go on: the first host_refused report after it is refused with that step, and a
@@ -1833,6 +1840,13 @@ it.each([
     refusal: missingReceipt,
     reason: "missing_execution_receipt",
     step: { refusalRationale: missingReceiptRationale },
+    absent: "refusalInstruction",
+  },
+  // A host's hold of a repair whose saved test inputs Guardian denied running names its fix too.
+  {
+    refusal: savedCasesDenied,
+    reason: "regression_inputs_not_rerun",
+    step: { refusalRationale: savedCasesDeniedRationale },
     absent: "refusalInstruction",
   },
   {

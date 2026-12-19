@@ -657,6 +657,7 @@ const rationaleStepReasons: ReadonlySet<string> = new Set([
   "metadata_not_english",
   "own_option_pick",
   "missing_execution_receipt",
+  "regression_inputs_not_rerun",
 ]);
 /** How many host-refused submissions an attempt remembers, the latest kept, to tell a repeat. */
 const rememberedRefusedSubmissions = 8;
