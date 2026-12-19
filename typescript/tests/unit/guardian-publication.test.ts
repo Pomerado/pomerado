@@ -1194,6 +1194,14 @@ describe("the publication policy", () => {
     );
   });
 
+  // A host line that asks for a live case keeps these rules' exceptions, so a build with no time
+  // or batches left, a signed-in read or a write is never denied for a case it can't add.
+  it("judges a live case another policy line asks for as any gap, exceptions included", () => {
+    const rule =
+      "Any other policy line that asks for a live case is judged by these rules, their exceptions included, unless that line says otherwise.";
+    expect(publicationLiveTestsPolicy).toContain(rule);
+  });
+
   // A list whose site rarely shows an empty state can still publish: its untested empty result is
   // no gap, while its next page still is.
   it("counts a list's next page as a gap, not its empty result", () => {
