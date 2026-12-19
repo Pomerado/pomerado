@@ -668,9 +668,17 @@ export const makeScriptInput = (
   declared: ScriptQuestionDeclarations | undefined,
   handle: ScriptQuestionHandler | undefined,
   deadline?: Deadline,
+  /**
+   * Told the code of each ask the runtime refuses itself, before any request reaches `handle`:
+   * `Undeclared`, `InvalidOptions`, or `Unavailable` when there is no `handle`. A host that never
+   * sees those requests can record each one by its code, even when the script catches the failure.
+   */
+  refused?: (code: ScriptInputFailure["code"]) => void,
 ) => {
-  const askAll = (asked: Readonly<Record<string, GivenSpec>>, hooks: ScriptAskHooks = {}) =>
-    Effect.gen(function* () {
+  const askAll = (asked: Readonly<Record<string, GivenSpec>>, hooks: ScriptAskHooks = {}) => {
+    // Set once the request goes to `handle`, so only a failure before then reaches `refused`.
+    let sent = false;
+    return Effect.gen(function* () {
       const questions: Asked[] = [];
       let order: OrderFacts | undefined;
       let orderedBy: string | undefined;
@@ -742,6 +750,7 @@ export const makeScriptInput = (
         { onExcessProperty: "error" },
       ).pipe(Effect.mapError((error) => refusedRequest(questions, orderedBy, error.issue)));
       if (handle === undefined) return yield* new ScriptInputFailure({ code: "Unavailable" });
+      sent = true;
       const answers = yield* Effect.acquireUseRelease(
         Effect.sync(() => deadline?.suspend()),
         () => {
@@ -776,7 +785,14 @@ export const makeScriptInput = (
         values[asked.question.id] = value;
       }
       return values;
-    });
+    }).pipe(
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          if (!sent) refused?.(failure.code);
+        }),
+      ),
+    );
+  };
   const ask = (
     input: AskInput,
     hooks: ScriptAskHooks = {},
