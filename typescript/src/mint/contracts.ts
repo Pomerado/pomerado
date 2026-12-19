@@ -378,6 +378,12 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
    */
   readonly rerunBeforeSave?: true;
   /**
+   * Set by a host on a publication refusal whose review rationale names the step that fixes it and
+   * offers no ending, so a `host_refused` report right after it goes back once with that
+   * rationale, as for a host reason core lists itself. Absent, core reads only its own lists.
+   */
+  readonly namesStep?: true;
+  /**
    * Set on a `write_path_unfinished` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnReadBack`, so the minter hears how a session whose page
    * already showed the request's end state publishes. Absent otherwise.
