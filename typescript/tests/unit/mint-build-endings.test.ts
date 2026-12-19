@@ -1849,6 +1849,18 @@ it.each([
     step: { refusalRationale: savedCasesDeniedRationale },
     absent: "refusalInstruction",
   },
+  // A host refusal core does not list names its fix when its host marks it so.
+  {
+    refusal: new MintFailure({
+      code: "PublicationUnavailable",
+      reason: "varied_cases_untested" as NonNullable<MintFailure["reason"]>,
+      review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+      namesStep: true,
+    }),
+    reason: "varied_cases_untested",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
   {
     refusal: publicationRefused("source_changed_since_example"),
     reason: "source_changed_since_example",
