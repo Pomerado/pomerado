@@ -600,6 +600,33 @@ for (const [title, ending] of [
     }
   });
 
+test("given a grace, a call running past its time is answered as timed out, and one left unanswered fails only after the grace", async () => {
+  // The worker answers a call still waiting on the page at its time, as Kernel does, and the
+  // executor stops, which ends the call's code.
+  await native(async (executor) => {
+    const started = Date.now();
+    expect(
+      await Effect.runPromise(
+        executor.executeResponse("await page.waitForTimeout(60000);", 1, 30),
+      ),
+    ).toEqual({ success: false, error: "Execution timed out" });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    await expect(Effect.runPromise(executor.executeResponse("return 1;", 5))).rejects.toThrow(
+      "Native executor invalidated; execution was not replayed",
+    );
+  });
+  // Code that holds the worker leaves the call unanswered, stopped only once the grace runs out.
+  await native(async (executor) => {
+    const started = Date.now();
+    await expect(
+      Effect.runPromise(executor.executeResponse("while (true) {}", 1, 2)),
+    ).rejects.toThrow(
+      "Native browser execution timed out; completion uncertain; call was not replayed",
+    );
+    expect(Date.now() - started).toBeGreaterThan(2_500);
+  });
+});
+
 test("popup and frame actions preserve the original selected page across calls", async () => {
   await native(async (executor) => {
     const kernel = client(executor);
