@@ -385,6 +385,26 @@ export type LiveTestInconclusiveReason =
    */
   | "challenge_cleared";
 
+/**
+ * What stopped a case an inconclusive reason names: `site`, the site, as a challenge or a block;
+ * `host`, the browser or the host; `tool`, the tool's own run, as a question it asked or a first
+ * page with no cursor; `untested`, nothing, since the case never ran.
+ */
+export type LiveTestInconclusiveClass = "site" | "host" | "tool" | "untested";
+
+/** Every inconclusive reason with its class, so a host can read a reason it doesn't name itself. */
+export const liveTestInconclusiveClasses: Readonly<
+  Record<LiveTestInconclusiveReason, LiveTestInconclusiveClass>
+> = {
+  challenge: "site",
+  host: "host",
+  deadline: "untested",
+  asked: "tool",
+  no_next_page: "tool",
+  site_block: "site",
+  challenge_cleared: "site",
+};
+
 /** What one run of a case's input showed. Outputs stay with the host until judged. */
 export type LiveTestOutcome =
   | { readonly status: "completed"; readonly output: unknown }
