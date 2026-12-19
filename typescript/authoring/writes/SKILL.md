@@ -671,6 +671,16 @@ Going there, opening the record's own link and closing such screens are reads, p
 read-back, never a second write. Pick the record this write made by the number or time the
 commit's answer gave, not only by being the newest entry.
 
+Before a commit, and any confirm asked for it, never open a page the task doesn't pass through
+only to note the records already there, to check again a fact the checkout or review page shows,
+or to find which existing order the write joins; ask that confirm with what the task's own pages
+show, and take the list read before a create's write ("The session") only from a page the task
+passes through. When the commit's answer confirms the write but shows no number or time, the tool
+may read the account's order or record list once after it and match the records the site dates
+today by what the write entered and any total it showed. When not exactly one matches, return the
+identifier null with a field saying why, as for a value the record's page doesn't show (core
+skill), since the commit's answer showed none.
+
 A structured value has one exact reading: an option or record the tool picks, a yes or no, a
 number, date, time or amount, an email, a phone number, or a reference code or ID the caller
 gives. Free text is words the caller typed into a text box that a site may respell or

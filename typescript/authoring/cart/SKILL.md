@@ -327,7 +327,8 @@ order or a line already in the cart instead. A product already in the cart can s
 quantity control in place of its add control, so wait for either with `waitForOutcome` (the core
 skill), not for the add control alone. Read that state before the commit mark. A buy control the
 page replaces with one that adds the item to an open order is still the purchase: take it under
-the buy's commit mark, and name in the confirm the order the item joins. When the tool's
+the buy's commit mark, and name in the confirm the order the item joins as that page shows
+it. When the tool's
 inputs cover that change, as its quantity does for a line already in the cart (Quantity, above),
 continue, bringing a line whose quantity control shows in place of its add control to the earlier
 quantity plus the input, or to the input, with that control under the add's commit mark; otherwise

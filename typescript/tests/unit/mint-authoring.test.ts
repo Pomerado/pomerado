@@ -1245,6 +1245,20 @@ it("has a write confirm from its first matching read-back, never from state befo
 });
 
 /*
+ * A purchase whose receipt gave no order number opened the order history before its confirm to
+ * note the orders already there, and opened another page to check an address the checkout already
+ * showed. A write opens no side page before its commit only to note records, check the checkout
+ * again or find the order it joins, and reads the list once after it to pick today's record.
+ */
+it("has a write open no side page before its commit, and find a receipt's missing number after it", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  expect(text("writes")).toContain(
+    "Before a commit, and any confirm asked for it, never open a page the task doesn't pass through only to note the records already there, to check again a fact the checkout or review page shows, or to find which existing order the write joins; ask that confirm with what the task's own pages show, and take the list read before a create's write (\"The session\") only from a page the task passes through. When the commit's answer confirms the write but shows no number or time, the tool may read the account's order or record list once after it and match the records the site dates today by what the write entered and any total it showed. When not exactly one matches, return the identifier null with a field saying why, as for a value the record's page doesn't show (core skill), since the commit's answer showed none.",
+  );
+});
+
+/*
  * A write that issued a document confirmed it by reading it back, then found that the site sends
  * one of the two requested files by email only and offers no way to fetch it. With every
  * requested output required and blocked as the only ending for one the site lacks, the build
@@ -2005,7 +2019,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("cart")).toContain(
-    "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins. When the tool's",
+    "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins as that page shows it. When the tool's",
   );
   expect(text("cart")).toContain(
     "tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
@@ -2190,8 +2204,8 @@ it("renders the pinned standalone authoring", async () => {
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
-    ["c42c0f4896354f1524b15d569188a0f70148acbdfa43f7852f8cead5bd4a3455", "writes"],
-    ["895ed90e84aa68a0e4a209a86df0d24fcb6d244910e3bb0e58b8cef53df487c9", "cart"],
+    ["eb6af8c21498b5b2f528e2269af8e708b8d5bb56a548626d71925f9bdebd7deb", "writes"],
+    ["0f09c79b58b64e89e95128d2bc573908036850daf037caa21d4d8fa2a30d5d9e", "cart"],
     ["2b7eff9e4037dd061181710cb8e78e33eb342d18348937e26996f77012b09f41", "caller-input"],
     ["1050aba519ace10fb04a0ef9bbbc39c94d3b2a8840b13a4ed38d13c53aec9c4c", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
