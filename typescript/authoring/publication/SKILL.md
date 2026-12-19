@@ -135,7 +135,8 @@ Publication refuses a tool for any of these:
   and its signed-in cases, and gets the same host record of the
   cases it ran signed in; the review judges a failing case but never a gap. A write reports its
   one run, the act session, and lists what that run did not exercise as untested without testing
-  it; the review judges that run alone.
+  it; the review judges that run alone. `leftOut` lists each part of the request the tool leaves
+  out, with why.
 - **Errors.** A thrown message states the cause the code observed, such as a status or a missing
   element, never a guessed one.
 - **Edge cases.** Review misses these most often, so check each before every `finish_build`; the

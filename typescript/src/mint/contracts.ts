@@ -1605,6 +1605,20 @@ export const PublicationRequest = Schema.Struct({
     ).pipe(Schema.maxItems(8)),
   ),
   /**
+   * Parts of the request the published tool leaves out, each with why. The host keeps each one
+   * that passes privacy screening unchanged, as it does an assumption.
+   */
+  leftOut: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        part: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(120)),
+        reason: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(120)),
+      }),
+    )
+      .pipe(Schema.maxItems(8))
+      .annotations({ description: "Parts of the request the tool leaves out, each with why" }),
+  ),
+  /**
    * Output check findings the minter says are wrong about a correct value, each with why: the
    * tool's intended output, such as code, or page text that only resembles code. A blocking one no
    * longer refuses publication, and the publication review checks every override and its reason.
@@ -2068,6 +2082,8 @@ export type MintOutcome = {
   readonly publicationDenial?: PublicationDenial;
   /** Site defaults the build took instead of asking, as screened entries without private data. */
   readonly assumptions?: readonly BuildAssumption[];
+  /** Parts of the request a published tool leaves out, as screened entries without private data. */
+  readonly leftOut?: NonNullable<PublicationRequest["leftOut"]>;
   /**
    * Set by the harness on an unpublished build whose ending it can name; see `mintStopReasons`.
    * Absent on a published build, and on an ending none of them names.
@@ -2510,6 +2526,7 @@ export interface MintHarnessSnapshot {
     | "publicationRef"
     | "artifact"
     | "assumptions"
+    | "leftOut"
     | "summary"
     | "recoveryReason"
     | "hostFailure"
@@ -2714,6 +2731,10 @@ const HarnessTerminal = Schema.Struct({
         choice: Schema.String,
       }),
     ),
+    { exact: true },
+  ),
+  leftOut: Schema.optionalWith(
+    Schema.Array(Schema.Struct({ part: Schema.String, reason: Schema.String })),
     { exact: true },
   ),
   recoveryReason: Schema.optionalWith(

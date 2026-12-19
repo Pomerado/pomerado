@@ -2193,7 +2193,7 @@ it("renders the pinned standalone authoring", async () => {
     ["c42c0f4896354f1524b15d569188a0f70148acbdfa43f7852f8cead5bd4a3455", "writes"],
     ["895ed90e84aa68a0e4a209a86df0d24fcb6d244910e3bb0e58b8cef53df487c9", "cart"],
     ["2b7eff9e4037dd061181710cb8e78e33eb342d18348937e26996f77012b09f41", "caller-input"],
-    ["0f57525a15e7569ca197ae927e872da9ae5914a5ed8416626d3800a90181d099", "publication"],
+    ["1050aba519ace10fb04a0ef9bbbc39c94d3b2a8840b13a4ed38d13c53aec9c4c", "publication"],
     ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
     ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
   ]);

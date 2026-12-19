@@ -3178,6 +3178,28 @@ it("publishes without assumptions when the build lists none", async () => {
   expect(outcome).not.toHaveProperty("assumptions");
 });
 
+it("keeps on the published outcome each part left out that screening leaves unchanged", async () => {
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        yield* turn.actions.finish({
+          ...publication,
+          leftOut: [
+            { part: "Delivery details", reason: "Their page did not load" },
+            { part: "Notes for secret-canary", reason: "Not shown" },
+          ],
+        });
+      }),
+    { projection: portableMintProjection(["secret-canary"]) },
+  );
+  const outcome = await f.run();
+  expect(outcome.build).toBe("published");
+  expect(outcome.leftOut).toEqual([
+    { part: "Delivery details", reason: "Their page did not load" },
+  ]);
+});
+
 it("returns a finite detector subtype for unavailable publication review and keeps the build open without another example", async () => {
   let publications = 0;
   const f = await fixture(
