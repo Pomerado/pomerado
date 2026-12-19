@@ -242,7 +242,8 @@ pomerado:section publication.saved-files:end -->.
    <!-- pomerado:section publication.declared-refusal:start
 - a write runs every check that can refuse, such as a limit on its total, before the mark of
      the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output
-     schema declares before its first mark, never in an undeclared output shape;
+     schema declares before its first mark, never in an undeclared output shape; one that takes
+     a price limit returns `over_price_limit` that way;
 pomerado:section publication.declared-refusal:end -->
    - a composed write reproduces the session's flow and returns the confirmation or read-back it
      declares, without committing twice; among its checks, a before-and-after comparison that
