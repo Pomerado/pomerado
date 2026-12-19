@@ -1139,7 +1139,7 @@ describe("the publication policy", () => {
     expect(publicationPurchaseOrderPolicy).toBe(rule);
     expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
     expect(guardianPublicationPolicy).toContain(
-      `until that step is entered again. ${rule} A re-check before a commit`,
+      `is judged as one before that mark. ${rule} A re-check before a commit`,
     );
     expect(publicationFindingCategories).toContain("confirmation");
   });
@@ -1282,11 +1282,14 @@ describe("the publication policy", () => {
 
   // The click's proof lets the step go back once before it is entered again: before the
   // site-field question, as the skills teach, or after the answers, as tools published before do.
-  // Until then the step counts as not entered, so a check run again or a declared refusal returned
-  // after any allowed put-back is judged as one before its mark, with no list of cases.
+  // Once put back, the step counts as not entered, so a check run again or a declared refusal
+  // returned after any allowed put-back is judged as one before its mark, with no list of cases.
   it("accepts a step put back after the fields that stopped its click, before or after asking them", () => {
     expect(guardianPublicationPolicy).toContain(
-      "A mark put back by an allowed `notCommitted` counts as not entered until that step is entered again.",
+      "and a check run again after a marked call returned `blockingRequiredFields`' fields and they were answered, before that step's next enteringCommit.",
+    );
+    expect(guardianPublicationPolicy).toContain(
+      "A mark put back by an allowed `notCommitted` counts as not entered until that step is entered again, so a check run again or a declared refusal returned then is judged as one before that mark.",
     );
     expect(guardianPublicationPolicy).not.toContain("So is a check run again");
     expect(guardianPublicationPolicy).not.toContain("just before entering it again");
