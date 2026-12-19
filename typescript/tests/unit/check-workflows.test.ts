@@ -91,7 +91,7 @@ describe("workflow supply-chain check", () => {
     expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([2, 3]);
   });
 
-  it("flags a setup-node step with no time limit or second try, or a second try that differs", () => {
+  it("flags an unpaired setup-node step or a second try that differs", () => {
     const step = (name: string, keys: string[], version = "24.22.3"): string[] => [
       `      - name: ${name}`,
       ...keys.map((key) => `        ${key}`),
@@ -111,13 +111,14 @@ describe("workflow supply-chain check", () => {
       "    steps:",
       ...step("Set up Node", first),
       ...step("Set up Node, second try", second, "24.21.0"),
-      ...step("Set up Node", ["timeout-minutes: 3"]),
+      ...step("Set up Node", first),
+      ...step("Set up Node, second try", ["if: failure()", "timeout-minutes: 3"]),
       ...step("Set up Node", []),
       ...step("Set up Node", first),
       "      - run: node --version",
     ].join("\n");
     expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
-      29, 34, 38, 38, 45,
+      29, 42, 46, 46, 53,
     ]);
   });
 
