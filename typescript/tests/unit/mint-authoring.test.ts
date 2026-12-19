@@ -2194,14 +2194,17 @@ it("renders the pinned standalone authoring", async () => {
   const skills = await Effect.runPromise(loadAuthoringSkills("typescript/authoring"));
   const guide = await Effect.runPromise(loadWorkspaceGuide("typescript/authoring"));
   expect(guide.instructions).toBe(guide.files.get("AGENTS.md"));
-  expect([
-    ...skills.map((skill) => [sha256(JSON.stringify(skill)), skill.name]),
-    // The publication review's rules are Guardian's policy text, held equal to it above, so a
-    // policy change moves no digest here.
-    ...[...guide.files]
-      .filter(([path]) => path !== "reference/publication-review.md")
-      .map(([path, text]) => [sha256(text), `workspace/${path}`]),
-  ], pinsMessage).toMatchSnapshot();
+  expect(
+    [
+      ...skills.map((skill) => [sha256(JSON.stringify(skill)), skill.name]),
+      // The publication review's rules are Guardian's policy text, held equal to it above, so a
+      // policy change moves no digest here.
+      ...[...guide.files]
+        .filter(([path]) => path !== "reference/publication-review.md")
+        .map(([path, text]) => [sha256(text), `workspace/${path}`]),
+    ],
+    pinsMessage,
+  ).toMatchSnapshot();
 });
 
 /*
@@ -2337,10 +2340,13 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     expect(mode.search.replace(/\s+/g, " ").split(dataRequestSentence)).toHaveLength(2);
   }
   expect(on.guide.files.get("AGENTS.md")).toBe(on.guide.instructions);
-  expect([
-    ...on.digests.filter(([, name]) => name === "search"),
-    [sha256(on.agents), "workspace/AGENTS.md"],
-  ], pinsMessage).toMatchSnapshot();
+  expect(
+    [
+      ...on.digests.filter(([, name]) => name === "search"),
+      [sha256(on.agents), "workspace/AGENTS.md"],
+    ],
+    pinsMessage,
+  ).toMatchSnapshot();
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),
   );
