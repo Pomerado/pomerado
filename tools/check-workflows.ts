@@ -21,9 +21,9 @@
  *   'success'` when the first try has an `if:` of its own, since a skipped try's outcome is
  *   `skipped`. The two are the same apart from `name`, `id`, `if` and `continue-on-error`, so a
  *   retry never installs another Node. check.yml says why.
- * - A step that uses a local `./` action comes after an `actions/checkout` in its job that runs
- *   whenever the step does, with no `if:` or the step's own, and isn't sparse, so the action's
- *   files are there.
+ * - A workflow step that uses a local `./` action comes after an `actions/checkout` in its job
+ *   that runs whenever the step does, with no `if:` or the step's own, and isn't sparse, so the
+ *   action's files are there.
  *
  * It reads `.github/workflows/`, `.github/actions/` and a root `action.yml`, one line at a time.
  *
@@ -185,6 +185,8 @@ const firstTry = (step: Step | undefined): boolean =>
 /** The steps' findings in a workflow or action: checkouts, local actions and setup-node pairs. */
 export function scanWorkflowSteps(path: string, text: string): Finding[] {
   const findings: Finding[] = [];
+  // A composite action has no job of its own: the job that calls it checks out the repository.
+  const workflow = /^jobs:/m.test(text);
   for (const steps of stepLists(text))
     steps.forEach((step, index) => {
       const add = (message: string): void => {
@@ -194,6 +196,7 @@ export function scanWorkflowSteps(path: string, text: string): Finding[] {
       if (checkout(step) && step.inputs.get("persist-credentials") !== "false")
         add("checks out without persist-credentials: false, which leaves the token in .git/config");
       if (
+        workflow &&
         reference.startsWith("./") &&
         !steps
           .slice(0, index)

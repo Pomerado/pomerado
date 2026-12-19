@@ -164,6 +164,8 @@ describe("workflow supply-chain check", () => {
     expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
       4, 11, 20,
     ]);
+    const composite = "runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/setup";
+    expect(scanWorkflowSteps("action.yml", composite)).toEqual([]);
   });
 
   it("finds nothing in this repository's workflows", () => {
