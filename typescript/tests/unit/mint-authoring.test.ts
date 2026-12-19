@@ -1245,6 +1245,22 @@ it("has a write confirm from its first matching read-back, never from state befo
 });
 
 /*
+ * A purchase whose receipt gave no order number opened the order history before its confirm to
+ * note the orders already there, and opened another page to check an address the checkout already
+ * showed. A write leaves the pages its task passes through only after its commit, and then reads
+ * the list once to pick the record by today's date, items and total.
+ */
+it("has a write open no side page before its commit, and find a receipt's missing number after it", async () => {
+  const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(writes).toContain(
+    "Before a commit, and any confirm asked for it, never open a page the task doesn't pass through only to note the records already there, to check again a fact the checkout or review page shows, or to find which existing order the write joins; ask that confirm with what that page shows, and take the list read before a create's write (\"The session\") only from a page the task passes through. When the commit's answer confirms the write but gives no number or time, the tool may read the account's order or record list once after it, match the records the site dates today by the write's items and total, and leave the identifier null unless exactly one matches.",
+  );
+});
+
+/*
  * A write that issued a document confirmed it by reading it back, then found that the site sends
  * one of the two requested files by email only and offers no way to fetch it. With every
  * requested output required and blocked as the only ending for one the site lacks, the build
@@ -2190,7 +2206,7 @@ it("renders the pinned standalone authoring", async () => {
     ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
     ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
     ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
-    ["c42c0f4896354f1524b15d569188a0f70148acbdfa43f7852f8cead5bd4a3455", "writes"],
+    ["27bd7254c4dc4b82f2b1a49fba71c45eff3bd978596f5f4dcd37783365b36d2e", "writes"],
     ["895ed90e84aa68a0e4a209a86df0d24fcb6d244910e3bb0e58b8cef53df487c9", "cart"],
     ["2b7eff9e4037dd061181710cb8e78e33eb342d18348937e26996f77012b09f41", "caller-input"],
     ["1050aba519ace10fb04a0ef9bbbc39c94d3b2a8840b13a4ed38d13c53aec9c4c", "publication"],
