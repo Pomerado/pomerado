@@ -1035,29 +1035,25 @@ const decodeDecision = (raw: unknown) =>
 export const writeOutOfAuthority =
   "Out of authority: this review labelled the execution a write, and this step has no write authority. A read build, and every step outside a write build's write session, may only read. Change the source so it makes no persistent change on the website, or end the build if the task needs one.";
 
-/**
- * An execution decision with its refusal kept only on a deny or escalate, and only when it is one
- * Guardian may return. Any other value, as an older or confused reviewer may send, counts as none:
- * the decision still decodes, and the host reads the refusal as `final`, as before the field.
- */
-const knownRefusal = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || !("refusal" in raw)) return raw;
-  const { refusal, ...rest } = raw as Record<string, unknown>;
-  return Reflect.get(raw, "outcome") !== "allow" &&
-    guardianRefusals.some((known) => known === refusal)
-    ? raw
-    : rest;
+/** `raw` with its `field` kept only on a deny or escalate, and only when `known` lists it. */
+const knownOnRefusal = (raw: unknown, field: string, known: readonly string[]): unknown => {
+  if (typeof raw !== "object" || raw === null || !(field in raw)) return raw;
+  const { [field]: value, ...rest } = raw as Record<string, unknown>;
+  return Reflect.get(raw, "outcome") !== "allow" && known.some((one) => one === value) ? raw : rest;
 };
 
-/** An execution decision with its refusal ground kept as `knownRefusal` keeps its refusal kind. */
-const knownGround = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || !("refusalGround" in raw)) return raw;
-  const { refusalGround, ...rest } = raw as Record<string, unknown>;
-  return Reflect.get(raw, "outcome") !== "allow" &&
-    guardianRefusalGrounds.some((known) => known === refusalGround)
-    ? raw
-    : rest;
-};
+/**
+ * An execution decision with its refusal kind and ground each kept only on a deny or escalate, and
+ * only when it is one Guardian may return. Any other value, as an older or confused reviewer may
+ * send, counts as none: the decision still decodes, and the host reads the refusal as `final`, as
+ * before the field.
+ */
+const knownRefusal = (raw: unknown): unknown =>
+  knownOnRefusal(
+    knownOnRefusal(raw, "refusal", guardianRefusals),
+    "refusalGround",
+    guardianRefusalGrounds,
+  );
 
 /**
  * Whether a refusal's own rationale rests on the step's allowed effects, as a misread of the read
@@ -1187,7 +1183,7 @@ const siteRequiredStep = (pending: PendingExecution): boolean => {
  * denial, except for a step the site requires before the task (`siteRequiredStep`).
  */
 const decodeExecution = (pending: PendingExecution) => (raw: unknown) =>
-  decodeDecision(knownGround(knownRefusal(raw))).pipe(
+  decodeDecision(knownRefusal(raw)).pipe(
     Effect.flatMap((decision) =>
       decision.outcome !== "allow"
         ? Effect.succeed(decision)
