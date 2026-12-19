@@ -55,13 +55,23 @@ jobs:
             echo "::error::The approval-gate environment needs the APPROVAL_APP_ID variable and the APPROVAL_APP_PRIVATE_KEY secret of the approval GitHub App, which posts the Approval status. docs/RELEASING.md describes the setup."
             exit 1
           fi
+      # Each checkout and setup-node step stops after 3 minutes, and a second try runs only when the
+      # first didn't succeed, as check.yml explains.
       # Without a ref, checkout takes the commit the event names, the default branch's head for
       # each event this workflow handles.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           persist-credentials: false
-      # Each setup-node step stops after 3 minutes, and a second try runs only when the first didn't
-      # succeed, as check.yml explains.
+      - name: Check out, second try
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
       - name: Set up Node
         id: node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
