@@ -1796,9 +1796,9 @@ const waitForChange = async (fields, options = {}) => {
  *
  * - `outcome_ambiguous`, when the winning outcome's locator matches more than one element, unless
  *   more than one is visible and the visible ones all read the same text or, while no other outcome
- *   shows, every match is visible or, after a commit's click (below), the visible ones are all new
- *   since it; its `outcome` is that key. Scope the locator, for example with
- *   `.filter({ visible: true })`.
+ *   shows, every match is visible, except after a commit's click (below), where the visible ones
+ *   must instead all be new since it; its `outcome` is that key. Scope the locator, for example
+ *   with `.filter({ visible: true })`.
  * - `outcome_unknown`, when no outcome shows and the page made no progress for `noProgressMs`: a
  *   challenge, the site's error or a layout the code does not handle, never slowness. Also, after a
  *   commit's click (below), when an outcome that is the site's message shows while a request that
