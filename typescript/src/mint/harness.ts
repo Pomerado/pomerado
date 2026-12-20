@@ -8143,6 +8143,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         }
                         return known.reply;
                       }
+                      // One its host no longer marks clears an earlier marked one's rationale.
+                      if (other.reason !== undefined) namedStepRationales.delete(other.reason);
                       if (other.review?.rationale === undefined)
                         return { code: other.code, reason: other.reason };
                       const instruction = capped(
