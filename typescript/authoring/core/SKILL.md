@@ -1397,10 +1397,8 @@ history.<!-- pomerado:section core.credentials -->
 
 Keep exploratory output focused on the current question: the relevant control or
 container, its state, and the nearby choices. When the site states a request limit, spend
-only a small part of it exploring, reading one or two detail pages rather than every item, so
-the example and tests still have room.
-Prefer the existing accessibility
-checkpoint to repeatedly returning whole-page text and all controls. If a probe
+only a small part of it exploring, so the example and tests still have room. Prefer the existing
+accessibility checkpoint to repeatedly returning whole-page text and all controls. If a probe
 reports a missing choice, compare its post-action checkpoint before concluding
 the site does not support it. Listing a filter panel's or option group's controls is a
 focused observation. Return explicit partial coverage when an observation is bounded; never
