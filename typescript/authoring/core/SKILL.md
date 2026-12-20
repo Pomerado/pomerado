@@ -1396,9 +1396,9 @@ history.<!-- pomerado:section core.credentials -->
 <!-- pomerado:section core.capture-evidence -->
 
 Keep exploratory output focused on the current question: the relevant control or
-container, its state, and the nearby choices. When the site states a request limit, in its
-docs, its rate-limit headers or a 429's wait, spend only a small part of it exploring, reading
-one or two detail pages rather than every item, so the example and tests still have room.
+container, its state, and the nearby choices. When the site states a request limit, spend
+only a small part of it exploring, reading one or two detail pages rather than every item, so
+the example and tests still have room.
 Prefer the existing accessibility
 checkpoint to repeatedly returning whole-page text and all controls. If a probe
 reports a missing choice, compare its post-action checkpoint before concluding
