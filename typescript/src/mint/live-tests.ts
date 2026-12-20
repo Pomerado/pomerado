@@ -659,7 +659,7 @@ const choicesFault = (
   const taken = available.filter((choice) =>
     typeof choice === "string"
       ? takes(asText, choice)
-      : takes(asValue, choice) || asValue({ [field]: [choice] }),
+      : takes(asValue, choice) || takes(asValue, [choice]),
   );
   if (undeclared) return undefined;
   if (taken.length === 0 && !objects)
