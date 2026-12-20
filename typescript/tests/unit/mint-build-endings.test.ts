@@ -1712,6 +1712,22 @@ it.each([
       }),
     ],
   },
+  // A nested refusal whose rationale is blank names no step, as it would on its own.
+  {
+    basis: "nested, with a blank rationale",
+    publish: [
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({
+            code: "PublicationUnavailable",
+            reason: "no_match_case_untested" as NonNullable<MintFailure["reason"]>,
+            review: { outcome: "deny", rationale: "   " },
+          }),
+        ],
+      }),
+    ],
+  },
 ])(
   "ends as host_refused when a host check refused the latest publication $basis",
   async ({ publish }) => {
@@ -1880,6 +1896,23 @@ it.each([
     step: { refusalRationale: savedCasesDeniedRationale },
     absent: "refusalInstruction",
   },
+  // So does one core has its own text for, beside Guardian's denial of the same submission.
+  {
+    refusal: new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [
+        new MintFailure({
+          code: "PublicationUnavailable",
+          reason: "input_contract_changed",
+          review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+          namesStep: true,
+        }),
+      ],
+    }),
+    reason: "input_contract_changed",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
   {
     refusal: publicationRefused("source_changed_since_example"),
     reason: "source_changed_since_example",
@@ -1934,6 +1967,38 @@ it.each([
     });
   },
 );
+
+// A write's refusal for source changed since its example gets core's generic text, so nested
+// beside Guardian's denial it gets none: the earlier refusal's instruction never stands for it.
+it("sends host_refused back without an earlier refusal's instruction after a nested one with none", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const refusals = [
+    publicationRefused("source_changed_since_example"),
+    new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [publicationRefused("source_changed_since_example")],
+    }),
+  ];
+  let published = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, purpose: "act" }),
+        finishAs(0),
+        finishAs(1),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(refusals[published++] ?? guardianCorrection) },
+    { effect: "write", siteOrigin: "https://shop.example.test" },
+  );
+  await f.run();
+  const first = resultOf(f.requests[4], "first");
+  expect(first).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "source_changed_since_example",
+  });
+  expect(first).not.toHaveProperty("refusalInstruction");
+});
 
 // finish_build naming a run that is no receipt, such as one the attempt never made, was refused
 // with no next step and recorded no host refusal, so a host_refused report after it was refused
