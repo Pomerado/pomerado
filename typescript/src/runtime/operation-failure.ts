@@ -363,8 +363,10 @@ export class BrowserNeeded extends Error {
 export class CredentialsRejected extends Error {
   override readonly name = "CredentialsRejected";
   readonly _tag = "CredentialsRejected";
-  constructor(readonly field: CredentialRejectedField) {
+  readonly field: CredentialRejectedField;
+  constructor(field: CredentialRejectedField) {
     super("Sign-in credential rejected");
+    this.field = field;
     if (Option.isNone(Schema.decodeUnknownOption(CredentialRejectedField)(field)))
       throw new TypeError("Unknown sign-in field");
   }
