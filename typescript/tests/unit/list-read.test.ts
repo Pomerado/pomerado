@@ -536,6 +536,33 @@ describe("a later page whose site shows no results after earlier pages returned 
     const resumed = await call(site, "pages", 20, empty.cursor);
     expect(resumed.ids).toEqual(ids(21, 40));
   });
+
+  it("keeps one the same call reads on to from ending the list", async () => {
+    // An API with 116 results, 40 per response, whose second response shows none and a total of 0.
+    const site = listSite(ids(1, 116), 40);
+    const reader = site.readers.api;
+    let loaded = false;
+    site.readers.api = {
+      ...reader,
+      next: async (segment, count) => {
+        const following = (await reader.next?.(segment, count)) as SiteSegment;
+        const empty = { rows: [], more: false, hasNext: false, totalResults: 0 };
+        return loaded ? following : { ...following, ...empty };
+      },
+    };
+    const first = await call(site, "api", 50);
+    expect(first.ids).toEqual(ids(1, 40));
+    expect(first.output).toMatchObject({ has_more: true, next_cursor: expect.any(String) });
+    expect(first.reason).toMatch(/a later page after listing 40 before.*next_cursor/u);
+    const again = await call(site, "api", 50, first.cursor);
+    expect(again.output).toMatchObject({
+      next_cursor: null,
+      has_more: true,
+      next_cursor_unavailable: "no_progress",
+    });
+    loaded = true;
+    expect((await call(site, "api", 50, first.cursor)).ids).toEqual(ids(41, 90));
+  });
 });
 
 describe.each<ListMechanism>(["pages", "next_link", "api"])(

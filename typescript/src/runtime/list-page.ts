@@ -740,8 +740,8 @@ const growing = (mechanism: ListMechanism) =>
  * list has more only when the run's time or the call's reads stopped it. A call the run's time
  * stopped before it read past its position hands back that same position, and a second such call
  * in a row ends the list with `no_progress`. So does a later page whose site shows no rows and a
- * total of 0 after earlier pages returned rows, which usually means the search did not load: it is
- * never the list's end, and `reason` says so for the tool to return.
+ * total of 0 after earlier pages returned rows, in this call or before, which usually means the
+ * search did not load: it is never the list's end, and `reason` says so for the tool to return.
  */
 export const readList = async <Row, Segment extends ListSegment<Row>>(
   list: ListStart,
@@ -900,6 +900,19 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
     segments = [first];
     await readOn();
   }
+  // A later segment this call read that shows no rows and a total of 0 after an earlier one
+  // showed rows is, like such a later page below, never the list's end: the call returns the rows
+  // before it, and the next call reads on from there.
+  const emptied =
+    segments.length > 1 &&
+    segments.at(-1)?.rows.length === 0 &&
+    segments.at(-1)?.totalResults === 0 &&
+    segments.some((segment) => segment.rows.length > 0);
+  if (emptied) segments.pop();
+  const emptiedReason = (output: ListOutput, listed: number) =>
+    output.next_cursor === null
+      ? `The site showed no results on a later page after listing ${listed} before, and no cursor can retry that page, so its list may have emptied. Prefer calling again without cursor to start from the first page.`
+      : `The site showed no results on a later page after listing ${listed} before; this usually means its search or list did not load. Prefer calling again with next_cursor and the same inputs.`;
   const applied = context();
   const totalResults = segments[0]?.totalResults ?? null;
   const positionOf = (segment: Segment | undefined, page: number, offset: number): ListPosition => {
@@ -977,14 +990,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
       ...(applied === undefined ? {} : { context: applied }),
       bounded: true,
     });
-    return {
-      rows: [],
-      output,
-      reason:
-        output.next_cursor === null
-          ? `The site showed no results on a later page after listing ${list.returned} before, and no cursor can retry that page, so its list may have emptied. Prefer calling again without cursor to start from the first page.`
-          : `The site showed no results on a later page after listing ${list.returned} before; this usually means its search or list did not load. Prefer calling again with next_cursor and the same inputs.`,
-    };
+    return { rows: [], output, reason: emptiedReason(output, list.returned) };
   }
   const picked = pick();
   const read = rowsRead();
@@ -1032,7 +1038,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
   const last = segments.at(-1);
   const hasMore =
     picked.indices.length > results.length || last?.more === true || last?.hasNext === true;
-  return {
+  const page = {
     rows: results,
     output: finishList(list, {
       rows: results,
@@ -1050,4 +1056,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
       ...(applied === undefined ? {} : { context: applied }),
     }),
   };
+  return emptied
+    ? { ...page, reason: emptiedReason(page.output, list.returned + results.length) }
+    : page;
 };
