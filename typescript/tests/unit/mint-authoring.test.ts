@@ -31,7 +31,6 @@ import { inputFeedbackInstruction } from "../../src/mint/input-feedback.js";
 import {
   type AuthoringOptions,
   loadAuthoringSkills,
-  loadStandaloneAuthoring,
   loadWorkspaceGuide,
   skillReferenceFiles,
 } from "../../src/mint/skills.js";
@@ -177,33 +176,25 @@ it("loads standalone text by default", async () => {
 /*
  * One read_source of a skill page returns at most `skillReadLength` UTF-16 code units, the unit it
  * slices in, and a model that never follows `nextOffset` misses every rule past that. Each page
- * that read returns, and the workspace AGENTS.md, fits in one read, as the local host renders them
- * and with the search URL fast path on.
+ * that read returns fits in one read, as the local host renders it and with the search URL fast
+ * path on. The workspace AGENTS.md is the model's instructions, sent whole every turn, so the cap
+ * never applies to it.
  */
-it("keeps every skill page and the workspace AGENTS.md within one skill read", async () => {
-  const local = await Effect.runPromise(loadStandaloneAuthoring("typescript/authoring"));
-  const fastPath = { searchUrlFastPath: true };
-  const pages: [string, string][] = [
-    ...skillReferenceFiles(local.skills),
-    ["AGENTS.md", local.instructions],
-    ...skillReferenceFiles(
-      await Effect.runPromise(loadAuthoringSkills("typescript/authoring", undefined, fastPath)),
-    ),
-    [
-      "AGENTS.md",
-      (await Effect.runPromise(loadWorkspaceGuide("typescript/authoring", undefined, fastPath)))
-        .instructions,
-    ],
-  ];
-  expect(pages.filter(([path]) => skillPagePath.test(path))).toHaveLength(2 * local.skills.length);
-  expect(
-    pages
-      .filter(
-        ([path, text]) =>
-          (path === "AGENTS.md" || skillPagePath.test(path)) && text.length > skillReadLength,
-      )
-      .map(([path, text]) => `${path}: ${text.length}`),
-  ).toStrictEqual([]);
+it("keeps every skill page within one skill read", async () => {
+  const over: string[] = [];
+  for (const [render, options] of [
+    ["", {}],
+    ["fast path ", { searchUrlFastPath: true }],
+  ] as const) {
+    const skills = await Effect.runPromise(
+      loadAuthoringSkills("typescript/authoring", undefined, options),
+    );
+    const pages = [...skillReferenceFiles(skills)].filter(([path]) => skillPagePath.test(path));
+    expect(pages).toHaveLength(skills.length);
+    for (const [path, text] of pages)
+      if (text.length > skillReadLength) over.push(`${render}${path}: ${text.length}`);
+  }
+  expect(over).toStrictEqual([]);
 });
 
 it("reads every skill and guide file through a host's render, with its key", async () => {
