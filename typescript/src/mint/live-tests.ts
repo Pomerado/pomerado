@@ -622,16 +622,87 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What is wrong with a refusal's choices whatever its caller sent, as a run takes them for the
+ * tool's bug: none is a value the input schema takes for `field`, or one is listed twice once case
+ * and spacing fold. Text is read as the value it stands for, such as "2" for a number, and a
+ * true/false or number choice is judged as itself or as one item of a list. Undefined when it lists
+ * no choices or 20 or more, `field` is no input the schema declares, or the schema doesn't compile;
+ * a field that takes objects is judged only for a repeat. Only a bound outside any condition, such
+ * as one branch of `anyOf`, refuses a choice, so a nullable or union field takes any. Whether the
+ * caller's own value is among them is the run's to judge. A write's refusal never reaches it, since
+ * a write runs no live tests.
+ */
+const choicesFault = (
+  inputSchema: unknown,
+  field: string | undefined,
+  available: readonly RefusalValue[] | undefined,
+): string | undefined => {
+  if (field === undefined || available === undefined || !isRecord(inputSchema)) return undefined;
+  if (available.length === 0 || available.length >= 20) return undefined;
+  const compile = (coerce: boolean) => {
+    try {
+      return new Ajv({
+        strict: false,
+        allErrors: true,
+        validateSchema: false,
+        validateFormats: false,
+        logger: false,
+        ...(coerce ? { coerceTypes: "array" as const } : {}),
+      }).compile(inputSchema);
+    } catch {
+      return undefined;
+    }
+  };
+  const asText = compile(true);
+  const asValue = available.every((choice) => typeof choice === "string") ? asText : compile(false);
+  if (asText === undefined || asValue === undefined) return undefined;
+  const at = `/${pointerSegment(field)}`;
+  let undeclared = false;
+  let objects = false;
+  const takes = (validate: NonNullable<typeof asText>, value: unknown) => {
+    if (validate({ [field]: value })) return true;
+    let refused = false;
+    for (const error of validate.errors ?? []) {
+      const params: Readonly<Record<string, unknown>> = error.params;
+      if (error.keyword === "additionalProperties" && params["additionalProperty"] === field)
+        undeclared = true;
+      if (underCondition(error.schemaPath)) continue;
+      if (error.instancePath !== at && !error.instancePath.startsWith(`${at}/`)) continue;
+      refused = true;
+      if (error.keyword === "type" && String(params["type"]).includes("object")) objects = true;
+    }
+    return !refused;
+  };
+  const taken = available.filter((choice) =>
+    typeof choice === "string"
+      ? takes(asText, choice)
+      : takes(asValue, choice) || takes(asValue, [choice]),
+  );
+  if (undeclared) return undefined;
+  if (taken.length === 0 && !objects)
+    return `No choice in the refusal's available is a value the input schema takes for ${field}. List each as a value the caller can send back as-is in that field, as its schema takes it.`;
+  const folded = available.map((choice) =>
+    String(choice).replace(/\s+/gu, " ").trim().toLowerCase(),
+  );
+  return new Set(folded).size < available.length
+    ? `The refusal's available lists a choice for ${field} twice. List each choice once.`
+    : undefined;
+};
+
+/**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
  * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
+ * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
+ * failed when its choices are wrong whatever its caller sent (`choicesFault`).
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
   browserPassed = false,
+  inputSchema?: unknown,
 ): JudgedCase => {
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
@@ -697,20 +768,23 @@ export const judgeCase = (
         outcome.message?.startsWith(callerInputErrorPrefix) === false &&
         outcome.available === undefined &&
         outcome.kind === undefined;
-      if (testCase.expect === "invalid_input" || testCase.expect === "error")
-        return unmarked
-          ? {
-              ...base,
-              verdict: "fail",
-              detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
-            }
-          : {
-              ...base,
-              verdict: "pass",
-              ...(outcome.available === undefined || outcome.available.length === 0
-                ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
-                : {}),
-            };
+      if (testCase.expect === "invalid_input" || testCase.expect === "error") {
+        if (unmarked)
+          return {
+            ...base,
+            verdict: "fail",
+            detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
+          };
+        const fault = choicesFault(inputSchema, outcome.field, outcome.available);
+        if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
+        return {
+          ...base,
+          verdict: "pass",
+          ...(outcome.available === undefined || outcome.available.length === 0
+            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+            : {}),
+        };
+      }
       return {
         ...base,
         verdict: "fail",

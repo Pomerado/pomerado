@@ -50,17 +50,17 @@ export interface AccountChoice {
   readonly maskedLabel?: string;
 }
 
-/** A choice's value as a refusal lists it: its label as shown, or a true/false or finite number. */
+/** A choice's value as a refusal lists it: text, or a true/false or finite number. */
 export type RefusalValue = string | number | boolean;
 
 /** A choice a refusal lists: its value, or one taken from the caller's own account. */
 export type RefusalChoice = RefusalValue | AccountChoice;
 
 /**
- * Which input a refusal names and every choice the page offers for it, exactly as shown. A host
- * tells the caller the choices, so the caller can pick one; a host that repairs has nothing to
- * check when the page listed them. An empty list beside the field says the page offers nothing
- * for that input.
+ * Which input a refusal names and every choice the page offers for it, each a value the caller can
+ * send back as-is in that input. A host tells the caller the choices, so the caller can pick one; a
+ * host that repairs has nothing to check when the page listed them. An empty list beside the field
+ * says the page offers nothing for that input.
  */
 export interface InputRefusalDetail {
   readonly field?: string;

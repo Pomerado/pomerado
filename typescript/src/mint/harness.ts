@@ -6540,6 +6540,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               run,
               "list" in shape ? shape.list : undefined,
               played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+              "inputSchema" in shape ? shape.inputSchema : undefined,
             );
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about

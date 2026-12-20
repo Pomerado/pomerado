@@ -802,7 +802,8 @@ that depends on them:
    covered as "Choices the site offers" in the caller-input skill says. A value not among them at
    all is refused before any commit mark with
    `new errors.InvalidInput(message, { field, available })`, `field` the input's name and
-   `available` every option the page currently offers as selectable, exactly as shown. Never pick
+   `available` every option the page currently offers as selectable, each a value the caller can
+   send back as-is in that field, as its input schema takes it. Never pick
    a near match, the page's default or the first option instead. Leave disabled, sold-out and other unselectable options out of
    `available`, and say in the message that they were left out. The same proper noun in another
    usual form is not a near match (input schema above). A write follows the site's preselected

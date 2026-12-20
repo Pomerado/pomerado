@@ -63,9 +63,9 @@ separately are both applied as given, even when they're far apart.
      the value isn't there. Read the whole list before matching the value or refusing it: every
      page, letter or section the site splits it into and whatever a "show more" hides, never
      only its first page or first 50 or 100 options. Pass `field`, and `available`, every option
-     the page offers as selectable, exactly as shown, whenever the page lists them, and
-     `available: []` when it lists none, the refusal has no `kind` and its message doesn't start
-     "Caller input error:".
+     the page offers as selectable, each as the field's input schema takes it, whenever the page
+     lists them, and `available: []` when it lists none, the refusal has no `kind` and its
+     message doesn't start "Caller input error:".
      `available` lists only values the caller could send back unchanged in that field, each on
      its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
