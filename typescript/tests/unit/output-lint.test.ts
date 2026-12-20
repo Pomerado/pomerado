@@ -34,6 +34,10 @@ describe("output checks of one string", () => {
     ["template_residue", "Total ${amount}"],
     ["json_text", '{"sku":"A1","price":3}'],
     ["invisible_chars", "Blue\u200B shirt"],
+    ["garbled_text", "Sch\u00C3\u00B6n"],
+    ["garbled_text", "Stra\u00C3\u0178e"],
+    ["garbled_text", "It\u00E2\u20AC\u2122s"],
+    ["garbled_text", "M\uFFFDbel"],
     ["untrimmed", " leading space"],
     ["duplicate_entries", "Customer reviews Customer reviews"],
     // Script and style shapes text read from a container that holds a script or style comes out in.
@@ -82,6 +86,7 @@ describe("output checks of one string", () => {
       "Wait... what? Find out tonight at 9.",
       "Downstairs: kitchen, lounge; upstairs: two bedrooms",
       "<3 years old",
+      "S\u00C3O PAULO \u2013 Jo\u00C3o \u00C2ngelo, 20 \u00B0C",
     ];
     for (const value of corpus) expect(checkOf(value), value).toEqual([]);
   });
