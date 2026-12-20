@@ -1871,8 +1871,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * A host check refused a step the build needs in this attempt: a publication its checks
        * refused, a finish_build whose execution is no receipt, a sign-in the host refused, a task
        * update the host refused, a step a host source rule refused before it ran, until a later
-       * live step passes it, a step its preflight refused and marked `hostRefusal`, a repair's act
-       * step held at a commit step, or a download over its file caps, until a later example or act
+       * live step passes it, a step its preflight refused and marked `hostRefusal`, until a later
+       * step of the same purpose and target passes preflight, a repair's act step held at a commit
+       * step, or a download over its file caps, until a later example or act
        * step settles without one. A `host_refused` block stands on it. A later finish_build that
        * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
@@ -1902,8 +1903,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       };
       /**
        * Drops the standing refusals `drops` picks: download cap refusals once a later example or
-       * act step settled without one, and source rule refusals once a later live step the rule
-       * checks ran. Any other stands, the ledger keeps them all, and with none left no host
+       * act step settled without one, source rule refusals once a later live step the rule checks
+       * ran, and preflight refusals once a later step of the same purpose and target passed
+       * preflight. Any other stands, the ledger keeps them all, and with none left no host
        * refusal stands.
        */
       const dropHostRefusals = (drops: (refusal: HostRefusalSource) => boolean) => {
@@ -1960,7 +1962,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * The latest screened instruction each refusal in `namedStepReasons`, or each registry refusal
        * the minter may fix, gave the minter, which a `host_refused` report sent back to its step
-       * repeats.
+       * repeats; and the screened reason of each standing preflight refusal the host marked
+       * `namesStep`, by its source.
        */
       const namedStepInstructions = new Map<string, string>();
       /**
@@ -4837,8 +4840,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // changes. A host refusal of a submission the host already refused, sent again unchanged
         // after a later finish_build got past that refusal, is no new refusal and sets none. When
         // the latest host refusal names a step that fixes it, in core's instruction
-        // (`namedStepReasons`) or a host's rationale (`namesOwnStep`), the first report on
-        // its reason goes back with that step, and the next is taken. The owner's no to a
+        // (`namedStepReasons`), a host's rationale (`namesOwnStep`) or a preflight reason the host
+        // marked `namesStep`, the first report on it goes back with that step, and the next is
+        // taken. The owner's no to a
         // confirm question, to a question a step's script asked (`ownerDeclined`), or to a login,
         // is `owner_declined`; a question handed back unanswered
         // is `question_unanswered`: no answer is no consent, so the minter may end the build
@@ -5028,6 +5032,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // tests never stand beside it: they need Guardian's denial of the latest publication, and a
         // host refusal of a later one ends that denial.
         const latestHostRefusal = hostRefused ? standingHostRefusals.at(-1)?.refusal : undefined;
+        // A preflight refusal the host marked `namesStep` names its fix in its reason.
+        const preflightStep =
+          latestHostRefusal?.source === "preflight" &&
+          namedStepInstructions.has(JSON.stringify(latestHostRefusal))
+            ? JSON.stringify(latestHostRefusal)
+            : undefined;
         const namedStep =
           latestHostRefusal?.source === "publication" &&
           latestHostRefusal.reason !== undefined &&
@@ -5036,7 +5046,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             (registryStepReasons.has(latestHostRefusal.reason) &&
               namedStepInstructions.has(latestHostRefusal.reason)))
             ? latestHostRefusal.reason
-            : undefined;
+            : preflightStep;
         if (
           reason === "host_refused" &&
           namedStep !== undefined &&
@@ -5052,6 +5062,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
           const rationale = namedStepRationales.get(namedStep);
+          if (namedStep === preflightStep)
+            return refused(
+              "host_refusal_names_step",
+              "The host's preflight refused a step before it ran, and its reason, refusalInstruction, names what fixes it, so the build has not ended. Prefer fixing that and running the step again; if the host still refuses it, you may report host_refused again.",
+              { refusedReason: "preflight", refusalInstruction: told },
+            );
           return refused(
             "host_refusal_names_step",
             "The host's last refusal, refusedReason, names a step that fixes it in its instruction or rationale, so the build has not ended. Prefer doing that step and calling finish_build again; if publication still cannot pass, you may report host_refused again.",
@@ -7322,11 +7338,36 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 });
                 record(evidence, submitted.purpose);
                 if (availability.hostRefusal === true) {
-                  refuseByHost({ source: "preflight" });
+                  const refusal = {
+                    source: "preflight" as const,
+                    purpose: submitted.purpose,
+                    target: submitted.target,
+                  };
+                  refuseByHost(refusal);
+                  // One the host also marks `namesStep` names its fix in its reason, which a
+                  // `host_refused` report right after it repeats once.
+                  const fix =
+                    availability.namesStep === true
+                      ? yield* screenMintText(dependencies, availability.reason).pipe(
+                          Effect.map((screened) =>
+                            capped(screened.trim(), ledgerBounds.instructionChars),
+                          ),
+                          Effect.orElseSucceed(() => ""),
+                        )
+                      : "";
+                  if (fix === "") namedStepInstructions.delete(JSON.stringify(refusal));
+                  else namedStepInstructions.set(JSON.stringify(refusal), fix);
                   yield* recordHostRefusal("execute", evidence.status, availability.reason);
                 }
                 return yield* visible(evidence, submitted.purpose);
               }
+              // A step that passes preflight ends a preflight refusal of its purpose and target.
+              dropHostRefusals(
+                (refusal) =>
+                  refusal.source === "preflight" &&
+                  refusal.purpose === submitted.purpose &&
+                  refusal.target === submitted.target,
+              );
               if (submitted.purpose === "residual") yield* dependencies.authorizeResidual;
               if (submitted.purpose === "authenticate") {
                 unresolvedSignIn = undefined;
