@@ -608,6 +608,21 @@ const httpVersionAskReasons: ReadonlySet<string> = new Set([
   "http_implementation_stale",
 ]);
 /**
+ * The harness's refusals of a finish_build execution that is no receipt, which a host may give
+ * too.
+ */
+const receiptRefusalReasons: ReadonlySet<string> = new Set([
+  "missing_receipt",
+  "receipt_incomplete",
+  "missing_protected_result",
+  "wrong_execution_purpose",
+]);
+/** What a receipt refusal tells the minter: the run that publishes. */
+const receiptRefusalInstruction = (write: boolean) =>
+  write
+    ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
+    : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.";
+/**
  * The host's publication refusals whose instruction here names a step that fixes them within the
  * attempt and never says to end the build: an edit of the metadata or source, a fresh example, or
  * a sign-in run again. A `host_refused` report right after one is refused once per reason with
@@ -637,11 +652,7 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "login_url_contains_credential",
   "metadata_contains_credential",
   "sign_in_version_refused",
-  // The harness's own refusals of a finish_build execution that is no receipt.
-  "missing_receipt",
-  "receipt_incomplete",
-  "missing_protected_result",
-  "wrong_execution_purpose",
+  ...receiptRefusalReasons,
 ]);
 /**
  * Registry refusals, which name their step in core's instruction only when the minter was told it
@@ -3795,6 +3806,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             error.reason,
             { brokenInputs: error.brokenInputs ?? [] },
             inputContractChangedInstruction(buildEffect === "write"),
+          );
+        // A host's refusal of a receipt that isn't one names the run to publish, as the harness's
+        // own does, beside any rationale the host gives.
+        if (receiptRefusalReasons.has(error.reason ?? ""))
+          return reply(
+            error.code,
+            error.reason,
+            review === undefined ? {} : { review },
+            receiptRefusalInstruction(buildEffect === "write"),
           );
         if (error.reason === "source_changed_since_example" && buildEffect !== "write")
           return reply(
@@ -7723,9 +7743,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "PublicationUnavailable",
                   reason,
                   userInputRequired: false,
-                  instruction: write
-                    ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
-                    : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.",
+                  instruction: receiptRefusalInstruction(write),
                   executionContext: yield* executionContext(),
                 });
               }

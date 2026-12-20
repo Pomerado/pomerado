@@ -1887,6 +1887,17 @@ it.each([
     },
     absent: "refusalRationale",
   },
+  // A host's refusal of a receipt that isn't one names the run to publish, as the harness's does.
+  {
+    refusal: publicationRefused("receipt_incomplete"),
+    reason: "receipt_incomplete",
+    step: {
+      refusalInstruction: expect.stringContaining(
+        "Run an example on the current source that completes",
+      ),
+    },
+    absent: "refusalRationale",
+  },
 ])(
   "refuses the first host_refused after a $refusal.code naming $reason, which names its fix, and accepts a second",
   async ({ refusal, reason, step, absent }) => {
