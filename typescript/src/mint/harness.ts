@@ -649,7 +649,8 @@ const registryStepReasons: ReadonlySet<string> = new Set([
 /**
  * Refusals a host adds beside core's own, for which core has only its generic instruction: the
  * host names the step in the refusal's review rationale. One names its step only when it carries
- * a rationale, and only then is a `host_refused` report sent back to it.
+ * a rationale, and only then is a `host_refused` report sent back to it. A host marks any other
+ * such refusal with `namesStep` (`namesOwnStep`).
  */
 const rationaleStepReasons: ReadonlySet<string> = new Set([
   "no_match_case_untested",
@@ -659,6 +660,10 @@ const rationaleStepReasons: ReadonlySet<string> = new Set([
   "missing_execution_receipt",
   "regression_inputs_not_rerun",
 ]);
+/** Whether a host refusal names its step in its review rationale, by its reason or its host. */
+const namesOwnStep = (refusal: MintFailure) =>
+  refusal.reason !== undefined &&
+  (refusal.namesStep === true || rationaleStepReasons.has(refusal.reason));
 /** How many host-refused submissions an attempt remembers, the latest kept, to tell a repeat. */
 const rememberedRefusedSubmissions = 8;
 /** An execution request for a sign-in step, read before it decodes. */
@@ -1938,8 +1943,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const namedStepInstructions = new Map<string, string>();
       /**
        * The screened review rationale the latest host refusal of each reason in
-       * `namedStepReasons` or `rationaleStepReasons` carried, which a `host_refused` report sent
-       * back to its step repeats. A refusal that carries none removes its reason's.
+       * `namedStepReasons`, or that names its step (`namesOwnStep`), carried, which a
+       * `host_refused` report sent back to its step repeats. A refusal that carries none removes
+       * its reason's.
        */
       const namedStepRationales = new Map<string, string>();
       /**
@@ -4800,7 +4806,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // changes. A host refusal of a submission the host already refused, sent again unchanged
         // after a later finish_build got past that refusal, is no new refusal and sets none. When
         // the latest host refusal names a step that fixes it, in core's instruction
-        // (`namedStepReasons`) or a host's rationale (`rationaleStepReasons`), the first report on
+        // (`namedStepReasons`) or a host's rationale (`namesOwnStep`), the first report on
         // its reason goes back with that step, and the next is taken. The owner's no to a
         // confirm question, to a question a step's script asked (`ownerDeclined`), or to a login,
         // is `owner_declined`; a question handed back unanswered
@@ -4995,8 +5001,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           latestHostRefusal?.source === "publication" &&
           latestHostRefusal.reason !== undefined &&
           (namedStepReasons.has(latestHostRefusal.reason) ||
-            (rationaleStepReasons.has(latestHostRefusal.reason) &&
-              namedStepRationales.has(latestHostRefusal.reason)) ||
+            namedStepRationales.has(latestHostRefusal.reason) ||
             (registryStepReasons.has(latestHostRefusal.reason) &&
               namedStepInstructions.has(latestHostRefusal.reason)))
             ? latestHostRefusal.reason
@@ -8144,7 +8149,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         (yield* screenRationale(other.review.rationale)).trim(),
                         ledgerBounds.instructionChars,
                       );
-                      if (other.reason !== undefined && rationaleStepReasons.has(other.reason))
+                      if (other.reason !== undefined && namesOwnStep(other))
                         namedStepRationales.set(other.reason, instruction);
                       return { code: other.code, reason: other.reason, instruction };
                     }),
@@ -8180,7 +8185,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 if (
                   error.code === "PublicationUnavailable" &&
                   error.reason !== undefined &&
-                  (namedStepReasons.has(error.reason) || rationaleStepReasons.has(error.reason))
+                  (namedStepReasons.has(error.reason) || namesOwnStep(error))
                 ) {
                   // Screened on its own, so a screen that fails keeps no rationale rather than
                   // the delivery notice the minter's copy of the review takes in its place.
@@ -8195,7 +8200,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         );
                   if (rationale === "") namedStepRationales.delete(error.reason);
                   else namedStepRationales.set(error.reason, rationale);
-                }
+                } else if (error.code === "PublicationUnavailable" && error.reason !== undefined)
+                  // One its host no longer marks clears an earlier marked one's rationale.
+                  namedStepRationales.delete(error.reason);
                 if (review !== undefined)
                   yield* recordDenial({
                     review: "publication",
