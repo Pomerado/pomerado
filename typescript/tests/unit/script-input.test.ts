@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InputAnswers, InputRequest } from "../../src/runtime/input-request.js";
 import {
   makeScriptInput,
+  ScriptInputFailure,
   type ScriptOption,
   type ScriptQuestionDeclarations,
 } from "../../src/runtime/script-input.js";
@@ -422,6 +423,23 @@ describe("a script question that can't be asked", () => {
       );
       expect(printed).not.toContain("An error has occurred");
     }
+  });
+
+  it("tells the host the code of each ask it refuses itself, and not of one the host refused", () => {
+    const refused: string[] = [];
+    const input = makeScriptInput(
+      questions,
+      () => Effect.fail(new ScriptInputFailure({ code: "Unauthorized" })),
+      undefined,
+      (code) => refused.push(code),
+    );
+    for (const asked of [
+      { unknown: {} },
+      { pick: { options: [first, { value: "", label: "Third entry 2b6e" }] } },
+      { pick: { options: [first, second] } },
+    ])
+      Effect.runSync(Effect.either(input.ask(asked as never)));
+    expect(refused).toEqual(["Undeclared", "InvalidOptions"]);
   });
 });
 
