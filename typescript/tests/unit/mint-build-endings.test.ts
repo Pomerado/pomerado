@@ -1693,6 +1693,24 @@ it.each([
     basis: "with a review of its own after a finish_build got past the first",
     publish: [variantsUnsupported, guardianCorrection, reviewedHostRefusal],
   },
+  // A nested refusal its host no longer marks clears the rationale an earlier marked one kept.
+  {
+    basis: "nested, no longer marked",
+    publish: [
+      new MintFailure({
+        code: "PublicationUnavailable",
+        reason: "input_contract_changed",
+        review: { outcome: "deny", rationale: "Fresh sign-in failure." },
+        namesStep: true,
+      }),
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({ code: "PublicationUnavailable", reason: "input_contract_changed" }),
+        ],
+      }),
+    ],
+  },
 ])(
   "ends as host_refused when a host check refused the latest publication $basis",
   async ({ publish }) => {

@@ -8128,6 +8128,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         }),
                         other.review === undefined ? undefined : yield* minterReview(other.review),
                       );
+                      // An earlier refusal's rationale never stands for this one.
+                      if (other.reason !== undefined) namedStepRationales.delete(other.reason);
                       // A listed refusal that names its fix keeps that fix on record as the
                       // refusal it answers with does, for a host_refused report on it.
                       if (known !== undefined) {
