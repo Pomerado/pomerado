@@ -2171,7 +2171,7 @@ it("has a choice's labels hold everything the page shows for each entry, so none
     "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
   );
   expect(text("caller-input")).toContain(
-    "when two still do, add to each the first detail the page shows that differs between them, such as a phone, recipient, card expiry or bed type, never only its place in the page's list.",
+    "when two still do, add to each label the first detail the page shows that differs between them, such as a phone number, recipient, card expiry or bed type, never its place in the page's list, and leave alike the options the page shows nothing different for.",
   );
   expect(text("cart")).toContain(
     "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
