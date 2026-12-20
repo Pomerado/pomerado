@@ -42,24 +42,27 @@ const headerOf = (response: Pick<SiteHttpResult, "headers">, name: string) =>
     .join(", ") ?? "";
 
 /**
- * The answer's text, or its first `end` bytes': UTF-8 when the bytes are, as they are when a
- * transport hands over its own UTF-8 copy under the site's header, and otherwise in the charset its
- * content type declares, such as windows-1252. A charset `TextDecoder` does not know reads as UTF-8.
+ * An answer's text: UTF-8 when its bytes are, as they are when a transport hands over its own
+ * UTF-8 copy under the site's header, and otherwise in the charset `contentType` declares, such as
+ * windows-1252. A charset `TextDecoder` does not know reads as UTF-8. `cut` bytes may end inside a
+ * character, which UTF-8 holds back. Self-contained: `batchFetchCode` pastes it into the page.
  */
-const textOf = (response: Pick<SiteHttpResult, "headers" | "body">, end?: number) => {
-  const body = response.body.subarray(0, end);
+export function answerText(body: Uint8Array, contentType: string, cut = false): string {
   try {
-    // A cut body may end inside a character, which `stream` holds back.
-    return new TextDecoder("utf-8", { fatal: true }).decode(body, { stream: end !== undefined });
+    return new TextDecoder("utf-8", { fatal: true }).decode(body, { stream: cut });
   } catch {
-    const declared = /;\s*charset\s*=\s*"?([^";,\s]+)/iu.exec(headerOf(response, "content-type"))?.[1];
+    const declared = /;\s*charset\s*=\s*"?([^";,\s]+)/iu.exec(contentType)?.[1];
     try {
       return new TextDecoder(declared).decode(body);
     } catch {
       return new TextDecoder().decode(body);
     }
   }
-};
+}
+
+/** The answer's text, or its first `end` bytes'. */
+const textOf = (response: Pick<SiteHttpResult, "headers" | "body">, end?: number) =>
+  answerText(response.body.subarray(0, end), headerOf(response, "content-type"), end !== undefined);
 
 /**
  * Whether the host found a bot-protection challenge page in this answer, in place of the site's
