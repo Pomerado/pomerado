@@ -737,7 +737,8 @@ export const readBackMatches = (
  * written form is tried in each of them, such as St for Street or Saint, Ave for Avenue, Intl for
  * International, Ctr for Center or Centre, Mt for Mount, Ft for Fort, 5th for Fifth (First to
  * Twentieth), II for 2 (II to XIX, as I, V, X and XX also stand for letters or sizes, such as
- * X-Large) and & for and, either way. A US state's or Canadian province's code and name, such as
+ * X-Large, and never for a number that opens the value or follows Apt, Unit, Suite or #, as a
+ * house or unit number does) and & for and, either way. A US state's or Canadian province's code and name, such as
  * IL and Illinois, NY and New York, or DC, D.C. and Washington DC, count only where a place ends
  * the value, alone or before a postal code or country, so the word "in" or "me" inside a name
  * never reads as a state. Every form but the first is folded as
@@ -788,8 +789,8 @@ export const spellingsOf = (
     ["ft", "fort"],
     ["&", "and"],
     ...ordinals.map((word, index) => [`${index + 1}${suffix(index + 1)}`, word]),
-    ...romans.flatMap((numeral, at) => (numeral.length > 1 ? [[String(at + 1), numeral]] : [])),
   ];
+  const numerals = romans.flatMap((numeral, at) => (numeral.length > 1 ? [[String(at + 1), numeral]] : []));
   // A place's code and names, which read alike only where a place ends the value.
   const places: readonly (readonly string[])[] = [
     "al alabama|ak alaska|az arizona|ar arkansas|ca california|co colorado|ct connecticut|de delaware",
@@ -831,6 +832,11 @@ export const spellingsOf = (
         }
     };
     consider(anywhere, false, true);
+    // A number that opens the value or follows Apt, Unit, Suite or #, as a house or unit number
+    // does, keeps its own form.
+    const own =
+      /^\p{N}+$/u.test(words[at] ?? "") && (at === 0 || /^(?:apt|unit|suite|#)$/u.test(words[at - 1] ?? ""));
+    if (!own) consider(numerals, false, true);
     // A place the value opens with keeps its own form after words only, but still spans its words.
     if (placeMode !== "never") consider(places, true, placeMode === "end" || at > 0);
     return best;

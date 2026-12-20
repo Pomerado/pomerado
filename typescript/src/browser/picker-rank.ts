@@ -279,17 +279,17 @@ export const rankChoices = (
     const [short, long] = want.length <= have.length ? [want, have] : [have, want];
     return short.length >= 5 && long.startsWith(short);
   };
-  // With no option so, also when both drop to one stem of three or more letters once a final er,
-  // ers, ing, ings or s goes, one of them by er or ing.
-  const stemOf = (word: string) => word.replace(/(?:ers?|ings?|s)$/u, "");
-  const derived = /(?:er|ing)s?$/u;
+  // With no option so, also when one drops a final er or ers and the other a final ing or ings to
+  // one stem of three or more letters, as Roofers and Roofing do.
+  const doer = /^(\p{L}{3,}?)ers?$/u;
+  const doing = /^(\p{L}{3,}?)ings?$/u;
+  const derived = (one: string, other: string) => {
+    const stem = doer.exec(one)?.[1];
+    return stem !== undefined && stem === doing.exec(other)?.[1];
+  };
   const sameStem = (want: string, have: string) =>
     pairs(want, have) ||
-    (latin.test(want) &&
-      latin.test(have) &&
-      (derived.test(want) || derived.test(have)) &&
-      stemOf(want).length >= 3 &&
-      stemOf(want) === stemOf(have));
+    (latin.test(want) && latin.test(have) && (derived(want, have) || derived(have, want)));
   // At `extraWords`, two words pair when they are equal, or when one is the other plus s or es, or
   // with y for ies.
   const plural = (one: string, other: string) =>
@@ -645,11 +645,12 @@ export const rankChoices = (
 /**
  * `labels` with those closest to `query` first, by `score` (such as `rankByWords`, which scores
  * every label against the query at once), keeping the given order among equal scores, so the
- * options nearest a value the picker lacks survive a cap on how many a refusal lists. A label also
- * scores, a little below as written, with each word of it and of the query in a simple form: a
- * Roman numeral from II to XIX as its number, and a final er, ers, ing, ings or s dropped where
- * three letters or more stay, so StarCraft 2 comes near StarCraft II and Roofing near roofers. An
- * empty query keeps the given order.
+ * options nearest a value the picker lacks survive a cap on how many a refusal lists. A label
+ * scores the higher of its score as written and 0.9 of its score with each word of it and of the
+ * query in a simple form: a Roman numeral from II to XIX as its number, and a final er, ers, ing,
+ * ings or s dropped where three letters or more stay. So StarCraft 2 comes near StarCraft II and
+ * Roofing near roofers, and a label that matches only in that form can come before labels that
+ * share fewer words as written. An empty query keeps the given order.
  */
 export const closestFirst = (
   labels: readonly string[],

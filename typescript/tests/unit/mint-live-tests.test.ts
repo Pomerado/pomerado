@@ -1389,12 +1389,15 @@ it("flags a refusal whose choices look like part of the site's list, and still p
   const checksOf = (record: Awaited<ReturnType<typeof cut>>) =>
     (record as unknown as { cases: { results: { playwright: Record<string, unknown> } }[] }).cases[0]?.results
       .playwright;
-  for (const count of [100, 30])
+  for (const count of [50, 30])
     expect(checksOf(await cut(listed(count)))).toMatchObject({
       status: "pass",
       outputChecks: [{ path: "available", check: "cut_choices", count: 1, blocking: false }],
     });
   expect(checksOf(await cut(["Elm Road", "Mill Street", "Zephyr Lane"]))).not.toHaveProperty("outputChecks");
+  // A refusal keeps at most 100 choices, so 100 alone is no sign of a cut list.
+  const hundred = Array.from({ length: 100 }, (_, index) => `Street ${index}`);
+  expect(checksOf(await cut(hundred))).not.toHaveProperty("outputChecks");
 });
 
 // On the same source the refusal and the failure come from the same code: the pass shows the

@@ -541,6 +541,9 @@ describe("rankChoices word stems", () => {
     expect(stemRank([choice("Plumbing"), choice("Roofing")], "Roofers")).toEqual({ status: "picked", index: 1, rank: "stem" });
     // A word the value begins still decides first.
     expect(stemRank([choice("Roofers"), choice("Roofstyle")], "Roofs")).toEqual({ status: "picked", index: 1, rank: "stem" });
+    // Only an er form and an ing form pair, never a word and another plus er.
+    expect(stemRank([choice("Corner")], "corn")).toEqual({ status: "missing" });
+    expect(stemRank([choice("Peter")], "pets")).toEqual({ status: "missing" });
   });
 });
 

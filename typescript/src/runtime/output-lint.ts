@@ -1506,9 +1506,10 @@ export type ReviewedOutputFinding = OutputFinding;
 
 /**
  * The choices a refusal lists, flagged `cut_choices` when they look like part of the site's list:
- * exactly 50 or 100 of them, as a page size or a cap makes, or 20 or more that start with a letter
- * in A to Z order and stop before N, as a list read only to its first page or letters does. A list
- * the site really ends there is right as it is, so it never blocks.
+ * exactly 50 of them, as a page size makes, or 20 or more that start with a letter in A to Z order
+ * and stop before N, as a list read only to its first page or letters does. A list the site really
+ * ends there is right as it is, so it never blocks. A refusal keeps at most 100 choices, so 100
+ * alone says nothing.
  */
 export const lintChoices = (choices: readonly unknown[]): OutputFinding[] => {
   const letters = choices.flatMap((choice) =>
@@ -1522,7 +1523,7 @@ export const lintChoices = (choices: readonly unknown[]): OutputFinding[] => {
     letters.every((letter, index) => index === 0 || letter >= (letters[index - 1] ?? "")) &&
     (letters[0] ?? "") < last &&
     last < "n";
-  return choices.length === 50 || choices.length === 100 || early
+  return choices.length === 50 || early
     ? [{ path: "available", check: "cut_choices", count: 1, blocking: false }]
     : [];
 };
@@ -1577,7 +1578,7 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
   cut_choices:
-    "lists exactly 50 or 100 choices, or 20 or more in A to Z order that stop before N, so it may be only part of the site's list, such as its first page: read the whole list before refusing a value",
+    "lists exactly 50 choices, or 20 or more in A to Z order that stop before N, so it may be only part of the site's list, such as its first page: read the whole list before refusing a value",
   looser_than_input:
     "is declared looser than the input field of the same name: its enum or format pattern dropped, or a smaller minLength",
   optional_where_input_required:
