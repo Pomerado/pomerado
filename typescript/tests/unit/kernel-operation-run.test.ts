@@ -614,6 +614,22 @@ describe("executeKernelOperation", () => {
     );
   });
 
+  it("lists a refusal's choices closest to the caller's value first, before cutting them", async () => {
+    const services = [...Array.from({ length: 120 }, (_, at) => `Service ${at}`), "Roofing"];
+    const refusing = defineOperation(
+      { input: Schema.Struct({ service: Schema.String }), output: Schema.String },
+      async ({ errors }) => {
+        throw new errors.InvalidInput("Not offered", { field: "service", available: services });
+      },
+    );
+    const { exit } = await run(
+      executeKernelOperation(refusing, { service: "roofers" }, { kernel: answeringKernel, sessionId: "s" }),
+    );
+    const refusal = Option.getOrThrow(failureOf(exit)) as { available?: readonly string[] };
+    expect(refusal.available?.[0]).toBe("Roofing");
+    expect(refusal.available).toHaveLength(100);
+  });
+
   it("runs a host's `first` in place of the script, with the script's run as its fallback", async () => {
     const script = defineOperation(
       { input: Schema.Struct({ query: Schema.String }), output: Schema.String },

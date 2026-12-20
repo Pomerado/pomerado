@@ -18,7 +18,7 @@
  * `lintSchemas` adds advisory checks of the declared schemas rather than the values
  * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`,
  * `fixed_field`, `required_item_field`). `lintOutput` never reports them, so a run's checks and
- * telemetry stay as they were.
+ * telemetry stay as they were. `lintChoices` checks the choices a refusal lists (`cut_choices`).
  */
 
 export const outputChecks = [
@@ -39,6 +39,7 @@ export const outputChecks = [
   "empty_field",
   "format_mismatch",
   "case_variant",
+  "cut_choices",
   "loose_text",
   "looser_than_input",
   "optional_where_input_required",
@@ -1504,6 +1505,30 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
 export type ReviewedOutputFinding = OutputFinding;
 
 /**
+ * The choices a refusal lists, flagged `cut_choices` when they look like part of the site's list:
+ * exactly 50 of them, as a page size makes, or 20 or more that start with a letter in A to Z order
+ * and stop before N, as a list read only to its first page or letters does. A list the site really
+ * ends there is right as it is, so it never blocks. A refusal keeps at most 100 choices, so 100
+ * alone says nothing.
+ */
+export const lintChoices = (choices: readonly unknown[]): OutputFinding[] => {
+  const letters = choices.flatMap((choice) =>
+    typeof choice === "string"
+      ? (/^[a-z]/u.exec(choice.normalize("NFKD").trimStart().toLowerCase())?.[0] ?? [])
+      : [],
+  );
+  const last = letters.at(-1) ?? "";
+  const early =
+    letters.length >= 20 &&
+    letters.every((letter, index) => index === 0 || letter >= (letters[index - 1] ?? "")) &&
+    (letters[0] ?? "") < last &&
+    last < "n";
+  return choices.length === 50 || early
+    ? [{ path: "available", check: "cut_choices", count: 1, blocking: false }]
+    : [];
+};
+
+/**
  * Applies the minter's overrides: a finding whose path and check an override names keeps its
  * place, with the override's reason, and no longer blocks. `blocking` lists what still refuses
  * publication, and `unmatched` each override that names no finding.
@@ -1552,6 +1577,8 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
     "is not in the form its field declares: a format date that is not YYYY-MM-DD, such as a timestamp or the site's own wording, a format date-time that is not ISO 8601 with an offset, a value in another notation than its description names (YYYY-MM-DD, ISO 8601 or ISO 4217), a currency field that is not a three-letter ISO 4217 code, or a timestamp with no offset, or a clock time such as 7:45 PM, alone or within the text of a field about a time such as \"Arrives 8:11-8:26 PM\", or 19:45 in a field named for a time of day, in a record that names no time_zone (a duration such as cook_time 1:30 is not one)",
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
+  cut_choices:
+    "lists exactly 50 choices, or 20 or more in A to Z order that stop before N, so it may be only part of the site's list, such as its first page: read the whole list before refusing a value",
   looser_than_input:
     "is declared looser than the input field of the same name: its enum or format pattern dropped, or a smaller minLength",
   optional_where_input_required:
