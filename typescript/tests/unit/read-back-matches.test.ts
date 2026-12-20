@@ -28,6 +28,21 @@ it("reads words ignoring case, accents and punctuation between letters", () => {
   expect(rankByWords("Joe’s Diner", ["joes diner"])).toEqual([1]);
 });
 
+it("matches a Korean, Chinese or Japanese word inside a compound below a whole one, and Latin words only whole", () => {
+  const [hand, foot, magnet] = rankByWords("젤 제거", ["손젤제거", "발젤제거", "자석젤", "펌"]);
+  expect(hand).toBe(foot);
+  expect(hand ?? 0).toBeGreaterThan(magnet ?? 0);
+  expect(magnet ?? 0).toBeGreaterThan(0);
+  expect(rankByWords("손젤제거", ["손젤 제거", "발젤 제거"])[0]).toBeGreaterThan(0);
+  const [middle, large, extra] = rankByWords("大杯", ["中杯", "大杯", "超大杯"]);
+  expect(middle).toBe(0);
+  expect(large ?? 0).toBeGreaterThan(extra ?? 0);
+  expect(extra ?? 0).toBeGreaterThan(0);
+  expect(readBackMatches("超大杯", "大杯")).toBe(false);
+  expect(rankByWords("Tシャツ", ["メンズTシャツ", "パンツ"])[0]).toBeGreaterThan(0);
+  expect(rankByWords("Bay", ["Bayside"])).toEqual([0]);
+});
+
 it("reads one date, one phone number or one amount however the page writes it", () => {
   expect(rankByWords("2026-11-05", ["Wed, Nov 4, 2026", "Thu, Nov 5, 2026", "5 November 2026", "Nov. 5th 2026"])).toEqual([
     0, 1, 1, 1,

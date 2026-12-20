@@ -537,7 +537,10 @@ export const sameText = (
  * hyphen, such as 1.5 or ACCT-0042, and a number with a sign before or after it, such as -5 or 5+,
  * each stay one word, so 12 never matches 123 or 1.2, 1234567.8 never matches 12345678, and 5
  * never matches -5. A run of single letters is one word, so U.S.A. matches USA. A standalone &
- * reads as and.
+ * reads as and. A word holding a letter of Korean, Chinese, Japanese or Thai, scripts written
+ * without spaces between words, also counts as half a word in a text whose words, joined with no
+ * space, contain it, so 젤 제거 and 젤제거 match 손젤제거, 손젤제거 matches 손젤 제거, and 大杯
+ * still matches 大杯 above 超大杯. A word of any other script matches only whole.
  *
  * Numbers must match exactly: a text whose words holding a digit, read as above, are not the
  * query's, the same ones in the same order, scores 0 whatever else it shares. So 125 Main St never
@@ -663,6 +666,11 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
   };
   const docs = texts.map(wordsOf);
   const asked = wordsOf(query);
+  // A word holding a letter of a script written without spaces between words, Korean, Chinese,
+  // Japanese or Thai, is also held, as half a word, by a text whose words joined with no space
+  // contain it, and weighs by the texts that hold it either way.
+  const unspacedScript = /[\p{scx=Hang}\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}]/u;
+  const spaceless = docs.map((doc) => doc.join(""));
   const k1 = 1.2;
   const b = 0.75;
   const holding = new Map<string, number>();
@@ -670,6 +678,10 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
   for (const doc of docs) {
     total += doc.length;
     for (const word of new Set(doc)) holding.set(word, (holding.get(word) ?? 0) + 1);
+  }
+  for (const word of new Set(asked)) {
+    if (unspacedScript.test(word))
+      holding.set(word, spaceless.filter((text) => text.includes(word)).length);
   }
   const average = docs.length === 0 ? 1 : Math.max(total / docs.length, 1e-9);
   const weight = (word: string) => {
@@ -681,9 +693,11 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const counts = new Map<string, number>();
     for (const word of doc) counts.set(word, (counts.get(word) ?? 0) + 1);
     const norm = k1 * (1 - b + (b * doc.length) / average);
+    const flat = doc.join("");
     let sum = 0;
     for (const word of asked) {
-      const count = counts.get(word) ?? 0;
+      const part = unspacedScript.test(word) && flat.includes(word) ? 0.5 : 0;
+      const count = counts.get(word) ?? part;
       if (count > 0) sum += (weight(word) * count * (k1 + 1)) / (count + norm);
     }
     return sum;
