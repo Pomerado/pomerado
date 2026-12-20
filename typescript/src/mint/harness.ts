@@ -1960,7 +1960,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * The latest screened instruction each refusal in `namedStepReasons`, or each registry refusal
        * the minter may fix, gave the minter, which a `host_refused` report sent back to its step
-       * repeats.
+       * repeats. A refusal that got none removes its reason's.
        */
       const namedStepInstructions = new Map<string, string>();
       /**
@@ -1970,6 +1970,42 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * its reason's.
        */
       const namedStepRationales = new Map<string, string>();
+      /**
+       * A refusal's text as the two maps above keep it: screened as the ledger's host refusals
+       * are, and capped. One that is blank, or whose screen fails, is none ("").
+       */
+      const stepText = (text: string | undefined) =>
+        text === undefined
+          ? Effect.succeed("")
+          : screenMintText(dependencies, text).pipe(
+              Effect.map((screened) => capped(screened.trim(), ledgerBounds.instructionChars)),
+              Effect.orElseSucceed(() => ""),
+            );
+      /** Keeps a refusal's text, or drops its reason's earlier one when it has none. */
+      const keepStep = (kept: Map<string, string>, reason: string, text: string) => {
+        if (text === "") kept.delete(reason);
+        else kept.set(reason, text);
+      };
+      /** Keeps core's instruction, from `stepText`, for a reason `namedStepInstructions` keeps. */
+      const keepStepInstruction = (reason: string | undefined, instruction: string) => {
+        if (
+          reason !== undefined &&
+          (namedStepReasons.has(reason) || registryStepReasons.has(reason))
+        )
+          keepStep(namedStepInstructions, reason, instruction);
+      };
+      /** Keeps a host refusal's review rationale for the ones `namedStepRationales` keeps. */
+      const keepStepRationale = (refusal: MintFailure) =>
+        Effect.gen(function* () {
+          if (refusal.reason === undefined) return;
+          keepStep(
+            namedStepRationales,
+            refusal.reason,
+            namedStepReasons.has(refusal.reason) || namesOwnStep(refusal)
+              ? yield* stepText(refusal.review?.rationale)
+              : "",
+          );
+        });
       /**
        * The latest finish_build sent again, unchanged, a submission the host had already refused,
        * after a finish_build got past that refusal to Guardian's review: the same refusal, which
@@ -2908,36 +2944,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           if (pending === undefined) return yield* settled;
           const parsed = settled._tag === "Left" ? undefined : decodeJsonObject(settled.right);
           // A refusal keeps the instruction its answer gave the minter, so a later review reads
-          // what the refusal requires: screened as the ledger's host refusals are, and capped. A
-          // screen that fails keeps none.
+          // what the refusal requires.
           const told = parsed?._tag === "Right" ? parsed.right.instruction : undefined;
           const instruction =
-            pending.outcome !== "refused" || typeof told !== "string"
-              ? undefined
-              : yield* screenMintText(dependencies, told).pipe(
-                  Effect.map((screened) => capped(screened.trim(), ledgerBounds.instructionChars)),
-                  Effect.orElseSucceed(() => undefined),
-                );
-          const registryStep =
-            pending.reason !== undefined && registryStepReasons.has(pending.reason);
-          if (
+            pending.outcome !== "refused" || typeof told !== "string" ? "" : yield* stepText(told);
+          keepStepInstruction(
+            pending.reason,
             pending.reason !== undefined &&
-            (namedStepReasons.has(pending.reason) || registryStep)
-          ) {
-            if (
-              instruction === undefined ||
-              instruction === "" ||
-              (registryStep &&
-                parsed?._tag === "Right" &&
-                // A tool another publication advanced may end the build, as its instruction says.
-                (parsed.right.fixRequired !== true ||
-                  parsed.right.registryIssue === "generation_moved"))
-            )
-              namedStepInstructions.delete(pending.reason);
-            else namedStepInstructions.set(pending.reason, instruction);
-          }
+              registryStepReasons.has(pending.reason) &&
+              parsed?._tag === "Right" &&
+              // A tool another publication advanced may end the build, as its instruction says.
+              (parsed.right.fixRequired !== true ||
+                parsed.right.registryIssue === "generation_moved")
+              ? ""
+              : instruction,
+          );
           const decision = yield* recordDecision(
-            instruction === undefined || instruction === "" ? pending : { ...pending, instruction },
+            instruction === "" ? pending : { ...pending, instruction },
           );
           if (settled._tag === "Left") return yield* settled;
           return parsed === undefined || parsed._tag === "Left"
@@ -8167,31 +8190,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         }),
                         other.review === undefined ? undefined : yield* minterReview(other.review),
                       );
-                      // An earlier refusal's rationale never stands for this one.
-                      if (other.reason !== undefined) namedStepRationales.delete(other.reason);
-                      // A listed refusal that names its fix keeps that fix on record as the
-                      // refusal it answers with does, for a host_refused report on it.
-                      if (known !== undefined) {
-                        if (other.reason !== undefined && namedStepReasons.has(other.reason)) {
-                          const told = yield* screenMintText(dependencies, known.instruction).pipe(
-                            Effect.map((screened) =>
-                              capped(screened.trim(), ledgerBounds.instructionChars),
-                            ),
-                            Effect.orElseSucceed(() => ""),
-                          );
-                          if (told === "") namedStepInstructions.delete(other.reason);
-                          else namedStepInstructions.set(other.reason, told);
-                        }
-                        return known.reply;
-                      }
+                      // Each keeps the step it names as the refusal it answers with does, for a
+                      // host_refused report on it.
+                      keepStepInstruction(
+                        other.reason,
+                        known === undefined ? "" : yield* stepText(known.instruction),
+                      );
+                      yield* keepStepRationale(other);
+                      if (known !== undefined) return known.reply;
                       if (other.review?.rationale === undefined)
                         return { code: other.code, reason: other.reason };
                       const instruction = capped(
                         (yield* screenRationale(other.review.rationale)).trim(),
                         ledgerBounds.instructionChars,
                       );
-                      if (other.reason !== undefined && namesOwnStep(other))
-                        namedStepRationales.set(other.reason, instruction);
                       return { code: other.code, reason: other.reason, instruction };
                     }),
                 );
@@ -8223,27 +8235,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 // The review as the minter reads it, screened once for every reply below.
                 const review =
                   error.review === undefined ? undefined : yield* minterReview(error.review);
-                if (
-                  error.code === "PublicationUnavailable" &&
-                  error.reason !== undefined &&
-                  (namedStepReasons.has(error.reason) || namesOwnStep(error))
-                ) {
-                  // Screened on its own, so a screen that fails keeps no rationale rather than
-                  // the delivery notice the minter's copy of the review takes in its place.
-                  const rationale =
-                    error.review === undefined
-                      ? ""
-                      : yield* screenMintText(dependencies, error.review.rationale).pipe(
-                          Effect.map((screened) =>
-                            capped(screened.trim(), ledgerBounds.instructionChars),
-                          ),
-                          Effect.orElseSucceed(() => ""),
-                        );
-                  if (rationale === "") namedStepRationales.delete(error.reason);
-                  else namedStepRationales.set(error.reason, rationale);
-                } else if (error.code === "PublicationUnavailable" && error.reason !== undefined)
-                  // One its host no longer marks clears an earlier marked one's rationale.
-                  namedStepRationales.delete(error.reason);
+                if (error.code === "PublicationUnavailable") yield* keepStepRationale(error);
                 if (review !== undefined)
                   yield* recordDenial({
                     review: "publication",
