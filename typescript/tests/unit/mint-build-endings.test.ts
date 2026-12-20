@@ -1972,6 +1972,28 @@ it("names the next step after finish_build names no receipt, and takes host_refu
   });
 });
 
+// Once a finish_build reached Guardian and was denied, a later one naming a run that is no receipt
+// makes no host refusal: Guardian's denial is what stops the build, so host_refused is refused.
+it("takes no host_refused on a receipt refusal while Guardian's denial of a publication stands", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        finishAs(0),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(guardianCorrection) },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[3], "finish")).toMatchObject({ reason: "missing_receipt" });
+  expect(resultOf(f.requests[4], "first")).toMatchObject({ reason: "host_not_refused" });
+  expect(resultOf(f.requests[5], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
+});
+
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
 it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {

@@ -1867,8 +1867,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * update the host refused, a step a host source rule refused before it ran, until a later
        * live step passes it, a step its preflight refused and marked `hostRefusal`, a repair's act
        * step held at a commit step, or a download over its file caps, until a later example or act
-       * step settles without one. A `host_refused` block stands on it. A later finish_build that gets past the host's checks
-       * to Guardian's review clears it, setting `hostRefusalPassed`.
+       * step settles without one. A `host_refused` block stands on it. A later finish_build that
+       * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
       let hostRefused = recovered?.hostRefused === true;
       /**
@@ -7727,12 +7727,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     : !evidence.resultRef
                       ? "missing_protected_result"
                       : "wrong_execution_purpose";
-                // A host check refusing the step, which names the run that fixes it.
+                // A host check refusing the step, which names the run that fixes it, unless
+                // Guardian denied a publication since: its decision is then what stops the build.
+                const counted = publicationDenial === undefined;
                 pendingDecision = {
                   ...hostRefusalDecision(reason, evidence?.executionId, buildEffect === "write"),
-                  hostChecksRefused: true,
+                  hostChecksRefused: counted,
                 };
-                refuseByHost({ source: "publication", code: "PublicationUnavailable", reason });
+                if (counted)
+                  refuseByHost({ source: "publication", code: "PublicationUnavailable", reason });
                 yield* diagnose({
                   phase: "publication",
                   code: "PublicationUnavailable",
