@@ -1337,7 +1337,7 @@ describe("the publication policy", () => {
   });
 
   // A caller's number limit beyond a stepped scale's end, or between its steps, can still be
-  // applied in a read: the scale's end or the nearest step inside the bound answers it. Refusing
+  // applied in a read: the exact number where the site takes it, otherwise a step. Refusing
   // it as invalid input is a wrong failure.
   it("finds a read's InvalidInput thrown on a number limit a stepped scale can apply", () => {
     const wrongFailure = publicationOutputPolicy.slice(
@@ -1345,7 +1345,7 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: prefer setting the scale's end when it keeps every result inside the limit, or the nearest step inside the caller's bound, and returning the applied value, and otherwise returning no results and saying why.",
+      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: its fix sets the caller's number where the site takes it, and otherwise a step as Unapplied supplied input allows, returning no results and saying why when none fits.",
     );
   });
 

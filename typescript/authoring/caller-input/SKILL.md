@@ -93,8 +93,8 @@ separately are both applied as given, even when they're far apart.
      as a possible change, never retried. Never let an answer to a question make a filter, sort,
      date or other value that narrows the results optional or lookup-only.
      `errors.LocationNotApplied` is an older name for the same error; write `InputNotApplied`.
-     Not this error: a number on a stepped scale set to the nearest step inside the caller's
-     bound and returned as applied, a filter group the page disables reported as not offered, a
+     Not this error: a number on a stepped scale set to a step as the search skill says and
+     returned as applied, a filter group the page disables reported as not offered, a
      broader choice that covers the value, a search query the site corrected or rewrote,
      returned with `applied_query` and `query_corrected` (core and search skills), or a value a
      write typed that the site rewrote before any save, kept and reported as the writes skill

@@ -43,11 +43,14 @@ inputs use (see "Apply and read back").
   site gives, saying so in the description. A control the site has but the tool could not find,
   open or operate makes it throw `OperationFailure`.
 - A price or other numeric range is a number, never a label to match: a slider's labels and
-  steps often change with the result set. Set the nearest step inside the caller's bound (down
-  for a maximum, up for a minimum), the range's end for a value outside it, read the applied
-  bound back and return it beside the results (core skill, "Configure, then read"). Use the
-  range's end only when it keeps every result inside the caller's bound, and otherwise return no
-  results and say why.
+  steps often change with the result set. Set the caller's exact number wherever the site takes
+  one, even only in the URL or data request it uses for the range. Where it takes only steps, set
+  the nearest step past the caller's bound (up for a maximum, down for a minimum, or none when no
+  step lies past it) and drop the rows past the caller's number; only where the rows don't show
+  that number, set the nearest step inside the bound instead, or return no results and say why
+  when none is. Read the applied bound back (core skill, "Configure, then read") and return the
+  bound the results meet beside them; when it is narrower than the caller's, return both and say
+  the results are a subset.
   For a range slider, prefer setting its value in one move and waiting once for the results, not
   after each step.
 - A filter group the page disables for this result set, such as a price filter when only one

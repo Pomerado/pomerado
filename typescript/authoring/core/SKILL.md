@@ -826,11 +826,11 @@ that depends on them:
    - When the page shows why an item isn't available now, refuse with that reason as the page
      states it.
    - A number on a scale the site steps, such as a price range slider or price boxes, is a
-     number, not a choice: never refuse it because no label matches. Set the nearest step inside
-     the caller's bound, down for a maximum and up for a minimum, so a maximum of 47 on steps of
-     10 applies 40, never 50; use the control's end when the value is outside its range. Read the
-     applied value back and return it, such as `applied_max_price`, beside the results. The rule above for a value
-     the page does not offer covers choice lists only.
+     number, not a choice: never refuse it because no label matches, and never narrow it
+     silently. Set the caller's exact number wherever the site takes one, and otherwise a step as
+     the search skill says. Read the applied value back and return the bound the results meet,
+     such as `applied_max_price`, beside them. The rule above for a value the page does not offer
+     covers choice lists only.
 3. Confirm. After a step that changed a choice, read it back from the page's selected state and
    wait for the values that depend on it with `waitForChange`, passing that step as `action`:
    changed, or confirmed unchanged once the page's loading sign came and went; a value read
