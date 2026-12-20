@@ -405,6 +405,8 @@ describe("spellingsOf", () => {
   test("reads a Roman numeral as its number, either way", () => {
     expect(rankForms([choice("StarCraft"), choice("StarCraft 2")], "StarCraft II")).toMatchObject({ status: "picked", index: 1 });
     expect(rankForms([choice("Rocky"), choice("Rocky IV")], "Rocky 4")).toMatchObject({ status: "picked", index: 1 });
+    // A lone I, V or X, and XX, also stand for letters or sizes, so they stay as written.
+    expect(spellingsOf("X-Large")).toEqual(["X-Large"]);
   });
 
   test("reads a state code only where a place ends the value, before a postal code or country at most", () => {
@@ -444,6 +446,13 @@ describe("closestFirst", () => {
     expect(closestFirst(labels, "Example Fifth", rankByWords)[0]).toBe("Example Fifth Plaza");
     expect(closestFirst(labels, "", rankByWords)).toEqual(labels);
     expect(closestFirst(["B", "A"], "zzz", () => [0, 0])).toEqual(["B", "A"]);
+  });
+
+  test("puts a label alike but for a numeral or word ending next after one as written", () => {
+    const games = ["Dota 2", "StarCraft 2"];
+    expect(closestFirst(games, "StarCraft II", rankByWords)).toEqual(["StarCraft 2", "Dota 2"]);
+    const trades = ["Plumbing", "Roofing", "Roofers"];
+    expect(closestFirst(trades, "roofers", rankByWords)).toEqual(["Roofers", "Roofing", "Plumbing"]);
   });
 });
 

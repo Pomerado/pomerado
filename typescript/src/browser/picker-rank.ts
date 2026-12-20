@@ -645,8 +645,11 @@ export const rankChoices = (
 /**
  * `labels` with those closest to `query` first, by `score` (such as `rankByWords`, which scores
  * every label against the query at once), keeping the given order among equal scores, so the
- * options nearest a value the picker lacks survive a cap on how many a refusal lists. An empty
- * query keeps the given order.
+ * options nearest a value the picker lacks survive a cap on how many a refusal lists. A label also
+ * scores, a little below as written, with each word of it and of the query in a simple form: a
+ * Roman numeral from II to XIX as its number, and a final er, ers, ing, ings or s dropped where
+ * three letters or more stay, so StarCraft 2 comes near StarCraft II and Roofing near roofers. An
+ * empty query keeps the given order.
  */
 export const closestFirst = (
   labels: readonly string[],
@@ -654,9 +657,21 @@ export const closestFirst = (
   score: (query: string, texts: readonly string[]) => readonly number[],
 ): string[] => {
   if (String(query ?? "").trim() === "" || labels.length < 2) return [...labels];
+  const romans = "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix".split(" ");
+  const simple = (text: string) =>
+    text.toLowerCase().replace(/\p{L}+/gu, (word) => {
+      const at = romans.indexOf(word);
+      const stem = word.replace(/(?:ers?|ings?|s)$/u, "");
+      return word.length > 1 && at >= 0 ? String(at + 1) : stem.length >= 3 ? stem : word;
+    });
   const scores = score(query, labels);
+  const alike = score(simple(query), labels.map(simple));
   return labels
-    .map((label, index) => ({ label, index, score: scores[index] ?? 0 }))
+    .map((label, index) => ({
+      label,
+      index,
+      score: Math.max(scores[index] ?? 0, (alike[index] ?? 0) * 0.9),
+    }))
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map(({ label }) => label);
 };

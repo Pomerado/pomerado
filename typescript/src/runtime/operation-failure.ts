@@ -7,6 +7,8 @@ import type { Dispatch } from "./errors.js";
 import type { BrowserActionTimeout } from "./browser-action-timeout.js";
 import { DialogFailure } from "./dialogs.js";
 import { ScriptInputFailure } from "./script-input.js";
+import { closestFirst } from "../browser/picker-rank.js";
+import { rankByWords } from "./text.js";
 
 /** Kernel's `stderr` for a failed call: the JavaScript stack of the call's own code. */
 class KernelCallStack extends Error {
@@ -111,17 +113,17 @@ const boundedChoice = (choice: unknown): RefusalChoice | undefined => {
       };
 };
 
-/** Up to the most choices a detail lists, each bounded (`boundedChoice`). */
-const boundedChoices = (detail: unknown) => {
+/** Every choice a detail lists, each bounded (`boundedChoice`). */
+const givenChoices = (detail: unknown) => {
   const available: unknown =
     typeof detail === "object" && detail !== null ? Reflect.get(detail, "available") : undefined;
   return Array.isArray(available)
-    ? available
-        .map(boundedChoice)
-        .filter((choice) => choice !== undefined)
-        .slice(0, maximumRefusalChoices)
+    ? available.map(boundedChoice).filter((choice) => choice !== undefined)
     : [];
 };
+
+/** Up to the most choices a detail lists, each bounded (`boundedChoice`). */
+const boundedChoices = (detail: unknown) => givenChoices(detail).slice(0, maximumRefusalChoices);
 
 /**
  * A choice as anyone but the account's owner reads it: one from the account by its masked label,
@@ -194,13 +196,49 @@ class InputRejected extends Error {
   constructor(message: string, detail?: ScriptRefusalDetail) {
     super(message.slice(0, 4096));
     const bounded = boundedRefusalDetail(detail);
-    const choices = boundedChoices(detail);
+    const given = givenChoices(detail);
+    const choices = given.slice(0, maximumRefusalChoices);
     if (bounded.field !== undefined) this.field = bounded.field;
     if (choices.length > 0) this.available = choices;
     else if (bounded.field !== undefined && offersNone(detail)) this.available = [];
     if (bounded.kind !== undefined) this.kind = bounded.kind;
+    if (given.length > choices.length) wholeLists.set(this, given);
   }
 }
+
+/** A refusal's every choice, kept only while it lists more than the most it keeps. */
+const wholeLists = new WeakMap<InputRejected, readonly RefusalChoice[]>();
+
+/**
+ * A refusal given more choices than it keeps with them again, those closest to the caller's value
+ * for the input it names first, by `closestFirst` with `rankByWords`, then cut to the most it
+ * lists, so a choice near that value past the first 100 the tool listed still reaches the caller.
+ * The value is the caller's top-level input the refusal's `field` names, when it is text. The
+ * runner calls it with the run's input when the run fails; any other error stays as it is.
+ */
+export const closestRefusal = <E>(error: E, input: unknown): E => {
+  const whole = error instanceof InputRejected ? wholeLists.get(error) : undefined;
+  const field = error instanceof InputRejected ? error.field : undefined;
+  const value: unknown =
+    field !== undefined && typeof input === "object" && input !== null
+      ? Reflect.get(input, field)
+      : undefined;
+  if (whole === undefined || typeof value !== "string") return error;
+  const byText = new Map<string, RefusalChoice[]>();
+  for (const choice of whole) {
+    const text = typeof choice === "object" ? choice.label : String(choice);
+    const same = byText.get(text);
+    if (same === undefined) byText.set(text, [choice]);
+    else same.push(choice);
+  }
+  const ranked = closestFirst([...byText.keys()], value, rankByWords);
+  Reflect.set(
+    error as object,
+    "available",
+    ranked.flatMap((text) => byText.get(text) ?? []).slice(0, maximumRefusalChoices),
+  );
+  return error;
+};
 
 /** The longest site message an unapplied input's detail may carry. */
 export const maximumSiteMessageLength = 1000;
