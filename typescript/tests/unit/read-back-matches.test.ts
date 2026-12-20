@@ -28,14 +28,18 @@ it("reads words ignoring case, accents and punctuation between letters", () => {
   expect(rankByWords("Joe’s Diner", ["joes diner"])).toEqual([1]);
 });
 
-it("matches a Korean, Chinese or Japanese word inside a compound, and Latin words only whole", () => {
+it("matches a Korean, Chinese or Japanese word inside a compound below a whole one, and Latin words only whole", () => {
   const [hand, foot, magnet] = rankByWords("젤 제거", ["손젤제거", "발젤제거", "자석젤", "펌"]);
   expect(hand).toBe(foot);
   expect(hand ?? 0).toBeGreaterThan(magnet ?? 0);
   expect(magnet ?? 0).toBeGreaterThan(0);
   expect(rankByWords("손젤제거", ["손젤 제거", "발젤 제거"])[0]).toBeGreaterThan(0);
-  expect(rankByWords("剪发", ["男士剪发", "染发"])).toEqual([1, 0]);
-  expect(rankByWords("カット", ["メンズカット", "カラー"])).toEqual([1, 0]);
+  const [middle, large, extra] = rankByWords("大杯", ["中杯", "大杯", "超大杯"]);
+  expect(middle).toBe(0);
+  expect(large ?? 0).toBeGreaterThan(extra ?? 0);
+  expect(extra ?? 0).toBeGreaterThan(0);
+  expect(readBackMatches("超大杯", "大杯")).toBe(false);
+  expect(rankByWords("Tシャツ", ["メンズTシャツ", "パンツ"])[0]).toBeGreaterThan(0);
   expect(rankByWords("Bay", ["Bayside"])).toEqual([0]);
 });
 
