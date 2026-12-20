@@ -278,6 +278,16 @@ describe("rankChoices", () => {
     expect(rankListed(listed, "Zorb150")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "words" });
   });
 
+  test("a Korean, Chinese or Japanese word inside a compound name matches after whole words, keeping numbers", () => {
+    expect(rank([choice("남성컷"), choice("여성컷"), choice("펌")], "컷")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "compound" });
+    const gels = [choice("손젤제거"), choice("자석젤"), choice("손젤(컬러만)")];
+    expect(rank(gels, "젤 제거")).toEqual({ status: "picked", index: 0, rank: "compound" });
+    expect(rank(gels, "젤제거")).toEqual({ status: "picked", index: 0, rank: "compound" });
+    expect(rank([choice("中杯"), choice("超大杯"), choice("大杯")], "大杯")).toEqual({ status: "picked", index: 2, rank: "exact" });
+    expect(rank([choice("12인세트")], "2인")).toEqual({ status: "missing" });
+    expect(rank([choice("Bayside")], "Bay")).toEqual({ status: "missing" });
+  });
+
   test("an empty or blank value matches nothing", () => {
     expect(rank([choice("Anything"), choice("")], "")).toEqual({ status: "missing" });
     expect(rank([choice("Anything")], "   ")).toEqual({ status: "missing" });

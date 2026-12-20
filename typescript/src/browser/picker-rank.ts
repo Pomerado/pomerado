@@ -15,7 +15,7 @@ export interface PickerChoice {
 }
 
 /** How closely the winning option matched, best first. */
-export const pickerRanks = ["exact", "normalized", "folded", "leading", "place", "alike", "words", "allWords", "anyOrder", "stem", "extraWords", "searched"] as const;
+export const pickerRanks = ["exact", "normalized", "folded", "leading", "place", "alike", "words", "allWords", "anyOrder", "compound", "stem", "extraWords", "searched"] as const;
 export type PickerRank = (typeof pickerRanks)[number];
 
 /** The ranks that name the value itself, written another way at most: a write picks only these. */
@@ -84,8 +84,12 @@ export type PickerRanking =
  * letters, at least two fewer than the spelling's, starts with its first letter and holds the rest
  * of its letters in order, such as Plz for Plaza, Sta for Station, Blvd for Boulevard or NW for
  * Northwest. Only the name's word is ever the short one, so a spelling's UK never matches Ukraine
- * nor Oak Oakwood, and a part matched only through short words never counts. Then, only with
- * `options.stem`, a name whose words pair one
+ * nor Oak Oakwood, and a part matched only through short words never counts. Then, for a spelling
+ * with a word holding a letter of Korean, Chinese, Japanese or Thai, scripts written without
+ * spaces between words, a name whose words, joined with no space, hold each such word, that hold
+ * each other word whole, and whose words holding a digit are the spelling's, in order, as
+ * `rankByWords` reads a compound (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never
+ * 12인세트 for 2인). Then, only with `options.stem`, a name whose words pair one
  * for one, in order, with a spelling's (`stem`), as a read asks for and a write never does. Two
  * words pair when they are equal, or when both are Latin letters only and the shorter, of five or
  * more letters, is the whole start of the longer, such as Dentist and Dentistry or Dentists and
@@ -270,6 +274,8 @@ export const rankChoices = (
     joined: once(joined),
     amount: once((text: string) => options.units?.(text)),
   };
+  // A letter of a script written without spaces between words, as `rankByWords` reads one.
+  const unspaced = /[\p{scx=Hang}\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}]/u;
   // Two words pair when they are equal, or when both are Latin letters only and the shorter, of
   // five or more letters, is the whole start of the longer.
   const latin = /^\p{Script=Latin}+$/u;
@@ -520,6 +526,24 @@ export const rankChoices = (
         return choice.names.some((name) => {
           const { parts } = named.parted(name);
           return wants.some((want) => covers(want.all, want.numbers, parts));
+        });
+      },
+      true,
+    ],
+    [
+      "compound",
+      (choice, list) => {
+        const wants = wordLists(list).filter((want) => want.some((word) => unspaced.test(word)));
+        const numbers = (each: readonly string[]) =>
+          each.filter((word) => /\p{N}/u.test(word)).join(" ");
+        return choice.names.some((name) => {
+          const have = named.words(name);
+          const flat = have.join("");
+          return wants.some(
+            (want) =>
+              numbers(want) === numbers(have) &&
+              want.every((word) => (unspaced.test(word) ? flat.includes(word) : have.includes(word))),
+          );
         });
       },
       true,
