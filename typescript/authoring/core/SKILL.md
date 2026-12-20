@@ -1135,7 +1135,8 @@ handle a greyed-out choice the input asked for as "Configure, then read" says; a
 `Error` named `OutcomeWaitFailure` whose message says what each outcome matched, which progress
 signs it saw and when progress stopped: `outcome_ambiguous` when the winning locator matches more
 than one element, unless more than one is visible and the visible ones all read the same text or,
-in the wait whose `action` is a commit's click, are all new since it while no other outcome shows (read
+while no other outcome shows, every match is visible, except in the wait whose `action` is a
+commit's click, where the visible ones must instead all be new since it (read
 such an answer's text from `waitForOutcomeResult`'s `evidence`, or scope the locator to one element before acting on it or reading inside it);
 `outcome_unknown` when the page stops progressing for `noProgressMs` (8 s)
 while showing none of the answers; and `outcome_timeout` when it is still progressing at
@@ -1202,7 +1203,7 @@ click it or to wait for readiness: collapsed menus often hold an earlier hidden
 match. Scope a role locator to its evidenced container and to visible elements,
 for example `nav.getByRole("link", { name: /log in/i }).filter({ visible: true })`,
 then check that exactly one element matches; `waitForOutcome` checks it for the outcome it
-returns unless its visible matches all read the same text, or all came after a commit's click while no other outcome shows. Links that open the same other page count as one match, as `waitForReady` does: act on the first visible one. When several candidates remain, inspect them and choose by evidence such as
+returns only as its `outcome_ambiguous` rule says, so count the matches before reading or acting inside that outcome's locator. Links that open the same other page count as one match, as `waitForReady` does: act on the first visible one. When several candidates remain, inspect them and choose by evidence such as
 section, accessible name and destination before clicking or waiting. When the page shows a control or item more
 than once, prefer scoping the read and the click to the container of the requested item or offer, else the
 first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more
