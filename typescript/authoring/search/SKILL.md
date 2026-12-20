@@ -25,7 +25,9 @@ filters", "More" or "Show all" button (core skill, the input schema). Make every
 control that narrows, orders or configures the results an optional input wired to its control,
 such as cabin class (economy or first) on a flight search, even one the request never names and
 whether or not you ask about it, since callers of the tool can set it; ask about one only as
-`AGENTS.md` ("Try hard, then ask") allows, and left unset it keeps the page's default. Leave out
+`AGENTS.md` ("Try hard, then ask") allows, and left unset it keeps the page's default. A filter
+the site turns on by default, other than a safety default (below), is such a control too: an
+optional input defaulting to the site's setting, never a setting the tool keeps silently. Leave out
 only controls unrelated to the purpose, which change neither which results come back nor their
 order, such as a layout or language switch. A safety default (core skill, "Safety defaults") is not
 an input either, and the tool turns it off. Nor is a filter, sort or location the request, the caller or
@@ -138,7 +140,10 @@ page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search
 that applied every input and got the site's no-results message returns an empty list, never an
-error, unless other evidence on the same page contradicts it. The site's own error page or error
+error, unless other evidence on the same page contradicts it. A caller's place or name the site
+didn't recognize is not that: search the site's own suggestion for it, returned as
+`applied_query` with `query_corrected` true, or refuse with its suggestions as `available`, never
+an empty list that doesn't say why. The site's own error page or error
 banner, or an error status or error body from any data
 request the page depends on, is a failure: throw `OperationFailure` naming what the site showed,
 never an empty list or a success built from it. When such a reply is itself the site's

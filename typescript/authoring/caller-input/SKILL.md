@@ -137,6 +137,8 @@ separately are both applied as given, even when they're far apart.
      differs from the caller's value: prefer `InvalidInput`, with `field` that input and
      `available` that record as the input takes it, over `InputNotApplied`, which is for a valid
      value the page didn't apply. Don't return that record's data as the caller's answer.
+   - A refusal because several records match the caller's value lists each one with its name,
+     never a bare id alone, so the caller can pick.
    - When the site itself says no to a valid request, such as an item out of stock, return the
      writes skill's refusal quoting the site.
    - A write whose steps may have changed the site and then failed or could not confirm the
