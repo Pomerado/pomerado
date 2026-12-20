@@ -69,9 +69,9 @@ separately are both applied as given, even when they're far apart.
      `available` lists only values the caller could send back unchanged in that field, each on
      its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
-     or picker. When those choices are ids, prefer giving each one's name in the message, plus
-     whatever tells near-duplicates apart. In any list of choices a result returns, prefer
-     pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
+     or picker. When those choices are ids, give each one's name beside it in the message, never a
+     bare id alone, plus whatever tells near-duplicates apart, so the caller can pick. In any
+     list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
      option taken from the
      caller's own account goes in `available` as `{ label, accountSpecific: true, maskedLabel }`,
      marked as a question's option is ("Declare, read, ask", step 3). When the page refuses the
@@ -137,8 +137,6 @@ separately are both applied as given, even when they're far apart.
      differs from the caller's value: prefer `InvalidInput`, with `field` that input and
      `available` that record as the input takes it, over `InputNotApplied`, which is for a valid
      value the page didn't apply. Don't return that record's data as the caller's answer.
-   - A refusal because several records match the caller's value lists each one with its name,
-     never a bare id alone, so the caller can pick.
    - When the site itself says no to a valid request, such as an item out of stock, return the
      writes skill's refusal quoting the site.
    - A write whose steps may have changed the site and then failed or could not confirm the

@@ -2175,7 +2175,7 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them, a line with no quantity control or price included, rather than as an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
   );
   expect(text("caller-input")).toContain(
-    "When those choices are ids, prefer giving each one's name in the message, plus whatever tells near-duplicates apart. In any list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart.",
+    "When those choices are ids, give each one's name beside it in the message, never a bare id alone, plus whatever tells near-duplicates apart, so the caller can pick. In any list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart.",
   );
 });
 

@@ -7,7 +7,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "core",
   ],
   [
-    "205dfa783a070afe2f33ead367b6a9aa0930204f301e60a5335d46c477d33ce4",
+    "f02e6f3cfcb76f7cc23851c25de5924cc5beae0b15818bc459e07a7dd1f048fc",
     "search",
   ],
   [
@@ -35,7 +35,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "cart",
   ],
   [
-    "447b2bc35bef2540aea04ef01d29cc29ad15e6543a5a0a483487dfb9d6a732a0",
+    "b81657f98add8490bfa7ae724ff4d26d8767b2be01066330d6e40ba64414246c",
     "caller-input",
   ],
   [
@@ -77,7 +77,7 @@ exports[`renders the pinned standalone input-feedback instructions 1`] = `
 exports[`renders the search URL fast path only when a host turns it on 1`] = `
 [
   [
-    "a70976a803aded1d32a1b91ef7d28ad27ad154a7dbd9d9d9c3f3c241afc2d6b8",
+    "8ed1ee91c02e65120e52dd8d54d697bbfdc052e39275981c6818ccbe8c866e63",
     "search",
   ],
   [
