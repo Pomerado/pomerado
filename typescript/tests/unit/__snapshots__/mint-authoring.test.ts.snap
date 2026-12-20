@@ -7,7 +7,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "core",
   ],
   [
-    "c578fd6581f8eb7a33d8b89650b3efa821ce924baef86b1946bf7cfc20f34814",
+    "98940df017f3081e46e5afdd608fee1475d054bfff4b7caaef16072d06654c70",
     "search",
   ],
   [
@@ -77,7 +77,7 @@ exports[`renders the pinned standalone input-feedback instructions 1`] = `
 exports[`renders the search URL fast path only when a host turns it on 1`] = `
 [
   [
-    "c68479342e6c9b63c9b34d0e9396a6ae8a1d1bd6ce6ed9e1190702c1999a9f1c",
+    "3214b84bc94cdfab4d6f52bf59ac3f37c18c2a96a64e76f59896a7ffb8917fcd",
     "search",
   ],
   [

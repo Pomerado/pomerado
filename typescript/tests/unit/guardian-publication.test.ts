@@ -1349,6 +1349,19 @@ describe("the publication policy", () => {
     );
   });
 
+  // The search skill leaves a stepped control unset when no step lies past the caller's bound,
+  // such as a maximum above the scale's top step, and drops the rows past the caller's number.
+  // The review allows that too, so it never refuses the page's default results there.
+  it("allows a stepped number limit left unset when no step lies past it", () => {
+    const unappliedSupplied = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Unapplied supplied input:"),
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+    );
+    expect(unappliedSupplied).toContain(
+      "a number limit the site takes only in steps set to the nearest step past the caller's bound, or left unset when no step lies past it, with the rows past the caller's number dropped",
+    );
+  });
+
   // A check that needs the page to show something a correct run may not show, or that stops on
   // what neither the caller asked for nor the tool changes for anything but a problem the page
   // shows, stops correct runs in every kind of tool; so does a write's check on page state its

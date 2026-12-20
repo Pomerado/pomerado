@@ -46,11 +46,11 @@ inputs use (see "Apply and read back").
   steps often change with the result set. Set the caller's exact number wherever the site takes
   one, even only in the URL or data request it uses for the range. Where it takes only steps, set
   the nearest step past the caller's bound (up for a maximum, down for a minimum, or none when no
-  step lies past it) and drop the rows past the caller's number; only where the rows don't show
-  that number, set the nearest step inside the bound instead, or return no results and say why
-  when none is. Read the applied bound back (core skill, "Configure, then read") and return the
-  bound the results meet beside them; when it is narrower than the caller's, return both and say
-  the results are a subset.
+  step lies past it) and drop the rows past the caller's number, with `total_results` null since
+  the site's count includes them; only where the rows don't show that number, set the nearest
+  step inside the bound instead, or return no results and say why when none is. Read the applied
+  bound back (core skill, "Configure, then read") and return the bound the results meet beside
+  them; when it is narrower than the caller's, return both and say the results are a subset.
   For a range slider, prefer setting its value in one move and waiting once for the results, not
   after each step.
 - A filter group the page disables for this result set, such as a price filter when only one
@@ -65,7 +65,7 @@ inputs use (see "Apply and read back").
 
 On every run, set each input the site has a control for through that control, or through the URL
 or data request the site itself uses for it when the control is unreliable (testing skill), never
-by filtering the returned rows, then read it back from the site's committed state: the
+by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 applied-filter chips, the selected sort, an option the site shows selected, or the results header.
 A URL naming the input does not show it applied. When a filter did not apply, the tool throws
 `InputNotApplied` naming it (caller-input skill), so the run fails; it never returns
