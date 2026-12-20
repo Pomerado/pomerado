@@ -569,6 +569,14 @@ describe("batchFetch in the page", () => {
     },
   );
 
+  it("reads a text answer that is not UTF-8 in the charset it declares", async () => {
+    const latin1 = Uint8Array.from([0x4d, 0xf6, 0x62, 0x65, 0x6c]);
+    const headers = { "content-type": "text/plain; charset=ISO-8859-1" };
+    vi.stubGlobal("fetch", async () => new Response(latin1, { headers }));
+    const answer = await runBatchFetch([{ url: itemUrl(0), as: "text" }]);
+    expect(answer.results[0]).toMatchObject({ ok: true, data: "Möbel" });
+  });
+
   it("returns results in input order and stops at a block, marking the rest not sent", async () => {
     const site = scriptedSite((url) =>
       url === itemUrl(6)
