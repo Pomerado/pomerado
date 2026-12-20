@@ -1421,7 +1421,8 @@ describe("the publication policy", () => {
     );
   });
 
-  // A search tool's own matching of the site's result rows drops the site's real matches, a
+  // A search tool's own matching of the site's result rows drops the site's real matches, or a
+  // lookup's swaps the site's one right result for a shorter search's rows and refuses, a
   // refusal listing choices its field refuses offers nothing a caller could send back, and a money
   // field the site shows meaning something else misleads a caller who acts on it.
   it("finds own matching of result rows, refused choices and a misread amount", () => {
@@ -1432,6 +1433,9 @@ describe("the publication policy", () => {
       );
     expect(rule("Own picker:", "Own address match:")).toContain(
       "It is also this finding when source drops rows of a search's results from the list it returns because they fail matching of its own against the caller's text, instead of ranking them with `rankChoices` with `spellingsOf`, or returns an empty list when none matches cleanly instead of the site's rows, in the site's order, as candidates.",
+    );
+    expect(rule("Own picker:", "Own address match:")).toContain(
+      "It is also this finding when source discards or replaces the results the site's own search gave for the caller's value through matching of its own: the site's ranking wins unless its result plainly fails the request.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
       "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses.",
