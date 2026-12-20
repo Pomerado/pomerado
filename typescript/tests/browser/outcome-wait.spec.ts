@@ -750,7 +750,7 @@ test("a tool whose outcome wait times out fails as a browser action timeout", as
     _tag: "BrowserActionTimeout",
   });
   // An ambiguous answer stays the tool's own failure.
-  await page.setContent(`${rooms}<ul aria-label="Rooms"><li>Loft room</li></ul>`);
+  await page.setContent(`<p hidden>No rooms match your dates</p><p>No rooms match your dates</p>`);
   expect(failure((await runExample(page, waitingTool, {})).result)).toMatchObject({
     _tag: "OperationFailure",
   });
