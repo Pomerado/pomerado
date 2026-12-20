@@ -2236,14 +2236,14 @@ part and every other part copied as the site wrote it, once the build checked th
 
 On every run, set each input the site has a control for through that control, or through the URL
 or data request the site itself uses for it when the control is unreliable (testing skill), never
-by filtering the returned rows, then read it back from the site's committed state: the
+by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 `,
     on: `## Apply and read back
 
 On every run, set each input the site has a control for through that control, through the
 results URL when the site's URL reliably carries it (\`AGENTS.md\`, "Work through the page's own
 controls"), or through the data request the site itself uses for it when the control is
-unreliable (testing skill), never by filtering the returned rows, then read it back from the site's committed state: the
+unreliable (testing skill), never by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 `,
   },
   data: {

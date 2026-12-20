@@ -1337,7 +1337,7 @@ describe("the publication policy", () => {
   });
 
   // A caller's number limit beyond a stepped scale's end, or between its steps, can still be
-  // applied in a read: the scale's end or the nearest step inside the bound answers it. Refusing
+  // applied in a read: the exact number where the site takes it, otherwise a step. Refusing
   // it as invalid input is a wrong failure.
   it("finds a read's InvalidInput thrown on a number limit a stepped scale can apply", () => {
     const wrongFailure = publicationOutputPolicy.slice(
@@ -1345,7 +1345,20 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: prefer setting the scale's end when it keeps every result inside the limit, or the nearest step inside the caller's bound, and returning the applied value, and otherwise returning no results and saying why.",
+      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: its fix sets the caller's number where the site takes it, and otherwise a step as Unapplied supplied input allows, returning no results and saying why when none fits.",
+    );
+  });
+
+  // The search skill leaves a stepped control unset when no step lies past the caller's bound,
+  // such as a maximum above the scale's top step, and drops the rows past the caller's number.
+  // The review allows that too, so it never refuses the page's default results there.
+  it("allows a stepped number limit left unset when no step lies past it", () => {
+    const unappliedSupplied = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Unapplied supplied input:"),
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+    );
+    expect(unappliedSupplied).toContain(
+      "a number limit the site takes only in steps set to the nearest step past the caller's bound, or left unset when no step lies past it, with the rows past the caller's number dropped",
     );
   });
 
