@@ -1,2 +1,0 @@
-# Pull requests each add their own entries under Unreleased; keep both sides instead of a conflict.
-CHANGELOG.md merge=union
