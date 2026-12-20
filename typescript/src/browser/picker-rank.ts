@@ -90,7 +90,9 @@ export type PickerRanking =
  * words pair when they are equal, or when both are Latin letters only and the shorter, of five or
  * more letters, is the whole start of the longer, such as Dentist and Dentistry or Dentists and
  * Dentist, but not Employee and Employer, County and Country, Physician and Physics, Adam and
- * Adams, or UK and Ukraine. Then, only with `options.extraWords` and when no spelling holds a
+ * Adams, or UK and Ukraine; with no option so, also when both drop to one stem of three or more
+ * letters once a final er, ers, ing, ings or s goes, one of them by er or ing, such as Roofers and
+ * Roofing. Then, only with `options.extraWords` and when no spelling holds a
  * digit, a name holding every word of a spelling, in any order and among words the spelling lacks,
  * each as written or in its singular or plural form, plus or minus a final s or es, or with y for
  * ies (`extraWords`: Green Seedless Grapes for green grape, but not Lemonade for lemon), as a
@@ -277,6 +279,17 @@ export const rankChoices = (
     const [short, long] = want.length <= have.length ? [want, have] : [have, want];
     return short.length >= 5 && long.startsWith(short);
   };
+  // With no option so, also when both drop to one stem of three or more letters once a final er,
+  // ers, ing, ings or s goes, one of them by er or ing.
+  const stemOf = (word: string) => word.replace(/(?:ers?|ings?|s)$/u, "");
+  const derived = /(?:er|ing)s?$/u;
+  const sameStem = (want: string, have: string) =>
+    pairs(want, have) ||
+    (latin.test(want) &&
+      latin.test(have) &&
+      (derived.test(want) || derived.test(have)) &&
+      stemOf(want).length >= 3 &&
+      stemOf(want) === stemOf(have));
   // At `extraWords`, two words pair when they are equal, or when one is the other plus s or es, or
   // with y for ies.
   const plural = (one: string, other: string) =>
@@ -389,8 +402,17 @@ export const rankChoices = (
     [...text.matchAll(/(?<!\p{N}),|,(?!\p{N})/gu)].flatMap((comma) => ((comma.index ?? 0) > 0 ? [text.slice(0, comma.index)] : []));
   const partLists = perList((list) => list.map(parted).filter((each) => each.all.length > 1));
   type Test = (choice: PickerChoice, list: readonly string[]) => boolean;
+  // A name whose words pair one for one, in order, with a spelling's, by `pair`.
+  const stems = (choice: PickerChoice, list: readonly string[], pair: (want: string, have: string) => boolean) => {
+    if (options.stem !== true) return false;
+    const wants = wordLists(list);
+    return choice.names.some((name) => {
+      const have = named.words(name);
+      return wants.some((want) => want.length === have.length && want.every((word, at) => pair(word, have[at] ?? "")));
+    });
+  };
   // Each rank's test, whether it reads names, and the test it falls back on when no option passes
-  // the first with any list of spellings: a name read `joined`.
+  // the first with any list of spellings: a name read `joined`, or at `stem`, a word's stem.
   const tests: readonly (readonly [PickerRank, Test, boolean, Test?])[] = [
     ["exact", (choice, list) => choice.names.some((name) => list.includes(squash(name))), true],
     ["exact", (choice, list) => choice.value !== "" && list.includes(squash(choice.value)), false],
@@ -504,15 +526,9 @@ export const rankChoices = (
     ],
     [
       "stem",
-      (choice, list) => {
-        if (options.stem !== true) return false;
-        const wants = wordLists(list);
-        return choice.names.some((name) => {
-          const have = named.words(name);
-          return wants.some((want) => want.length === have.length && want.every((word, at) => pairs(word, have[at] ?? "")));
-        });
-      },
+      (choice, list) => stems(choice, list, pairs),
       true,
+      (choice, list) => stems(choice, list, sameStem),
     ],
     [
       "extraWords",

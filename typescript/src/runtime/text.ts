@@ -736,11 +736,12 @@ export const readBackMatches = (
  * The ways people commonly write `value`, itself first: each word or phrase that has a usual other
  * written form is tried in each of them, such as St for Street or Saint, Ave for Avenue, Intl for
  * International, Ctr for Center or Centre, Mt for Mount, Ft for Fort, 5th for Fifth (First to
- * Twentieth) and & for and, either way. A US state's or Canadian province's code and name, such
- * as IL and Illinois, NY and New York, or DC, D.C. and Washington DC, count only where a place
- * ends the value, alone or before a postal code or country, so the word "in" or "me" inside a
- * name never reads as a state. Every form but the first is folded as `foldChoiceText` folds,
- * lower case and with `.`, `,` and hyphens between letters read as spaces. At most 32 forms: past
+ * Twentieth), II for 2 (I to XX) and & for and, either way. A US state's or Canadian province's
+ * code and name, such as IL and Illinois, NY and New York, or DC, D.C. and Washington DC, count
+ * only where a place ends the value, alone or before a postal code or country, so the word "in" or
+ * "me" inside a name never reads as a state. Every form but the first is folded as
+ * `foldChoiceText` folds, lower case and with `.`, `,` and hyphens between letters read as spaces.
+ * At most 32 forms: past
  * that, the first words keep the value's own form and the last words' forms are kept, since a
  * place's code, which counts only at the end, is the form a picker most often needs. With
  * `options.places` set to "after-words", a place's code and name are tried only after another word
@@ -773,6 +774,7 @@ export const spellingsOf = (
     "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
     "eighteenth", "nineteenth", "twentieth",
   ];
+  const romans = "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx".split(" ");
   const suffix = (n: number) => (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
   // Forms of one word or phrase that read alike anywhere in a value.
   const anywhere: readonly (readonly string[])[] = [
@@ -785,6 +787,7 @@ export const spellingsOf = (
     ["ft", "fort"],
     ["&", "and"],
     ...ordinals.map((word, index) => [`${index + 1}${suffix(index + 1)}`, word]),
+    ...romans.map((numeral, index) => [String(index + 1), numeral]),
   ];
   // A place's code and names, which read alike only where a place ends the value.
   const places: readonly (readonly string[])[] = [

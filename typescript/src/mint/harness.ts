@@ -191,7 +191,13 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
+import {
+  fieldFill,
+  lintChoices,
+  lintOutput,
+  unreturnedValues,
+  type FieldFill,
+} from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -6538,10 +6544,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   );
             const excerpt = outputExcerpt(screened);
             // The same output check an example gets, on the output the verdict judged; a sample
-            // is a value from it, so it is screened like the output.
+            // is a value from it, so it is screened like the output. A refusal's choices get
+            // their own check.
             const findings =
               judged.output === undefined
-                ? []
+                ? run.outcome.status === "invalid_input"
+                  ? lintChoices(run.outcome.available ?? [])
+                  : []
                 : lintOutput(judged.output, {
                     ...("outputSchema" in shape ? { outputSchema: shape.outputSchema } : {}),
                     alsoTested: fillsOnSource(request.entrypoint, sourceDigest, outputAt),

@@ -402,6 +402,11 @@ describe("spellingsOf", () => {
     expect(spellingsOf("")).toEqual([]);
   });
 
+  test("reads a Roman numeral as its number, either way", () => {
+    expect(rankForms([choice("StarCraft"), choice("StarCraft 2")], "StarCraft II")).toMatchObject({ status: "picked", index: 1 });
+    expect(rankForms([choice("Rocky"), choice("Rocky IV")], "Rocky 4")).toMatchObject({ status: "picked", index: 1 });
+  });
+
   test("reads a state code only where a place ends the value, before a postal code or country at most", () => {
     expect(spellingsOf("Exampleville IL 62701")).toContain("exampleville illinois 62701");
     expect(spellingsOf("Example City ON M5V 2T6")).toContain("example city ontario m5v 2t6");
@@ -521,6 +526,12 @@ describe("rankChoices word stems", () => {
 
   test("a disabled stem match is reported, not replaced", () => {
     expect(stemRank([choice("Dentistry", "", true)], "Dentist")).toEqual({ status: "disabled", index: 0, rank: "stem" });
+  });
+
+  test("with no word that begins another, a word's er or ing form pairs", () => {
+    expect(stemRank([choice("Plumbing"), choice("Roofing")], "Roofers")).toEqual({ status: "picked", index: 1, rank: "stem" });
+    // A word the value begins still decides first.
+    expect(stemRank([choice("Roofers"), choice("Roofstyle")], "Roofs")).toEqual({ status: "picked", index: 1, rank: "stem" });
   });
 });
 

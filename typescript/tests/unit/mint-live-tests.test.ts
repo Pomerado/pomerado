@@ -1375,6 +1375,28 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
   expect(stillCounting(record)).toBe(0);
 });
 
+// A tool that read a directory's categories only to its first page refused a value from later in
+// the list, and its refusal listed 100 choices from A to C.
+it("flags a refusal whose choices look like part of the site's list, and still passes the case", async () => {
+  const input = { query: "lamp", store: "Nowhere Street" };
+  // Names from A to C, in order.
+  const listed = (count: number) =>
+    Array.from({ length: count }, (_, index) => `${"ABC".charAt(Math.floor((index * 3) / count))} Street ${index}`);
+  const cut = (available: readonly string[]) =>
+    batchesThenPublish({ "store-not-listed": { status: "invalid_input", field: "store", available } }, [
+      { "src/tool.ts": toolSource, "test/cases.json": oneCase("store-not-listed", "invalid_input", input) },
+    ]);
+  const checksOf = (record: Awaited<ReturnType<typeof cut>>) =>
+    (record as unknown as { cases: { results: { playwright: Record<string, unknown> } }[] }).cases[0]?.results
+      .playwright;
+  for (const count of [100, 30])
+    expect(checksOf(await cut(listed(count)))).toMatchObject({
+      status: "pass",
+      outputChecks: [{ path: "available", check: "cut_choices", count: 1, blocking: false }],
+    });
+  expect(checksOf(await cut(["Elm Road", "Mill Street", "Zephyr Lane"]))).not.toHaveProperty("outputChecks");
+});
+
 // On the same source the refusal and the failure come from the same code: the pass shows the
 // relabel, not a fix, so it is only a lead the review checks against the site.
 it("never excuses a failure by a refusal that passes on the same source", async () => {

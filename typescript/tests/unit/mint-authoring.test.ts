@@ -1945,6 +1945,15 @@ it("has a tool read a filter's options before acting on one named after the call
   );
 });
 
+// A tool read a directory's categories only to its first page, A to C, and refused a valid one
+// from later in the list.
+it("has a tool read a site's whole list of choices before refusing a value", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
+    'Read the whole list before matching the value or refusing it: every page, letter or section the site splits it into and whatever a "show more" hides, never only its first page or first 50 or 100 options.',
+  );
+});
+
 // A tool that read a list of records failed the whole call when one record could not be read, so
 // the caller got none of the records it did read.
 it("has a read return what it could read over failing for one record or part", async () => {
