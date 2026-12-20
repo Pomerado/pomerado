@@ -38,6 +38,7 @@ import {
   ScriptCardFillRequest,
 } from "./script-card-fill.js";
 import {
+  closestRefusal,
   CredentialsRejected,
   OperationFailure,
   operationErrors,
@@ -1352,7 +1353,7 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
         return output;
       },
       catch: (error) => {
-        const failure = scriptFailure(error, browser.scriptError);
+        const failure = scriptFailure(closestRefusal(error, input), browser.scriptError);
         return failure instanceof OperationFailure &&
           actionTimeout !== undefined &&
           failure.message === actionTimeout.slice(0, 4096)

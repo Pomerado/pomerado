@@ -402,6 +402,13 @@ describe("spellingsOf", () => {
     expect(spellingsOf("")).toEqual([]);
   });
 
+  test("reads a Roman numeral as its number, either way", () => {
+    expect(rankForms([choice("StarCraft"), choice("StarCraft 2")], "StarCraft II")).toMatchObject({ status: "picked", index: 1 });
+    expect(rankForms([choice("Rocky"), choice("Rocky IV")], "Rocky 4")).toMatchObject({ status: "picked", index: 1 });
+    // A lone I, V or X, and XX, also stand for letters or sizes, so they stay as written.
+    expect(spellingsOf("X-Large")).toEqual(["X-Large"]);
+  });
+
   test("reads a state code only where a place ends the value, before a postal code or country at most", () => {
     expect(spellingsOf("Exampleville IL 62701")).toContain("exampleville illinois 62701");
     expect(spellingsOf("Example City ON M5V 2T6")).toContain("example city ontario m5v 2t6");
@@ -439,6 +446,13 @@ describe("closestFirst", () => {
     expect(closestFirst(labels, "Example Fifth", rankByWords)[0]).toBe("Example Fifth Plaza");
     expect(closestFirst(labels, "", rankByWords)).toEqual(labels);
     expect(closestFirst(["B", "A"], "zzz", () => [0, 0])).toEqual(["B", "A"]);
+  });
+
+  test("puts a label alike but for a numeral or word ending next after one as written", () => {
+    const games = ["Dota 2", "StarCraft 2"];
+    expect(closestFirst(games, "StarCraft II", rankByWords)).toEqual(["StarCraft 2", "Dota 2"]);
+    const trades = ["Plumbing", "Roofing", "Roofers"];
+    expect(closestFirst(trades, "roofers", rankByWords)).toEqual(["Roofers", "Roofing", "Plumbing"]);
   });
 });
 
@@ -521,6 +535,15 @@ describe("rankChoices word stems", () => {
 
   test("a disabled stem match is reported, not replaced", () => {
     expect(stemRank([choice("Dentistry", "", true)], "Dentist")).toEqual({ status: "disabled", index: 0, rank: "stem" });
+  });
+
+  test("with no word that begins another, a word's er or ing form pairs", () => {
+    expect(stemRank([choice("Plumbing"), choice("Roofing")], "Roofers")).toEqual({ status: "picked", index: 1, rank: "stem" });
+    // A word the value begins still decides first.
+    expect(stemRank([choice("Roofers"), choice("Roofstyle")], "Roofs")).toEqual({ status: "picked", index: 1, rank: "stem" });
+    // Only an er form and an ing form pair, never a word and another plus er.
+    expect(stemRank([choice("Corner")], "corn")).toEqual({ status: "missing" });
+    expect(stemRank([choice("Peter")], "pets")).toEqual({ status: "missing" });
   });
 });
 

@@ -191,7 +191,13 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
+import {
+  fieldFill,
+  lintChoices,
+  lintOutput,
+  unreturnedValues,
+  type FieldFill,
+} from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -608,6 +614,21 @@ const httpVersionAskReasons: ReadonlySet<string> = new Set([
   "http_implementation_stale",
 ]);
 /**
+ * The harness's refusals of a finish_build execution that is no receipt, which a host may give
+ * too.
+ */
+const receiptRefusalReasons: ReadonlySet<string> = new Set([
+  "missing_receipt",
+  "receipt_incomplete",
+  "missing_protected_result",
+  "wrong_execution_purpose",
+]);
+/** What a receipt refusal tells the minter: the run that publishes. */
+const receiptRefusalInstruction = (write: boolean) =>
+  write
+    ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
+    : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.";
+/**
  * The host's publication refusals whose instruction here names a step that fixes them within the
  * attempt and never says to end the build: an edit of the metadata or source, a fresh example, or
  * a sign-in run again. A `host_refused` report right after one is refused once per reason with
@@ -637,6 +658,7 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "login_url_contains_credential",
   "metadata_contains_credential",
   "sign_in_version_refused",
+  ...receiptRefusalReasons,
 ]);
 /**
  * Registry refusals, which name their step in core's instruction only when the minter was told it
@@ -1847,12 +1869,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let actRefusalsInRow = 0;
       /**
        * A host check refused a step the build needs in this attempt: a publication its checks
-       * refused, a sign-in the host refused, a task update the host refused, a step a host source
-       * rule refused before it ran, until a later live step passes it, a step its preflight
-       * refused and marked `hostRefusal`, a repair's act step held at a commit step, or a
-       * download over its file caps, until a later example or act step settles without one. A
-       * `host_refused` block stands on it. A later finish_build that gets past the host's checks
-       * to Guardian's review clears it, setting `hostRefusalPassed`.
+       * refused, a finish_build whose execution is no receipt, a sign-in the host refused, a task
+       * update the host refused, a step a host source rule refused before it ran, until a later
+       * live step passes it, a step its preflight refused and marked `hostRefusal`, a repair's act
+       * step held at a commit step, or a download over its file caps, until a later example or act
+       * step settles without one. A `host_refused` block stands on it. A later finish_build that
+       * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
       let hostRefused = recovered?.hostRefused === true;
       /**
@@ -3790,6 +3812,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             error.reason,
             { brokenInputs: error.brokenInputs ?? [] },
             inputContractChangedInstruction(buildEffect === "write"),
+          );
+        // A host's refusal of a receipt that isn't one names the run to publish, as the harness's
+        // own does, beside any rationale the host gives.
+        if (receiptRefusalReasons.has(error.reason ?? ""))
+          return reply(
+            error.code,
+            error.reason,
+            review === undefined ? {} : { review },
+            receiptRefusalInstruction(buildEffect === "write"),
           );
         if (error.reason === "source_changed_since_example" && buildEffect !== "write")
           return reply(
@@ -6538,10 +6569,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   );
             const excerpt = outputExcerpt(screened);
             // The same output check an example gets, on the output the verdict judged; a sample
-            // is a value from it, so it is screened like the output.
+            // is a value from it, so it is screened like the output. A refusal's choices get
+            // their own check.
             const findings =
               judged.output === undefined
-                ? []
+                ? run.outcome.status === "invalid_input"
+                  ? lintChoices(run.outcome.available ?? [])
+                  : []
                 : lintOutput(judged.output, {
                     ...("outputSchema" in shape ? { outputSchema: shape.outputSchema } : {}),
                     alsoTested: fillsOnSource(request.entrypoint, sourceDigest, outputAt),
@@ -7702,11 +7736,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     : !evidence.resultRef
                       ? "missing_protected_result"
                       : "wrong_execution_purpose";
-                pendingDecision = hostRefusalDecision(
-                  reason,
-                  evidence?.executionId,
-                  buildEffect === "write",
-                );
+                // A host check refusing the step, which names the run that fixes it, unless
+                // Guardian denied a publication since: its decision is then what stops the build.
+                const counted = publicationDenial === undefined;
+                pendingDecision = {
+                  ...hostRefusalDecision(reason, evidence?.executionId, buildEffect === "write"),
+                  hostChecksRefused: counted,
+                };
+                if (counted)
+                  refuseByHost({ source: "publication", code: "PublicationUnavailable", reason });
                 yield* diagnose({
                   phase: "publication",
                   code: "PublicationUnavailable",
@@ -7717,6 +7755,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "PublicationUnavailable",
                   reason,
                   userInputRequired: false,
+                  instruction: receiptRefusalInstruction(write),
                   executionContext: yield* executionContext(),
                 });
               }
