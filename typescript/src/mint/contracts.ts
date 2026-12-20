@@ -3658,14 +3658,9 @@ export interface MintDependencies {
      * `testedFields` holds each of those cases' output fields as paths and counts, with no value but
      * the listed, true or false and list number ones each returned: the host passes them to
      * `outputNotes` as `alsoTested`, so a field no tested run filled, or a true or false or number
-     * one none varied, is noted. `cursorPages` holds those of them a case's cursor fetched, a
-     * next-page case's page 2, so a host can judge such a page on its own.
+     * one none varied, is noted.
      */
-    hostEvidence?: {
-      readonly liveTests?: object;
-      readonly testedFields?: readonly FieldFill[];
-      readonly cursorPages?: readonly FieldFill[];
-    },
+    hostEvidence?: { readonly liveTests?: object; readonly testedFields?: readonly FieldFill[] },
   ) => Effect.Effect<MintCompletion, MintFailure>;
   /** Absent when this host never publishes past unresolved input feedback. */
   readonly inputFeedbackFallback?: InputFeedbackFallback;

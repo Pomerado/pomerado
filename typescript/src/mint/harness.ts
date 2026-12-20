@@ -5886,28 +5886,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const outputKey = (entrypoint: string, id: string) => `${liveTestVersion(entrypoint)}\n${id}`;
       /**
        * Each case's latest output fields, by version and case id, as paths and counts with no
-       * value but the listed, true or false and list number ones it returned, the source it ran,
-       * and whether its cursor fetched them, as a next-page case's page 2: this attempt's runs
-       * only. A field no case on the same source filled is flagged on each, and on the example at
-       * publication.
+       * value but the listed, true or false and list number ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
+       * filled is flagged on each, and on the example at publication.
        */
       const liveTestFills = new Map<
         string,
-        { readonly sourceDigest: string; readonly fill: FieldFill; readonly cursorPage: boolean }
+        { readonly sourceDigest: string; readonly fill: FieldFill }
       >();
-      const fillsOnSource = (
-        entrypoint: string,
-        sourceDigest: string | undefined,
-        except?: string,
-        cursorPages = false,
-      ) =>
+      const fillsOnSource = (entrypoint: string, sourceDigest: string | undefined, except?: string) =>
         [...liveTestFills]
           .filter(
             ([key, entry]) =>
               key !== except &&
               key.startsWith(`${liveTestVersion(entrypoint)}\n`) &&
-              entry.sourceDigest === sourceDigest &&
-              (!cursorPages || entry.cursorPage),
+              entry.sourceDigest === sourceDigest,
           )
           .map(([, entry]) => entry.fill);
       /** Whether a passing example's receipt already carried the test plan. */
@@ -6502,8 +6494,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   judged.output,
                   "outputSchema" in shape ? shape.outputSchema : undefined,
                 ),
-                // Judged on the page its cursor fetched (`judgeCase`).
-                cursorPage: run.followUp !== undefined,
               });
           // Whether the site blocked or challenged a browser in this batch: a run judged
           // inconclusive on a site block or a challenge.
@@ -7946,13 +7936,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...(liveTests === undefined
                     ? []
                     : [
-                        yield* stepDigest(proposed.entrypoint).pipe(
-                          Effect.map((digest) => ({
-                            liveTests: liveTests.record,
-                            testedFields: fillsOnSource(proposed.entrypoint, digest),
-                            cursorPages: fillsOnSource(proposed.entrypoint, digest, undefined, true),
-                          })),
-                        ),
+                        {
+                          liveTests: liveTests.record,
+                          testedFields: fillsOnSource(
+                            proposed.entrypoint,
+                            yield* stepDigest(proposed.entrypoint),
+                          ),
+                        },
                       ]),
                 )
                 .pipe(Effect.either);
