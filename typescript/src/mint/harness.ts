@@ -149,6 +149,7 @@ import {
   decodeCasesFile,
   judgeCase,
   liveTestCasesPath,
+  liveTestInconclusiveStopsBrowser,
   failingCasesRefusal,
   failingLiveTestCases,
   liveTestsEvidence,
@@ -6550,11 +6551,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ),
               });
           // Whether the site blocked or challenged a browser in this batch: a run judged
-          // inconclusive on a site block or a challenge.
+          // inconclusive on a reason that stops using the browser.
           const blockedBatch = judgedRuns.some(
             ({ judged }) =>
               judged.verdict === "inconclusive" &&
-              (judged.got === "site_block" || judged.got === "challenge"),
+              Object.entries(liveTestInconclusiveStopsBrowser).some(
+                ([reason, stops]) => stops && reason === judged.got,
+              ),
           );
           for (const { run, testCase, judged, keepsRecord } of judgedRuns) {
             // Passes count as `passed`, since a host may mask a value named `pass` as a password.
