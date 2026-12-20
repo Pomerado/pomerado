@@ -3,6 +3,7 @@ import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
 import { Clock, Effect, Either, Schema } from "effect";
 import { outputCheckMeaning, outputChecks, type OutputCheck } from "../runtime/output-lint.js";
 import type { RefusalValue } from "../runtime/operation-failure.js";
+import { foldChoiceText } from "../runtime/text.js";
 
 /**
  * Live tests of a read: the cases the minting agent designs in `test/cases.json`, each case's
@@ -605,16 +606,75 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What is wrong with a refusal's choices whatever its caller sent, as a run takes them for the
+ * tool's bug: none is a value the input schema takes for `field`, text read as the value it stands
+ * for, or one is listed twice once folded (`foldChoiceText`). Undefined when it lists no choices or
+ * 20 or more, `field` is no input the schema declares, a field that takes objects leaves only the
+ * repeat to judge, and the schema doesn't compile. Whether the caller's own value is among them is
+ * the run's to judge. A write's refusal never reaches it, since a write runs no live tests.
+ */
+const choicesFault = (
+  inputSchema: unknown,
+  field: string | undefined,
+  available: readonly RefusalValue[] | undefined,
+): string | undefined => {
+  if (field === undefined || available === undefined || !isRecord(inputSchema)) return undefined;
+  if (available.length === 0 || available.length >= 20) return undefined;
+  const compile = () => {
+    try {
+      return new Ajv({
+        strict: false,
+        allErrors: true,
+        validateSchema: false,
+        validateFormats: false,
+        logger: false,
+        coerceTypes: "array",
+      }).compile(inputSchema);
+    } catch {
+      return undefined;
+    }
+  };
+  const validate = compile();
+  if (validate === undefined) return undefined;
+  const at = `/${pointerSegment(field)}`;
+  let undeclared = false;
+  let objects = false;
+  const taken = available.filter((choice) => {
+    if (validate({ [field]: choice })) return true;
+    let refused = false;
+    for (const error of validate.errors ?? []) {
+      const params: Readonly<Record<string, unknown>> = error.params;
+      if (error.keyword === "additionalProperties" && params["additionalProperty"] === field)
+        undeclared = true;
+      if (underCondition(error.schemaPath)) continue;
+      if (error.instancePath !== at && !error.instancePath.startsWith(`${at}/`)) continue;
+      refused = true;
+      if (error.keyword === "type" && String(params["type"]).includes("object")) objects = true;
+    }
+    return !refused;
+  });
+  if (undeclared) return undefined;
+  if (taken.length === 0 && !objects)
+    return `No choice in the refusal's available is a value the input schema takes for ${field}. List each as a value the caller can send back as-is in that field, as its schema takes it.`;
+  return new Set(available.map(foldChoiceText)).size < available.length
+    ? `The refusal's available lists a choice for ${field} twice. List each choice once.`
+    : undefined;
+};
+
+/**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
  * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
+ * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
+ * failed when its choices are wrong whatever its caller sent (`choicesFault`).
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
   browserPassed = false,
+  inputSchema?: unknown,
 ): JudgedCase => {
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
@@ -680,20 +740,23 @@ export const judgeCase = (
         outcome.message?.startsWith(callerInputErrorPrefix) === false &&
         outcome.available === undefined &&
         outcome.kind === undefined;
-      if (testCase.expect === "invalid_input" || testCase.expect === "error")
-        return unmarked
-          ? {
-              ...base,
-              verdict: "fail",
-              detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
-            }
-          : {
-              ...base,
-              verdict: "pass",
-              ...(outcome.available === undefined || outcome.available.length === 0
-                ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
-                : {}),
-            };
+      if (testCase.expect === "invalid_input" || testCase.expect === "error") {
+        if (unmarked)
+          return {
+            ...base,
+            verdict: "fail",
+            detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
+          };
+        const fault = choicesFault(inputSchema, outcome.field, outcome.available);
+        if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
+        return {
+          ...base,
+          verdict: "pass",
+          ...(outcome.available === undefined || outcome.available.length === 0
+            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+            : {}),
+        };
+      }
       return {
         ...base,
         verdict: "fail",
