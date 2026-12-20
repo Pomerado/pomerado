@@ -1927,8 +1927,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let hostRefusalPassed = recovered?.hostRefusalPassed === true;
       /**
        * The reasons of host refusals whose named step a `host_refused` report was already sent
-       * back to (`namedStepReasons`), so the next report on the same reason is taken. Kept in
-       * memory only: a takeover may send one report back once more.
+       * back to (`namedStepReasons`), and the source of each preflight refusal that named its step
+       * one was sent back to until that step passes preflight, so the next report on the same one
+       * is taken. Kept in memory only: a takeover may send one report back once more.
        */
       const namedStepsOffered = new Set<string>();
       /**
@@ -1962,8 +1963,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * The latest screened instruction each refusal in `namedStepReasons`, or each registry refusal
        * the minter may fix, gave the minter, which a `host_refused` report sent back to its step
-       * repeats; and the screened reason of each standing preflight refusal the host marked
-       * `namesStep`, by its source.
+       * repeats; and, by its source, the screened reason of the latest preflight refusal of each
+       * step that the host marked `namesStep`.
        */
       const namedStepInstructions = new Map<string, string>();
       /**
@@ -4842,9 +4843,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // the latest host refusal names a step that fixes it, in core's instruction
         // (`namedStepReasons`), a host's rationale (`namesOwnStep`) or a preflight reason the host
         // marked `namesStep`, the first report on it goes back with that step, and the next is
-        // taken. The owner's no to a
-        // confirm question, to a question a step's script asked (`ownerDeclined`), or to a login,
-        // is `owner_declined`; a question handed back unanswered
+        // taken. The owner's no to a confirm question, to a question a step's script asked
+        // (`ownerDeclined`), or to a login, is `owner_declined`; a question handed back unanswered
         // is `question_unanswered`: no answer is no consent, so the minter may end the build
         // safely instead of going on past what it asked. A policy report that stands only on
         // one of those takes its name, so neither ever ends as policy. `owner_ended` needs the
@@ -7367,6 +7367,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   refusal.source === "preflight" &&
                   refusal.purpose === submitted.purpose &&
                   refusal.target === submitted.target,
+              );
+              namedStepsOffered.delete(
+                JSON.stringify({
+                  source: "preflight",
+                  purpose: submitted.purpose,
+                  target: submitted.target,
+                }),
               );
               if (submitted.purpose === "residual") yield* dependencies.authorizeResidual;
               if (submitted.purpose === "authenticate") {

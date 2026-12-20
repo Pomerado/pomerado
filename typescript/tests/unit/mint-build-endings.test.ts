@@ -13,6 +13,7 @@ import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
 import {
   type ExecutionEvidence,
+  HostRefusalSource,
   MintFailure,
   MintHarnessSnapshot,
 } from "../../src/mint/contracts.js";
@@ -2356,7 +2357,10 @@ it("records a preflight refusal the host marks as a host refusal", async () => {
     blocked: { reason: "host_refused", explanation },
     stopReason: "host_refused",
   });
-  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "preflight" }] });
+  const recorded = { source: "preflight", purpose: "example", target: "liveBrowser" };
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [recorded] });
+  // A takeover reads it back from the checkpoint with the same schema.
+  expect(Schema.decodeUnknownSync(HostRefusalSource)(recorded)).toEqual(recorded);
 });
 
 // A preflight refusal the host also marks `namesStep` names its fix in its reason: the first

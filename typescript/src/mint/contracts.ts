@@ -259,7 +259,11 @@ export const HostRefusalSource = Schema.Union(
   Schema.Struct({
     source: Schema.Literal("preflight"),
     purpose: Schema.optionalWith(ClosedCode, { exact: true }),
-    target: Schema.optionalWith(ClosedCode, { exact: true }),
+    // A target is named in camelCase, such as `liveBrowser`.
+    target: Schema.optionalWith(
+      Schema.String.pipe(Schema.pattern(/^[a-z][A-Za-z0-9]*$/u), Schema.maxLength(64)),
+      { exact: true },
+    ),
   }),
   Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
 );
