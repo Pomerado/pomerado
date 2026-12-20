@@ -390,7 +390,7 @@ export type LiveTestInconclusiveReason =
  * `host`, the browser or the host; `tool`, the tool's own run, as a question it asked or a first
  * page with no cursor; `not_run`, the batch's deadline, before the case ran. `site` includes a
  * challenge the browser got past (`challenge_cleared`), so a `site` reason alone is no sign to stop
- * using the browser; only `challenge` and `site_block` are.
+ * using the browser; `liveTestInconclusiveStopsBrowser` names the ones that are.
  */
 export type LiveTestInconclusiveClass = "site" | "host" | "tool" | "not_run";
 
@@ -404,6 +404,23 @@ export const liveTestInconclusiveClasses = {
   site_block: "site",
   challenge_cleared: "site",
 } as const satisfies Readonly<Record<LiveTestInconclusiveReason, LiveTestInconclusiveClass>>;
+
+/**
+ * Every inconclusive reason with whether it is a sign to stop using the browser its case ran on:
+ * the site turned that browser away, as a challenge the host could not clear (`challenge`) or a
+ * block of its egress (`site_block`). A challenge the browser got past (`challenge_cleared`) is no
+ * such sign, and neither is a fault of the browser or the host (`host`). A host that stops using a
+ * browser at these can read a reason added later from it instead of keeping its own list.
+ */
+export const liveTestInconclusiveStopsBrowser = {
+  challenge: true,
+  host: false,
+  deadline: false,
+  asked: false,
+  no_next_page: false,
+  site_block: true,
+  challenge_cleared: false,
+} as const satisfies Readonly<Record<LiveTestInconclusiveReason, boolean>>;
 
 /** What one run of a case's input showed. Outputs stay with the host until judged. */
 export type LiveTestOutcome =
