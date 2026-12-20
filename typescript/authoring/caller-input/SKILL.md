@@ -371,9 +371,13 @@ already asked for, or to solve a CAPTCHA.
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
    reads, with everything the page shows for its entry; the label of an item's offer, by
    seller or listing, names everything that differs between the offers as the page shows it,
-   condition included, not only seller and price. A host may refuse a choice whose labels read
-   alike, ignoring case, accents and spacing: when two still do, add each one's place in the
-   page's list, as `entry N of M`. Values are unique within a question. Take each option from the items the page
+   condition included, not only seller and price. A host may ask as one a `choice`'s options
+   that are the same in everything it is given (label, masked label and marks, only spacing
+   aside), taking the first, and refuse any others whose labels read alike, ignoring case,
+   accents and spacing: when two still do, add to each label the first detail the page shows
+   that differs between them, such as a phone number, recipient, card expiry or bed type, never
+   its place in the page's list, and leave alike the options the page shows nothing different
+   for. Values are unique within a question. Take each option from the items the page
    lists for that choice, never from other text on the page. Offer only options the page
    will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
    the run; the caller sees only the label. Mark an option that stops the write with

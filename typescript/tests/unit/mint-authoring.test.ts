@@ -2162,8 +2162,8 @@ it("has a URL input accept the site's link forms and a record found by name take
 
 // A checkout labeled each saved address with only part of what the page showed for it, so two of
 // a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
-// label hold everything the page shows for its entry, and its place in the list when two still
-// read alike, and the cart skill says so for a saved address or payment method.
+// label hold everything the page shows for its entry, and the first detail that differs when two
+// still read alike, and the cart skill says so for a saved address or payment method.
 it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
@@ -2171,7 +2171,7 @@ it("has a choice's labels hold everything the page shows for each entry, so none
     "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
   );
   expect(text("caller-input")).toContain(
-    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+    "when two still do, add to each label the first detail the page shows that differs between them, such as a phone number, recipient, card expiry or bed type, never its place in the page's list, and leave alike the options the page shows nothing different for.",
   );
   expect(text("cart")).toContain(
     "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
