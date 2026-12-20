@@ -637,6 +637,11 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "login_url_contains_credential",
   "metadata_contains_credential",
   "sign_in_version_refused",
+  // The harness's own refusals of a finish_build execution that is no receipt.
+  "missing_receipt",
+  "receipt_incomplete",
+  "missing_protected_result",
+  "wrong_execution_purpose",
 ]);
 /**
  * Registry refusals, which name their step in core's instruction only when the minter was told it
@@ -1847,11 +1852,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let actRefusalsInRow = 0;
       /**
        * A host check refused a step the build needs in this attempt: a publication its checks
-       * refused, a sign-in the host refused, a task update the host refused, a step a host source
-       * rule refused before it ran, until a later live step passes it, a step its preflight
-       * refused and marked `hostRefusal`, a repair's act step held at a commit step, or a
-       * download over its file caps, until a later example or act step settles without one. A
-       * `host_refused` block stands on it. A later finish_build that gets past the host's checks
+       * refused, a finish_build whose execution is no receipt, a sign-in the host refused, a task
+       * update the host refused, a step a host source rule refused before it ran, until a later
+       * live step passes it, a step its preflight refused and marked `hostRefusal`, a repair's act
+       * step held at a commit step, or a download over its file caps, until a later example or act
+       * step settles without one. A `host_refused` block stands on it. A later finish_build that gets past the host's checks
        * to Guardian's review clears it, setting `hostRefusalPassed`.
        */
       let hostRefused = recovered?.hostRefused === true;
@@ -7702,11 +7707,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     : !evidence.resultRef
                       ? "missing_protected_result"
                       : "wrong_execution_purpose";
-                pendingDecision = hostRefusalDecision(
-                  reason,
-                  evidence?.executionId,
-                  buildEffect === "write",
-                );
+                // A host check refusing the step, which names the run that fixes it.
+                pendingDecision = {
+                  ...hostRefusalDecision(reason, evidence?.executionId, buildEffect === "write"),
+                  hostChecksRefused: true,
+                };
+                refuseByHost({ source: "publication", code: "PublicationUnavailable", reason });
                 yield* diagnose({
                   phase: "publication",
                   code: "PublicationUnavailable",
@@ -7717,6 +7723,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "PublicationUnavailable",
                   reason,
                   userInputRequired: false,
+                  instruction: write
+                    ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
+                    : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.",
                   executionContext: yield* executionContext(),
                 });
               }

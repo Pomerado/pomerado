@@ -2905,7 +2905,8 @@ export interface PublicationDecision {
    * the example could not make available, a refusal the host asks only once, the ask to test an
    * HTTP version, a refusal the harness makes before the publication runs, and a submission the
    * host already refused sent again unchanged after a later one got past that refusal. A Guardian
-   * denial that also carries a counted host refusal is true. Absent from a decision recorded before
+   * denial that also carries a counted host refusal is true, and so is the harness's refusal of an
+   * execution that is no receipt, such as `missing_receipt`. Absent from a decision recorded before
    * hosts kept it.
    */
   readonly hostChecksRefused?: boolean;

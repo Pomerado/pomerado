@@ -1923,6 +1923,44 @@ it.each([
   },
 );
 
+// finish_build naming a run that is no receipt, such as one the attempt never made, was refused
+// with no next step and recorded no host refusal, so a host_refused report after it was refused
+// and the build could end only under another reason, such as the caller's input. The refusal now
+// names the run to publish, and a host_refused report on it goes back once with that step, then
+// stands.
+it("names the next step after finish_build names no receipt, and takes host_refused on it", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+  );
+  const outcome = await f.run();
+  const step = expect.stringContaining("Run an example on the current source that completes");
+  expect(resultOf(f.requests[2], "finish")).toMatchObject({
+    status: "not_published",
+    reason: "missing_receipt",
+    instruction: step,
+  });
+  expect(resultOf(f.requests[3], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "missing_receipt",
+    refusalInstruction: step,
+  });
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "host_refused", explanation },
+    stopReason: "host_refused",
+  });
+  expect(blockedRecord(outcome)).toMatchObject({
+    hostRefusals: [{ source: "publication", reason: "missing_receipt" }],
+  });
+});
+
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
 it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
