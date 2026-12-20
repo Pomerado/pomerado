@@ -217,7 +217,7 @@ const CommitMarkName = Schema.String.pipe(
  *   source broke a host source rule core states, with the rule: a placed or downloaded file's
  *   bytes stay with the host (`file_readback`), or a typed card does (`card_readback`);
  * - `preflight`: the host's preflight refused an execution before it ran and marked the refusal
- *   `hostRefusal`, as one no change to the request gets past;
+ *   `hostRefusal`, as one no change to the request gets past, with the step's purpose and target;
  * - `commit_hold`: in a repair that runs no outcome review, the host held an act step at a commit
  *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark.
  */
@@ -256,7 +256,15 @@ export const HostRefusalSource = Schema.Union(
     source: Schema.Literal("source_rule"),
     rule: Schema.Literal("file_readback", "card_readback"),
   }),
-  Schema.Struct({ source: Schema.Literal("preflight") }),
+  Schema.Struct({
+    source: Schema.Literal("preflight"),
+    purpose: Schema.optionalWith(ClosedCode, { exact: true }),
+    // A target is named in camelCase, such as `liveBrowser`.
+    target: Schema.optionalWith(
+      Schema.String.pipe(Schema.pattern(/^[a-z][A-Za-z0-9]*$/u), Schema.maxLength(64)),
+      { exact: true },
+    ),
+  }),
   Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
 );
 export type HostRefusalSource = typeof HostRefusalSource.Type;
@@ -3589,13 +3597,20 @@ export interface MintDependencies {
   /**
    * Validate available host facilities before reserving the one-use example claim. No execution.
    * A refusal is the minter's to fix unless it sets `hostRefusal`: no change to the request gets
-   * past it, so the harness records it as a host refusal (`HostRefusalSource` `preflight`).
+   * past it, so the harness records it as a host refusal (`HostRefusalSource` `preflight`) until a
+   * later step of the same purpose and target passes preflight. One that also sets `namesStep`
+   * names the fix in its reason, so a `host_refused` report right after it goes back once with it.
    */
   readonly preflight: (
     request: ExecutionRequest,
   ) => Effect.Effect<
     | { readonly supported: true }
-    | { readonly supported: false; readonly reason: string; readonly hostRefusal?: true },
+    | {
+        readonly supported: false;
+        readonly reason: string;
+        readonly hostRefusal?: true;
+        readonly namesStep?: true;
+      },
     MintFailure
   >;
   /** Each call MUST perform fresh Guardian review, await beforeDispatch after approval,

@@ -13,6 +13,7 @@ import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
 import {
   type ExecutionEvidence,
+  HostRefusalSource,
   MintFailure,
   MintHarnessSnapshot,
 } from "../../src/mint/contracts.js";
@@ -2421,7 +2422,50 @@ it("records a preflight refusal the host marks as a host refusal", async () => {
     blocked: { reason: "host_refused", explanation },
     stopReason: "host_refused",
   });
-  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "preflight" }] });
+  const recorded = { source: "preflight", purpose: "example", target: "liveBrowser" };
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [recorded] });
+  // A takeover reads it back from the checkpoint with the same schema.
+  expect(Schema.decodeUnknownSync(HostRefusalSource)(recorded)).toEqual(recorded);
+});
+
+// A preflight refusal the host also marks `namesStep` names its fix in its reason: the first
+// host_refused report right after it goes back once with that reason, and once the same step
+// passes preflight, the refusal no longer stands.
+it("sends a report back to a preflight refusal that names its step, until the step passes", async () => {
+  const explanation = "The host refused the step this build needs before it ran.";
+  const reason = "Show the order's total in the confirm question before this step runs.";
+  const step = { ...pureExample, target: "liveBrowser" };
+  let preflights = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", step, "refused"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("execute", step, "fixed"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    {
+      preflight: () =>
+        Effect.succeed(
+          preflights++ === 0
+            ? {
+                supported: false as const,
+                reason,
+                hostRefusal: true as const,
+                namesStep: true as const,
+              }
+            : { supported: true as const },
+        ),
+    },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[2], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "preflight",
+    refusalInstruction: reason,
+  });
+  expect(resultOf(f.requests[4], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
 });
 
 const makeWrite = call(
