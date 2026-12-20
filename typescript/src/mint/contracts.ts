@@ -3656,10 +3656,16 @@ export interface MintDependencies {
      * live tests on the source it publishes: the host gives it to the review as the host-owned,
      * unpublished file `publication/tests.json`. Never a reason to refuse publication by itself.
      * `testedFields` holds each of those cases' output fields as paths and counts, with no value but
-     * the listed and true or false ones each returned: the host passes them to `outputNotes` as
-     * `alsoTested`, so a field no tested run filled, or a true or false one none varied, is noted.
+     * the listed, true or false and list number ones each returned: the host passes them to
+     * `outputNotes` as `alsoTested`, so a field no tested run filled, or a true or false or number
+     * one none varied, is noted. `cursorPages` holds those of them a case's cursor fetched, a
+     * next-page case's page 2, so a host can judge such a page on its own.
      */
-    hostEvidence?: { readonly liveTests?: object; readonly testedFields?: readonly FieldFill[] },
+    hostEvidence?: {
+      readonly liveTests?: object;
+      readonly testedFields?: readonly FieldFill[];
+      readonly cursorPages?: readonly FieldFill[];
+    },
   ) => Effect.Effect<MintCompletion, MintFailure>;
   /** Absent when this host never publishes past unresolved input feedback. */
   readonly inputFeedbackFallback?: InputFeedbackFallback;

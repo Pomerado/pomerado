@@ -108,8 +108,9 @@ export interface OutputLintOptions {
 /**
  * For each field of an output, by the path `lintOutput` names it, how many records held its key
  * and how many of those held a value that is not empty, and, for a field whose schema lists its
- * values or a true or false field, which of them it returned. It carries no other value, so a host
- * can keep one for each tested run.
+ * values or a true or false field, which of them it returned, and for a number field of a list's
+ * records, up to two of its numbers, enough to tell whether they differ. It carries no other value,
+ * so a host can keep one for each tested run.
  */
 export type FieldFill = Readonly<
   Record<
@@ -132,8 +133,8 @@ const fieldPath = (path: string, key: string) => (path === "$" ? key : `${path}.
 
 /**
  * An output's `FieldFill`: its records' fields at any depth, array positions as `[]`, with the
- * true or false values each returned, and the listed values each returned when `outputSchema` is
- * given.
+ * true or false values each returned, up to two numbers each list field returned, and the listed
+ * values each returned when `outputSchema` is given.
  */
 export const fieldFill = (output: unknown, outputSchema?: unknown): FieldFill => {
   const listed = listedValues(outputSchema);
@@ -154,6 +155,10 @@ export const fieldFill = (output: unknown, outputSchema?: unknown): FieldFill =>
           if (values.has(child)) entry.values.add(child);
         }
         if (typeof child === "boolean") (entry.values ??= new Set()).add(child);
+        else if (typeof child === "number" && at.includes("[]") && values === undefined) {
+          entry.values ??= new Set();
+          if (entry.values.size < 2) entry.values.add(child);
+        }
         fill.set(at, entry);
         visit(child, at, depth + 1);
       }
@@ -1109,11 +1114,15 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
     if (elsewhere > 0 && filled === 0 && (!path.includes("[]") || records >= 3))
       flag(path, "empty_field");
   }
-  // A true or false field of a list's records is judged across every tested run that holds it:
-  // one value in three or more records of them all is `constant_field`, and another value in any
-  // clears it.
+  // A true or false or number field of a list's records is judged across every tested run that
+  // holds it: one value in three or more records of them all is `constant_field`, and another value
+  // in any clears it.
   for (const [path, mine] of Object.entries(own)) {
-    if (!path.includes("[]") || !mine.values?.some((value) => typeof value === "boolean")) continue;
+    if (
+      !path.includes("[]") ||
+      !mine.values?.some((value) => typeof value === "boolean" || typeof value === "number")
+    )
+      continue;
     const seen = new Set<unknown>();
     let filled = 0;
     for (const fill of [own, ...others]) {
@@ -1543,7 +1552,7 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
     "repeats an entry or a run of words, or, on a record's ID, SKU or link field, the same item within one list, such as a sponsored copy of an organic result",
   duplicate_records: "repeats a whole record",
   constant_field:
-    "has the same value in every record, and, for a true or false field, in the tool's other tested runs' records too when given",
+    "has the same value in every record, and, for a true or false or number field, in the tool's other tested runs' records too when given",
   empty_field:
     "is empty or null in every record checked, this run's and, when given, the tool's other tested runs', so the read may never find it",
   loose_text:

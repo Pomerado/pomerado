@@ -198,6 +198,8 @@ const liveTestHost = (
                 status: "completed" as const,
                 output: { results: [{ name: "Lamp" }], has_next_page: true, next_cursor: "c2" },
               },
+              // A case's next page, under its id with ":next".
+              ...(now[`${testCase.id}:next`] === undefined ? {} : { followUp: now[`${testCase.id}:next`] }),
               durationMs: 20_000,
               lane: index % batch.workers,
               // Each lane past the build's own browser opens new, so its first case runs cold.
@@ -220,13 +222,19 @@ const toolSource = "export default { name: 'search_catalog' };\n";
 
 /** Publication requests and the host evidence each received. */
 const publications = () => {
-  const seen: { coverage: string; liveTests?: object; testedFields?: readonly FieldFill[] }[] = [];
+  const seen: {
+    coverage: string;
+    liveTests?: object;
+    testedFields?: readonly FieldFill[];
+    cursorPages?: readonly FieldFill[];
+  }[] = [];
   const publish: MintDependencies["publish"] = (request, _evidence, hostEvidence) =>
     Effect.sync(() => {
       seen.push({
         coverage: request.coverage,
         ...(hostEvidence?.liveTests === undefined ? {} : { liveTests: hostEvidence.liveTests }),
         ...(hostEvidence?.testedFields === undefined ? {} : { testedFields: hostEvidence.testedFields }),
+        ...(hostEvidence?.cursorPages === undefined ? {} : { cursorPages: hostEvidence.cursorPages }),
       });
       return { publicationRef: "published_revision", diagnostics: [] };
     });
@@ -803,6 +811,7 @@ it("flags a field no case filled on each case, and gives publication every case'
   const { host } = liveTestHost({
     "repeat-1": output([{ name: "Lamp", note: null }, { name: "Desk lamp", note: null }], null),
     "sort-price": output([{ name: "Floor lamp", note: null }], "Prices for the chosen store"),
+    "page-2:next": output([{ name: "Wall lamp", note: null }, { name: "Clip lamp", note: null }], null),
   });
   const published = publications();
   const f = await fixture(
@@ -839,6 +848,10 @@ it("flags a field no case filled on each case, and gives publication every case'
   expect(tested).toHaveLength(cases.cases.length);
   expect(tested).toContainEqual(expect.objectContaining({ store_notice: { records: 1, filled: 1 } }));
   expect(JSON.stringify(tested)).not.toContain("Prices for");
+  // And the page a next-page case's cursor fetched on its own.
+  expect(published.seen[0]?.cursorPages).toEqual([
+    expect.objectContaining({ "results[].name": { records: 2, filled: 2 } }),
+  ]);
 });
 
 it("keeps a failing case in the publication record after the minter deletes or changes it", async () => {
