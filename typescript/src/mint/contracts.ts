@@ -205,8 +205,8 @@ const CommitMarkName = Schema.String.pipe(
 /**
  * The host check that refused a step the build needs, which a `host_refused` ending stands on, by
  * closed codes alone, never page text:
- * - `publication`: the host's own publication checks refused a finish_build, with the failure's
- *   code and its reason;
+ * - `publication`: the host's own publication checks, or the harness's receipt check, refused a
+ *   finish_build, with the failure's code and its reason;
  * - `sign_in_step`: the host refused a sign-in step, with the sign-in's code and the check that
  *   refused it;
  * - `task_update`: the host refused to apply a task update, with its reason, or `other` for one
@@ -224,7 +224,8 @@ const CommitMarkName = Schema.String.pipe(
 export const HostRefusalSource = Schema.Union(
   Schema.Struct({
     source: Schema.Literal("publication"),
-    // Only the host's own publication checks set it, which fail as this code.
+    // Only the host's own publication checks and the harness's receipt check set it, which fail
+    // as this code.
     code: Schema.Literal("PublicationUnavailable"),
     reason: Schema.optionalWith(ClosedCode, { exact: true }),
   }),
@@ -2905,7 +2906,9 @@ export interface PublicationDecision {
    * the example could not make available, a refusal the host asks only once, the ask to test an
    * HTTP version, a refusal the harness makes before the publication runs, and a submission the
    * host already refused sent again unchanged after a later one got past that refusal. A Guardian
-   * denial that also carries a counted host refusal is true. Absent from a decision recorded before
+   * denial that also carries a counted host refusal is true, and so is the harness's refusal of an
+   * execution that is no receipt, such as `missing_receipt`, while no Guardian denial of a
+   * publication stands. Absent from a decision recorded before
    * hosts kept it.
    */
   readonly hostChecksRefused?: boolean;
