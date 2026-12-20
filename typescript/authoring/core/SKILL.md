@@ -1135,7 +1135,8 @@ handle a greyed-out choice the input asked for as "Configure, then read" says; a
 `Error` named `OutcomeWaitFailure` whose message says what each outcome matched, which progress
 signs it saw and when progress stopped: `outcome_ambiguous` when the winning locator matches more
 than one element, unless more than one is visible and the visible ones all read the same text or,
-in the wait whose `action` is a commit's click, are all new since it while no other outcome shows (read
+while no other outcome shows, every match is visible or, in the wait whose `action` is a commit's
+click, the visible ones are all new since it (read
 such an answer's text from `waitForOutcomeResult`'s `evidence`, or scope the locator to one element before acting on it or reading inside it);
 `outcome_unknown` when the page stops progressing for `noProgressMs` (8 s)
 while showing none of the answers; and `outcome_timeout` when it is still progressing at
