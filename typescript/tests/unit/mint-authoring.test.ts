@@ -32,7 +32,9 @@ import {
   type AuthoringOptions,
   loadAuthoringSkills,
   loadWorkspaceGuide,
+  skillReferenceFiles,
 } from "../../src/mint/skills.js";
+import { skillPagePath, skillReadLength } from "../../src/mint/workspace.js";
 import { ExecutionContext, makeEffectJournal } from "../../src/runtime/context.js";
 import { Deadline } from "../../src/runtime/deadline.js";
 import { readBackMatches, sameText } from "../../src/runtime/text.js";
@@ -169,6 +171,30 @@ it("loads standalone text by default", async () => {
   const guide = await Effect.runPromise(loadWorkspaceGuide("typescript/authoring"));
   for (const text of [...contents(skills), ...guide.files.values()])
     expect(text).not.toContain("<!-- pomerado:");
+});
+
+/*
+ * One read_source of a skill page returns at most `skillReadLength` UTF-16 code units, the unit it
+ * slices in, and a model that never follows `nextOffset` misses every rule past that. Each page
+ * that read returns fits in one read, as the local host renders it and with the search URL fast
+ * path on. The workspace AGENTS.md is the model's instructions, sent whole every turn, so the cap
+ * never applies to it.
+ */
+it("keeps every skill page within one skill read", async () => {
+  const over: string[] = [];
+  for (const [render, options] of [
+    ["", {}],
+    ["fast path ", { searchUrlFastPath: true }],
+  ] as const) {
+    const skills = await Effect.runPromise(
+      loadAuthoringSkills("typescript/authoring", undefined, options),
+    );
+    const pages = [...skillReferenceFiles(skills)].filter(([path]) => skillPagePath.test(path));
+    expect(pages).toHaveLength(skills.length);
+    for (const [path, text] of pages)
+      if (text.length > skillReadLength) over.push(`${render}${path}: ${text.length}`);
+  }
+  expect(over).toStrictEqual([]);
 });
 
 it("reads every skill and guide file through a host's render, with its key", async () => {
@@ -2171,8 +2197,8 @@ it("has a URL input accept the site's link forms and a record found by name take
 
 // A checkout labeled each saved address with only part of what the page showed for it, so two of
 // a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
-// label hold everything the page shows for its entry, and its place in the list when two still
-// read alike, and the cart skill says so for a saved address or payment method.
+// label hold everything the page shows for its entry, and the first detail that differs when two
+// still read alike, and the cart skill says so for a saved address or payment method.
 it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
@@ -2180,7 +2206,7 @@ it("has a choice's labels hold everything the page shows for each entry, so none
     "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
   );
   expect(text("caller-input")).toContain(
-    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+    "when two still do, add to each label the first detail the page shows that differs between them, such as a phone number, recipient, card expiry or bed type, never its place in the page's list, and leave alike the options the page shows nothing different for.",
   );
   expect(text("cart")).toContain(
     "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",

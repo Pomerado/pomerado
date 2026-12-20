@@ -3,7 +3,7 @@
 exports[`renders the pinned standalone authoring 1`] = `
 [
   [
-    "e6731fd5061abcda78b7481522f85d5972c4229d0ddce64c2a53d42d886ebf93",
+    "3faaed7fdb32ebd5adc26e64fdadb1aff5ac686654e5512a505a25fb36d27564",
     "core",
   ],
   [
@@ -35,7 +35,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "cart",
   ],
   [
-    "06af81de4f285e471ed8a0ce56769255b884af1030e4a3e84cf20b59cdb2576a",
+    "219aaafdf1bdf7d294569ee739c02d1138694889f59d1c088af2f6c3e991a68a",
     "caller-input",
   ],
   [
