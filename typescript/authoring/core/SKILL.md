@@ -737,7 +737,8 @@ Then, for every field:
   one stays in the list with that field null (List items, above).
 - Read every output from the page or response on every run, so every returned field has
   observable support: never a literal, a default you invented, or a constant `null`, `[]`,
-  `false`, `0` or fixed label where the page can show the value.
+  `false`, `0` or fixed label where the page can show the value. A flag or count whose read failed
+  or was skipped is null, never `false` or `0`.
 - Return `null` for a field that is not a needed value only when this record's page lacks it
   or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot
   read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a

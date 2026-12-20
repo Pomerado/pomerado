@@ -3659,8 +3659,9 @@ export interface MintDependencies {
      * live tests on the source it publishes: the host gives it to the review as the host-owned,
      * unpublished file `publication/tests.json`. Never a reason to refuse publication by itself.
      * `testedFields` holds each of those cases' output fields as paths and counts, with no value but
-     * the listed and true or false ones each returned: the host passes them to `outputNotes` as
-     * `alsoTested`, so a field no tested run filled, or a true or false one none varied, is noted.
+     * the listed, true or false and list number ones each returned: the host passes them to
+     * `outputNotes` as `alsoTested`, so a field no tested run filled, or a true or false or number
+     * one none varied, is noted.
      */
     hostEvidence?: { readonly liveTests?: object; readonly testedFields?: readonly FieldFill[] },
   ) => Effect.Effect<MintCompletion, MintFailure>;
