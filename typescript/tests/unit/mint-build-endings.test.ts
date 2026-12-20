@@ -1699,11 +1699,16 @@ it.each([
     publish: [
       new MintFailure({
         code: "PublicationUnavailable",
-        reason: "autofill_recipe_not_verified",
+        reason: "input_contract_changed",
         review: { outcome: "deny", rationale: "Fresh sign-in failure." },
         namesStep: true,
       }),
-      new MintFailure({ ...guardianDenialArgs, alsoRefused: [hostCheckRefused] }),
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({ code: "PublicationUnavailable", reason: "input_contract_changed" }),
+        ],
+      }),
     ],
   },
 ])(
