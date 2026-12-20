@@ -236,22 +236,31 @@ describe("judgeCase", () => {
     const inputSchema = {
       type: "object",
       required: ["bedrooms", "city"],
-      properties: { bedrooms: { type: "integer" }, city: { type: "string" } },
+      properties: {
+        bedrooms: { type: "integer" },
+        city: { type: "string" },
+        size: { type: "string", enum: ["1", "2"] },
+      },
       additionalProperties: false,
     };
-    const verdict = (available: readonly (string | number)[]) =>
+    const verdict = (field: string, available: readonly (string | number)[]) =>
       judgeCase(
         { expect: "invalid_input" },
-        { id: "case", outcome: { status: "invalid_input", field: "bedrooms", available }, durationMs: 1 },
+        { id: "case", outcome: { status: "invalid_input", field, available }, durationMs: 1 },
         undefined,
         false,
         inputSchema,
       ).verdict;
-    expect(verdict(["1 Bed", "2 Beds"])).toBe("fail");
-    expect(verdict([1, 2, 2])).toBe("fail");
-    // Text stands for the value it reads as, and a list of 20 or more is left to the host.
-    expect(verdict(["1", "2"])).toBe("pass");
-    expect(verdict(Array.from({ length: 20 }, (_, index) => `${index + 1} Beds`))).toBe("pass");
+    expect(verdict("bedrooms", ["1 Bed", "2 Beds"])).toBe("fail");
+    expect(verdict("bedrooms", [1, 2, 2])).toBe("fail");
+    // A number is judged as itself, never read as text.
+    expect(verdict("size", [1, 2])).toBe("fail");
+    // Text stands for the value it reads as, and only case and spacing fold for a repeat.
+    expect(verdict("bedrooms", ["1", "2"])).toBe("pass");
+    expect(verdict("city", ["Men's", "Mens"])).toBe("pass");
+    // A list of 20 or more, and a field the schema doesn't declare, are left to the host.
+    expect(verdict("bedrooms", Array.from({ length: 20 }, (_, index) => `${index + 1} Beds`))).toBe("pass");
+    expect(verdict("rooms", ["1 Bed"])).toBe("pass");
   });
 
   it("judges a next-page case on page 2, and never fails it for a challenge", () => {

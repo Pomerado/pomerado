@@ -3,7 +3,6 @@ import { Ajv } from "@modelcontextprotocol/server/validators/ajv";
 import { Clock, Effect, Either, Schema } from "effect";
 import { outputCheckMeaning, outputChecks, type OutputCheck } from "../runtime/output-lint.js";
 import type { RefusalValue } from "../runtime/operation-failure.js";
-import { foldChoiceText } from "../runtime/text.js";
 
 /**
  * Live tests of a read: the cases the minting agent designs in `test/cases.json`, each case's
@@ -607,11 +606,14 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 
 /**
  * What is wrong with a refusal's choices whatever its caller sent, as a run takes them for the
- * tool's bug: none is a value the input schema takes for `field`, text read as the value it stands
- * for, or one is listed twice once folded (`foldChoiceText`). Undefined when it lists no choices or
- * 20 or more, `field` is no input the schema declares, a field that takes objects leaves only the
- * repeat to judge, and the schema doesn't compile. Whether the caller's own value is among them is
- * the run's to judge. A write's refusal never reaches it, since a write runs no live tests.
+ * tool's bug: none is a value the input schema takes for `field`, or one is listed twice once case
+ * and spacing fold. Text is read as the value it stands for, such as "2" for a number, and a
+ * true/false or number choice is judged as itself or as one item of a list. Undefined when it lists
+ * no choices or 20 or more, `field` is no input the schema declares, or the schema doesn't compile;
+ * a field that takes objects is judged only for a repeat. Only a bound outside any condition, such
+ * as one branch of `anyOf`, refuses a choice, so a nullable or union field takes any. Whether the
+ * caller's own value is among them is the run's to judge. A write's refusal never reaches it, since
+ * a write runs no live tests.
  */
 const choicesFault = (
   inputSchema: unknown,
@@ -620,7 +622,7 @@ const choicesFault = (
 ): string | undefined => {
   if (field === undefined || available === undefined || !isRecord(inputSchema)) return undefined;
   if (available.length === 0 || available.length >= 20) return undefined;
-  const compile = () => {
+  const compile = (coerce: boolean) => {
     try {
       return new Ajv({
         strict: false,
@@ -628,19 +630,20 @@ const choicesFault = (
         validateSchema: false,
         validateFormats: false,
         logger: false,
-        coerceTypes: "array",
+        ...(coerce ? { coerceTypes: "array" as const } : {}),
       }).compile(inputSchema);
     } catch {
       return undefined;
     }
   };
-  const validate = compile();
-  if (validate === undefined) return undefined;
+  const asText = compile(true);
+  const asValue = available.every((choice) => typeof choice === "string") ? asText : compile(false);
+  if (asText === undefined || asValue === undefined) return undefined;
   const at = `/${pointerSegment(field)}`;
   let undeclared = false;
   let objects = false;
-  const taken = available.filter((choice) => {
-    if (validate({ [field]: choice })) return true;
+  const takes = (validate: NonNullable<typeof asText>, value: unknown) => {
+    if (validate({ [field]: value })) return true;
     let refused = false;
     for (const error of validate.errors ?? []) {
       const params: Readonly<Record<string, unknown>> = error.params;
@@ -652,11 +655,19 @@ const choicesFault = (
       if (error.keyword === "type" && String(params["type"]).includes("object")) objects = true;
     }
     return !refused;
-  });
+  };
+  const taken = available.filter((choice) =>
+    typeof choice === "string"
+      ? takes(asText, choice)
+      : takes(asValue, choice) || asValue({ [field]: [choice] }),
+  );
   if (undeclared) return undefined;
   if (taken.length === 0 && !objects)
     return `No choice in the refusal's available is a value the input schema takes for ${field}. List each as a value the caller can send back as-is in that field, as its schema takes it.`;
-  return new Set(available.map(foldChoiceText)).size < available.length
+  const folded = available.map((choice) =>
+    String(choice).replace(/\s+/gu, " ").trim().toLowerCase(),
+  );
+  return new Set(folded).size < available.length
     ? `The refusal's available lists a choice for ${field} twice. List each choice once.`
     : undefined;
 };
