@@ -69,9 +69,9 @@ separately are both applied as given, even when they're far apart.
      `available` lists only values the caller could send back unchanged in that field, each on
      its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
-     or picker. When those choices are ids, prefer giving each one's name in the message, plus
-     whatever tells near-duplicates apart. In any list of choices a result returns, prefer
-     pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
+     or picker. When those choices are ids, give each one's name beside it in the message, never a
+     bare id alone, plus whatever tells near-duplicates apart, so the caller can pick. In any
+     list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
      option taken from the
      caller's own account goes in `available` as `{ label, accountSpecific: true, maskedLabel }`,
      marked as a question's option is ("Declare, read, ask", step 3). When the page refuses the
