@@ -609,11 +609,17 @@ test("given a grace, a call running past its time is answered as timed out, and 
       await Effect.runPromise(
         executor.executeResponse("await page.waitForTimeout(60000);", 1, 30),
       ),
-    ).toEqual({ success: false, error: "Execution timed out" });
+    ).toEqual({ success: false, error: "Execution timed out", timedOut: true });
     expect(Date.now() - started).toBeLessThan(10_000);
-    await expect(Effect.runPromise(executor.executeResponse("return 1;", 5))).rejects.toThrow(
-      "Native executor invalidated; execution was not replayed",
-    );
+    // The later call reached no page, and says so with codes beside its words.
+    expect(
+      await Effect.runPromise(Effect.flip(executor.executeResponse("return 1;", 5))),
+    ).toMatchObject({
+      _tag: "NativeExecutorStopped",
+      message: "Native executor invalidated; execution was not replayed",
+      dispatch: "not_sent",
+      reason: "timeout",
+    });
   });
   // Code that holds the worker leaves the call unanswered, stopped only once the grace runs out.
   await native(async (executor) => {
