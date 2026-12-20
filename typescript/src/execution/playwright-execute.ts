@@ -7,6 +7,7 @@ import {
   type CredentialKeyboard,
 } from "../destinations/credential-keyboard.js";
 import { BrowserExecuteResponse, type BrowserExecute } from "../runtime/browser-execution.js";
+import type { Dispatch } from "../runtime/errors.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import {
   NativeWorkerAttach,
@@ -125,20 +126,20 @@ export type NativeStopReason =
 /**
  * A call that failed because its executor stopped, with fixed codes beside its message, which
  * stays as it was. `dispatch` is `not_sent` for a call refused because the executor had already
- * stopped, which reached no page, and `uncertain` for one that may have run. `reason` says why the
+ * stopped, which reached no page, and `unknown` for one that may have run. `reason` says why the
  * executor stopped: a call ran past its time or was cancelled, the browser disconnected, the worker
  * thread ended (out of memory too), or the executor was closed. A stop whose cleanup is unconfirmed
  * fails as an `AggregateError` whose first error is this one.
  */
 export class NativeExecutorStopped extends Data.TaggedError("NativeExecutorStopped")<{
   readonly message: string;
-  readonly dispatch: "not_sent" | "uncertain";
+  readonly dispatch: Exclude<Dispatch, "sent">;
   readonly reason: NativeStopReason;
   /** The worker's own error, when its thread ended on one. */
   readonly cause?: unknown;
 }> {}
 const stoppedBy = (reason: NativeStopReason, message: string) =>
-  new NativeExecutorStopped({ message, dispatch: "uncertain", reason });
+  new NativeExecutorStopped({ message, dispatch: "unknown", reason });
 
 export interface PlaywrightExecutor {
   readonly sessionId: string;
@@ -354,7 +355,7 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
       fail(
         new NativeExecutorStopped({
           message: asError(error).message,
-          dispatch: "uncertain",
+          dispatch: "unknown",
           reason: "worker_exited",
           cause: error,
         }),
