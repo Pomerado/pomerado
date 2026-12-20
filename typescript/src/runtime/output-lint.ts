@@ -7,9 +7,10 @@
  * Some checks block publication (`blockingOutputChecks`): code, styles, markup and template
  * leftovers in a string are never what a page shows a person. The rest are flags for the reviewer:
  * a value read while collapsed or cut short, a field that never varies or is always empty,
- * repeated entries, records or item IDs, very long strings, one field restating its siblings (a
- * whole card's text), a date or timestamp not in the form its field declares, a timestamp with no
- * offset or a clock time in a record that names no zone, and one value written in two letter cases in one list. Every finding is a lead,
+ * repeated entries, records or item IDs, very long strings, text read in the wrong character set,
+ * one field restating its siblings (a whole card's text), a date or timestamp not in the form its
+ * field declares, a timestamp with no offset or a clock time in a record that names no zone, and
+ * one value written in two letter cases in one list. Every finding is a lead,
  * never a verdict: when a flagged value is correct as returned, such as code on a tool that
  * returns code or page text that only resembles code, the minter names its path and check with
  * the reason as an override, and the reviewer sees both.
@@ -27,6 +28,7 @@ export const outputChecks = [
   "template_residue",
   "json_text",
   "invisible_chars",
+  "garbled_text",
   "untrimmed",
   "too_long",
   "collapsed_text",
@@ -293,6 +295,13 @@ const templateParts: readonly RegExp[] = [
  */
 // eslint-disable-next-line no-control-regex
 const invisible = /[\u200B\u2060\uFEFF\u00AD\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
+/**
+ * UTF-8 read as Latin-1 or windows-1252: Ã or Â before what a UTF-8 byte from 0x80 to 0xBF reads
+ * as (Ã¶ for ö, ÃŸ for ß), â€ (the start of a quote or dash, â€™ for ’), or the replacement
+ * character �, alone or itself read that way (ï¿½).
+ */
+const garbled =
+  /[\u00C2\u00C3][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2013\u2014\u2018-\u201A\u201C-\u201E\u2020-\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]|\u00E2\u20AC|\u00EF\u00BF\u00BD|\uFFFD/u;
 const trailingEllipsis = /(?:\u2026|\.\.\.)\s{0,10}$/u;
 /**
  * Whether the text says a run of at least two words twice in a row, such as a heading read from
@@ -864,6 +873,7 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
     if (json) leak("json_text");
     if (hasTemplateResidue(head)) leak("template_residue");
     if (invisible.test(text)) flag(path, "invisible_chars", text);
+    if (garbled.test(text)) flag(path, "garbled_text", text);
     if (/^\s|\s$/u.test(text) || /\n[^\S\n]*\n[^\S\n]*\n/u.test(text)) flag(path, "untrimmed", text);
     if (text.length > (allowedLength ?? (inRow ? longRowValue : longValue)))
       flag(path, "too_long", text);
@@ -1523,6 +1533,7 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   template_residue: "holds a template or serialization leftover such as undefined or [object Object]",
   json_text: "holds JSON as text instead of structured fields",
   invisible_chars: "holds characters that never show, such as a zero-width space, a soft hyphen or a control character",
+  garbled_text: "holds text read in the wrong character set, such as \u00C3\u00B6 for \u00F6, \u00E2\u20AC\u2122 for \u2019 or the replacement character \uFFFD",
   untrimmed: "has leading or trailing whitespace or blank lines",
   too_long: "is very long for one field",
   collapsed_text:
