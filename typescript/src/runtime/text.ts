@@ -537,7 +537,10 @@ export const sameText = (
  * hyphen, such as 1.5 or ACCT-0042, and a number with a sign before or after it, such as -5 or 5+,
  * each stay one word, so 12 never matches 123 or 1.2, 1234567.8 never matches 12345678, and 5
  * never matches -5. A run of single letters is one word, so U.S.A. matches USA. A standalone &
- * reads as and.
+ * reads as and. A word of Korean, Chinese, Japanese or Thai, scripts written without spaces between
+ * words, also counts once in a text whose words, joined with no space, contain it, so 젤 제거 and
+ * 젤제거 match 손젤제거, and 손젤제거 matches 손젤 제거. A word of any other script matches only
+ * whole.
  *
  * Numbers must match exactly: a text whose words holding a digit, read as above, are not the
  * query's, the same ones in the same order, scores 0 whatever else it shares. So 125 Main St never
@@ -663,6 +666,10 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
   };
   const docs = texts.map(wordsOf);
   const asked = wordsOf(query);
+  // A word of a script written without spaces between words, Korean, Chinese, Japanese or Thai,
+  // is also held, once, by a text whose words joined with no space contain it.
+  const unspaced = (word: string) =>
+    /^[\p{scx=Hang}\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{M}]+$/u.test(word);
   const k1 = 1.2;
   const b = 0.75;
   const holding = new Map<string, number>();
@@ -673,7 +680,9 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
   }
   const average = docs.length === 0 ? 1 : Math.max(total / docs.length, 1e-9);
   const weight = (word: string) => {
-    const held = holding.get(word) ?? 0;
+    const held = unspaced(word)
+      ? docs.filter((doc) => doc.join("").includes(word)).length
+      : (holding.get(word) ?? 0);
     return Math.log(1 + (docs.length - held + 0.5) / (held + 0.5));
   };
   const score = (doc: readonly string[]) => {
@@ -683,7 +692,7 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const norm = k1 * (1 - b + (b * doc.length) / average);
     let sum = 0;
     for (const word of asked) {
-      const count = counts.get(word) ?? 0;
+      const count = counts.get(word) || (unspaced(word) && doc.join("").includes(word) ? 1 : 0);
       if (count > 0) sum += (weight(word) * count * (k1 + 1)) / (count + norm);
     }
     return sum;
