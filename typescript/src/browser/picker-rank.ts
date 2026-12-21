@@ -86,10 +86,10 @@ export type PickerRanking =
  * Northwest. Only the name's word is ever the short one, so a spelling's UK never matches Ukraine
  * nor Oak Oakwood, and a part matched only through short words never counts. Then, for a spelling
  * with a word holding a letter of Korean, Chinese, Japanese or Thai, scripts written without
- * spaces between words, a name whose words, joined with no space, hold each such word, that hold
- * each other word whole, and whose words holding a digit are the spelling's, in order, as
- * `rankByWords` reads a compound (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never
- * 12인세트 for 2인). Then, only with `options.stem`, a name whose words pair one
+ * spaces between words, a name whose words, read with their marks and joined with no space, hold
+ * each such word, as `rankByWords` reads a compound, and that hold each of its other words, and
+ * any holding a digit, whole (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트
+ * for 2인). Then, only with `options.stem`, a name whose words pair one
  * for one, in order, with a spelling's (`stem`), as a read asks for and a write never does. Two
  * words pair when they are equal, or when both are Latin letters only and the shorter, of five or
  * more letters, is the whole start of the longer, such as Dentist and Dentistry or Dentists and
@@ -155,6 +155,8 @@ export const rankChoices = (
   const squash = (text: string) => String(text ?? "").replace(/\s+/gu, " ").trim();
   const lower = (text: string) => squash(text).toLowerCase();
   const words = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  // Words with their marks, as `rankByWords` reads them, so a Thai word keeps its vowels and tones.
+  const marked = (text: string) => fold(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
   const phrase = (text: string) => " " + words(text).join(" ") + " ";
   // Each name is read once per call, however many spellings and ranks try it.
   const once = <T>(make: (text: string) => T) => {
@@ -268,6 +270,7 @@ export const rankChoices = (
     lower: once(lower),
     fold: once(bare),
     words: once(words),
+    marked: once(marked),
     phrase: once(phrase),
     parted: once(parted),
     alike: once((text: string) => alikeWords(text)),
@@ -398,6 +401,9 @@ export const rankChoices = (
     ending: list.filter((form) => placed.has(form)).map(words).filter((each) => each.length > 0),
   }));
   const wordLists = perList((list) => list.map(words).filter((each) => each.length > 0));
+  const compoundLists = perList((list) =>
+    list.map(marked).filter((each) => each.some((word) => unspaced.test(word))),
+  );
   const alikeLists = perList((list) => list.map(alikeWords).filter((each) => each.length > 0));
   const joinedLists = perList((list) => list.map((spelling) => joined(spelling).read));
   const joinedAnywhere = perList((list) => list.filter((form) => !placed.has(form)).map((spelling) => joined(spelling).read));
@@ -533,17 +539,14 @@ export const rankChoices = (
     [
       "compound",
       (choice, list) => {
-        const wants = wordLists(list).filter((want) => want.some((word) => unspaced.test(word)));
-        const numbers = (each: readonly string[]) =>
-          each.filter((word) => /\p{N}/u.test(word)).join(" ");
+        const wants = compoundLists(list);
+        if (wants.length === 0) return false;
         return choice.names.some((name) => {
-          const have = named.words(name);
+          const have = named.marked(name);
           const flat = have.join("");
-          return wants.some(
-            (want) =>
-              numbers(want) === numbers(have) &&
-              want.every((word) => (unspaced.test(word) ? flat.includes(word) : have.includes(word))),
-          );
+          const holds = (word: string) =>
+            unspaced.test(word) && !/\p{N}/u.test(word) ? flat.includes(word) : have.includes(word);
+          return wants.some((want) => want.every(holds));
         });
       },
       true,
