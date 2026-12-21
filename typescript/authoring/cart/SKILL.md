@@ -195,9 +195,16 @@ that cart in `available` the same way.
 In a tool that places the order, when the page shows no cart control and no empty-cart label,
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
-the requested items, each at its requested options and quantity; when it holds anything else,
-return the writes skill's refusal for a site's no, naming the site's state, before the order's
-commit mark.
+the requested items, each at its requested options and quantity. A marketplace's order summary
+can list a different item ID for the same product than its cart did, so never match the summary
+to the cart by item ID alone. Take a summary line whose ID the cart lacks as the cart line whose
+name, quantity and unit price it matches only when it is the only line whose ID changed and
+exactly one cart line the order buys matches it; then ask the caller whether to continue or stop
+before the final confirm, and name the summary's ID for that line in the confirm's `order`. When
+the summary holds anything else, a second changed ID, a requested ID at another quantity or a
+match that isn't unique included, return the writes skill's refusal for a site's no, naming the
+site's state and listing each summary line as read, by its item ID, quantity and name, before the
+order's commit mark.
 
 ## Several carts on one account
 
