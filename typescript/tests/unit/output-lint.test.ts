@@ -649,6 +649,7 @@ describe("advisory checks of the declared schemas", () => {
     );
     expect(schemaChecks(undefined, output).sort()).toEqual([
       "nonEmpty loose_text",
+      "note optional_field",
       "plain loose_text",
       "spaced loose_text",
       "trimmed loose_text",
@@ -859,6 +860,56 @@ describe("advisory checks of the declared schemas", () => {
     expect(
       schemaChecks(undefined, output).filter((finding) => finding.endsWith("required_item_field")),
     ).toEqual(["results[].price required_item_field"]);
+  });
+
+  it("flags every top-level output field the output may leave out, but not an include section or a list's own", () => {
+    const input = contractJsonSchema(
+      Schema.Struct({
+        query: Schema.NonEmptyTrimmedString,
+        zip: Schema.optional(Schema.NonEmptyTrimmedString),
+        include: Schema.optional(Schema.Array(Schema.Literal("filters", "related"))),
+      }),
+    );
+    const output = contractJsonSchema(
+      Schema.Struct({
+        title: Schema.NonEmptyTrimmedString,
+        price: Schema.optional(Schema.Number),
+        rating: Schema.optional(Schema.NullOr(Schema.Number)),
+        stock: Schema.NullOr(Schema.Number),
+        details: Schema.Struct({ note: Schema.optional(Schema.String) }),
+        filters: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+        available_filters: Schema.optional(
+          Schema.Array(Schema.NonEmptyTrimmedString).annotations({
+            description: 'Only with `include: ["filters"]`: the filter groups the site offers.',
+          }),
+        ),
+        skipped_items: Schema.optional(Schema.Number),
+        next_cursor_unavailable: Schema.optional(Schema.String),
+        zip_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        stock_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        saved_differences: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("optional_field"))
+        .sort(),
+    ).toEqual(["price optional_field", "rating optional_field", "stock_note optional_field"]);
+  });
+
+  it("flags a field one branch of the output may leave out, but not a branch's own required field", () => {
+    const output = contractJsonSchema(
+      Schema.Union(
+        Schema.Struct({ status: Schema.Literal("placed"), order: Schema.NonEmptyTrimmedString }),
+        Schema.Struct({
+          status: Schema.Literal("over_limit"),
+          total: Schema.optional(Schema.Number),
+        }),
+      ),
+    );
+    expect(
+      schemaChecks(undefined, output).filter((finding) => finding.endsWith("optional_field")),
+    ).toEqual(["total optional_field"]);
   });
 
   it("never blocks, and reaches the publication notes beside the value checks", () => {
