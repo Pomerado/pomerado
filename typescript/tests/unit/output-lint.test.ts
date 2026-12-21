@@ -861,6 +861,32 @@ describe("advisory checks of the declared schemas", () => {
     ).toEqual(["results[].price required_item_field"]);
   });
 
+  it("flags every top-level output field the output may leave out, but not an include section or a list's own", () => {
+    const input = contractJsonSchema(
+      Schema.Struct({
+        query: Schema.NonEmptyTrimmedString,
+        include: Schema.optional(Schema.Array(Schema.Literal("filters", "related"))),
+      }),
+    );
+    const output = contractJsonSchema(
+      Schema.Struct({
+        title: Schema.NonEmptyTrimmedString,
+        price: Schema.optional(Schema.Number),
+        rating: Schema.optional(Schema.NullOr(Schema.Number)),
+        stock: Schema.NullOr(Schema.Number),
+        details: Schema.Struct({ note: Schema.optional(Schema.String) }),
+        filters: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+        skipped_items: Schema.optional(Schema.Number),
+        next_cursor_unavailable: Schema.optional(Schema.String),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("optional_field"))
+        .sort(),
+    ).toEqual(["price optional_field", "rating optional_field"]);
+  });
+
   it("never blocks, and reaches the publication notes beside the value checks", () => {
     const inputSchema = contractJsonSchema(Schema.Struct({ cabin: Schema.Literal("economy") }));
     const outputSchema = contractJsonSchema(
