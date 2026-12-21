@@ -541,7 +541,8 @@ export const finishList = <Row>(
     readonly context?: string;
     /**
      * The run's time stopped this call before it read past its position, or the site showed none
-     * of the list a later call may read; not a stall.
+     * of the list a later call may read; not a stall. A call that returned rows before the site
+     * showed none counts as stopped once at its next position.
      */
     readonly bounded?: boolean;
     /**
@@ -583,7 +584,7 @@ export const finishList = <Row>(
   // not, unless the calls before it stopped there the same way.
   const stopped =
     page.rows.length === 0 && list.position !== undefined && samePosition(next, list.position);
-  const timeStops = stopped && page.bounded === true ? list.timeStops + 1 : 0;
+  const timeStops = page.bounded === true ? (stopped ? list.timeStops + 1 : 1) : 0;
   if (stopped && (page.bounded !== true || timeStops > listTimeStopsMax))
     return ended("no_progress");
   if (!reachable(next)) return ended("depth_cap");
@@ -902,7 +903,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
   }
   // A later segment this call read that shows no rows and a total of 0 after an earlier one
   // showed rows is, like such a later page below, never the list's end: the call returns the rows
-  // before it, and the next call reads on from there.
+  // before it, and the next call reads on from there, once.
   const emptied =
     segments.length > 1 &&
     segments.at(-1)?.rows.length === 0 &&
@@ -1054,6 +1055,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
       // returned row in sight, can return rows returned before the remembered ones.
       ...(restarted || (tracking && !inSight(read)) ? { mayRepeat: true } : {}),
       ...(applied === undefined ? {} : { context: applied }),
+      ...(emptied ? { bounded: true } : {}),
     }),
   };
   return emptied
