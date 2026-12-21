@@ -162,11 +162,9 @@ export const rankChoices = (
   const lower = (text: string) => squash(text).toLowerCase();
   const words = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   // Words with their marks, as `rankByWords` reads them, so a Thai word keeps its vowels and tones,
-  // and a number whole across . , : + / × ~ 〜 or a dash between two digits, as 2.5kg or 1~2인.
+  // and a number whole across any one mark between two digits, as 2.5kg, 1~2인 or 150×200.
   const marked = (text: string) =>
-    fold(text)
-      .split(/(?:(?!(?<=\p{N})[.,:+/\u00d7~\u301c\-\u2010-\u2015](?=\p{N}))[^\p{L}\p{M}\p{N}])+/u)
-      .filter(Boolean);
+    fold(text).split(/(?:(?!(?<=\p{N})\S(?=\p{N}))[^\p{L}\p{M}\p{N}])+/u).filter(Boolean);
   const phrase = (text: string) => " " + words(text).join(" ") + " ";
   // Each name is read once per call, however many spellings and ranks try it.
   const once = <T>(make: (text: string) => T) => {
