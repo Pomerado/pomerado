@@ -1105,6 +1105,24 @@ it("has a cart tool find an item by its ID among cards that show only names", as
 });
 
 /*
+ * A checkout matched its order summary to the cart by item ID alone. A marketplace's summary
+ * listed the same product under another ID, so the tool refused a correct cart, and its refusal
+ * showed nothing of what the summary held. The cart skill has the tool take the one changed ID as
+ * the one requested line the summary lacks, on a unique match of name, quantity and unit price,
+ * after asking the caller, name that ID in the confirm line's `name`, and list the summary's lines
+ * in a refusal.
+ */
+it("has a checkout take one changed item ID in its order summary and list the lines it refuses", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(cart).toContain(
+    "In a tool that places the order, when the page shows no cart control and no empty-cart label, take the cart as empty. Then read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it holds only the requested items, each at its requested options and quantity. A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one requested line is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name, quantity and unit price match the missing line's and no other cart line the order buys; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, a requested ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
+  );
+});
+
+/*
  * An add-to-cart tool waited for the product page's add control. With the product already in
  * the cart, the page showed that line's quantity control in its place, and the add timed out.
  * The cart skill has the tool wait for either control and bring the line to the expected
