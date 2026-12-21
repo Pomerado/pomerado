@@ -1199,6 +1199,14 @@ describe("the publication policy", () => {
     );
   });
 
+  // A site that lists equal matches for a name and lets the caller pick never refuses it, so its own
+  // list is the site's answer a case needs that expects the tool to list them in a refusal.
+  it("counts the site's own list of equal matches as its answer to a refusal case", () => {
+    expect(publicationLiveTestsPolicy).toContain(
+      " 422 response to the request the site's own form sent with it. For an expectation of invalid_input on a value that matches more than one of the site's options equally, by the input schema review's rule on proper nouns, it may also be the site's own controls listing those options for that exact input, since the site need not refuse it, but never when one of them matches the value better than the others, such as by its exact name. The request a run",
+    );
+  });
+
   // A host line that asks for a live case keeps these rules' exceptions, so a build with no time
   // or batches left, a signed-in read or a write is never denied for a case it can't add.
   it("judges a live case another policy line asks for as any gap, exceptions included", () => {
