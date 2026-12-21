@@ -496,7 +496,7 @@ it("tells the question review a question about keeping a control the request doe
     ),
   );
   expect(reviewPolicyOf(requests[0])).toContain(
-    " as unrequested. A question about whether the tool takes a control the site offers that the request does not name needs no answer either: the control stays an optional input that leaves the page's default when unset, unless the request, the caller or the owner declined it. Prefer reword,",
+    " as unrequested. A question about whether the tool takes a control the site offers that the request does not name, other than a safety default, needs no answer either: the control stays an optional input that leaves the page's default when unset, unless the request, the caller or the owner declined it. Prefer reword,",
   );
 });
 
