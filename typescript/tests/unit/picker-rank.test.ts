@@ -278,6 +278,30 @@ describe("rankChoices", () => {
     expect(rankListed(listed, "Zorb150")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "words" });
   });
 
+  test("a Korean, Chinese, Japanese or Thai word inside a compound name matches after whole words, numbers whole", () => {
+    expect(rank([choice("남성컷 (30분)"), choice("여성컷"), choice("펌")], "컷")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "compound" });
+    const gels = [choice("손젤제거"), choice("자석젤"), choice("손젤(컬러만)")];
+    expect(rank(gels, "젤 제거")).toEqual({ status: "picked", index: 0, rank: "compound" });
+    expect(rank(gels, "젤제거")).toEqual({ status: "picked", index: 0, rank: "compound" });
+    expect(rank([choice("中杯"), choice("超大杯"), choice("大杯")], "大杯")).toEqual({ status: "picked", index: 2, rank: "exact" });
+    expect(rank([choice("12인세트")], "2인")).toEqual({ status: "missing" });
+    expect(rank([choice("1-2세"), choice("3-4세")], "12세")).toEqual({ status: "missing" });
+    expect(rank([choice("2+1 행사"), choice("단품")], "1+1 행사")).toEqual({ status: "missing" });
+    expect(rank([choice("쌀 2.5kg"), choice("쌀 10kg")], "쌀 5kg")).toEqual({ status: "missing" });
+    expect(rank([choice("テント 2〜3人用"), choice("テント 4∼5人用")], "テント 3人用")).toEqual({ status: "missing" });
+    expect(rank([choice("M码"), choice("XL码")], "L码")).toEqual({ status: "missing" });
+    const districts = [choice("서울특별시 강남구 역삼동"), choice("서울특별시 강남구 삼성동")];
+    expect(rank(districts, "서울 강남구")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "compound" });
+    expect(rankChoices(districts, ["서울 강남구"], foldChoiceText, { searched: true })).toEqual({ status: "picked", index: 0, rank: "searched" });
+    expect(rankChoices([choice("서울 마포구"), ...districts], ["서울 강남구"], foldChoiceText, { searched: true })).toEqual({
+      status: "ambiguous",
+      indexes: [1, 2],
+      rank: "compound",
+    });
+    expect(rank([choice("สีชมพู"), choice("น้ำส้มคั้น")], "ส้ม")).toEqual({ status: "picked", index: 1, rank: "compound" });
+    expect(rank([choice("Bayside")], "Bay")).toEqual({ status: "missing" });
+  });
+
   test("an empty or blank value matches nothing", () => {
     expect(rank([choice("Anything"), choice("")], "")).toEqual({ status: "missing" });
     expect(rank([choice("Anything")], "   ")).toEqual({ status: "missing" });
