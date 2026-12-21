@@ -287,6 +287,7 @@ describe("rankChoices", () => {
     expect(rank([choice("12인세트")], "2인")).toEqual({ status: "missing" });
     expect(rank([choice("1-2세"), choice("3-4세")], "12세")).toEqual({ status: "missing" });
     expect(rank([choice("2+1 행사"), choice("단품")], "1+1 행사")).toEqual({ status: "missing" });
+    expect(rank([choice("쌀 2.5kg"), choice("쌀 10kg")], "쌀 5kg")).toEqual({ status: "missing" });
     expect(rank([choice("M码"), choice("XL码")], "L码")).toEqual({ status: "missing" });
     const districts = [choice("서울특별시 강남구 역삼동"), choice("서울특별시 강남구 삼성동")];
     expect(rank(districts, "서울 강남구")).toEqual({ status: "ambiguous", indexes: [0, 1], rank: "compound" });

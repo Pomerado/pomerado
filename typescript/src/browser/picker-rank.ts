@@ -86,13 +86,14 @@ export type PickerRanking =
  * Northwest. Only the name's word is ever the short one, so a spelling's UK never matches Ukraine
  * nor Oak Oakwood, and a part matched only through short words never counts. Then, for a spelling
  * with a word holding a letter of Korean, Chinese, Japanese or Thai, scripts written without
- * spaces between words, a name whose words, read with their marks and joined with no space, hold
- * each such word holding no digit, as `rankByWords` reads a compound, that hold each of its other
- * words whole, and whose words holding a digit hold the spelling's side by side and in order.
- * There a Latin letter or number, a Chinese numeral included, at either end of such a word meets
- * no other one unless the name's words meet there, and the word never ends on a letter a mark
- * follows (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트 for 2인, 1-2세 for
- * 12세, 2+1 행사 for 1+1 행사, XL码 for L码 or 十三楼 for 三楼); in the site's own results
+ * spaces between words, a name whose words, read with their marks and each number whole (2.5kg,
+ * 1+1 and 1~2인 are one word each), and joined with no space, hold each such word holding no
+ * digit, as `rankByWords` reads a compound, that hold each of its other words whole, and whose
+ * words holding a digit hold the spelling's side by side and in order. There a Latin letter or
+ * number, a Chinese numeral included, at either end of such a word meets no other one unless the
+ * name's words meet there, and the word never ends on a letter a mark follows (`compound`:
+ * 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트 for 2인, 1-2세 for 12세, 2+1 행사 for
+ * 1+1 행사, 2.5kg for 5kg, XL码 for L码 or 十三楼 for 三楼); in the site's own results
  * (`options.searched`), such names that tie leave the pick to its first result when it is one of
  * them, as `searched` takes it. Then, only with `options.stem`, a name whose words pair one
  * for one, in order, with a spelling's (`stem`), as a read asks for and a write never does. Two
@@ -160,8 +161,10 @@ export const rankChoices = (
   const squash = (text: string) => String(text ?? "").replace(/\s+/gu, " ").trim();
   const lower = (text: string) => squash(text).toLowerCase();
   const words = (text: string) => fold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  // Words with their marks, as `rankByWords` reads them, so a Thai word keeps its vowels and tones.
-  const marked = (text: string) => fold(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+  // Words with their marks, as `rankByWords` reads them, so a Thai word keeps its vowels and tones,
+  // and a number whole, with a . , : + ~ or - between two digits, as in 2.5kg, 1+1 or 1~2인.
+  const marked = (text: string) =>
+    fold(text).split(/(?:(?!(?<=\p{N})[.,:+~-](?=\p{N}))[^\p{L}\p{M}\p{N}])+/u).filter(Boolean);
   const phrase = (text: string) => " " + words(text).join(" ") + " ";
   // Each name is read once per call, however many spellings and ranks try it.
   const once = <T>(make: (text: string) => T) => {
