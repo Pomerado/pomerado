@@ -581,9 +581,12 @@ export const finishList = <Row>(
   // reaches the same page after the next call signs in.
   const next = withoutSession(page.next);
   // A call that read nothing past its position stalls. A call the run's time stopped there does
-  // not, unless the calls before it stopped there the same way.
+  // not, unless the calls before it stopped there the same way; a bounded call that returned
+  // nothing stopped there wherever its position now is, such as a site link read anew.
   const stopped =
-    page.rows.length === 0 && list.position !== undefined && samePosition(next, list.position);
+    page.rows.length === 0 &&
+    list.position !== undefined &&
+    (page.bounded === true || samePosition(next, list.position));
   const timeStops = page.bounded === true ? (stopped ? list.timeStops + 1 : 1) : 0;
   if (stopped && (page.bounded !== true || timeStops > listTimeStopsMax))
     return ended("no_progress");
