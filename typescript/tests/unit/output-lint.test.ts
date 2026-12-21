@@ -878,6 +878,11 @@ describe("advisory checks of the declared schemas", () => {
         stock: Schema.NullOr(Schema.Number),
         details: Schema.Struct({ note: Schema.optional(Schema.String) }),
         filters: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+        available_filters: Schema.optional(
+          Schema.Array(Schema.NonEmptyTrimmedString).annotations({
+            description: 'Only with `include: ["filters"]`: the filter groups the site offers.',
+          }),
+        ),
         skipped_items: Schema.optional(Schema.Number),
         next_cursor_unavailable: Schema.optional(Schema.String),
         zip_note: Schema.optional(Schema.NonEmptyTrimmedString),

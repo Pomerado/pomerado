@@ -1460,9 +1460,10 @@ const lastWord = (key: string) =>
  * nullable, other than the item's identity (a name, id, key, title, number or link, by its key's
  * last word), a list, a flag, a field that lists its values or one of `missing`'s entries.
  * `optional_field`: a top-level output field the output may leave out, other than a section the
- * input's `include` lists, a list's paging field, `missing`, `skipped_items`, `saved_differences`
- * and an input field's `<input>_note`, which the skills make optional. None blocks: whether a
- * field holds a needed value is the publication review's judgment.
+ * input's `include` lists or whose description starts "Only with `include`", a list's paging
+ * field, `missing`, `skipped_items`, `saved_differences` and an input field's `<input>_note`,
+ * which the skills make optional. None blocks: whether a field holds a needed value is the
+ * publication review's judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
   const inputs = new Map<string, DeclaredField | undefined>();
@@ -1511,7 +1512,10 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
       !listPagingFields.has(field.key) &&
       !["skipped_items", "saved_differences"].includes(field.key) &&
       !(field.key.endsWith("_note") && inputs.has(field.key.slice(0, -"_note".length))) &&
-      !sections.has(field.key)
+      !sections.has(field.key) &&
+      !field.shapes.some(({ descriptions }) =>
+        descriptions.some((text) => text.startsWith("Only with `include")),
+      )
     )
       flag(field.path, "optional_field");
   }
