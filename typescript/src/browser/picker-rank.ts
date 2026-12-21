@@ -87,12 +87,13 @@ export type PickerRanking =
  * nor Oak Oakwood, and a part matched only through short words never counts. Then, for a spelling
  * with a word holding a letter of Korean, Chinese, Japanese or Thai, scripts written without
  * spaces between words, a name whose words, read with their marks and joined with no space, hold
- * each such word, as `rankByWords` reads a compound, and that hold each of its other words whole.
- * There a Latin letter or number, a Chinese numeral included, at either end of such a word meets
- * no other one unless the name's words meet there, and the word never ends on a letter a mark
- * follows (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, 2인세트 for 2인, but never 12인세트
- * for 2인, XL码 for L码 or 十三楼 for 三楼); in the site's own results (`options.searched`), such
- * names that tie leave the pick to its first result, as `searched` takes it. Then, only with
+ * each such word holding no digit, as `rankByWords` reads a compound, and that hold each of its
+ * other words whole. There a Latin letter or number, a Chinese numeral included, at either end of
+ * such a word meets no other one unless the name's words meet there, and the word never ends on a
+ * letter a mark follows (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트 for
+ * 2인, 1-2세 for 12세, XL码 for L码 or 十三楼 for 三楼); in the site's own results
+ * (`options.searched`), such names that tie leave the pick to its first result when it is one of
+ * them, as `searched` takes it. Then, only with
  * `options.stem`, a name whose words pair one
  * for one, in order, with a spelling's (`stem`), as a read asks for and a write never does. Two
  * words pair when they are equal, or when both are Latin letters only and the shorter, of five or
@@ -548,9 +549,9 @@ export const rankChoices = (
         return choice.names.some((name) => {
           const have = named.marked(name);
           const flat = have.join("");
-          // Where the name's words meet in `flat`. Each end of a word found there that is a Latin
-          // letter or a number meets no other such character unless the name's words meet there,
-          // and the word never ends on a letter that a mark after it changes.
+          // Where the name's words meet in `flat`. A word holding no digit is found there when each
+          // of its ends that is a Latin letter or a number meets no other such character, unless
+          // the name's words meet there, and it never ends on a letter a mark after it changes.
           let length = 0;
           const edges = new Set([0, ...have.map((word) => (length += word.length))]);
           const counted = /[\p{Script=Latin}\p{N}〇一二三四五六七八九十百千万]/u;
@@ -561,7 +562,7 @@ export const rankChoices = (
             meets(word.at(-1) ?? "", flat[at + word.length] ?? "", at + word.length) &&
             !/\p{M}/u.test(flat[at + word.length] ?? "");
           const holds = (word: string) => {
-            if (!unspaced.test(word)) return have.includes(word);
+            if (!unspaced.test(word) || /\p{N}/u.test(word)) return have.includes(word);
             for (let at = flat.indexOf(word); at >= 0; at = flat.indexOf(word, at + 1))
               if (fits(word, at)) return true;
             return false;
@@ -680,9 +681,11 @@ export const rankChoices = (
       const keys = [...new Set(matched.map((index) => choices[index]?.key))];
       if (keys.length > 1) {
         const indexes = keys.map((key) => matched.find((index) => choices[index]?.key === key) ?? 0);
-        // In the site's own results, compound names that tie leave the pick to its first result.
+        // In the site's own results, compound names that tie leave the pick to its first result
+        // when it is one of them.
         const settled = rank === "compound" ? firstResult() : undefined;
-        return settled ?? { status: "ambiguous", indexes, rank };
+        if (settled?.status === "picked" && matched.includes(settled.index)) return settled;
+        return { status: "ambiguous", indexes, rank };
       }
       const enabled = matched.find((index) => choices[index]?.disabled === false);
       return enabled === undefined
