@@ -210,7 +210,8 @@ needs one case with each. Name the branch in the case's `purpose`.
 
 A blank or over-long value of a free-text input needs no live case: the input schema refuses it
 before the site is touched, so bound every free-text input there, non-empty and with a
-`maxLength` no longer than the site's own field takes (core skill), and
+`maxLength` no longer than the site's own field takes (core skill; an input whose one value fills
+every box the caller didn't answer takes no one box's limit and fills only the boxes it fits), and
 publication reads that schema. So does a value
 outside an enum input. An input that takes the site's URLs is the exception: keep one case
 with a URL on a host that is none of the site's, expecting `invalid_input`, even when the
