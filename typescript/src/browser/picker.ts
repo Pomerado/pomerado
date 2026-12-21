@@ -581,9 +581,9 @@ const pickerPageCode = String.raw`(element, args) => {
  * equal or written short in the name, such as Plz for Plaza (rank `anyOrder`: Transit - Lakeside
  * Station, 12 Main St for Lakeside Transit Station), then, for a value with a Korean, Chinese,
  * Japanese or Thai word, a name holding each such word with no digit inside a compound, where a
- * Latin letter or number at its ends runs on into no other, and its other words whole (rank
- * `compound`: 손젤제거 for 젤 제거, never XL码 for L码; in a typeahead's results, ties leave the
- * pick to the first result when it is one of them), then, only with
+ * Latin letter or number at its ends runs on into no other, its other words whole and its numbers
+ * in order (rank `compound`: 손젤제거 for 젤 제거, never XL码 for L码; in a typeahead's results,
+ * ties leave the pick to the first result when it is one of them), then, only with
  * `options.stem` set to true (`pickValues` takes it too), a name with
  * as many words as the value whose words each equal the value's in order or, for words of Latin
  * letters only, begin the value's or begin with them, the shorter of five or more letters, such as

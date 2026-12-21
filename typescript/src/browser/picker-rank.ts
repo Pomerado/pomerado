@@ -87,14 +87,14 @@ export type PickerRanking =
  * nor Oak Oakwood, and a part matched only through short words never counts. Then, for a spelling
  * with a word holding a letter of Korean, Chinese, Japanese or Thai, scripts written without
  * spaces between words, a name whose words, read with their marks and joined with no space, hold
- * each such word holding no digit, as `rankByWords` reads a compound, and that hold each of its
- * other words whole. There a Latin letter or number, a Chinese numeral included, at either end of
- * such a word meets no other one unless the name's words meet there, and the word never ends on a
- * letter a mark follows (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트 for
- * 2인, 1-2세 for 12세, XL码 for L码 or 十三楼 for 三楼); in the site's own results
+ * each such word holding no digit, as `rankByWords` reads a compound, that hold each of its other
+ * words whole, and whose words holding a digit hold the spelling's side by side and in order.
+ * There a Latin letter or number, a Chinese numeral included, at either end of such a word meets
+ * no other one unless the name's words meet there, and the word never ends on a letter a mark
+ * follows (`compound`: 손젤제거 for 젤 제거, 남성컷 for 컷, but never 12인세트 for 2인, 1-2세 for
+ * 12세, 2+1 행사 for 1+1 행사, XL码 for L码 or 十三楼 for 三楼); in the site's own results
  * (`options.searched`), such names that tie leave the pick to its first result when it is one of
- * them, as `searched` takes it. Then, only with
- * `options.stem`, a name whose words pair one
+ * them, as `searched` takes it. Then, only with `options.stem`, a name whose words pair one
  * for one, in order, with a spelling's (`stem`), as a read asks for and a write never does. Two
  * words pair when they are equal, or when both are Latin letters only and the shorter, of five or
  * more letters, is the whole start of the longer, such as Dentist and Dentistry or Dentists and
@@ -567,7 +567,13 @@ export const rankChoices = (
               if (fits(word, at)) return true;
             return false;
           };
-          return wants.some((want) => want.every(holds));
+          // The value's numbers, side by side and in order, among the name's.
+          const numbers = (each: readonly string[]) =>
+            each.filter((word) => /\p{N}/u.test(word)).join(" ");
+          const held = ` ${numbers(have)} `;
+          const counts = (want: readonly string[]) =>
+            numbers(want) === "" || held.includes(` ${numbers(want)} `);
+          return wants.some((want) => want.every(holds) && counts(want));
         });
       },
       true,
