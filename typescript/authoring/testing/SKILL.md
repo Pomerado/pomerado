@@ -261,9 +261,11 @@ Write them in `test/cases.json`, as in these four of a first batch:
 `purpose` says in a sentence what the case establishes. `expect` is `result`, `empty`,
 `invalid_input` or `error`: a loud refusal the tool throws on purpose, `InputNotApplied`; any
 other throw is a bug and fails the case. Expect `empty`, `invalid_input` or `error` only for an
-input the site really has no results for, does not offer or cannot apply; a value the input schema
-refuses, such as a blank or over-long one, needs no case, since the schema bound is its test,
-except an off-site URL on a URL input (above). An
+input the site really has no results for, does not offer or cannot apply, or `invalid_input` for
+one that matches several of the site's options equally where the tool lists them for the caller
+to choose one (core skill), naming in `purpose` the capture of the site's own list of them; a
+value the input schema refuses, such as a blank or over-long one, needs no case, since the schema
+bound is its test, except an off-site URL on a URL input (above). An
 input that tailors the answer and that the site won't apply expects `result`, labeled with the
 applied value, or `error` when the registered source throws `InputNotApplied` for it. Apart from a made-up value in the no-results
 case, use real values the site offers, which you saw while
