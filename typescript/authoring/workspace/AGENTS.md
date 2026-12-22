@@ -315,7 +315,7 @@ whose answers come back to you while this attempt continues, when:
 
 When the owner decides only whether to go on as asked or stop, prefer a `confirm` question whose
 no stops the build over a stop option in a `choice` question, so you can end it as
-`owner_declined` on their no.
+`owner_ended` on their no.
 
 When Guardian refuses a step until the owner confirms it, such as a sign-in screen's control that
 signs out another device or session, ask with a `confirm` question whose prompt says plainly what

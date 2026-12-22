@@ -1044,29 +1044,6 @@ it.each([
   expect(review.publications()).toBe(2);
 });
 
-// The owner's no is their decision, not a safety refusal: a policy report that stands only on it
-// ends as owner_declined, so the caller is never told a safety rule stopped the build.
-it("ends a policy report that stands on the owner's no as owner_declined", async () => {
-  const explanation = "The owner declined the only way to finish this task.";
-  const f = await fixture(
-    (_request, index) =>
-      [
-        call("request_input", {
-          questions: [{ id: "proceed", type: "confirm", prompt: "May the tool do this?" }],
-        }),
-        call("report_blocked", { reason: "policy", explanation }),
-      ][index] ?? prose("Stopping."),
-    {
-      askInput: () => Effect.succeed({ proceed: { type: "confirm", value: { confirmed: false } } }),
-    },
-  );
-  expect(await f.run()).toMatchObject({
-    build: "incomplete",
-    blocked: { reason: "owner_declined", explanation },
-    stopReason: "owner_declined",
-  });
-});
-
 // No answer is no consent, so a write build whose confirmation went unanswered may stop safely
 // instead of being steered on past what it asked, and nothing runs on the site. It ends as
 // question_unanswered, never as a policy block.

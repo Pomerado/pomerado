@@ -1697,7 +1697,8 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   except its denial of the latest read step when a site gap just went back as `own_rule_refused`
  *   and nothing ran since.
  * - `owner_declined`: the owner explicitly said no to a step the build needs: a confirm question
- *   answered no, or a login request declined.
+ *   answered no, or a login request declined. A new build's first report that stands only on a no
+ *   to the minter's own plain confirm goes back once (`owner_declined_step`).
  * - `question_unanswered`: a question the build needed went unanswered, and the build cannot go
  *   on without its answer.
  * - `owner_ended`: the owner chose in an answer to end the build, such as after confirming that a
