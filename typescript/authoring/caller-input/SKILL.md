@@ -288,7 +288,12 @@ already asked for, or to solve a CAPTCHA.
      anything else now passes the total it shows instead. A write that charges or holds a
      card only for some inputs, such as a booking that takes a deposit at some venues and
      asks for no card at others, declares `payment: "optional"` in its `write`, so its
-     caller may leave the payment out. A repair never adds a charge, such as a deposit or
+     caller may leave the payment out. When `noPaymentMethod` is true, the run has no
+     payment method to fill: its `approveCard` and `fillCard` stop it with nothing
+     charged, and the host tells the caller what to send. So add no refusal of your own
+     for a missing card, and when the page shows a card is needed before the step that
+     starts a timed hold, call `approveCard` there instead of starting the hold, with the
+     amount due now it shows, or 0. A repair never adds a charge, such as a deposit or
      prepayment, to a write that only holds a card or charges nothing; only a change the
      caller asks for adds one. On a checkout the site opened in a
      pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step names it.
