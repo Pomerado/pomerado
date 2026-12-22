@@ -10,15 +10,15 @@ import type { HttpFailure, SiteHttpRequest, SiteHttpService } from "./site-http.
 /** One element of a parsed page. */
 export interface HtmlNode {
   /**
-   * The element's text as a reader sees it: entities decoded, a space where a browser breaks the
-   * line (at a `<br>` and each edge of a block element, such as a paragraph or table cell), each
-   * run of whitespace one space, trimmed, without the text of any script, style, template or
-   * noscript element inside it.
+   * The element's text as a reader sees it: entities decoded, a space at a `<br>`, at each edge of
+   * a block element such as a paragraph or list item, and between table cells, each run of
+   * whitespace one space, trimmed, without the text of any script, style, template or noscript
+   * element inside it.
    */
   readonly text: () => string;
   /**
-   * The element's text as `text` reads it, but with the text of every element inside it and no
-   * space added where a line breaks.
+   * The element's text as `text` reads it, but with the text of every element inside it and none
+   * of the spaces `text` adds.
    */
   readonly rawText: () => string;
   /** An attribute's value with entities decoded, or undefined when the element has none. */
@@ -50,9 +50,9 @@ const unseen = new Set(["script", "style", "template", "noscript"]);
 
 /** Elements a browser shows apart from the text beside them by default, and the line break. */
 const lineBreaks = new Set(
-  `address article aside blockquote br caption dd details dialog div dl dt fieldset figcaption
-  figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol option p pre
-  section summary table td th tr ul`.split(/\s+/u),
+  `address article aside blockquote br caption center dd details dialog div dl dt fieldset
+  figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol
+  option p pre search section summary table td th tr ul`.split(/\s+/u),
 );
 
 /** A node's text without that of any `unseen` element inside it, and a space at each line break. */
