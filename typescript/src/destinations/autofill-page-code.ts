@@ -20,7 +20,7 @@ import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
 import { hostOnSiteSource } from "../runtime/same-site.js";
 import { submissionGuardCode } from "./autofill-submission-guard.js";
 import { holdsFocusCode } from "./field-focus-code.js";
-import { pageControlsCode } from "./page-controls.js";
+import { pageAlertsLimit, pageControlsCode } from "./page-controls.js";
 
 /**
  * Page code: where each code field sits among its screen's one-character boxes, as
@@ -431,7 +431,8 @@ ${phoneFieldsCode(phoneReads)}return {
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
  *   (`submitVia`), waits for the page to
  *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
- *   before the click (`newAlerts`) when it read them, and, for a submit key, whether a request
+ *   before the click (`newAlerts`) when it read them, those that showed only while the page
+ *   settled included, and, for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
  *   disabled or inert submit it never clicks: it says so and does nothing, and the host calls
  *   again while the page may still enable it.
@@ -573,6 +574,8 @@ export type AutofillFillCall =
 
 /** How long the read of the page's alerts before a submit's click may hold the click back. */
 const alertsBeforeMs = 500;
+/** How often that host's submit call reads the alerts again while it waits for the page to settle. */
+const alertsEveryMs = 250;
 
 /**
  * Page code: when any control differs from the one the host last judged (the submit's `editable`
@@ -1354,6 +1357,21 @@ const alertsBefore = ${
 ])`
       : "null"
   };
+// The new alert text the page showed while the host waited for it to settle, since a message may be
+// gone again by then: read beside that wait, which it never lengthens, and only for a host that
+// counts and whose read before the click finished. A page that navigated answered with its next
+// document, so nothing the one before it showed counts.
+const shownMeanwhile = [];
+let settling = alertsBefore !== null;
+const watchAlerts = async () => {
+  while (settling) {
+    const found = await pageControls(true).catch(() => null);
+    if (!settling) return;
+    for (const text of found?.alerts ?? [])
+      if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
+    await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
+  }
+};
 const nextNavigation = () =>
   primary
     .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
@@ -1492,7 +1510,10 @@ const lateCommit = !late
       .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
       .then(() => true, () => false);
 let submission = await refusedSubmission();
-if (submission === null && ((await navigated) || (await lateCommit)))
+if (submission === null) void watchAlerts();
+const moved = submission === null && ((await navigated) || (await lateCommit));
+settling = false;
+if (moved)
   await primary.waitForLoadState("domcontentloaded", { timeout: ${call.settleMs} }).catch(() => undefined);
 primary.off("request", noteHop);
 primary.off("request", noteSent);
@@ -1502,6 +1523,9 @@ const settled = await documentStart();
 const settledTitle = await primary.title().catch(() => undefined);
 // What the page shows once the submit settled, never a value, for the minter's next step.
 const controls = await pageControls().catch(() => null);
+if (controls !== null && !moved)
+  for (const text of shownMeanwhile)
+    if (controls.alerts.length < ${pageAlertsLimit} && !controls.alerts.includes(text)) controls.alerts.push(text);
 const newAlerts =
   controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
 return {

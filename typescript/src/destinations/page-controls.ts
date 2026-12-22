@@ -21,7 +21,8 @@ export type PageControl = typeof PageControl.Type;
  * the visible error and alert text it shows (`alerts`, at most `pageAlertsLimit`): a site's
  * refusal of a submit may be gone by the time anyone looks again. A reader that predates `alerts`
  * drops it. Host-only, never shown to the minter: `newAlerts`, how many of `alerts` the page did
- * not show right before a submit's click, absent when the page was not read then.
+ * not show right before a submit's click, absent when the page was not read then. With that count,
+ * `alerts` ends with the new ones the page showed only while it settled after the click.
  */
 export const PageControls = Schema.Struct({
   controls: Schema.Array(PageControl),

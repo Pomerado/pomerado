@@ -130,3 +130,74 @@ test("a read before the click that a frame answers late gives no count and holds
   expect(posted).toHaveLength(1);
   expect(report.controls?.newAlerts).toBeUndefined();
 });
+
+/**
+ * Signs in on a page whose script answers in place with a message it shows for a second; with
+ * `leaves`, it opens another page after that.
+ */
+const answersInPlace = async (
+  page: Page,
+  options: { readonly countNewAlerts?: boolean; readonly leaves?: boolean },
+) => {
+  const script = `<script>
+document.querySelector("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const message = document.createElement("div");
+  message.setAttribute("role", "alert");
+  message.textContent = "Your email or password is incorrect";
+  setTimeout(() => document.body.append(message), 100);
+  setTimeout(() => message.remove(), 1100);
+  ${options.leaves === true ? 'setTimeout(() => location.assign("/home"), 1300);' : ""}
+});
+</script>`;
+  await page.route(`${site}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: new URL(route.request().url()).pathname === "/home"
+        ? "<h1>Your account</h1>"
+        : `${banner}${form('<input id="password" name="password" type="password">')}${script}`,
+    }),
+  );
+  await page.goto(`${site}/login`);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({
+      step,
+      page: await hostPage(page),
+      siteOrigin: site,
+      authenticationOrigins: [],
+    }),
+  );
+  if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values: ["synthetic-alert-password"],
+      inspection,
+      page: await hostPage(page),
+      keyboard: (await hostKeyboard(page)).keyboard,
+      settleMs: 2_000,
+      ...(options.countNewAlerts === true ? { countNewAlerts: true } : {}),
+    }),
+  );
+  if (report.outcome !== "filled") throw new Error(`Fill did not complete: ${report.outcome}`);
+  return report.controls;
+};
+
+test("a message that hides itself before the page settles is still the submit's answer", async ({
+  page,
+}) => {
+  const controls = await answersInPlace(page, { countNewAlerts: true });
+  expect(controls?.alerts).toEqual([
+    "We use cookies on this site",
+    "Your email or password is incorrect",
+  ]);
+  expect(controls?.newAlerts).toBe(1);
+});
+
+test("a message the page showed before it moved on is no answer of the page it opened", async ({
+  page,
+}) => {
+  const controls = await answersInPlace(page, { countNewAlerts: true, leaves: true });
+  expect(controls?.alerts ?? []).toEqual([]);
+  expect(controls?.newAlerts).toBe(0);
+});
