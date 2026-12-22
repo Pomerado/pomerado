@@ -930,6 +930,36 @@ it("takes a state by its control alone only once the page held still, as a whole
   expect(moving.clicks).toEqual(["#log-in", "#continue", "#go"]);
 });
 
+it("checks every marker once on each look it reads, and only the first again until the look changes", async () => {
+  const signIn = [
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") },
+  ];
+  // Three sign-ins of the same states, each with its own marker; the newest is checked first.
+  const library = ["#account", "#profile", "#avatar"].reduce<SignInStates>((built, selector) => {
+    const appended = appendSignInStates(built, { states: signIn, signedIn: { selector } });
+    if ("refused" in appended) throw new Error(appended.refused);
+    return appended.library;
+  }, signInStatesOf({}, []));
+  const loading: Screen = { path: "/sign-in", boxes: [], texts: ["one moment"] };
+  const site = scriptedSite({ start: (looks) => (looks <= 10 ? loading : emailScreen), password: passwordScreen }, (_at, clicked) =>
+    clicked === "#continue" ? "password" : clicked === "#go" ? "home" : undefined,
+  );
+  const checked: (string | undefined)[] = [];
+  const check: AutofillHooks<TestFailure>["check"] = (indicator, ...rest) => {
+    checked.push(indicator.selector);
+    return site.hooks.check(indicator, ...rest);
+  };
+  expect(await replay({ ...site, hooks: { ...site.hooks, check } }, library, { stepWaitMs: 10_000 })).toMatchObject({
+    outcome: "signed_in",
+  });
+  // The older markers once on each of the two looks read before the password box, where none is
+  // checked first (`asksSecret`): not on each of the ten reads of the page that drew late.
+  expect(checked.filter((selector) => selector === "#account")).toHaveLength(2);
+  expect(checked.filter((selector) => selector === "#profile")).toHaveLength(2);
+  expect(checked.filter((selector) => selector === "#avatar").length).toBeGreaterThan(10);
+});
+
 it("never takes another login's state by its control where the login's own state should show", async () => {
   const route = twoStorefronts.states.filter((state) => state.step.submit !== "#sign-in").map((state) => state.key);
   // The page has the login's own state's whole look, but only the other state's control.

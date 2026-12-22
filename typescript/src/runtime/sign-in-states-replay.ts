@@ -245,6 +245,8 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
   readonly held: Map<AutofillSlot, StepValues>;
   /** The page's address as the last marker check read it, for an unknown state's shape. */
   page: string | undefined;
+  /** The look every marker was last checked on, where none signed the replay in (`arrive`). */
+  markedLook: string | undefined;
   /** The page's look as last read, and the known state of that look whose controls did not show. */
   seen: StateFingerprint | undefined;
   missing: string | undefined;
@@ -1751,10 +1753,12 @@ const notFound = <E extends YieldableError, V extends string, L extends Autofill
 /**
  * A signed-in marker that may sign the replay in (`markersNow`) on the page as it is, checked
  * without opening anything, then verified in full (`verifyMarker`); a marker that shows but fails
- * the full check, with no other that passes, stops the replay.
+ * the full check, with no other that passes, stops the replay. Without `every`, only the first
+ * marker that names a selector or path is checked.
  */
 const signedInHere = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
+  every = true,
 ) =>
   Effect.gen(function* () {
     const { replay, input } = run;
@@ -1764,9 +1768,11 @@ const signedInHere = <E extends YieldableError, V extends string, L extends Auto
       if (onPage.selector === undefined && onPage.urlPath === undefined) continue;
       const check = yield* input.hooks.check(onPage, run.as.recipe.steps, replay.state.steps);
       run.page = check.url;
-      if (!check.signedIn) continue;
-      if (yield* verifyMarker(run, marker)) return signedIn(run, marker);
-      failed = true;
+      if (check.signedIn) {
+        if (yield* verifyMarker(run, marker)) return signedIn(run, marker);
+        failed = true;
+      }
+      if (!every) break;
     }
     return failed ? stopped(run, "sign_in_check_failed") : undefined;
   });
@@ -2033,7 +2039,9 @@ const endsEarly = <E extends YieldableError, V extends string, L extends Autofil
 
 /**
  * Waits for the page to show a known state after `last`, or at the start, as the recipe replay
- * waits for a screen. The marker signs in. Once anything may have gone out, a recorded error marker
+ * waits for a screen. The marker signs in: every marker is checked on each look the replay reads
+ * for the first time, on a read with no look and on every read from the step wait on; between
+ * those, only the first. Once anything may have gone out, a recorded error marker
  * of a state acted in stops the replay as that rejection, whatever else the page shows, unless it
  * names only extras, which are retyped as corrected in the state just acted in (`retypeExtras`);
  * and on a page that shows a password or code box (`asksSecret`), the marker signs in only where
@@ -2138,8 +2146,16 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
       // first; before, it is a session signed in already, as one beside a step-up's form is.
       const markerLast = mayHaveSent(run) && asksSecret(read);
       if (!markerLast) {
-        const signed = yield* signedInHere(run);
+        // Each marker's check reads the page anew, which can take seconds: between the reads that
+        // check every marker, the first alone, which also reads the page's address.
+        const look =
+          read === undefined
+            ? undefined
+            : fingerprintText(acted === undefined ? read.fingerprint : stateAfter(acted.reached, read));
+        const every = look === undefined || look !== run.markedLook || at - start >= replay.timing.stepWaitMs;
+        const signed = yield* signedInHere(run, every);
         if (signed !== undefined) return signed;
+        if (every) run.markedLook = look;
       }
       if (acted !== undefined) settleCarried(replay);
       let codeMarked = false;
@@ -3459,6 +3475,7 @@ export const replaySignInStates = <
       answered: new Set(),
       held: new Map(),
       page: undefined,
+      markedLook: undefined,
       seen: undefined,
       missing: undefined,
       asked: new Map(),
