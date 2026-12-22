@@ -1234,3 +1234,19 @@ it("tells the question review when a browser hand-off is allowed", async () => {
     "\n- a browser_handoff question, which a script asks to hand the run's live browser to the user, who does the step its prompt describes and marks it done: allow it when trusted intent or an answer asks for a person to review or do that step and the prompt describes that step; reword one whose step nobody asked a person to do, one that asks the user to solve a CAPTCHA or bot check, and one that asks the user to sign in when nobody asked for a person to sign in.\nReturn reword when the question:",
   );
 });
+
+it("takes an http origin as owner-named only where the request itself names it", () => {
+  const named = (requestedIntent: string, answer = "Yes") =>
+    ownerNamedOrigins({
+      requestedIntent,
+      answeredQuestions: [{ id: "form", question: "Where is the form?", answer }],
+      allowedOrigins: ["https://www.example.com", "http://127.0.0.1:4000"],
+    });
+  // Another host, and the site's own host without encryption.
+  expect(
+    named("Use the form at http://forms.example.net:8080/new, or http://www.example.com/form."),
+  ).toStrictEqual(["http://forms.example.net:8080", "http://www.example.com"]);
+  // An answer names only https, and an allowed http origin is the site itself.
+  expect(named("Request my invoice.", "http://forms.example.net/new")).toStrictEqual([]);
+  expect(named("Read http://127.0.0.1:4000/orders.")).toStrictEqual([]);
+});
