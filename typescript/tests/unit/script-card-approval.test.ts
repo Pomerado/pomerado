@@ -56,6 +56,7 @@ const run = async (
   deadline = Deadline.after(60_000, () => 0),
   script: typeof approvingThenFilling = approving(request),
   cardFill?: (request: ScriptCardFillRequest) => Promise<{ outcome: "filled"; fields: [] }>,
+  host: { readonly noPaymentMethod?: boolean } = {},
 ) => {
   const journal = await Effect.runPromise(makeEffectJournal);
   return Effect.runPromiseExit(
@@ -68,6 +69,7 @@ const run = async (
           sessionId: "session-1",
           ...(cardApproval === undefined ? {} : { cardApproval }),
           ...(cardFill === undefined ? {} : { cardFill }),
+          ...host,
         },
       ).pipe(
         Effect.provideService(ExecutionContext, {
@@ -140,6 +142,16 @@ describe("a script's approveCard", () => {
       message: "Nothing was charged: payment_cancelled.",
       dispatch: "not_sent",
     });
+  });
+
+  it("tells the script, before any hold, whether the host has no payment method for the run", async () => {
+    const reading = defineOperation(
+      { input: Schema.Struct({}), output: Schema.Unknown },
+      async ({ noPaymentMethod }) => noPaymentMethod,
+    );
+    const none = { noPaymentMethod: true };
+    expect(await run({}, undefined, undefined, reading, undefined, none)).toEqual(Exit.succeed(true));
+    expect(await run({}, undefined, undefined, reading)).toEqual(Exit.succeed(false));
   });
 
   it.each([

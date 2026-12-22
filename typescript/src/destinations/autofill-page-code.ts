@@ -2061,3 +2061,58 @@ return {
       ? popupOrigins.length === 0 && await visibleIn(password, formFrames)
       : await signInPasswordVisible(signInFields, formFrames),
 };`;
+
+/**
+ * Page code: which of `markers` show on the primary page now, all in one call, each as
+ * `autofillSignedInCode` reads its marker: its selector showing in a frame on the site, of the page
+ * or of a pop-up it opened on one of `popups`' origins, and its `urlPath` the page's path. It reads
+ * nothing else, so a marker that shows still takes the full check. One whose read throws counts
+ * as showing.
+ */
+export const autofillMarkersShownCode = (
+  targetId: string,
+  markers: readonly { readonly selector?: string | undefined; readonly urlPath?: string | undefined }[],
+  siteHost: string,
+  popups: readonly AutofillPopup[] = [],
+) =>
+  `${primaryPageCode(targetId)}
+const popupOrigins = ${JSON.stringify(popups.map((popup) => popup.origin))};
+const onSiteHost = ${hostOnSiteSource(siteHost)};
+const onSite = (frame) => {
+  let host = "";
+  try {
+    host = new URL(frame.url()).hostname;
+  } catch {
+    return false;
+  }
+  return onSiteHost(host);
+};
+${firstShowingCode}
+${openPopupsCode("primary", "popupOrigins", "openPopups")}
+const url = primary.url();
+const frames = [primary, ...openPopups].flatMap((page) => page.frames()).filter(onSite);
+const shows = async (selector) => {
+  const located = (frame) => frame.locator(selector);
+  return (
+    (await firstShowing(frames, async (frame) => {
+      const count = Math.min(await located(frame).count(), 100);
+      for (let index = 0; index < count; index++) if (await located(frame).nth(index).isVisible()) return true;
+      return false;
+    })) !== null
+  );
+};
+const shown = [];
+for (const marker of ${JSON.stringify(markers.map((marker) => ({ selector: marker.selector ?? null, urlPath: marker.urlPath ?? null })))}) {
+  try {
+    shown.push(
+      (marker.urlPath === null || new URL(url).pathname === marker.urlPath) &&
+        (marker.selector === null || (await shows(marker.selector))),
+    );
+  } catch {
+    shown.push(true);
+  }
+}
+return { url, shown };`;
+
+/** What `autofillMarkersShownCode` answers. */
+export const MarkersShownPage = Schema.Struct({ url: Schema.String, shown: Schema.Array(Schema.Boolean) });

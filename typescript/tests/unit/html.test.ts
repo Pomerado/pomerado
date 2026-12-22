@@ -70,6 +70,13 @@ describe("parseHtml", () => {
     expect(stock?.rawText()).toBe('In stock{"id":1}b{}JSSoon');
   });
 
+  it("reads a line break and a block element's edge as a space, as a browser shows them", () => {
+    const listing = parseHtml(
+      `<div><p>In stock<br>Ships today</p><span>$</span><b>10</b><address><div>123 Main St</div><div>Springfield</div></address></div>`,
+    ).selectOne("div");
+    expect(listing?.text()).toBe("In stock Ships today $10 123 Main St Springfield");
+  });
+
   it("has no title when the page has none", () => {
     expect(parseHtml("<p>Hello</p>").title()).toBeUndefined();
   });
