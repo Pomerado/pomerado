@@ -1268,3 +1268,32 @@ it("names no http origin on the site's own domain in a signed-in session", () =>
   expect(named("signed_in")).toStrictEqual(["http://forms.example.net"]);
   expect(named("signed_out")).toStrictEqual(["http://www.example.com", "http://forms.example.net"]);
 });
+
+it("names no local, private or internal-only http origin", () => {
+  const named = (address: string) =>
+    ownerNamedOrigins({
+      requestedIntent: `Use the form at ${address}/new`,
+      allowedOrigins: ["https://www.example.com"],
+    });
+  for (const address of [
+    "http://169.254.169.254",
+    "http://localhost:9000",
+    "http://127.0.0.1",
+    "http://2130706433",
+    "http://10.0.0.5",
+    "http://172.20.0.1",
+    "http://192.168.1.1:8080",
+    "http://db.internal",
+    "http://printer.local",
+    "http://router.home.arpa",
+    "http://intranet",
+  ])
+    expect(named(address), address).toStrictEqual([]);
+  // A public host by name or by address, with its port, and https as before.
+  for (const address of [
+    "http://forms.example.net:8080",
+    "http://93.184.215.14:8081",
+    "https://db.internal",
+  ])
+    expect(named(address)).toStrictEqual([address]);
+});

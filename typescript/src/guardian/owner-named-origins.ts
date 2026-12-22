@@ -1,3 +1,4 @@
+import { publicHost } from "../runtime/public-host.js";
 import { sameSite } from "../runtime/same-site.js";
 import type { PendingExecution } from "./review.js";
 
@@ -6,8 +7,8 @@ import type { PendingExecution } from "./review.js";
  * the requested work lives, such as their own tenant or instance of a product on another
  * registrable domain than its marketing or login site. Guardian reviews work there like work on
  * the site (`trusted_authority.ownerNamedOrigins`). An http address counts only where the requested
- * intent itself names it, and on the site's own domain never in a signed-in session, whose cookies
- * it could send unencrypted. Guardian allows personal details sent to one only after the owner's yes
+ * intent itself names it and its host is a public one (`publicHost`), and on the site's own domain
+ * not where the host reports a signed-in session, whose cookies it could send unencrypted. Guardian allows personal details sent to one only after the owner's yes
  * to a question that names it as unencrypted.
  *
  * The owner's words count: `requestedIntent` (the intent as the owner submitted it) and every
@@ -50,7 +51,8 @@ export const ownerNamedOrigins = (
       const url = URL.parse(match.replace(/[.,;:!?]+$/u, ""));
       if (
         url !== null &&
-        (url.protocol === "https:" || (index === 0 && !(signedIn && onSiteDomain(url)))) &&
+        (url.protocol === "https:" ||
+          (index === 0 && publicHost(url.hostname) && !(signedIn && onSiteDomain(url)))) &&
         !allowedOrigins.some((origin) => origin === url.origin || sameSite(origin, url))
       )
         named.add(url.origin);

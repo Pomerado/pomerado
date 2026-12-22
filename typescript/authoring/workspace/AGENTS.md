@@ -165,7 +165,7 @@ are still typed only where the host allows them.
 
 An `http:` address is not encrypted. Prefer the page's `https:` version where the site has one, and
 never open an `http:` address on the site's own domain in a signed-in session. The caller's
-personal, tax or account details go only to an `http:` address the request itself names. An answer
+personal, tax or account details go only to a public `http:` address the request itself names. An answer
 can't name one, so don't ask for it. Before the tool first sends them, have it ask once a run with
 a declared `confirm` question that names the exact origin, its port included, preferably as
 "http://forms.example.com is not encrypted, so others could read what is sent to it. Send your

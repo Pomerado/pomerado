@@ -43,6 +43,8 @@ export interface MintReviewHost {
    * sign-in; empty once a sign-in is verified. Only execution reviews carry them.
    */
   readonly signInCodes: () => readonly string[];
+  /** The browser's session where the host knows it; undefined where it can't tell. */
+  readonly session?: () => MintReviewContext["session"];
   /** This build's tracked writes and their newest assessments; only execution reviews carry them. */
   readonly writes?: () => readonly WriteOutcome[];
   /**
@@ -149,6 +151,8 @@ export const mintReviewContext = (
     const page = host.observedPage();
     const schema = reviewsSource ? host.inputSchema() : undefined;
     const signInCodes = currentExecution === undefined ? [] : host.signInCodes();
+    // A question review never carries it; a publication review's host adds it.
+    const session = currentExecution === undefined ? undefined : host.session?.();
     const writes = currentExecution === undefined ? [] : (host.writes?.() ?? []);
     const readLiveTests = currentExecution === undefined ? undefined : host.liveTests?.();
     const liveTests = readLiveTests === undefined ? undefined : yield* readLiveTests;
@@ -170,6 +174,7 @@ export const mintReviewContext = (
         ? { callerExampleEmpty: true as const }
         : {}),
       ...(signInCodes.length === 0 ? {} : { signInCodes: [...signInCodes] }),
+      ...(session === undefined ? {} : { session }),
       ...(writePath === undefined ? {} : { writePath }),
       ...(page === undefined || browser !== "active" || step.startsOnFreshPage === true
         ? {}

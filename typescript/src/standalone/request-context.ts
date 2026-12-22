@@ -309,6 +309,8 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       undefined,
       {},
     );
+    /** Known only once a sign-in is verified: a session may be signed in before one. */
+    const reviewSession = () => (signedIn() ? ("signed_in" as const) : undefined);
     /** The build's tracked writes, once the harness's outcome reviewer binds them. */
     let writes: (() => readonly WriteOutcome[]) | undefined;
     /** The build's judged live test batches, once the harness binds them. */
@@ -336,6 +338,7 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       executions: () => executions,
       inputSchema: () => inputSchema,
       signInCodes: () => (signedIn() ? [] : [...signInCodeHandles]),
+      session: reviewSession,
     };
     /** The pending review of `step`, and the files Guardian may read for it. */
     const pending = (step: ReviewStep) =>
@@ -435,9 +438,13 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
             ...publication.evidence,
           ]),
         });
+        const signedInSession = reviewSession();
         const reviewed = yield* withInlineFiles(
           {
             ...turn,
+            ...(turn.mintContext === undefined || signedInSession === undefined
+              ? {}
+              : { mintContext: { ...turn.mintContext, session: signedInSession } }),
             allowedEffects: publication.allowedEffects,
             publication: publicationScope(
               publication.files,
