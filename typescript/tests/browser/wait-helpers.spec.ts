@@ -476,7 +476,7 @@ test("after a commit's click, only a new message confirmCommit judges not done e
   }
 });
 
-test("a commit's wait takes several new matches of its winning outcome that read differently, unless another outcome shows or one is from before the click", async ({
+test("a commit's wait, like a read's, takes several new matches of its winning outcome that read differently, unless another outcome shows or one is from before the click", async ({
   page,
 }) => {
   const placed = '<p class="placed">Order placed.</p>';
@@ -485,9 +485,9 @@ test("a commit's wait takes several new matches of its winning outcome that read
   // `after` shows as the click's handler runs; `drawn` shows once a look has read the failure's
   // locator, before it reads the success messages listed above it.
   const cases = [
-    { name: "two new success messages", before: "", after: placed + sent, commit: "success", read: "outcome_ambiguous" },
-    { name: "two new success messages beside a new failure", before: "", after: placed + sent + failed, commit: "outcome_ambiguous" },
-    { name: "two new success messages drawn with a failure as a look reads them", before: "", drawn: placed + sent + failed, commit: "outcome_ambiguous" },
+    { name: "two new success messages", before: "", after: placed + sent, commit: "success", read: "success" },
+    { name: "two new success messages beside a new failure", before: "", after: placed + sent + failed, commit: "outcome_ambiguous", read: "outcome_ambiguous" },
+    { name: "two new success messages drawn with a failure as a look reads them", before: "", drawn: placed + sent + failed, commit: "outcome_ambiguous", read: "outcome_ambiguous" },
     { name: "a success message from before the click beside a new failure", before: placed, after: failed, commit: "failed" },
     { name: "a success message from before the click alone", before: placed, commit: "success" },
     { name: "two success messages from before the click alone", before: placed + sent, commit: "outcome_ambiguous" },

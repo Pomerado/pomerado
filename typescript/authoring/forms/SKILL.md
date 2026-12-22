@@ -131,7 +131,12 @@ over `pickRefusal`. Never use this fallback in a write. Handle a site's quirk wi
 Pass a control that lists more results, or a function that opens them, as `more`, never click it
 in `type`: the picker opens them only when the list the site shows for the typed text has no clean
 match.
-Publication review sends one back ("Own picker").
+Publication review sends one back ("Own picker"). It also sends back a click on an option or menu
+item found by the caller's value, such as `getByRole("option", { name: cabin })`, with no
+`pickValue` and no check first that the site lists it: a value the site lacks would wait out the
+click's timeout instead of refusing in seconds with the options it offers. A step-by-step picker
+checks the option first, with `count()` or `waitForOutcome`, and refuses with the options the page
+shows.
 When a picker's options depend on another field, such as times on a date or a party size, models
 on a make or regions on a country, set that field first, whatever order the page shows them in,
 then pick once its options have loaded for that value.
@@ -302,7 +307,10 @@ specific correction when changed. Use server quote/version checks where availabl
 otherwise report the read-to-submit race. Ask about choices as `AGENTS.md` ("Try hard,
 then ask") says, and never keep or clear an add-on, pre-selected paid option or saved
 payment unasked; every optional field the flow offers is still an optional input (core
-skill, the input schema). Prefer confirming from the commit request the final click sends,
+skill, the input schema). A purchase still unticks without asking (cart skill)
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Prefer confirming
+from the commit request the final click sends,
 checked as the writes skill says, and otherwise from the confirmation the page shows after
 the click, such as a reference number, a success message or a toast, never from another
 request's 200. Match a confirmation message only against text

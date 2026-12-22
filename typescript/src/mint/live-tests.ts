@@ -377,7 +377,50 @@ export type LiveTestInconclusiveReason =
    * The site blocked the browser's egress, such as an edge refusal of the page's own data call
    * or a bot vendor's block page, so the case tested nothing about the tool.
    */
-  | "site_block";
+  | "site_block"
+  /**
+   * The site challenged the browser during the case and the host cleared the challenge, but the
+   * case could not run again after it, so it tested nothing about the tool. Unlike `challenge`,
+   * the browser got past it, so it is no reason to stop using the browser.
+   */
+  | "challenge_cleared";
+
+/**
+ * What stopped a case an inconclusive reason names: `site`, the site, as a challenge or a block;
+ * `host`, the browser or the host; `tool`, the tool's own run, as a question it asked or a first
+ * page with no cursor; `not_run`, the batch's deadline, before the case ran. `site` includes a
+ * challenge the browser got past (`challenge_cleared`), so a `site` reason alone is no sign to stop
+ * using the browser; `liveTestInconclusiveStopsBrowser` names the ones that are.
+ */
+export type LiveTestInconclusiveClass = "site" | "host" | "tool" | "not_run";
+
+/** Every inconclusive reason with its class, so a host can read a reason it doesn't name itself. */
+export const liveTestInconclusiveClasses = {
+  challenge: "site",
+  host: "host",
+  deadline: "not_run",
+  asked: "tool",
+  no_next_page: "tool",
+  site_block: "site",
+  challenge_cleared: "site",
+} as const satisfies Readonly<Record<LiveTestInconclusiveReason, LiveTestInconclusiveClass>>;
+
+/**
+ * Every inconclusive reason with whether it is a sign to stop using the browser its case ran on:
+ * the site turned that browser away, as a challenge the host could not clear (`challenge`) or a
+ * block of its egress (`site_block`). A challenge the browser got past (`challenge_cleared`) is no
+ * such sign, and neither is a fault of the browser or the host (`host`). A host that stops using a
+ * browser at these can read a reason added later from it instead of keeping its own list.
+ */
+export const liveTestInconclusiveStopsBrowser = {
+  challenge: true,
+  host: false,
+  deadline: false,
+  asked: false,
+  no_next_page: false,
+  site_block: true,
+  challenge_cleared: false,
+} as const satisfies Readonly<Record<LiveTestInconclusiveReason, boolean>>;
 
 /** What one run of a case's input showed. Outputs stay with the host until judged. */
 export type LiveTestOutcome =
@@ -561,6 +604,7 @@ const inconclusiveDetail: Readonly<Record<LiveTestInconclusiveReason, string>> =
   asked: "The script asked a question, which nobody answers during a test. A read that needs an answer from its caller declares the question; run cases that do not need one.",
   no_next_page: "Page 1 returned no cursor, so the host could not run a next page. Use a query with more than one page of results, or fix how the tool returns its cursor.",
   site_block: "The site refused this test browser the page or its data call, or showed a block page, so the case tested nothing about the tool. That is the site's refusal, not a script failure, and the script needs no change for it. It counts neither as a pass nor a fail toward review. The host opened this browser for testing, so a caller's rule about stopping at blocks, which is about the tool's own runs, does not cover it. Prefer going on: publish with this case inconclusive and say so in coverage.",
+  challenge_cleared: "The site challenged this browser during the case and the host cleared it, but the case could not run again after it. It does not count against the tool.",
 };
 
 /** The start of an obvious refusal's message (`errors.InvalidInput`). */
@@ -578,16 +622,87 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What is wrong with a refusal's choices whatever its caller sent, as a run takes them for the
+ * tool's bug: none is a value the input schema takes for `field`, or one is listed twice once case
+ * and spacing fold. Text is read as the value it stands for, such as "2" for a number, and a
+ * true/false or number choice is judged as itself or as one item of a list. Undefined when it lists
+ * no choices or 20 or more, `field` is no input the schema declares, or the schema doesn't compile;
+ * a field that takes objects is judged only for a repeat. Only a bound outside any condition, such
+ * as one branch of `anyOf`, refuses a choice, so a nullable or union field takes any. Whether the
+ * caller's own value is among them is the run's to judge. A write's refusal never reaches it, since
+ * a write runs no live tests.
+ */
+const choicesFault = (
+  inputSchema: unknown,
+  field: string | undefined,
+  available: readonly RefusalValue[] | undefined,
+): string | undefined => {
+  if (field === undefined || available === undefined || !isRecord(inputSchema)) return undefined;
+  if (available.length === 0 || available.length >= 20) return undefined;
+  const compile = (coerce: boolean) => {
+    try {
+      return new Ajv({
+        strict: false,
+        allErrors: true,
+        validateSchema: false,
+        validateFormats: false,
+        logger: false,
+        ...(coerce ? { coerceTypes: "array" as const } : {}),
+      }).compile(inputSchema);
+    } catch {
+      return undefined;
+    }
+  };
+  const asText = compile(true);
+  const asValue = available.every((choice) => typeof choice === "string") ? asText : compile(false);
+  if (asText === undefined || asValue === undefined) return undefined;
+  const at = `/${pointerSegment(field)}`;
+  let undeclared = false;
+  let objects = false;
+  const takes = (validate: NonNullable<typeof asText>, value: unknown) => {
+    if (validate({ [field]: value })) return true;
+    let refused = false;
+    for (const error of validate.errors ?? []) {
+      const params: Readonly<Record<string, unknown>> = error.params;
+      if (error.keyword === "additionalProperties" && params["additionalProperty"] === field)
+        undeclared = true;
+      if (underCondition(error.schemaPath)) continue;
+      if (error.instancePath !== at && !error.instancePath.startsWith(`${at}/`)) continue;
+      refused = true;
+      if (error.keyword === "type" && String(params["type"]).includes("object")) objects = true;
+    }
+    return !refused;
+  };
+  const taken = available.filter((choice) =>
+    typeof choice === "string"
+      ? takes(asText, choice)
+      : takes(asValue, choice) || takes(asValue, [choice]),
+  );
+  if (undeclared) return undefined;
+  if (taken.length === 0 && !objects)
+    return `No choice in the refusal's available is a value the input schema takes for ${field}. List each as a value the caller can send back as-is in that field, as its schema takes it.`;
+  const folded = available.map((choice) =>
+    String(choice).replace(/\s+/gu, " ").trim().toLowerCase(),
+  );
+  return new Set(folded).size < available.length
+    ? `The refusal's available lists a choice for ${field} twice. List each choice once.`
+    : undefined;
+};
+
+/**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
  * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
+ * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
+ * failed when its choices are wrong whatever its caller sent (`choicesFault`).
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
   browserPassed = false,
+  inputSchema?: unknown,
 ): JudgedCase => {
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
@@ -653,20 +768,23 @@ export const judgeCase = (
         outcome.message?.startsWith(callerInputErrorPrefix) === false &&
         outcome.available === undefined &&
         outcome.kind === undefined;
-      if (testCase.expect === "invalid_input" || testCase.expect === "error")
-        return unmarked
-          ? {
-              ...base,
-              verdict: "fail",
-              detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
-            }
-          : {
-              ...base,
-              verdict: "pass",
-              ...(outcome.available === undefined || outcome.available.length === 0
-                ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
-                : {}),
-            };
+      if (testCase.expect === "invalid_input" || testCase.expect === "error") {
+        if (unmarked)
+          return {
+            ...base,
+            verdict: "fail",
+            detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
+          };
+        const fault = choicesFault(inputSchema, outcome.field, outcome.available);
+        if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
+        return {
+          ...base,
+          verdict: "pass",
+          ...(outcome.available === undefined || outcome.available.length === 0
+            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+            : {}),
+        };
+      }
       return {
         ...base,
         verdict: "fail",
@@ -766,6 +884,11 @@ export interface LiveTestRecord {
   /** The output check's findings on the output the verdict judged. */
   readonly outputChecks?: readonly LiveTestOutputCheck[];
   readonly durationMs: number;
+  /**
+   * The longer limit, in seconds, its batch asked for each case (`LiveTestsRequest.caseSeconds`),
+   * when the host gave one; absent when the case ran with the host's own limit.
+   */
+  readonly caseSeconds?: number;
   readonly lane?: number;
   readonly start?: LiveTestStart;
   /** The case as it ran, so a result outlives the case's removal or edit. */
@@ -825,6 +948,7 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   excerpt: Schema.optionalWith(Schema.String, { exact: true }),
   outputChecks: Schema.optionalWith(LiveTestOutputChecks, { exact: true }),
   durationMs: Schema.NonNegativeInt,
+  caseSeconds: Schema.optionalWith(Schema.Int.pipe(Schema.between(1, 600)), { exact: true }),
   lane: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
   start: Schema.optionalWith(LiveTestStart, { exact: true }),
   input: Schema.optionalWith(Schema.Record({ key: Schema.String, value: Schema.Unknown }), {
@@ -1108,7 +1232,7 @@ const siteAnswerCapture: Readonly<Record<SiteAnswer, string>> = {
   no_results:
     "the site's own no-results state for this exact input: a page reached through the site's own controls or a URL they produce, that reads back the input as the site applied it, or, where the site offers no control for the input at all, its own page showing that state, reached through its own links",
   refusal:
-    "the site's own controls refusing this exact input: its own validation message for it on its own form, or, where the captures hold the site's responses, a 400, 413, 414 or 422 response to the request its own form sent with it; never the request this tool made, and never a 401, 403, 404, 405 or 429, a 5xx or a timeout",
+    "the site's own controls refusing this exact input: its own validation message for it on its own form, or, where the captures hold the site's responses, a 400, 413, 414 or 422 response to the request its own form sent with it, or, for a lead expecting invalid_input on a value that matches more than one of the site's options equally, its own controls listing those options for it; never the request this tool made, and never a 401, 403, 404, 405 or 429, a 5xx or a timeout",
 };
 
 /**
@@ -1490,6 +1614,8 @@ export interface LiveTestsShortfall {
  * is no longer one of the cases. A version with no counted case reaches the bar: the review judges
  * its coverage as before. Only the published version is held to it: the publication review
  * judges an HTTP version beside a published Playwright version from its own results, as before.
+ * A host whose runs try another version first (`LiveTestHost.firstTriedVersion`) has the
+ * harness pass that version as `published`.
  * The harness does not apply the bar once the attempt ran out of time for live tests, or when no
  * further batch fits, as after a host's batch cap, since no case can run again then.
  */
@@ -1555,6 +1681,96 @@ export const failingLiveTestCases = (
     ...(entry.entrypoint === undefined ? {} : { entrypoint: entry.entrypoint }),
     ids,
   };
+};
+
+/**
+ * The time a read keeps for its publication review and one round of fixes after it, which the
+ * host's reruns of stale and unrun cases before that review never spend.
+ */
+export const publicationReviewReserveMs = 15 * 60_000;
+/** The longest the host's reruns before one publication review take together. */
+export const maximumRerunMs = 6 * 60_000;
+
+/** The cases of one shipping version whose output missed its schema in the same places. */
+export interface OutputSchemaMismatch {
+  readonly version: LiveTestVersion;
+  readonly entrypoint?: string;
+  /** The runtime's `InvalidOutput` message, which names every place, or undefined without one. */
+  readonly message?: string;
+  /** The cases, in the cases file's order. */
+  readonly ids: readonly string[];
+}
+
+/**
+ * Every case of every shipping version in the publication record whose latest result on that
+ * version's published source failed with the runtime's `InvalidOutput`: its output missed the
+ * tool's own output schema. Cases that missed it in the same places, as the message names them,
+ * are grouped. Empty when none did.
+ */
+export const outputSchemaMismatches = (record: {
+  readonly versions: readonly { readonly version: LiveTestVersion; readonly entrypoint?: string }[];
+  readonly cases: readonly {
+    readonly id: string;
+    readonly results: Readonly<
+      Record<
+        string,
+        { readonly status: string; readonly errorClass?: string; readonly message?: string }
+      >
+    >;
+  }[];
+}): readonly OutputSchemaMismatch[] =>
+  record.versions.flatMap(({ version, entrypoint }) => {
+    const groups = new Map<string, { message?: string; ids: string[] }>();
+    for (const testCase of record.cases) {
+      const result = testCase.results[version];
+      if (result?.status !== "fail" || result.errorClass !== "InvalidOutput") continue;
+      const key = result.message ?? "";
+      const group = groups.get(key) ?? {
+        ...(result.message === undefined ? {} : { message: result.message }),
+        ids: [],
+      };
+      group.ids.push(testCase.id);
+      groups.set(key, group);
+    }
+    return [...groups.values()].map((group) => ({
+      version,
+      ...(entrypoint === undefined ? {} : { entrypoint }),
+      ...group,
+    }));
+  });
+
+/** `ids` as words: `a`, `a and b`, `a, b and c`. */
+const listed = (ids: readonly string[]) =>
+  ids.length <= 1 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1) ?? ""}`;
+
+/** The most mismatch groups `outputSchemaMismatchRefusal` spells out; it counts the rest. */
+export const maximumNamedMismatches = 10;
+
+/**
+ * What the minter is told when `finish_build` lists output schema mismatches instead of starting
+ * review: the places each case's output missed the schema, as the runtime named them, grouped
+ * with the cases that showed them, up to `maximumNamedMismatches` groups, so one fix can clear
+ * them together.
+ */
+export const outputSchemaMismatchRefusal = (mismatches: readonly OutputSchemaMismatch[]): string => {
+  const cases = mismatches.reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  const shown = mismatches.slice(0, maximumNamedMismatches);
+  const hidden = mismatches.slice(shown.length).reduce((sum, mismatch) => sum + mismatch.ids.length, 0);
+  let at: string | undefined;
+  const named = shown
+    .map((mismatch) => {
+      const where = mismatch.entrypoint ?? mismatch.version;
+      const prefix = where === at ? "" : `on ${where}, `;
+      at = where;
+      return `${prefix}${mismatch.message ?? "The output does not match the tool's output schema."} (${listed(mismatch.ids)})`;
+    })
+    .join(" ");
+  const more =
+    hidden === 0
+      ? ""
+      : ` ${hidden} more case${hidden === 1 ? "" : "s"} missed it elsewhere; run them again after these fixes to see where.`;
+  const one = cases === 1;
+  return `Publication review not started: ${cases} live test case${one ? "" : "s"} return${one ? "s" : ""} output that does not match the tool's output schema, so the tool fails on ${one ? "it" : "them"}. ${hidden === 0 ? "Where each missed it" : `Where the first ${shown.length} groups of them missed it`}, as the runtime names it, with the cases that showed it: ${named}${more} Fix them together, in the code that fills each field or in the output schema where the site's own value is right, then run every case again and call finish_build.`;
 };
 
 /** The most failing cases `failingCasesRefusal` names; it counts the rest. */

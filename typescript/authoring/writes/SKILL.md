@@ -148,7 +148,10 @@ correct it, and list it in `finish_build` `assumptions`. Ask only about options 
 actually shows. A control with exactly one possible value (a select or radio group with a
 single option), or one the input or an earlier answer already settles, is no choice: never ask
 about it. An add-on toggle, a pre-selected paid option or a lone saved payment method or address
-is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A paid upsell
+is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A
+purchase's script unticks without asking (cart skill) a free box the page serves ticked whose only
+effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the
+purchase goes through without it. A paid upsell
 outside the tool's purpose, such as a membership, subscription or trial offered during a
 checkout, is not a question: the script declines it, and never accepts one without an input
 the caller set for it. A safety default (core skill, "Safety defaults") is
@@ -178,7 +181,8 @@ During the session:
   `InvalidInput` or a declared refusal after only such steps, the caller's no included, ends with
   nothing applied. On the caller's no to the tool's own confirm, return a declared refusal
   where one completes the run (below).
-- When one of those checks rules the task out, such as a total over the caller's limit, a
+- When one of those checks rules the task out, such as a total over the caller's limit (its
+  `over_price_limit` is returned, below), a
   variant the page does not offer or no control for the action at all, the script refuses
   before the mark
   with `InvalidInput` (the caller-input skill, "Throw the error that matches what happened"),
@@ -442,7 +446,11 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   site's words.
 - A quote the site issued earlier, such as a fare, rate, delivery time, cart price or hold, can
   expire before the commit, for example while the step waits for review or the caller's answer,
-  and selecting it again can send back the quote the page already holds. So have the commit step,
+  and selecting it again can send back the quote the page already holds. A hold that ran out,
+  such as a reserved table's checkout timer, is the site's timer, never its refusal of the
+  booking: never end the run as the site declining it on that page, but start the checkout again
+  and choose the same slot once, as below; only a fresh look that shows the slot gone is that
+  refusal. So have the commit step,
   after the caller's yes to a purchase's final confirm asked right before it, go to the checkout
   page's URL again, since a reload can resend the form that loaded the page, or start the
   checkout again, right before its mark, then select the fresh quote, set again any earlier
@@ -663,6 +671,16 @@ Going there, opening the record's own link and closing such screens are reads, p
 read-back, never a second write. Pick the record this write made by the number or time the
 commit's answer gave, not only by being the newest entry.
 
+Before a commit, and any confirm asked for it, never open a page the task doesn't pass through
+only to note the records already there, to check again a fact the checkout or review page shows,
+or to find which existing order the write joins; ask that confirm with what the task's own pages
+show, and take the list read before a create's write ("The session") only from a page the task
+passes through. When the commit's answer confirms the write but shows no number or time, the tool
+may read the account's order or record list once after it and match the records the site dates
+today by what the write entered and any total it showed. When not exactly one matches, return the
+identifier null with a field saying why, as for a value the record's page doesn't show (core
+skill), since the commit's answer showed none.
+
 A structured value has one exact reading: an option or record the tool picks, a yes or no, a
 number, date, time or amount, an email, a phone number, or a reference code or ID the caller
 gives. Free text is words the caller typed into a text box that a site may respell or
@@ -795,8 +813,12 @@ public schema (core's input schema rules). Only the last choice or confirm asked
 that buys or pays, once the page shows that commit's items and total, or its items and their
 prices when it shows no final total before the buying click or, on a checkout that asks for the
 card first, before the card fill, passes `order` (the caller-input
-skill). When you change a script whose last such question passes none, add it, whatever the change
-is for. Ask it right before that commit, once every step in `write.settings` and every other step
+skill). A booking whose checkout holds its slot only for minutes asks it before the step that
+starts that hold instead, when the page shows the amount due now before it (caller-input skill).
+When the page shows that amount or its terms only once that hold has started, ask it on that checkout,
+then choose the same slot again after the yes and pay on that fresh hold (caller-input skill). When you
+change a script whose last such question passes none, add it, whatever the change is for. Ask it
+right before that commit, or that hold, once every step in `write.settings` and every other step
 that can change the items or total has run.
 Fill `order` as the checkout shows it, every charge and credit line included: each item's real
 quantity, its `unit` when sold by weight or measure, and its price each, its line total or both;
@@ -887,8 +909,12 @@ mark. A write may instead declare its refusals in its output schema: a branch th
 `over_price_limit`, beside the values the caller needs, such as the total and the limit, with
 no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own
 branch of the output's top-level union, and prefer a listed `status` on every other branch, such
-as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. Returned
-before the first commit mark, or after only steps named in `write.settings`, a declared refusal
+as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write
+that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it
+before its first commit mark, or after only steps named in `write.settings`, rather than
+throwing it, so a run with the limit below the price tests it without buying; a host may refuse
+to publish a paying one without it. Returned before
+the first commit mark, or after only steps named in `write.settings`, a declared refusal
 completes the run with that output and reports the write not applied. A refusal returned in a
 shape the schema does not declare, or returned or thrown after a mark outside `write.settings`,
 reports a possible change.

@@ -46,10 +46,33 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Each checkout and setup-node step stops after 3 minutes, and a second try runs only when the
+      # first didn't succeed, as check.yml explains.
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Check out, second try
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Set up Node, second try
+        if: steps.node.outcome != 'success'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
         with:
           node-version: 24.22.3
           package-manager-cache: false
@@ -109,7 +132,18 @@ jobs:
         shell: bash
     steps:
       # No registry URL input, so setup-node writes no .npmrc token placeholder.
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Set up Node, second try
+        if: steps.node.outcome != 'success'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
         with:
           node-version: 24.22.3
           package-manager-cache: false
@@ -210,11 +244,33 @@ jobs:
             echo "::error::The npm-release environment needs the RELEASE_APP_ID variable and the RELEASE_APP_PRIVATE_KEY secret of the release GitHub App, which creates release tags. docs/RELEASING.md describes the setup."
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Check out, second try
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Set up Node, second try
+        if: steps.node.outcome != 'success'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
         with:
           node-version: 24.22.3
           package-manager-cache: false
@@ -366,9 +422,13 @@ jobs:
   # Posts to the maintainers' alerts channel when a canary or a promotion fails. The slack-alerts
   # environment deploys only from main and holds the incoming webhook and the on-call mention.
   # It holds a secret, so it runs on a GitHub-hosted runner, a fresh machine for every job.
+  # A job that runs past its time limit ends cancelled, not failed, and can leave the whole run
+  # cancelled, which failure() skips. So the alert also runs when a needed job was cancelled.
   alert:
     needs: [version, check, canary, promote]
-    if: failure() && github.repository == 'Pomerado/pomerado'
+    if: >-
+      always() && github.repository == 'Pomerado/pomerado'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: slack-alerts
@@ -387,7 +447,7 @@ jobs:
           if [ -n "$VERSION" ] && ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-canary\.(0|[1-9][0-9]*))?$ ]]; then
             VERSION="(an invalid version)"
           fi
-          failed=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<<"$NEEDS")
+          failed=$(jq -r '[to_entries[] | select(.value.result | IN("failure", "cancelled")) | .key] | join(", ")' <<<"$NEEDS")
           if [ "$EVENT" = push ]; then
             what="pomerado canary ${VERSION:-(no version)} from ${SHA:0:12} failed"
           else

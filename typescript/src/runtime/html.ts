@@ -1,5 +1,5 @@
 import { selectAll, selectOne as selectFirst } from "css-select";
-import type { AnyNode, Document, Element } from "domhandler";
+import { type AnyNode, type Document, type Element, hasChildren, isTag } from "domhandler";
 import { findAll, getOuterHTML, textContent } from "domutils";
 import { Data, Effect, Either, ParseResult, Schema } from "effect";
 import { parseDocument } from "htmlparser2";
@@ -9,8 +9,13 @@ import type { HttpFailure, SiteHttpRequest, SiteHttpService } from "./site-http.
 
 /** One element of a parsed page. */
 export interface HtmlNode {
-  /** The element's text: entities decoded, each run of whitespace one space, trimmed. */
+  /**
+   * The element's text as a reader sees it: entities decoded, each run of whitespace one space,
+   * trimmed, without the text of any script, style, template or noscript element inside it.
+   */
   readonly text: () => string;
+  /** The element's text as `text` reads it, but with the text of every element inside it. */
+  readonly rawText: () => string;
   /** An attribute's value with entities decoded, or undefined when the element has none. */
   readonly attr: (name: string) => string | undefined;
   /** The element's own markup, the element included. */
@@ -35,10 +40,22 @@ export interface HtmlDocument {
 const ownAttribute = (element: Element, name: string): string | undefined =>
   Object.hasOwn(element.attribs, name) ? element.attribs[name] : undefined;
 
-const collapsed = (node: AnyNode) => textContent(node).replace(/\s+/gu, " ").trim();
+/** Elements whose text a browser never shows. */
+const unseen = new Set(["script", "style", "template", "noscript"]);
+
+/** A node's text without that of any `unseen` element inside it. */
+const seenText = (node: AnyNode): string =>
+  hasChildren(node)
+    ? node.children
+        .map((child) => (isTag(child) && unseen.has(child.name) ? "" : seenText(child)))
+        .join("")
+    : textContent(node);
+
+const collapsed = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 const node = (element: Element): HtmlNode => ({
-  text: () => collapsed(element),
+  text: () => collapsed(seenText(element)),
+  rawText: () => collapsed(textContent(element)),
   attr: (name) => ownAttribute(element, name.toLowerCase()),
   html: () => getOuterHTML(element),
   select: (css) => selectAll<AnyNode, Element>(css, element).map(node),
@@ -50,7 +67,7 @@ const node = (element: Element): HtmlNode => ({
 
 const titleOf = (document: Document) => {
   const title = selectFirst<AnyNode, Element>("title", document);
-  const text = title === null ? "" : collapsed(title);
+  const text = title === null ? "" : collapsed(textContent(title));
   return text === "" ? undefined : text;
 };
 

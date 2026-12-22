@@ -945,6 +945,14 @@ describe("the publication policy", () => {
       expect(rule).toContain(name);
   });
 
+  // The cart skill has a purchase untick a free box the page served ticked, so publication never
+  // asks for it as an input.
+  it("needs no input for a purchase's untick of a free box the page served ticked", () => {
+    expect(guardianPublicationPolicy).toContain(
+      "except a safety default, which is never an input, a choice the Settled behavior rule lets the tool fix, and a purchase's untick of a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+    );
+  });
+
   it("is the core text, naming the files the host writes", () => {
     const policy = guardianPublicationPolicy;
     expect(policy.split("\n")).toHaveLength(19);
@@ -1013,15 +1021,20 @@ describe("the publication policy", () => {
   // site's first suggestion for a pickup place, since the equal-match rule left that choice to each
   // tool: only the address helpers choose an address, pickup or drop-off value. A read that matched
   // only the site's names as the caller wrote them reported no match while the site listed the
-  // name with a word added, so the publication review also makes such a read a finding.
+  // name with a word added, so the publication review also makes such a read a finding. So is a
+  // read that returns an empty result for a place or name the site didn't recognize.
   it("gives both reviews the same fuzzy proper-noun rule, and publication a read refusing a looser match", () => {
     const writeAsks = "a write asks the caller about it.";
     const readRefusal =
       "A read that returns no match, or refuses, while the site lists a looser match for a caller's value other than an address, pickup or drop-off value is a schema_mismatch finding with reason source_correction, even when an earlier version of the tool promised an exact match.";
+    const emptyResult =
+      "A read that returns an empty result for a caller's place or name the site didn't recognize, without looking it up through the site's suggestions or refusing with them, is a schema_mismatch finding with reason source_correction.";
     const rule =
       "A tool matches the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name. Never ask a tool to require an exact match. In a read, a looser best match is the tool's own choice when it returns the option it used, as the site labels it, except for an address, pickup or drop-off value; a write asks the caller about it. When more than one option matches a caller's value equally, the tool lists them for the caller to choose one, in a question or a refusal whose options each select exactly one of them, or, in a read, takes the first in the site's order and returns the one it used, as the site labels it. Which of the two a read does is the tool's own choice, never a finding or a reason to deny, except for an address, pickup or drop-off value, which only the address helpers choose. A write that takes the first, or a read that takes the first and does not return the one it used, is a schema_mismatch finding with reason source_correction. So is a lookup that fails or refuses on several copies of one item rather than counting them as one match by the site's own item ID where the page shows one. The same option listed more than once is one match too, whose listing a tool may take from context; a write that takes a listing that may cost more than another without asking, or a tool that does not return the listing it took, is a schema_mismatch finding with reason source_correction.";
     expect(
-      guardianPublicationPolicy.split(rule.replace(writeAsks, `${writeAsks} ${readRefusal}`)),
+      guardianPublicationPolicy.split(
+        rule.replace(writeAsks, `${writeAsks} ${readRefusal} ${emptyResult}`),
+      ),
     ).toHaveLength(2);
     expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(`\n${rule}\n`);
   });
@@ -1116,19 +1129,22 @@ describe("the publication policy", () => {
   // and a repair that fixed something else published it unchanged. The review finds that confirm
   // wherever it is, a repair's unchanged code included, beside the rule on checks before a commit.
   // A delivery window picked before that confirm lapsed while it was reviewed and answered, so the
-  // site refused the order after the yes; the review finds a hold taken only before it. A step
+  // site refused the order after the yes; the review finds a hold taken only before it. A booking
+  // site that showed its terms only on the held slot's checkout had its confirm asked there, and
+  // the review refused the card approval and fill after the yes; the review allows them once the
+  // step after the yes chooses the same slot again and pays on that fresh hold. A step
   // after the yes switched the account's credits off, so the order charged more than the caller
   // approved; the review finds a setting step, or any other step that can change the items or
   // total, between that confirm and the commit, apart from taking that hold again. A Buy Now click
   // marked as a full commit before that confirm made the caller's no read as a possible change; the
   // review finds a step marked before it that is not a setting and can buy nothing by itself.
-  it("finds a write's last question before a commit that pays with no order, a commit whose hold came only before it, a step between them that changes the order, or a step marked before it that is not a setting and can buy nothing by itself", () => {
+  it("finds a write's last question before a commit that pays with no order, a commit whose hold came only before it, a step between them that changes the order, or a step marked before it that is not a setting and can buy nothing by itself, and allows paying on a fresh hold after a confirm asked on a held slot's checkout", () => {
     const rule =
-      "The last declared choice or confirm a write asks before a commit that buys or pays, once the page shows the items and total that commit pays, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes them, with any delivery method and date it shows, as `order` to `ask`. One that passes none is a confirmation finding at that `ask`, in a repair too, even in code the repair did not change. A time-limited hold that commit uses, taken only before that choice or confirm, is a confirmation finding at that commit. Apart from taking that hold again and setting again what that reset, a step named in write.settings after a choice or confirm that passes `order`, or any other step between that choice or confirm and that commit that can change the items or total that commit pays, is a confirmation finding at that step, in a repair too, even in code the repair did not change. A commit step entered before the choice or confirm that passes `order`, not named in write.settings, whose click cannot place, buy, book, send or charge anything by itself, is a confirmation finding at that step, wherever it runs: a click that only opens a checkout or review page is no commit, and one that only changes a choice that spends nothing until the final commit is named in write.settings.";
+      "The last declared choice or confirm a write asks before a commit that buys or pays, once the page shows the items and total that commit pays, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes them, with any delivery method and date it shows, as `order` to `ask`. One that passes none is a confirmation finding at that `ask`, in a repair too, even in code the repair did not change. A time-limited hold that commit uses, taken only before that choice or confirm, is a confirmation finding at that commit. Apart from taking that hold after that choice or confirm, again included, and setting again what that reset, a step named in write.settings after a choice or confirm that passes `order`, or any other step between that choice or confirm and that commit that can change the items or total that commit pays, is a confirmation finding at that step, in a repair too, even in code the repair did not change. A booking whose page shows the amount due now, or its refund or cancellation terms, only once a time-limited hold of its slot has started may ask the confirm that passes `order` on that first hold's checkout: the approveCard, card fill and pay press of the step after the yes are no finding when that step chooses the same slot again for a fresh hold before the fill and pays on that fresh hold; a commit that uses the first hold is still a finding, as above. A commit step entered before the choice or confirm that passes `order`, not named in write.settings, whose click cannot place, buy, book, send or charge anything by itself, is a confirmation finding at that step, wherever it runs: a click that only opens a checkout or review page is no commit, and one that only changes a choice that spends nothing until the final commit is named in write.settings.";
     expect(publicationPurchaseOrderPolicy).toBe(rule);
     expect(guardianPublicationPolicy.split(rule)).toHaveLength(2);
     expect(guardianPublicationPolicy).toContain(
-      `before that step's next enteringCommit. ${rule} A re-check before a commit`,
+      `is judged as one before that mark. ${rule} A re-check before a commit`,
     );
     expect(publicationFindingCategories).toContain("confirmation");
   });
@@ -1181,6 +1197,22 @@ describe("the publication policy", () => {
     expect(publicationLiveTestsPolicy).toContain(
       "its other values, such as each option of a sort, need no case of their own and no notTested entry",
     );
+  });
+
+  // A site that lists equal matches for a name and lets the caller pick never refuses it, so its own
+  // list is the site's answer a case needs that expects the tool to list them in a refusal.
+  it("counts the site's own list of equal matches as its answer to a refusal case", () => {
+    expect(publicationLiveTestsPolicy).toContain(
+      " 422 response to the request the site's own form sent with it. For an expectation of invalid_input on a value that matches more than one of the site's options equally, by the input schema review's rule on proper nouns, it may also be the site's own controls listing those options for that exact input, since the site need not refuse it, but never when one of them matches the value better than the others, such as by its exact name. The request a run",
+    );
+  });
+
+  // A host line that asks for a live case keeps these rules' exceptions, so a build with no time
+  // or batches left, a signed-in read or a write is never denied for a case it can't add.
+  it("judges a live case another policy line asks for as any gap, exceptions included", () => {
+    const rule =
+      "Any other policy line that asks for a live case is judged by these rules, their exceptions included, unless that line says otherwise.";
+    expect(publicationLiveTestsPolicy).toContain(rule);
   });
 
   // A list whose site rarely shows an empty state can still publish: its untested empty result is
@@ -1271,10 +1303,16 @@ describe("the publication policy", () => {
 
   // The click's proof lets the step go back once before it is entered again: before the
   // site-field question, as the skills teach, or after the answers, as tools published before do.
+  // Once put back, the step counts as not entered, so a check run again or a declared refusal
+  // returned after any allowed put-back is judged as one before its mark, with no list of cases.
   it("accepts a step put back after the fields that stopped its click, before or after asking them", () => {
     expect(guardianPublicationPolicy).toContain(
       "and a check run again after a marked call returned `blockingRequiredFields`' fields and they were answered, before that step's next enteringCommit.",
     );
+    expect(guardianPublicationPolicy).toContain(
+      "A mark put back by an allowed `notCommitted` counts as not entered until that step is entered again, so a check run again or a declared refusal returned then is judged as one before that mark.",
+    );
+    expect(guardianPublicationPolicy).not.toContain("So is a check run again");
     expect(guardianPublicationPolicy).not.toContain("just before entering it again");
     const execution = guardianExecutionPolicy(nativeExecutionEnvironment);
     expect(execution).toContain(
@@ -1312,7 +1350,7 @@ describe("the publication policy", () => {
   });
 
   // A caller's number limit beyond a stepped scale's end, or between its steps, can still be
-  // applied in a read: the scale's end or the nearest step inside the bound answers it. Refusing
+  // applied in a read: the exact number where the site takes it, otherwise a step. Refusing
   // it as invalid input is a wrong failure.
   it("finds a read's InvalidInput thrown on a number limit a stepped scale can apply", () => {
     const wrongFailure = publicationOutputPolicy.slice(
@@ -1320,7 +1358,20 @@ describe("the publication policy", () => {
       publicationOutputPolicy.indexOf("Strict name check:"),
     );
     expect(wrongFailure).toContain(
-      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: prefer setting the scale's end when it keeps every result inside the limit, or the nearest step inside the caller's bound, and returning the applied value, and otherwise returning no results and saying why.",
+      "So is a read's InvalidInput thrown because a caller's number limit lies beyond a stepped scale's end or between its steps: its fix sets the caller's number where the site takes it, and otherwise a step as Unapplied supplied input allows, returning no results and saying why when none fits.",
+    );
+  });
+
+  // The search skill leaves a stepped control unset when no step lies past the caller's bound,
+  // such as a maximum above the scale's top step, and drops the rows past the caller's number.
+  // The review allows that too, so it never refuses the page's default results there.
+  it("allows a stepped number limit left unset when no step lies past it", () => {
+    const unappliedSupplied = publicationOutputPolicy.slice(
+      publicationOutputPolicy.indexOf("Unapplied supplied input:"),
+      publicationOutputPolicy.indexOf("Wrong failure:"),
+    );
+    expect(unappliedSupplied).toContain(
+      "a number limit the site takes only in steps set to the nearest step past the caller's bound, or left unset when no step lies past it, with the rows past the caller's number dropped",
     );
   });
 
@@ -1378,9 +1429,10 @@ describe("the publication policy", () => {
     );
   });
 
-  // A search tool's own matching of the site's result rows drops the site's real matches, a
-  // refusal listing choices its field refuses offers nothing a caller could send back, and a money
-  // field the site shows meaning something else misleads a caller who acts on it.
+  // A search tool's own matching of the site's result rows drops the site's real matches, or a
+  // lookup's own matching swaps the site's one right result for a shorter search's rows and
+  // refuses, a refusal listing choices its field refuses offers nothing a caller could send back,
+  // and a money field the site shows meaning something else misleads a caller who acts on it.
   it("finds own matching of result rows, refused choices and a misread amount", () => {
     const rule = (name: string, next: string) =>
       publicationOutputPolicy.slice(
@@ -1389,6 +1441,9 @@ describe("the publication policy", () => {
       );
     expect(rule("Own picker:", "Own address match:")).toContain(
       "It is also this finding when source drops rows of a search's results from the list it returns because they fail matching of its own against the caller's text, instead of ranking them with `rankChoices` with `spellingsOf`, or returns an empty list when none matches cleanly instead of the site's rows, in the site's order, as candidates.",
+    );
+    expect(rule("Own picker:", "Own address match:")).toContain(
+      "It is also this finding when a read's source discards or replaces the results the site's own search gave for the caller's value through matching of its own: the site's ranking wins over that matching unless its result plainly fails the request.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
       "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses.",

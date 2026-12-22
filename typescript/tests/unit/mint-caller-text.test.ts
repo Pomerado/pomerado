@@ -141,15 +141,21 @@ it.each([
   },
 );
 
+// A read's schema edit changes the source its example ran, so it runs the example again.
+const sameExecution = "the same executionId";
 it.each([
   { section: "loginUrl", fix: "Run authenticate again with the site's plain sign-in page" },
   { section: "description", fix: "Rewrite the description in finish_build's metadata" },
   { section: "site", fix: "Rewrite siteName and siteSummary in finish_build's metadata" },
-  { section: "inputSchema", fix: "Edit the operation's schemas and questions in its source" },
+  {
+    section: "inputSchema",
+    fix: "Edit the operation's schemas and questions in its source",
+    after: "run the example again and call finish_build with that new executionId",
+  },
   { section: undefined, fix: "Remove it from the metadata, the operation's schemas" },
 ])(
   "tells the agent how to remove an account reference from the definition's $section",
-  async ({ section, fix }) => {
+  async ({ section, fix, after = sameExecution }) => {
     const attempts: string[] = [];
     const f = await fixture(
       (_request, index) =>
@@ -192,6 +198,6 @@ it.each([
       ...(section === undefined ? {} : { section }),
     });
     expect(result.instruction).toContain(fix);
-    expect(result.instruction).toContain("the same executionId");
+    expect(result.instruction).toContain(after);
   },
 );

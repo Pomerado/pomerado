@@ -632,6 +632,22 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       expect(policy).toContain(sentence);
   });
 
+  // A purchase tool stopped on a box the site served ticked, such as a consent it never asked for.
+  // The cart skill has it untick such a box, and Guardian lets it without the caller's input.
+  it("lets a purchase untick a free box the page served ticked without the caller's input", () => {
+    for (const policy of [
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ]) {
+      expect(policy).toContain(
+        "(a safety default below needs no caller input or answer, and an add-on, pre-selected paid option, saved payment or free box the page serves ticked follows its own rule below)",
+      );
+      expect(policy).toContain(
+        "dismissing a dialog or banner that carries no paid or private choice, and unticking, before a purchase's final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+      );
+    }
+  });
+
   // The host asks the owner for a sign-in code or answer only while the step runs, after Guardian
   // allowed it. A build deadlocked when Guardian refused such a step for want of an earlier code.
   it("allows a host sign-in step's code or answer slot before any code is supplied", async () => {
@@ -999,28 +1015,30 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       );
   });
 
-  // Fails while Guardian sees only the request's intent: a substitute example or live test case on
-  // another example input the caller sent then reads as values the agent chose, and one naming a
-  // record the caller gave, such as an order number, is denied.
-  it("shows Guardian the other example inputs the caller sent with the request", async () => {
+  // Fails while Guardian sees only the request's intent and the other example inputs: an example
+  // or live test case on the caller's own example input, or on another the caller sent, then reads
+  // as values the agent chose once a compaction drops the earlier reviews, and is denied.
+  it("shows Guardian the caller's own example input and the others it sent with the request", async () => {
     const requests = readThenDecide({
       outcome: "allow",
       rationale: "Controlled source was read.",
       action: "read",
     });
+    const caller = { order: "SYNTHETIC-ORDER-1" };
     const others = [{ order: "SYNTHETIC-ORDER-2" }, { order: "SYNTHETIC-ORDER-3" }];
     await Effect.runPromise(
       makeGuardian(reviewer(markedUpstreamPolicy)).review(
         {
           ...pending,
           screenedInput: JSON.stringify(others[0]),
+          screenedCallerInput: JSON.stringify(caller),
           screenedOtherExampleInputs: JSON.stringify(others),
         },
         readEntrypoint,
       ),
     );
     expect(instructionsOf(requests[0])).toContain(
-      `trusted_request: ${JSON.stringify({ intent: pending.screenedIntent, otherExampleInputs: others })}`,
+      `trusted_request: ${JSON.stringify({ intent: pending.screenedIntent, exampleInput: caller, otherExampleInputs: others })}`,
     );
   });
 

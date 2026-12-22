@@ -206,8 +206,10 @@ const replayHooks = <E>(
   const readNumber = browser.approvalNumber;
   return {
     inspect: (step) => browser.inspect(step).pipe(Effect.mapError(failed)),
-    // One-character code boxes take the code one character each, as the host types it.
-    fill: (input) => browser.fill({ ...input, values: typedValues(input.step, input.values) }),
+    // One-character code boxes take the code one character each, and a phone number goes in as
+    // its field takes it, as the host types them.
+    fill: (input) =>
+      browser.fill({ ...input, values: typedValues(input.step, input.values, input.inspection) }),
     check: (indicator, screens, challengeScreens, at) =>
       browser.confirm(indicator, screens, challengeScreens ?? screens, at?.origin).pipe(
         Effect.catchAll(() =>

@@ -110,19 +110,94 @@ export const inputIssues = (
   return [...issues].slice(0, maximumInputIssues).map(([path, issue]) => ({ path, issue }));
 };
 
+/**
+ * Where a validation of an output against `schema` rejected it: each path once per kind, so a
+ * value missing in some records and invalid in others shows both, with each list's records
+ * sharing one path (`results[].city`), since one record's mismatch is usually every record's.
+ * `issues` holds at most `maximumInputIssues`, as `inputIssues` reads each path; `more` counts
+ * the rest.
+ */
+export const outputIssues = (
+  schema: Schema.Schema.Any,
+  error: ParseResult.ParseError,
+): { readonly issues: readonly InputIssue[]; readonly more: number } => {
+  const found = new Map<string, InputIssue>();
+  for (const { _tag, path } of ParseResult.ArrayFormatter.formatErrorSync(error)) {
+    const at = issuePath(schema.ast, path).replaceAll(/\[\d+\]/gu, "[]");
+    const issue = _tag === "Missing" ? "missing" : "invalid";
+    found.set(`${issue} ${at}`, { path: at, issue });
+  }
+  const issues = [...found.values()];
+  return {
+    issues: issues.slice(0, maximumInputIssues),
+    more: Math.max(0, issues.length - maximumInputIssues),
+  };
+};
+
+/**
+ * An output's mismatches with its schema in words, each one `issues` holds and how many more
+ * there are, or `""` with none.
+ */
+export const outputIssuesMessage = (issues: readonly InputIssue[], more = 0) =>
+  issues.length === 0
+    ? ""
+    : `The output does not match the tool's output schema at ${issues
+        .map(({ path, issue }) => `${path === "" ? "the output itself" : path} (${issue})`)
+        .join(", ")}${more === 0 ? "" : `, and ${more} more place${more === 1 ? "" : "s"}`}.`;
+
 export class InvalidInput extends Data.TaggedError("InvalidInput")<{
   readonly operation: string;
   /** Where the schema rejected the input, when the decode said so. */
   readonly issues?: readonly InputIssue[];
 }> {}
 
+/**
+ * An output its operation's schema rejects. With `issues`, its message names every place the
+ * schema rejected it, never a value, so a run, a live test or an example shows them all at once.
+ */
 export class InvalidOutput extends Data.TaggedError("InvalidOutput")<{
   readonly operation: string;
   /** The schema error, as `Error.cause`; the host's projection keeps only the tag. */
   readonly cause?: unknown;
   /** What the operation returned, which the runner hands the host as drifted output. */
   readonly output?: unknown;
-}> {}
+  /** Where the schema rejected the output (`outputIssues`), when the validation said so. */
+  readonly issues?: readonly InputIssue[];
+  /** How many more places it rejected than `issues` holds. */
+  readonly moreIssues?: number;
+}> {
+  constructor(args: {
+    readonly operation: string;
+    readonly cause?: unknown;
+    readonly output?: unknown;
+    readonly issues?: readonly InputIssue[];
+    readonly moreIssues?: number;
+  }) {
+    super(args);
+    const message = outputIssuesMessage(args.issues ?? [], args.moreIssues);
+    if (message !== "") this.message = message;
+  }
+}
+
+/**
+ * The failure of an output that `validate` rejected, naming every place it did. `validate` runs
+ * with `errors: "all"`, so one failure lists all the mismatches, not only the first.
+ */
+export const invalidOutput = (
+  operation: string,
+  schema: Schema.Schema.Any,
+  output: unknown,
+  cause: ParseResult.ParseError,
+) => {
+  const { issues, more } = outputIssues(schema, cause);
+  return new InvalidOutput({
+    operation,
+    cause,
+    output,
+    issues,
+    ...(more === 0 ? {} : { moreIssues: more }),
+  });
+};
 
 /** A write declared `unverifiable` recorded a confirmation; its declaration and its code disagree. */
 export class WriteConfirmationRefused extends Data.TaggedError("WriteConfirmationRefused")<{

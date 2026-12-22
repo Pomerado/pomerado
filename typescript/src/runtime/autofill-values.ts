@@ -2,13 +2,19 @@ import { Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import type {
   AutofillField,
+  AutofillInspection,
   AutofillStep,
   AutofillStepRequest,
   FillSlot,
   IdentifierKind,
 } from "../destinations/autofill-step.js";
 import { choicePicks } from "../destinations/autofill-contracts.js";
-import { nationalDigits, wholeDateLayouts } from "../destinations/login-field-formats.js";
+import {
+  declaresPhone,
+  phoneAsFieldTakes,
+  phoneTypedForms,
+  wholeDateLayouts,
+} from "../destinations/login-field-formats.js";
 import type { WebsiteCredentials } from "./authentication.js";
 import { correctionTriesLeft } from "./credential-prompts.js";
 import type { InputAsker } from "./input-request.js";
@@ -16,6 +22,7 @@ import {
   chosenKind,
   heldField,
   loginFieldKeys,
+  phoneShaped,
   separateUsername,
   type AnsweredLoginField,
   type AnsweredLoginFields,
@@ -242,16 +249,30 @@ const boxedCode = (found: Found, boxes: number, choices?: readonly string[]): Fo
     : new Unanswered(codeDoesNotFit);
 };
 
-/** The values with each `national` phone field's number written without its calling code. */
-const localValues = (step: Pick<AutofillStep<FillSlot>, "fields">, values: readonly string[]) =>
-  step.fields.some((field) => field.slot === "phone" && field.format === "national")
-    ? values.map((value, index) => {
-        const field = step.fields[index];
-        return field?.slot === "phone" && field.format === "national"
-          ? (nationalDigits(value) ?? value)
-          : value;
-      })
-    : values;
+/**
+ * The values with each phone number written as its field takes it (`phoneAsFieldTakes`): a phone
+ * field's, and a username field's whose own markup says it takes a phone (`declaresPhone`) when
+ * the username is shaped like a phone number (`phoneShaped`), as a login whose username is its
+ * phone number has it. `phoneFields` is what the host read of each field as it inspected the
+ * screen (`AutofillInspection.phoneFields`). With nothing to write another way, the values are
+ * the very list given, which a host may clear once the fill is over.
+ */
+const phoneValues = (
+  step: Pick<AutofillStep<FillSlot>, "fields">,
+  values: readonly string[],
+  phoneFields: AutofillInspection["phoneFields"],
+) => {
+  const typed = values.map((value, index) => {
+    const field = step.fields[index];
+    const read = phoneFields?.[index] ?? undefined;
+    if (field?.slot === "phone")
+      return phoneAsFieldTakes(value, read, { national: field.format === "national" });
+    return field?.slot === "username" && read !== undefined && declaresPhone(read) && phoneShaped(value)
+      ? phoneAsFieldTakes(value, read, { username: true })
+      : value;
+  });
+  return typed.every((value, index) => value === values[index]) ? values : typed;
+};
 
 /**
  * The values as the host types them: a screen with as many code fields as its code has characters,
@@ -261,13 +282,16 @@ const localValues = (step: Pick<AutofillStep<FillSlot>, "fields">, values: reado
  * refusal rules out is the code. A phone field whose step says `format: "national"` takes the
  * digits after the number's calling code (`nationalDigits`), which its read-back then checks; a
  * number saved without its calling code is typed as saved, since nothing says which digits are
- * the calling code.
+ * the calling code. With the step's `inspection`, a phone number goes in as the field it read
+ * takes it (`phoneValues`), such as its digits alone into a box that takes only digits, or the
+ * digits after its calling code into one whose length or pattern fits only those.
  */
 export const typedValues = (
   step: Pick<AutofillStep<FillSlot>, "fields">,
   values: readonly string[],
+  inspection?: Pick<AutofillInspection, "phoneFields">,
 ) => {
-  const local = localValues(step, values);
+  const local = phoneValues(step, values, inspection?.phoneFields);
   const boxes = step.fields.flatMap((field, index) => (field.slot === "code" ? [index] : []));
   const [first] = boxes;
   const characters = first === undefined ? [] : Array.from(local[first] ?? "");
@@ -498,6 +522,18 @@ export const makeAutofillValues = <
         return { slot, value: login.credentials.username, guessed: true as const };
       return yield* ask(login.ask, asked, undefined, offerSave);
     });
+  /**
+   * A phone number's value, and a username shaped like one (`phoneShaped`), with every other form
+   * the host may type it in (`phoneTypedForms`) masked as the number is, before anything is typed.
+   */
+  const maskedPhoneForms = (found: Found) =>
+    Effect.gen(function* () {
+      if (found instanceof Unanswered) return found;
+      const username = found.slot === "username";
+      if (found.slot === "phone" || (username && phoneShaped(found.value)))
+        for (const form of phoneTypedForms(found.value, username)) yield* register("phone", form);
+      return found;
+    });
   const valueFor = (
     field: AutofillField,
     login: L,
@@ -515,10 +551,11 @@ export const makeAutofillValues = <
       }
       if (slot === "code") return yield* codeValue(login);
       if (slot === "recovery_code") return yield* recoveryValue(login);
-      if (slot === "username") return { slot, value: login.credentials.username };
+      if (slot === "username")
+        return yield* maskedPhoneForms({ slot, value: login.credentials.username });
       if (slot === "date_of_birth" || slot === "zip") return yield* checkedValue(slot, login);
       if (slot === "private_identifier") return yield* privateIdentifierValue(field, login);
-      return yield* identifierValue(field, slot, login, usernameTyped);
+      return yield* maskedPhoneForms(yield* identifierValue(field, slot, login, usernameTyped));
     });
   const valuesFor = valuesInOrder<L, E>(
     valueFor,

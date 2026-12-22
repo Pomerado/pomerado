@@ -54,6 +54,41 @@ const localScreen = `<form action="/session" method="post">
 <button>Sign in</button>
 </form>`;
 
+/**
+ * A phone sign-in whose box takes only the ten digits of the local number, beside a country picker
+ * that shows the number's own calling code.
+ */
+const digitsScreen = `<form action="/session" method="post">
+<label>Country <select name="country"><option value="1" selected>United States (+1)</option><option value="44">United Kingdom (+44)</option></select></label>
+<label>Mobile number <input name="phone" maxlength="10" inputmode="numeric" pattern="[0-9]*"></label>
+<button>Sign in</button>
+</form>`;
+
+/**
+ * A phone sign-in whose ten-digit box sits beside a picker marked as the calling code's, whose
+ * options name countries and keep each code only in their value.
+ */
+const codeValueScreen = `<form action="/session" method="post">
+<label>Country <select name="cc" autocomplete="tel-country-code"><option value="+1" selected>United States</option><option value="other">Somewhere else</option></select></label>
+<label>Mobile number <input name="phone" pattern="[0-9]{10}"></label>
+<button>Sign in</button>
+</form>`;
+
+/** A ten-digit box beside a picker showing another country than the number's. */
+const otherPickerScreen = `<form action="/session" method="post">
+<label>Country <select name="country"><option value="1">United States (+1)</option><option value="44" selected>United Kingdom (+44)</option></select></label>
+<label>Mobile number <input name="phone" maxlength="10" inputmode="numeric" pattern="[0-9]*"></label>
+<button>Sign in</button>
+</form>`;
+
+/** A form with another calling code picker above the one beside its ten-digit phone box. */
+const twoPickersScreen = `<form action="/session" method="post">
+<div><label>Billing country <select name="billing"><option value="1">+1</option><option value="44" selected>+44</option></select></label></div>
+<div><label>Country <select name="country"><option value="1" selected>+1</option><option value="44">+44</option></select></label>
+<label>Mobile number <input name="phone" maxlength="10" pattern="[0-9]*"></label></div>
+<button>Sign in</button>
+</form>`;
+
 /** Serves the screen and keeps each form the site receives. */
 const serve = async (page: Page, body = screen) => {
   const received: Record<string, string>[] = [];
@@ -70,7 +105,7 @@ const serve = async (page: Page, body = screen) => {
 
 /**
  * The host's fill of the phone screen, inspected first, with `phone` as the login's number, typed
- * as hosts type a step's values (`typedValues`).
+ * as hosts type a step's values, to fit the fields the inspection read (`typedValues`).
  */
 const signIn = async (page: Page, phone: string, step = phoneStep) => {
   const host = await hostPage(page);
@@ -82,7 +117,7 @@ const signIn = async (page: Page, phone: string, step = phoneStep) => {
   return Effect.runPromise(
     fillAutofillStep({
       step,
-      values: typedValues(step, [phone]),
+      values: typedValues(step, [phone], inspection),
       inspection,
       page: host,
       keyboard,
@@ -161,4 +196,49 @@ test("types the local number into a box that takes only it, when the step's phon
     submit: "clicked",
   });
   expect(received).toEqual([{ phone: "7700900123" }]);
+});
+
+test("types the local number's digits alone into a digits-only box beside a picker showing its country", async ({
+  page,
+}) => {
+  const received = await serve(page, digitsScreen);
+  const report = await signIn(page, sameCountry);
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: [{ slot: "phone", status: "filled" }],
+    submit: "clicked",
+  });
+  expect(received).toEqual([{ country: "1", phone: "4155550134" }]);
+});
+
+test("reads a calling code picker by its autocomplete, its code only in the chosen option's value", async ({
+  page,
+}) => {
+  const received = await serve(page, codeValueScreen);
+  const report = await signIn(page, sameCountry);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received).toEqual([{ cc: "+1", phone: "4155550134" }]);
+});
+
+test("keeps the calling code beside a picker showing another country, so the read-back stops the number", async ({
+  page,
+}) => {
+  const received = await serve(page, otherPickerScreen);
+  const report = await signIn(page, sameCountry);
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: [{ slot: "phone", status: "changed" }],
+    submit: "not_attempted",
+  });
+  await page.waitForTimeout(500);
+  expect(received).toEqual([]);
+});
+
+test("reads the picker beside the phone box, not another one earlier in its form", async ({
+  page,
+}) => {
+  const received = await serve(page, twoPickersScreen);
+  const report = await signIn(page, sameCountry);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received).toEqual([{ billing: "44", country: "1", phone: "4155550134" }]);
 });

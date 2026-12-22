@@ -13,6 +13,7 @@ import {
   SignedInPage,
 } from "./autofill-page-code.js";
 import { openAutofillLogin } from "./autofill-page.js";
+import { PhoneFieldRead } from "./login-field-formats.js";
 import {
   foundEvidence,
   foundFor,
@@ -149,7 +150,9 @@ export interface AutofillStepRequest {
   readonly option?: string | undefined;
   /** The own close, reject or accept control of a notice that covers the screen (`AutofillStep`). */
   readonly dismiss?: string | undefined;
-  /** The owner's answers that allowed `dismiss` to accept a notice (`AutofillStep`). */
+  /**
+   * The owner's answers that allowed `dismiss`, or picked the method `submit` takes (`AutofillStep`).
+   */
   readonly confirmedBy?: readonly string[] | undefined;
   /** The action with a lasting effect on the account the submit takes (`AutofillStep`). */
   readonly choice?: SignInChoice | undefined;
@@ -201,8 +204,8 @@ export interface AutofillStep<Slot extends FillSlot = AutofillSlot> {
   readonly dismiss?: string | undefined;
   /**
    * The ids of this build's answered questions where the owner allowed `dismiss` to accept a
-   * notice that is not a cookie banner. The recorded step leaves that dismiss out, so a run never
-   * clicks it.
+   * notice that is not a cookie banner, or, on a method choice, picked the method `submit` takes.
+   * The recorded step leaves the dismiss of a step that cites answers out, so a run never clicks it.
    */
   readonly confirmedBy?: readonly string[] | undefined;
   /**
@@ -477,6 +480,8 @@ const Located = Schema.Union(
     codeBoxRow: Schema.optional(Schema.Array(Schema.String)),
     /** The code field and its row's other boxes, as a library keeps them (`keptCodeBoxes`). */
     keptCodeBoxes: Schema.optional(Schema.Array(Schema.String)),
+    /** What the host read of each field a phone number may go into (`phoneFields`). */
+    phoneFields: Schema.optional(Schema.Array(Schema.NullOr(PhoneFieldRead))),
     /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
     hostFillUnsupported: Schema.optional(Schema.Number),
     /** With `requiredLeftOf`: the required controls of its field's form the step names none of. */
@@ -577,6 +582,14 @@ export interface AutofillInspection {
    * has none. Read at run time, never a recipe value.
    */
   readonly keptCodeBoxes?: readonly string[] | undefined;
+  /**
+   * Host-only: for each field of the step a phone number may go into, one whose slot is `phone`
+   * or `username` or that accepts a phone, in the step's order, what the host read of it before
+   * typing (`PhoneFieldRead`), which the host types the number to fit (`phoneAsFieldTakes`); null
+   * for any other field or one it could not read, and absent when it read none. Read at run time,
+   * never a recipe value.
+   */
+  readonly phoneFields?: readonly (PhoneFieldRead | null)[] | undefined;
   /**
    * Host-only: on a step that types nothing, how many visible matches its submit had, all links
    * that open the same other page the same way, of which the host takes the first.
@@ -1232,6 +1245,7 @@ export const inspectAutofillStep = (input: {
       ...(carried === undefined ? {} : { carriedSignInOrigin: carried }),
       ...(found.codeBoxRow === undefined ? {} : { codeBoxRow: found.codeBoxRow }),
       ...(found.keptCodeBoxes === undefined ? {} : { keptCodeBoxes: found.keptCodeBoxes }),
+      ...(found.phoneFields === undefined ? {} : { phoneFields: found.phoneFields }),
       ...(found.located?.submit?.sameDestinationMatches === undefined
         ? {}
         : { sameDestinationMatches: found.located.submit.sameDestinationMatches }),

@@ -99,7 +99,7 @@ test("a main page that closes during the wait still fails it", async ({ page }) 
   expect(answer.error).toMatch(/Target page, context or browser has been closed/u);
 });
 
-test("a check that throws the site's words about something closed fails the wait with them at once", async ({
+test("a check that keeps throwing the site's words about something closed fails the wait with them within a few looks", async ({
   page,
 }) => {
   await applicationSite(page, { busy: false });

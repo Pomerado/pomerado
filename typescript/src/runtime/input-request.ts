@@ -158,7 +158,61 @@ const ownWords = {
   /** The caller may add `note`, their own clarification, beside the options they pick. */
   allowNote: Schema.optional(Schema.Boolean),
 };
-const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords });
+/**
+ * What a sign-in question asks for, so a program that answers questions can tell them apart:
+ * - `verification_code`: a code the site sent, or an authenticator app's code.
+ * - `approve_on_another_device`: an approval the person gives outside the job, such as in the
+ *   site's app or by opening an emailed link.
+ * - `choose_sign_in_method`: how the site should confirm it's the person, such as text or email.
+ * - `corrected_password`: the password again, after the site refused it.
+ * - `corrected_username`: the email, phone, username or other identifier again, after the site
+ *   refused it.
+ * - `other`: any other sign-in question, such as a first login, a security answer or a link.
+ */
+export const SignInPurpose = Schema.Literal(
+  "verification_code",
+  "approve_on_another_device",
+  "choose_sign_in_method",
+  "corrected_password",
+  "corrected_username",
+  "other",
+);
+export type SignInPurpose = typeof SignInPurpose.Type;
+/**
+ * Where the site sent what a sign-in question asks for: a text message, an email, an
+ * authenticator app, a notification in the site's app or on a device signed in to it, a WhatsApp
+ * message or a voice call.
+ */
+export const SignInChannel = Schema.Literal(
+  "text",
+  "email",
+  "authenticator",
+  "app",
+  "whatsapp",
+  "voice",
+);
+export type SignInChannel = typeof SignInChannel.Type;
+/** The longest destination a sign-in question names, as the site masked it. */
+export const longestSignInDestination = 80;
+/**
+ * A host's sign-in question's purpose, and where known, its channel and the destination the site
+ * showed, only in the masked form the site itself showed, such as `(•••) •••-1234`, on one line.
+ * Only the host marks a question so, never the minting agent (`AgentRequest`) or a script
+ * (`asksAsDeclared`).
+ */
+export const SignInAsk = Schema.Struct({
+  purpose: SignInPurpose,
+  channel: Schema.optional(SignInChannel),
+  destination: Schema.optional(
+    Schema.String.pipe(
+      Schema.pattern(/^[^\r\n]*\S[^\r\n]*$/u),
+      Schema.maxLength(longestSignInDestination),
+    ),
+  ),
+});
+export type SignInAsk = typeof SignInAsk.Type;
+const signInField = { signIn: Schema.optional(SignInAsk) };
+const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords, ...signInField });
 export const ChoiceQuestion = ChoiceFields.pipe(Schema.filter((question) => recommendationOffered(question), recommendationMessage));
 const MultiChoiceFields = Schema.Struct({ ...multiChoiceFields, ...ownWords });
 export const MultiChoiceQuestion = MultiChoiceFields.pipe(
@@ -185,6 +239,7 @@ export const TextQuestion = Schema.Struct({
   maxLength: Schema.optional(Length),
   /** The text its asker recommends (see `choiceFields`). */
   recommended: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(maximumAnswerLength))),
+  ...signInField,
 });
 export const ConfirmQuestion = Schema.Struct({
   ...base,
@@ -201,6 +256,7 @@ export const ConfirmQuestion = Schema.Struct({
    * approval's once the page shows it landed. Until then the caller's answer counts as ever.
    */
   closesOnItsOwn: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 /**
  * A one-time code, a TOTP code, other private text or a part of a payment card; masked everywhere
@@ -219,6 +275,7 @@ export const SecretQuestion = Schema.Struct({
     "billing_postal_code",
   ),
   maxLength: Schema.optional(Length),
+  ...signInField,
 });
 export type SecretKind = typeof SecretQuestion.Type.secretKind;
 /** A website login. Only the host raises it, and its answer goes only to the credential store. */
@@ -258,6 +315,7 @@ export const CredentialQuestion = Schema.Struct({
    * the site, or want only what it shows signed out. Absent, a login is the only answer.
    */
   allowDecline: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 
 /**
@@ -299,6 +357,7 @@ export const BrowserHandoffQuestion = Schema.Struct({
   ...base,
   type: Schema.Literal("browser_handoff"),
   show_inputs: ShownInputs,
+  ...signInField,
 });
 
 /**
@@ -324,6 +383,8 @@ const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
 /** The longest item name an order shows, in UTF-16 code units. */
 export const longestItemName = 200;
 const ItemName = Schema.String.pipe(Schema.pattern(/\S/u), Schema.maxLength(longestItemName));
+/** The most labels an order's `selected` or `unticked` lists. */
+export const mostOrderLabels = 10;
 /**
  * One line of an order: the item as the checkout names it, how many, its price each and the
  * line's total, as the checkout shows them. An item sold by weight or measure gives its `unit`,
@@ -419,17 +480,40 @@ export const OrderFacts = Schema.Struct({
    * the charges the page shows.
    */
   noFinalTotal: Schema.optional(Schema.Literal(true)),
+  /** The labels of the options the page served preselected that the tool left as served. */
+  selected: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
+  /** The labels of the boxes the page served ticked that the tool unticked before ordering. */
+  unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
+  /**
+   * The card that pays or holds the order: one saved on the caller's account on the site, the one
+   * the host fills (`fillCard`), or the one saved on the site with its security code typed from
+   * the one the host fills (`site_saved_code`), for a site that asks to confirm that code. The
+   * notice names it in the host's words (`orderCardLines`), so the question's prompt never does.
+   * A host fills no card after a confirm that named the site's, and only that code after one that
+   * named the site's with its code.
+   */
+  card: Schema.optional(Schema.Literal("site_saved", "host_filled", "site_saved_code")),
 });
 export type OrderFacts = typeof OrderFacts.Type;
+
+/** How the notice names the order's card, by its source. */
+const orderCardLines = {
+  site_saved: "Card: a card saved on your account on this site.",
+  host_filled: "Card: the payment card you gave for this run.",
+  site_saved_code:
+    "Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.",
+} as const satisfies Record<NonNullable<OrderFacts["card"]>, string>;
 
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
  * name, and a delivery's method, date and city and state, is quoted, so none reads as the host's
  * words. Each shipment's delivery follows the one before it after a semicolon. A line's total is
- * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order with none
+ * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. The options the page
+ * served preselected (`selected`) and the boxes the tool unticked (`unticked`) each get a sentence
+ * of their own right after the order line, outside any item's name. An order with none
  * of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
- * `delivery`, `noFinalTotal`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
- * called the total.
+ * `delivery`, `noFinalTotal`, `card`, `selected`, `unticked`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * called the total. Its card, when it names one, comes last.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
  */
@@ -456,8 +540,14 @@ export const orderNotice = (
       .concat(delivery.to === undefined ? [] : [`to ${JSON.stringify(delivery.to)}`])
       .join(", "),
   );
+  const labels = (heading: string, given: ReadonlyArray<string> | undefined) =>
+    given === undefined || given.length === 0
+      ? []
+      : [`${heading}: ${given.map((label) => JSON.stringify(label)).join("; ")}.`];
   return [
     `Order: ${items.join("; ")}.`,
+    ...labels("Selected on the page", order.selected),
+    ...labels("Unticked before ordering", order.unticked),
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),
@@ -467,6 +557,7 @@ export const orderNotice = (
     order.noFinalTotal === true
       ? `No final total is shown before this purchase; the amount below is the goods price plus the charges the site shows. Amount: ${money(order.total)}.`
       : `Total: ${money(order.total)}.`,
+    ...(order.card === undefined ? [] : [orderCardLines[order.card]]),
   ].join(" ");
 };
 

@@ -579,7 +579,12 @@ const pickerPageCode = String.raw`(element, args) => {
  * Harbor Street Station, Example City for Example City Harbor Street Station), then a name some of
  * whose whole parts, each keeping its words' order, hold the value's words one for one, each
  * equal or written short in the name, such as Plz for Plaza (rank `anyOrder`: Transit - Lakeside
- * Station, 12 Main St for Lakeside Transit Station), then, only with `options.stem` set to true (`pickValues` takes it too), a name with
+ * Station, 12 Main St for Lakeside Transit Station), then, for a value with a Korean, Chinese,
+ * Japanese or Thai word, a name holding each such word with no digit inside a compound, where a
+ * Latin letter or number at its ends runs on into no other, its other words whole and its numbers
+ * in order (rank `compound`: 손젤제거 for 젤 제거, never XL码 for L码; in a typeahead's results,
+ * ties leave the pick to the first result when it is one of them), then, only with
+ * `options.stem` set to true (`pickValues` takes it too), a name with
  * as many words as the value whose words each equal the value's in order or, for words of Latin
  * letters only, begin the value's or begin with them, the shorter of five or more letters, such as
  * Dentistry for Dentist (rank `stem`), then, only with `options.extraWords` set to true and a
@@ -641,8 +646,14 @@ const pickerPageCode = String.raw`(element, args) => {
  * control is blurred (`options.blur`: `"auto"`, `"tab"`, `"blur"` or `"none"`). Then the field must
  * show the choice (its own value or text, the wrapper around it that holds no other field, or a
  * hidden input's value; `options.committed`, a locator or a function of `{ label, value }`,
- * replaces that read) and keep showing it for `holdMs` after the page's requests end. A click
- * or Enter counts only once the page shows it did something (the popup closed, the field's text
+ * replaces that read) and keep showing it for `holdMs` after the page's requests end. Once the
+ * choice has shown for `holdMs`, a request still open 2 s after it started whose method, path and,
+ * for one that isn't a GET, GraphQL operation name also started apart from the picks, as a page's
+ * own long-poll or beacon recurs, holds it no longer; a save the pick sent still does, for up to
+ * 8 s. A save to an endpoint that tells actions apart only by a body with no operation name
+ * (JSON-RPC, an anonymous operation), on a page that also sends that endpoint other requests, may
+ * not hold it past 2 s. A click or Enter counts only once the
+ * page shows it did something (the popup closed, the field's text
  * changed or the option became selected), since a field holding the typed text already shows a
  * label equal to it. A pick that did not hold, such as an editor a grid refresh resets, is picked
  * again up to `options.refills` times (2), leaving the field with Tab; a click that did nothing is
@@ -728,7 +739,9 @@ const pickerLimits = Object.freeze(${JSON.stringify({
   settle: timeoutDefaults.settle,
   inflight: timeoutDefaults.answer,
   quiet: 2_000,
+  longOpen: 2_000,
   beforeSearch: 50,
+  gone: 300,
 })});
 // A Playwright action that ran out of the call's budget fails as the fixed reason "timeout".
 const pickerTimedOut = (error, s) =>
@@ -755,6 +768,8 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   const starts = new Map();
   const polls = new Set();
   const marks = [];
+  const picks = [];
+  const routes = new Map();
   const siteOf = (host) => {
     const labels = host.split(".");
     if (labels.length <= 2 || /^\d+$/.test(labels.at(-1))) return host;
@@ -789,8 +804,14 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
       const gaps = [times[1] - times[0], times[2] - times[1], times[3] - times[2]];
       if (Math.min(...gaps) >= 50 && Math.max(...gaps) - Math.min(...gaps) <= Math.max(...gaps) / 2) polls.add(key);
     }
-    const entry = { at, endAt: null, key, type: request.resourceType() };
+    // A request that isn't a GET may name its GraphQL operation, in its body or its address, which
+    // tells a save apart from a search or a poll sent to the same address.
+    const op = request.method() === "GET" ? "" : (/"operationName"\s*:\s*"([^"]*)"/.exec(String(request.postData() ?? "").slice(0, 2048))?.[1] ?? new URL(request.url()).searchParams.get("operationName") ?? "");
+    const route = request.method() + " " + request.url().split(/[?#]/)[0] + " " + op;
+    const entry = { at, endAt: null, key, route, type: request.resourceType() };
     entries.push(entry);
+    if (!routes.has(route)) routes.set(route, []);
+    routes.get(route).push(entry);
     byRequest.set(request, entry);
     if (!polls.has(key)) lastSeen = at;
   };
@@ -805,9 +826,19 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   page.on("requestfailed", onDone);
   const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= Math.max(since, marks.at(-1) ?? since) + causedMs);
   const pending = (since) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < pickerLimits.inflight);
+  // Whether a request's method, path and GraphQL operation name also started apart from the picks,
+  // outside every pick's own window, as a page's own long-poll or beacon recurs. A save a pick
+  // sent, again on each refill, never does, unless its endpoint tells actions apart only by a body
+  // with no operation name (JSON-RPC, an anonymous operation) and the page also sends it others.
+  const recurs = (entry) =>
+    routes.get(entry.route).some((other) => other !== entry && !picks.some((pick) => other.at >= pick && other.at <= pick + causedMs));
   return {
     mark: (at) => marks.push(at),
+    pick: (at) => picks.push(at),
     inflight: (since) => pending(since).length,
+    // The requests in flight that may still answer a pick: one open longOpen or more that recurs
+    // is set aside.
+    answering: (since) => pending(since).filter((entry) => Date.now() - entry.at < pickerLimits.longOpen || !recurs(entry)).length,
     pending,
     // When the action's last caused request started or ended, or 0.
     lastAt: (since) => Math.max(0, ...caused(since).map((entry) => entry.endAt ?? entry.at)),
@@ -884,9 +915,13 @@ const pickerEval = async (s, phase, extra = {}, waitListbox = true) => {
     valueAttributes: s.options.valueAttributes ?? [],
     ...extra,
   };
-  // The control's element is kept between reads and found again once the page replaced it.
+  // The control's element is kept between reads and found again once the page replaced it. After
+  // a pick (s.url, the frame's address before it), a control that went with a page that navigated,
+  // or is not back within one short read, means the page moved on with the pick, as a suggestion
+  // that opens its own page does: the pick is done (s.moved), and every later read ends at once.
   const wait = phase === "cleanup" ? 500 : s.act().timeout;
   const run = async () => {
+    if (s.moved) throw pickerFailure("timeout");
     s.handle ??= await s.control.elementHandle({ timeout: wait });
     const answer = await s.handle.evaluate(pickerRun, args).catch((error) => {
       if (/not attached|detached|context was destroyed|Target closed/i.test(String(error?.message))) return { installed: true, detached: true };
@@ -894,7 +929,15 @@ const pickerEval = async (s, phase, extra = {}, waitListbox = true) => {
     });
     if (!answer.detached) return answer;
     await s.handle.dispose().catch(() => undefined);
-    s.handle = await s.control.elementHandle({ timeout: wait });
+    s.handle = null;
+    const picked = s.url !== undefined;
+    s.moved = picked && (s.frame.isDetached() || s.frame.url() !== s.url);
+    if (!s.moved) s.handle = await s.control.elementHandle({ timeout: picked ? Math.min(wait, pickerLimits.gone) : wait }).catch((error) => {
+      if (!picked) throw error;
+      s.moved = true;
+      return null;
+    });
+    if (s.moved) throw pickerFailure("timeout");
     return s.handle.evaluate(pickerRun, args);
   };
   try {
@@ -1351,15 +1394,17 @@ const pickerCommit = async (s, found, method) => {
       return false;
     }
   }
-  // A dialog a click leaves open wants its Select or OK button, or a double click on the row.
+  // A dialog a click leaves open wants its Select or OK button, or a double click on the row. A
+  // page that moved on with the pick (s.moved) shows no dialog.
   if (found.popupKind === "dialog") {
+    const look = () => pickerEval(s, "scan", {}, false).catch((error) => (s.moved ? {} : Promise.reject(error)));
     const until = Math.min(s.until, Date.now() + s.settleMs * 2);
     while (Date.now() < until) {
-      const scan = await pickerEval(s, "scan", {}, false);
+      const scan = await look();
       if (!scan.popup || scan.kind !== "dialog") return true;
       await pickerSleep(40);
     }
-    const scan = await pickerEval(s, "scan", {}, false);
+    const scan = await look();
     if (!scan.popup) return true;
     if (s.options.confirm) await s.options.confirm.click(s.act());
     else if (scan.confirm) await pickerTag(s, "data-pomerado-pick-confirm", s.token).click(s.act());
@@ -1371,7 +1416,7 @@ const pickerCommit = async (s, found, method) => {
   return true;
 };
 const pickerBlur = async (s, mode, field) => {
-  if (mode === "none") return;
+  if (mode === "none" || s.moved) return;
   if (mode === "tab") {
     await (field ?? s.control).press("Tab", s.act()).catch(() => undefined);
     return;
@@ -1427,18 +1472,23 @@ const pickerEvidence = async (s, pre, option) => {
   }
 };
 // Confirms the choice holds: shown, then still shown holdMs after the page's last request.
+// Once it has shown for holdMs, a request open for longOpen (2 s) or more whose method, path and
+// GraphQL operation name also started apart from the picks, such as a long-poll or a beacon of
+// the page's own that started just after the pick, is not the pick's answer and holds it no longer.
 // Returns "kept", "reverted" (shown, then lost) or "absent" (never shown in time).
 const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, option)) => {
+  s.net.pick(since);
   let okSince = null;
   let firstUntil = Date.now() + Math.max(s.holdMs * 2, 1000);
   while (true) {
+    if (s.moved) return "kept";
     const ok = await shows();
     const now = Date.now();
     const busy = s.net.inflight(since) > 0;
     if (ok) {
       okSince ??= now;
       const lastRequest = s.net.lastAt(since);
-      if (!busy && now - okSince >= s.holdMs && now - lastRequest >= s.holdMs) return "kept";
+      if (now - okSince >= s.holdMs && s.net.answering(since) === 0 && now - lastRequest >= s.holdMs) return "kept";
     } else {
       if (okSince !== null) return "reverted";
       if (busy) firstUntil = Math.max(firstUntil, now + s.holdMs);
@@ -1566,6 +1616,7 @@ const pickValue = async (control, wanted, options = {}) => {
     let acted = false;
     for (let attempt = 0; ; attempt++) {
       const { method, blur } = pickerTry(options, attempt, switches);
+      s.url = undefined;
       const found = await pickerFind(s, spellings);
       if (found.status === "refused") {
         await pickerClose(s, found.field);
@@ -1573,6 +1624,7 @@ const pickValue = async (control, wanted, options = {}) => {
       }
       const pre = await pickerState(s);
       const since = pickerMark(s);
+      s.url = s.frame.url();
       const committed = await pickerCommit(s, found, method);
       acted ||= committed;
       const did = committed && (await pickerEvidence(s, pre, found.option));
