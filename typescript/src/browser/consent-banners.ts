@@ -18,6 +18,13 @@ export interface ConsentBanner {
   readonly reject: string;
 }
 
+/** The dimmed layers some of those platforms lay over the page beside their banner. */
+const consentLayers = [
+  ".onetrust-pc-dark-filter",
+  "#CybotCookiebotDialogBodyUnderlay",
+  "#trustarc-banner-overlay",
+];
+
 export const consentBanners: readonly ConsentBanner[] = [
   { provider: "OneTrust", banner: "#onetrust-banner-sdk", reject: "#onetrust-reject-all-handler" },
   { provider: "Cookiebot", banner: "#CybotCookiebotDialog", reject: "#CybotCookiebotDialogBodyButtonDecline" },
@@ -28,4 +35,10 @@ export const consentBanners: readonly ConsentBanner[] = [
   { provider: "Complianz", banner: ".cmplz-cookiebanner", reject: ".cmplz-cookiebanner .cmplz-deny" },
   { provider: "CookieYes", banner: ".cky-consent-container", reject: ".cky-consent-container .cky-btn-reject" },
   { provider: "iubenda", banner: "#iubenda-cs-banner", reject: "#iubenda-cs-banner .iubenda-cs-reject-btn" },
+];
+
+/** Each platform's banner and layer: what of theirs may sit over a page's own controls. */
+export const consentCovers: readonly string[] = [
+  ...consentBanners.map(({ banner }) => banner),
+  ...consentLayers,
 ];

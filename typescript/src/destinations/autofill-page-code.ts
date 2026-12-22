@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { consentCovers } from "../browser/consent-banners.js";
 import { formControlsCode } from "../browser/form-controls.js";
 import { accessibleNames } from "./accessible-name.js";
 import {
@@ -429,7 +430,8 @@ ${phoneFieldsCode(phoneReads)}return {
  *   submit with its name (`clickLayerCode`), on a click another element caught or first when the
  *   step says to (`submitVia`), or presses Enter on the submit itself once focus landed on it, when
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
- *   (`submitVia`), waits for the page to
+ *   (`submitVia`) or a consent platform's banner alone covers it (`pressBehindConsent`), waits for
+ *   the page to
  *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
  *   before the click (`newAlerts`) when it read them, and, for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
@@ -569,6 +571,11 @@ export type AutofillFillCall =
        * site's own control over the submit with its name, which any call clicks as the submit.
        */
       readonly pressCovered?: true;
+      /**
+       * Press the submit from the keyboard, in place of any click, when a known consent platform's
+       * cookie banner alone sits over it (`consentCoverCode`).
+       */
+      readonly pressBehindConsent?: true;
     };
 
 /** How long the read of the page's alerts before a submit's click may hold the click back. */
@@ -804,6 +811,29 @@ const coveringCode = `(element) => {
   const kept = new Set([...found.filter(first), ...found.filter((control) => !first(control))].slice(0, ${coveringControlsLimit}));
   const role = modal === null ? cover.getAttribute("role")?.slice(0, 40) ?? null : modal.matches('[role~="alertdialog"]') ? "alertdialog" : "dialog";
   return { tag: String(cover.tagName).slice(0, 40), role, controls: found.filter((control) => kept.has(control)) };
+}`;
+
+/**
+ * Page code: whether all that sits over the centre of `element`, a submit, is a known consent
+ * platform's cookie banner or its layer (`consentCovers`), which asks nothing the sign-in depends
+ * on. Never where anything else lies there too, nor where a person sees a modal dialog other than
+ * the banner's and the submit's own, such as new terms, an age question or a human check: that one
+ * is theirs to answer. Any other cover is no such banner, whatever it says.
+ */
+const consentCoverCode = `(element) => {
+  const page = element.ownerDocument;
+  const box = element.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0 || element.getRootNode() !== page) return false;
+  const known = (node) => node.closest(${JSON.stringify(consentCovers.join(", "))});
+  const stack = page.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const over = stack.slice(0, Math.max(0, stack.findIndex((node) => element.contains(node))));
+  if (over.length === 0 || !over.every((node) => known(node) !== null && !known(node).contains(element))) return false;
+  const shown = (node) => {
+    const area = node.getBoundingClientRect();
+    return area.width > 0 && area.height > 0 && node.checkVisibility({ visibilityProperty: true });
+  };
+  const modals = 'dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]';
+  return [...page.querySelectorAll(modals)].every((node) => !shown(node) || node.contains(element) || known(node) !== null);
 }`;
 
 /**
@@ -1423,6 +1453,13 @@ const pressSubmit = async () => {
   await submitHandle.press("Enter", { timeout: 5000 });
   return true;
 };
+// Whether a consent platform's banner alone covers the submit (consentCoverCode). Only a submit in
+// the main frame, where the banner is.
+const behindConsent = async () => {
+  if (submitFrame !== primary.mainFrame()) return false;
+  await submitHandle.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  return submitHandle.evaluate(${consentCoverCode}).catch(() => false);
+};
 // Clicks the submit's centre as a person's pointer does, only when the site's own control with the
 // submit's name sits there, in the submit's form or dialog (clickLayerCode); false, having
 // clicked nothing, otherwise. Only a submit in the main frame: the check reads the submit's own
@@ -1447,6 +1484,7 @@ try {
   else if (
     !(
       (submitVia === "keyboard" && (await pressSubmit())) ||
+      (${JSON.stringify(call.kind === "submit" && call.pressBehindConsent === true)} && (await behindConsent()) && (await pressSubmit())) ||
       (submitVia === "click_layer" && (await clickLayer()))
     )
   )

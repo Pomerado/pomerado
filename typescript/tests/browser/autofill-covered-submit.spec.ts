@@ -55,7 +55,7 @@ const inspect = async (page: Page) => {
   return { hosted, inspection };
 };
 
-const fill = async (page: Page) => {
+const fill = async (page: Page, options: { readonly pressBehindConsent?: boolean } = {}) => {
   const { hosted, inspection } = await inspect(page);
   const { keyboard } = await hostKeyboard(page);
   return Effect.runPromise(
@@ -66,6 +66,7 @@ const fill = async (page: Page) => {
       page: hosted,
       keyboard,
       settleMs: 1_000,
+      ...options,
     }),
   );
 };
@@ -120,6 +121,63 @@ test("a fixed footer over Log In catches the host's click: the fill reports it b
   expect(sent).toEqual([]);
   expect(await unfocused.evaluate(() => sessionStorage.getItem("footer"))).toBeNull();
 });
+
+const cover = (inner: string, z: number) =>
+  `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(inner.replace("STYLE", `style="position:fixed;inset:0;z-index:${z};background:#fff"`))});`;
+// The page here has no footer over Log In. Every click a cover catches is noted, whoever's it is.
+const noted = `addEventListener("click", (event) => {
+  if (event.target.id !== "log-in") sessionStorage.setItem("covers", "clicked");
+}, true);`;
+const banner = cover('<div id="onetrust-banner-sdk" role="dialog" STYLE>We use cookies <button>Accept all</button></div>', 10);
+/** Sends the form by the page's own script and leaves it on the page, so a second press would send it again. */
+const inPlace = `document.querySelector("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void fetch("/session", { method: "POST", body: new URLSearchParams(new FormData(event.target)) });
+});`;
+
+for (const { name, script } of [
+  { name: "", script: banner },
+  { name: ", whose form stays on the page", script: banner + inPlace },
+])
+  test(`a cookie banner of a consent platform over Log In${name}: a fill told so presses it from the keyboard, sends once and clicks nothing on the banner`, async ({
+    page,
+  }) => {
+    const received = await serve(page, `document.getElementById("footer").remove();${noted}${script}`);
+    expect(await fill(page, { pressBehindConsent: true })).toMatchObject({
+      outcome: "filled",
+      fields: filled,
+      submit: "clicked",
+      via: "keyboard",
+    });
+    await page.waitForTimeout(1_000);
+    expect(received).toEqual([{ username, password }]);
+    expect(await page.evaluate(() => sessionStorage.getItem("covers"))).toBeNull();
+  });
+
+// What a person has to answer is never sent past, with a cookie banner over it or beside it too.
+for (const { name, script } of [
+  {
+    name: "new terms",
+    script: cover('<div role="dialog" aria-modal="true" STYLE>Our terms changed <button>I agree</button></div>', 10),
+  },
+  {
+    name: "an age question under a cookie banner",
+    script: cover('<div role="dialog" STYLE>Are you over 18? <button>Yes</button></div>', 5) + banner,
+  },
+  {
+    name: "a human check in a plain box under a cookie banner",
+    script: cover('<div STYLE><iframe title="Verify you are human"></iframe></div>', 5) + banner,
+  },
+  {
+    name: "a notice that only speaks of cookies",
+    script: cover('<div class="cookie-notice" STYLE>We use cookies and changed our terms <button>Accept</button></div>', 10),
+  },
+])
+  test(`${name} over Log In: a fill told to press behind a cookie banner sends nothing`, async ({ page }) => {
+    const received = await serve(page, `document.getElementById("footer").remove();${script}`);
+    expect(await fill(page, { pressBehindConsent: true })).toMatchObject({ outcome: "filled", submit: "blocked" });
+    expect(received).toEqual([]);
+  });
 
 test("an empty overlay beside a modal dialog in one portal catches the host's click: the fill reports a dialog with the dialog's own controls, its icon-only close among them", async ({
   page,
