@@ -20,10 +20,8 @@ read proves its operation with its example, run again after each fix as the core
 exercise with live cases, each designed to cover as much as it can. A read signed out runs a
 wide, varied first batch (below). A signed-in read runs at most four distinct inputs beyond its example
 (Signed-in reads, below). Report what
-no run exercised as untested in `coverage`. Publish no list input's maximum above the longest
-list, with no repeated entry, that passed in the example or a live case: run one at the maximum,
-and lower the maximum when that list can't pass. The scope follows what the tool is now: a read
-that becomes a write mid-build, a repair included, stops testing from then on; a read that signs in
+no run exercised as untested in `coverage`. The scope follows what the tool is now: a read that
+becomes a write mid-build, a repair included, stops testing from then on; a read that signs in
 mid-build keeps to the signed-in bound from then on, and only cases run signed in count for it;
 and a repair that rebuilds a signed-in tool or a write as a read signed out tests it as one.
 
@@ -186,8 +184,8 @@ say under `notTested` why it does not apply to this tool:
 - a closed, sold-out or unavailable record, returned as such, never as available, when the site
   readily offers one that a quick search or browse finds. If none turns up reasonably, drop this case
   and say why under `notTested`; never keep hunting for one, and never let its absence stop the build;
-- a boundary value: the earliest or latest date the site offers, the lowest or highest count or
-  price it takes, or the longest list an input takes;
+- a boundary value: the earliest or latest date the site offers, or the lowest or highest count
+  or price it takes;
 - a value other than the default for each control;
 - the varied samples you chose (Find varied samples, above): other stores, sellers, regions or
   tenants that differ from the example, each such case setting as many inputs as still return

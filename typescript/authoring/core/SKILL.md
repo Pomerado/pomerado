@@ -948,8 +948,8 @@ calls as one batch. Otherwise it takes a list of identifiers and reads them toge
 even at one light data request a record. Either way it takes a list when the tool needs the
 caller's sign-in, since a host may run one login's calls one after another, or when the request
 asks for several records in one call or its own input holds a list of them. A list's schema
-states its maximum (testing skill), and the tool's description tells the caller to send a list of
-up to that many. Prefer opening those detail pages only for the rows the call returns, after
+states its maximum, and the tool's description tells the caller to send a list of up to that
+many. Prefer opening those detail pages only for the rows the call returns, after
 `readList`, not inside the list reader (pagination skill). When a read opens item pages, pop-ups
 or new tabs to collect details, prefer the list data the page already loads, and close each page
 before opening the next. A browser whose memory fills stops answering, and the run fails. When a
