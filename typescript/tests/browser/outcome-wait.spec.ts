@@ -110,29 +110,11 @@ test("a hidden copy makes the winning outcome ambiguous until its locator is sco
   expect(scoped).toEqual({ result: "empty" });
 });
 
-test("two visible matches of the winning outcome that read differently fail as ambiguous without picking one", async ({
+test("visible matches of the winning outcome that read differently decide it while no other outcome shows", async ({
   page,
 }) => {
   await searchPage(page, `${rooms}<ul aria-label="Rooms"><li>Loft room</li></ul>`);
-  expect(
-    await call(
-      page,
-      `try { ${waitBody(5000)} } catch (error) {
-        return { name: error.name, reason: error.reason, outcome: error.outcome, observations: error.observations };
-      }`,
-    ),
-  ).toEqual({
-    result: {
-      name: "OutcomeWaitFailure",
-      reason: "outcome_ambiguous",
-      outcome: "results",
-      observations: {
-        failed: { count: 0, visible: 0 },
-        empty: { count: 0, visible: 0 },
-        results: { count: 2, visible: 2 },
-      },
-    },
-  });
+  expect(await call(page, waitBody(5000))).toEqual({ result: "results" });
 });
 
 test("visible matches of the winning outcome that all read the same decide it, with the first one's text as evidence", async ({
@@ -166,7 +148,7 @@ test("visible matches of the winning outcome that all read the same decide it, w
   });
 });
 
-test("visible matches of the winning outcome stay ambiguous when they are form controls, have no text, or more than 20 show", async ({
+test("visible matches of the winning outcome beside a hidden one stay ambiguous when they are form controls, have no text, or more than 20 show", async ({
   page,
 }) => {
   const body = `const answer = page.locator("#answer");
@@ -181,9 +163,9 @@ test("visible matches of the winning outcome stay ambiguous when they are form c
     [`<span ${box} aria-label="Sold out"></span><span ${box} aria-label="In stock"></span>`, 2],
     [`<p class="notice">No rooms match your dates</p>`.repeat(21), 21],
   ] as const) {
-    await searchPage(page, html);
+    await searchPage(page, `${html}<p class="notice" hidden></p>`);
     expect(await call(page, body)).toEqual({
-      error: `outcome_ambiguous: failed 0 visible of 0, empty ${shown} visible of ${shown}`,
+      error: `outcome_ambiguous: failed 0 visible of 0, empty ${shown} visible of ${shown + 1}`,
     });
   }
 });
@@ -768,7 +750,7 @@ test("a tool whose outcome wait times out fails as a browser action timeout", as
     _tag: "BrowserActionTimeout",
   });
   // An ambiguous answer stays the tool's own failure.
-  await page.setContent(`${rooms}<ul aria-label="Rooms"><li>Loft room</li></ul>`);
+  await page.setContent(`<p hidden>No rooms match your dates</p><p>No rooms match your dates</p>`);
   expect(failure((await runExample(page, waitingTool, {})).result)).toMatchObject({
     _tag: "OperationFailure",
   });

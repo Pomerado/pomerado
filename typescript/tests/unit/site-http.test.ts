@@ -100,6 +100,22 @@ describe("the transport a request starts on", () => {
   });
 });
 
+describe("an answer's text", () => {
+  it("reads bytes that are not UTF-8 in the charset the answer declares", async () => {
+    const latin1 = (body: Uint8Array): SiteHttpResponse => ({
+      ...html(200, "", "kernel-curl"),
+      headers: { "content-type": ["text/html; charset=ISO-8859-1"] },
+      body,
+    });
+    // Latin-1 bytes, and a transport's own UTF-8 copy of them under the site's header.
+    for (const body of [Uint8Array.from([0x4d, 0xf6, 0x62, 0x65, 0x6c]), new TextEncoder().encode("Möbel")]) {
+      const shop = await site({ direct: latin1(body) });
+      const read = await Effect.runPromise(readText(shop.http, { url: "/p/1", method: "GET" }));
+      expect(read.text).toBe("Möbel");
+    }
+  });
+});
+
 describe("bot challenges the host recognizes", () => {
   it("sends a challenged read once more over the page's fetch and reads that answer", async () => {
     const shop = await site({

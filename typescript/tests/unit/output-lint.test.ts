@@ -34,6 +34,10 @@ describe("output checks of one string", () => {
     ["template_residue", "Total ${amount}"],
     ["json_text", '{"sku":"A1","price":3}'],
     ["invisible_chars", "Blue\u200B shirt"],
+    ["garbled_text", "Sch\u00C3\u00B6n"],
+    ["garbled_text", "Stra\u00C3\u0178e"],
+    ["garbled_text", "It\u00E2\u20AC\u2122s"],
+    ["garbled_text", "M\uFFFDbel"],
     ["untrimmed", " leading space"],
     ["duplicate_entries", "Customer reviews Customer reviews"],
     // Script and style shapes text read from a container that holds a script or style comes out in.
@@ -82,6 +86,7 @@ describe("output checks of one string", () => {
       "Wait... what? Find out tonight at 9.",
       "Downstairs: kitchen, lounge; upstairs: two bedrooms",
       "<3 years old",
+      "S\u00C3O PAULO \u2013 Jo\u00C3o \u00C2ngelo, 20 \u00B0C",
     ];
     for (const value of corpus) expect(checkOf(value), value).toEqual([]);
   });
@@ -421,6 +426,19 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
     expect(checksOf(results(null), { alsoTested: [fieldFill(results("Dishwasher safe"))] })).toEqual([]);
   });
 
+  it("judges a true or false or number list field across every tested run", () => {
+    const results = (...flags: boolean[]) => ({ results: flags.map((ad, index) => ({ title: `Mug ${index}`, ad })) });
+    expect(checksOf(results(true, true, true))).toEqual(["results[].ad constant_field"]);
+    expect(checksOf(results(true), { alsoTested: [fieldFill(results(true, true))] })).toEqual([
+      "results[].ad constant_field",
+    ]);
+    expect(checksOf(results(true, true, true), { alsoTested: [fieldFill(results(false))] })).toEqual([]);
+    const counts = (...left: number[]) => ({ results: left.map((seats, index) => ({ title: `Row ${index}`, seats })) });
+    expect(checksOf(counts(0), { alsoTested: [fieldFill(counts(0, 0))] })).toEqual(["results[].seats constant_field"]);
+    expect(checksOf(counts(0, 0, 0), { alsoTested: [fieldFill(counts(0, 4, 9))] })).toEqual([]);
+    expect(fieldFill(counts(0, 4, 9))["results[].seats"]).toEqual({ records: 3, filled: 3, values: [0, 4] });
+  });
+
   it("leaves a list's own paging fields alone", () => {
     const page = {
       results: [{ title: "Mug" }],
@@ -631,6 +649,7 @@ describe("advisory checks of the declared schemas", () => {
     );
     expect(schemaChecks(undefined, output).sort()).toEqual([
       "nonEmpty loose_text",
+      "note optional_field",
       "plain loose_text",
       "spaced loose_text",
       "trimmed loose_text",
@@ -841,6 +860,56 @@ describe("advisory checks of the declared schemas", () => {
     expect(
       schemaChecks(undefined, output).filter((finding) => finding.endsWith("required_item_field")),
     ).toEqual(["results[].price required_item_field"]);
+  });
+
+  it("flags every top-level output field the output may leave out, but not an include section or a list's own", () => {
+    const input = contractJsonSchema(
+      Schema.Struct({
+        query: Schema.NonEmptyTrimmedString,
+        zip: Schema.optional(Schema.NonEmptyTrimmedString),
+        include: Schema.optional(Schema.Array(Schema.Literal("filters", "related"))),
+      }),
+    );
+    const output = contractJsonSchema(
+      Schema.Struct({
+        title: Schema.NonEmptyTrimmedString,
+        price: Schema.optional(Schema.Number),
+        rating: Schema.optional(Schema.NullOr(Schema.Number)),
+        stock: Schema.NullOr(Schema.Number),
+        details: Schema.Struct({ note: Schema.optional(Schema.String) }),
+        filters: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+        available_filters: Schema.optional(
+          Schema.Array(Schema.NonEmptyTrimmedString).annotations({
+            description: 'Only with `include: ["filters"]`: the filter groups the site offers.',
+          }),
+        ),
+        skipped_items: Schema.optional(Schema.Number),
+        next_cursor_unavailable: Schema.optional(Schema.String),
+        zip_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        stock_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        saved_differences: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("optional_field"))
+        .sort(),
+    ).toEqual(["price optional_field", "rating optional_field", "stock_note optional_field"]);
+  });
+
+  it("flags a field one branch of the output may leave out, but not a branch's own required field", () => {
+    const output = contractJsonSchema(
+      Schema.Union(
+        Schema.Struct({ status: Schema.Literal("placed"), order: Schema.NonEmptyTrimmedString }),
+        Schema.Struct({
+          status: Schema.Literal("over_limit"),
+          total: Schema.optional(Schema.Number),
+        }),
+      ),
+    );
+    expect(
+      schemaChecks(undefined, output).filter((finding) => finding.endsWith("optional_field")),
+    ).toEqual(["total optional_field"]);
   });
 
   it("never blocks, and reaches the publication notes beside the value checks", () => {

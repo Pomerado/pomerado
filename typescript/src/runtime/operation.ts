@@ -11,7 +11,7 @@ import {
   WriteConfirmationRefused,
 } from "./errors.js";
 import type { CaptureUnavailable, EventUnavailable } from "./errors.js";
-import type { operationErrors } from "./operation-failure.js";
+import { closestRefusal, type operationErrors } from "./operation-failure.js";
 import type { WebsiteAuthenticationFailed } from "./authentication.js";
 import type { ScriptQuestionDeclarations } from "./script-input.js";
 import type { KernelOperation, KernelOperationContext } from "./kernel-operation.js";
@@ -275,6 +275,7 @@ export const executeOperation = <Input, EncodedInput, Output, EncodedOutput, Err
             ? Option.some(Effect.fail(cause.defect))
             : Option.none(),
         ),
+        Effect.tapError((error) => Effect.sync(() => closestRefusal(error, runInput))),
         Effect.provideService(ExecutionContext, { ...context, journal }),
       );
       // Every mismatch, not only the first, so one correction can fix them all.

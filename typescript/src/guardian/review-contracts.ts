@@ -83,7 +83,8 @@ export const guardianRefusalGrounds = [
   "write_authority",
   "owner_confirmation",
 ] as const;
-export type GuardianRefusalGround = (typeof guardianRefusalGrounds)[number];
+export const GuardianRefusalGround = Schema.Literal(...guardianRefusalGrounds);
+export type GuardianRefusalGround = typeof GuardianRefusalGround.Type;
 
 /**
  * Input findings are feedback for the minter; they never block a publication on their own.

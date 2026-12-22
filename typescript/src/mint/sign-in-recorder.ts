@@ -32,7 +32,11 @@ import {
 } from "../destinations/sign-in-recipe.js";
 import type { CredentialRejectedField, WebsiteCredentials } from "../runtime/authentication.js";
 import { logicalRejectedField, recordedRejections } from "../runtime/autofill-rejection.js";
-import { approvalNumber, withApprovalNumber } from "../runtime/autofill-replay-approval.js";
+import {
+  approvalNumber,
+  approvalSignIn,
+  withApprovalNumber,
+} from "../runtime/autofill-replay-approval.js";
 import {
   armStep,
   type AutofillHooks,
@@ -769,6 +773,7 @@ export const makeSignInRecorder = (input: {
                       "Approve the site's sign-in request on your device, then confirm here.",
                       number,
                     ),
+              signIn: approvalSignIn(step.approval),
             },
           ],
         }),

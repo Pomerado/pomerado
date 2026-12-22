@@ -536,6 +536,39 @@ describe("a later page whose site shows no results after earlier pages returned 
     const resumed = await call(site, "pages", 20, empty.cursor);
     expect(resumed.ids).toEqual(ids(21, 40));
   });
+
+  it("keeps one the same call reads on to from ending the list, retrying it once", async () => {
+    // An API with 116 results, 40 per response, whose second response shows none and a total of 0.
+    const site = listSite(ids(1, 116), 40);
+    const reader = site.readers.api;
+    const emptying: ListReader<Row, SiteSegment> = {
+      ...reader,
+      next: async (segment, count) => ({
+        ...((await reader.next?.(segment, count)) as SiteSegment),
+        rows: [],
+        more: false,
+        hasNext: false,
+        totalResults: 0,
+      }),
+    };
+    const emptySite = { ...site, readers: { ...site.readers, api: emptying } };
+    const first = await call(emptySite, "api", 50);
+    expect(first.ids).toEqual(ids(1, 40));
+    expect(first.output).toMatchObject({ has_more: true, next_cursor: expect.any(String) });
+    expect(first.reason).toMatch(/a later page after listing 40 before.*next_cursor/u);
+    expect((await call(emptySite, "api", 50, first.cursor)).output).toMatchObject({
+      next_cursor: null,
+      has_more: true,
+      next_cursor_unavailable: "no_progress",
+    });
+    // A call that meets it having returned nothing, as after a call that ended at a response's
+    // end, hands back a cursor too, which continues once the response loads.
+    const whole = await call(emptySite, "api", 40);
+    const retry = await call(emptySite, "api", 40, whole.cursor);
+    expect(retry.ids).toEqual([]);
+    expect(retry.output).toMatchObject({ has_more: true, next_cursor: expect.any(String) });
+    expect((await call(site, "api", 40, retry.cursor)).ids).toEqual(ids(41, 80));
+  });
 });
 
 describe.each<ListMechanism>(["pages", "next_link", "api"])(

@@ -149,6 +149,7 @@ import {
   decodeCasesFile,
   judgeCase,
   liveTestCasesPath,
+  liveTestInconclusiveStopsBrowser,
   failingCasesRefusal,
   failingLiveTestCases,
   liveTestsEvidence,
@@ -191,7 +192,13 @@ import {
 } from "./registry-feedback.js";
 import { publicationBlockFeedback, workspacePath } from "./publication-block.js";
 import { outputChecksRefusal } from "./output-notes.js";
-import { fieldFill, lintOutput, unreturnedValues, type FieldFill } from "../runtime/output-lint.js";
+import {
+  fieldFill,
+  lintChoices,
+  lintOutput,
+  unreturnedValues,
+  type FieldFill,
+} from "../runtime/output-lint.js";
 import {
   inputFeedbackInstruction,
   maximumInputFeedbackRounds,
@@ -608,6 +615,21 @@ const httpVersionAskReasons: ReadonlySet<string> = new Set([
   "http_implementation_stale",
 ]);
 /**
+ * The harness's refusals of a finish_build execution that is no receipt, which a host may give
+ * too.
+ */
+const receiptRefusalReasons: ReadonlySet<string> = new Set([
+  "missing_receipt",
+  "receipt_incomplete",
+  "missing_protected_result",
+  "wrong_execution_purpose",
+]);
+/** What a receipt refusal tells the minter: the run that publishes. */
+const receiptRefusalInstruction = (write: boolean) =>
+  write
+    ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
+    : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.";
+/**
  * The host's publication refusals whose instruction here names a step that fixes them within the
  * attempt and never says to end the build: an edit of the metadata or source, a fresh example, or
  * a sign-in run again. A `host_refused` report right after one is refused once per reason with
@@ -637,6 +659,7 @@ const namedStepReasons: ReadonlySet<string> = new Set([
   "login_url_contains_credential",
   "metadata_contains_credential",
   "sign_in_version_refused",
+  ...receiptRefusalReasons,
 ]);
 /**
  * Registry refusals, which name their step in core's instruction only when the minter was told it
@@ -649,14 +672,21 @@ const registryStepReasons: ReadonlySet<string> = new Set([
 /**
  * Refusals a host adds beside core's own, for which core has only its generic instruction: the
  * host names the step in the refusal's review rationale. One names its step only when it carries
- * a rationale, and only then is a `host_refused` report sent back to it.
+ * a rationale, and only then is a `host_refused` report sent back to it. A host marks any other
+ * such refusal with `namesStep` (`namesOwnStep`).
  */
 const rationaleStepReasons: ReadonlySet<string> = new Set([
   "no_match_case_untested",
   "list_limit_untested",
   "metadata_not_english",
   "own_option_pick",
+  "missing_execution_receipt",
+  "regression_inputs_not_rerun",
 ]);
+/** Whether a host refusal names its step in its review rationale, by its reason or its host. */
+const namesOwnStep = (refusal: MintFailure) =>
+  refusal.reason !== undefined &&
+  (refusal.namesStep === true || rationaleStepReasons.has(refusal.reason));
 /** How many host-refused submissions an attempt remembers, the latest kept, to tell a repeat. */
 const rememberedRefusedSubmissions = 8;
 /** An execution request for a sign-in step, read before it decodes. */
@@ -874,6 +904,12 @@ const submittedEntrypoint = (args: string): string | undefined => {
   if (parsed._tag === "Left") return undefined;
   const entrypoint = parsed.right["entrypoint"];
   return typeof entrypoint === "string" ? entrypoint : undefined;
+};
+
+/** The parts a recovered `finish_build`'s arguments list as left out, if any. */
+const submittedLeftOut = (args: string): PublicationRequest["leftOut"] => {
+  const parsed = Schema.decodeUnknownEither(Schema.parseJson(PublicationRequest))(args);
+  return parsed._tag === "Left" ? undefined : parsed.right.leftOut;
 };
 
 /** The other example input a recovered act step's arguments name (`example`), else 0. */
@@ -1375,6 +1411,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const initialPrompt = yield* screenMintText(dependencies, {
         ...request,
         siteOrigin: undefined,
+        callerInstruction: undefined,
       });
       const businessInputTypes = dependencies.capabilityQuestion
         ? undefined
@@ -1833,12 +1870,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let actRefusalsInRow = 0;
       /**
        * A host check refused a step the build needs in this attempt: a publication its checks
-       * refused, a sign-in the host refused, a task update the host refused, a step a host source
-       * rule refused before it ran, until a later live step passes it, a step its preflight
-       * refused and marked `hostRefusal`, a repair's act step held at a commit step, or a
-       * download over its file caps, until a later example or act step settles without one. A
-       * `host_refused` block stands on it. A later finish_build that gets past the host's checks
-       * to Guardian's review clears it, setting `hostRefusalPassed`.
+       * refused, a finish_build whose execution is no receipt, a sign-in the host refused, a task
+       * update the host refused, a step a host source rule refused before it ran, until a later
+       * live step passes it, a step its preflight refused and marked `hostRefusal`, until a later
+       * step of the same purpose and target passes preflight, a repair's act step held at a commit
+       * step, or a download over its file caps, until a later example or act
+       * step settles without one. A `host_refused` block stands on it. A later finish_build that
+       * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
       let hostRefused = recovered?.hostRefused === true;
       /**
@@ -1866,8 +1904,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       };
       /**
        * Drops the standing refusals `drops` picks: download cap refusals once a later example or
-       * act step settled without one, and source rule refusals once a later live step the rule
-       * checks ran. Any other stands, the ledger keeps them all, and with none left no host
+       * act step settled without one, source rule refusals once a later live step the rule checks
+       * ran, and preflight refusals once a later step of the same purpose and target passed
+       * preflight. Any other stands, the ledger keeps them all, and with none left no host
        * refusal stands.
        */
       const dropHostRefusals = (drops: (refusal: HostRefusalSource) => boolean) => {
@@ -1889,8 +1928,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let hostRefusalPassed = recovered?.hostRefusalPassed === true;
       /**
        * The reasons of host refusals whose named step a `host_refused` report was already sent
-       * back to (`namedStepReasons`), so the next report on the same reason is taken. Kept in
-       * memory only: a takeover may send one report back once more.
+       * back to (`namedStepReasons`), and the source of each preflight refusal that named its step
+       * one was sent back to until that step passes preflight, so the next report on the same one
+       * is taken. Kept in memory only: a takeover may send one report back once more.
        */
       const namedStepsOffered = new Set<string>();
       /**
@@ -1924,15 +1964,54 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * The latest screened instruction each refusal in `namedStepReasons`, or each registry refusal
        * the minter may fix, gave the minter, which a `host_refused` report sent back to its step
-       * repeats.
+       * repeats; and, by its source, the screened reason of the latest preflight refusal of each
+       * step that the host marked `namesStep`. A refusal that got none removes its reason's, or
+       * its source's.
        */
       const namedStepInstructions = new Map<string, string>();
       /**
        * The screened review rationale the latest host refusal of each reason in
-       * `namedStepReasons` or `rationaleStepReasons` carried, which a `host_refused` report sent
-       * back to its step repeats. A refusal that carries none removes its reason's.
+       * `namedStepReasons`, or that names its step (`namesOwnStep`), carried, which a
+       * `host_refused` report sent back to its step repeats. A refusal that carries none removes
+       * its reason's.
        */
       const namedStepRationales = new Map<string, string>();
+      /**
+       * A refusal's text as the two maps above keep it: screened as the ledger's host refusals
+       * are, and capped. One that is blank, or whose screen fails, is none ("").
+       */
+      const stepText = (text: string | undefined) =>
+        text === undefined
+          ? Effect.succeed("")
+          : screenMintText(dependencies, text).pipe(
+              Effect.map((screened) => capped(screened.trim(), ledgerBounds.instructionChars)),
+              Effect.orElseSucceed(() => ""),
+            );
+      /** Keeps a refusal's text, or drops its reason's earlier one when it has none. */
+      const keepStep = (kept: Map<string, string>, reason: string, text: string) => {
+        if (text === "") kept.delete(reason);
+        else kept.set(reason, text);
+      };
+      /** Keeps core's instruction, from `stepText`, for a reason `namedStepInstructions` keeps. */
+      const keepStepInstruction = (reason: string | undefined, instruction: string) => {
+        if (
+          reason !== undefined &&
+          (namedStepReasons.has(reason) || registryStepReasons.has(reason))
+        )
+          keepStep(namedStepInstructions, reason, instruction);
+      };
+      /** Keeps a host refusal's review rationale for the ones `namedStepRationales` keeps. */
+      const keepStepRationale = (refusal: MintFailure) =>
+        Effect.gen(function* () {
+          if (refusal.reason === undefined) return;
+          keepStep(
+            namedStepRationales,
+            refusal.reason,
+            namedStepReasons.has(refusal.reason) || namesOwnStep(refusal)
+              ? yield* stepText(refusal.review?.rationale)
+              : "",
+          );
+        });
       /**
        * The latest finish_build sent again, unchanged, a submission the host had already refused,
        * after a finish_build got past that refusal to Guardian's review: the same refusal, which
@@ -2306,10 +2385,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           return assumptions;
         });
+      // A left-out part that screening would change may carry private data: drop it.
+      const screenLeftOut = (proposedLeftOut: PublicationRequest["leftOut"] = []) =>
+        Effect.filter(proposedLeftOut, (entry) =>
+          Effect.map(
+            Effect.all([
+              screenMintText(dependencies, entry.part),
+              screenMintText(dependencies, entry.reason),
+            ]),
+            ([part, reason]) => part === entry.part && reason === entry.reason,
+          ),
+        );
       const publicationResult = (
         published: MintCompletion,
         coverage: string,
         assumptions: readonly BuildAssumption[] = [],
+        leftOut: NonNullable<PublicationRequest["leftOut"]> = [],
       ) =>
         Effect.gen(function* () {
           terminal = {
@@ -2320,6 +2411,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             ...("artifact" in published ? { artifact: published.artifact } : {}),
             summary: coverage,
             ...(assumptions.length === 0 ? {} : { assumptions }),
+            ...(leftOut.length === 0 ? {} : { leftOut }),
           };
           return JSON.stringify({
             status: "published",
@@ -2858,36 +2950,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           if (pending === undefined) return yield* settled;
           const parsed = settled._tag === "Left" ? undefined : decodeJsonObject(settled.right);
           // A refusal keeps the instruction its answer gave the minter, so a later review reads
-          // what the refusal requires: screened as the ledger's host refusals are, and capped. A
-          // screen that fails keeps none.
+          // what the refusal requires.
           const told = parsed?._tag === "Right" ? parsed.right.instruction : undefined;
           const instruction =
-            pending.outcome !== "refused" || typeof told !== "string"
-              ? undefined
-              : yield* screenMintText(dependencies, told).pipe(
-                  Effect.map((screened) => capped(screened.trim(), ledgerBounds.instructionChars)),
-                  Effect.orElseSucceed(() => undefined),
-                );
-          const registryStep =
-            pending.reason !== undefined && registryStepReasons.has(pending.reason);
-          if (
+            pending.outcome !== "refused" || typeof told !== "string" ? "" : yield* stepText(told);
+          keepStepInstruction(
+            pending.reason,
             pending.reason !== undefined &&
-            (namedStepReasons.has(pending.reason) || registryStep)
-          ) {
-            if (
-              instruction === undefined ||
-              instruction === "" ||
-              (registryStep &&
-                parsed?._tag === "Right" &&
-                // A tool another publication advanced may end the build, as its instruction says.
-                (parsed.right.fixRequired !== true ||
-                  parsed.right.registryIssue === "generation_moved"))
-            )
-              namedStepInstructions.delete(pending.reason);
-            else namedStepInstructions.set(pending.reason, instruction);
-          }
+              registryStepReasons.has(pending.reason) &&
+              parsed?._tag === "Right" &&
+              // A tool another publication advanced may end the build, as its instruction says.
+              (parsed.right.fixRequired !== true ||
+                parsed.right.registryIssue === "generation_moved")
+              ? ""
+              : instruction,
+          );
           const decision = yield* recordDecision(
-            instruction === undefined || instruction === "" ? pending : { ...pending, instruction },
+            instruction === "" ? pending : { ...pending, instruction },
           );
           if (settled._tag === "Left") return yield* settled;
           return parsed === undefined || parsed._tag === "Left"
@@ -3762,6 +3841,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             error.reason,
             { brokenInputs: error.brokenInputs ?? [] },
             inputContractChangedInstruction(buildEffect === "write"),
+          );
+        // A host's refusal of a receipt that isn't one names the run to publish, as the harness's
+        // own does, beside any rationale the host gives.
+        if (receiptRefusalReasons.has(error.reason ?? ""))
+          return reply(
+            error.code,
+            error.reason,
+            review === undefined ? {} : { review },
+            receiptRefusalInstruction(buildEffect === "write"),
           );
         if (error.reason === "source_changed_since_example" && buildEffect !== "write")
           return reply(
@@ -4778,10 +4866,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // changes. A host refusal of a submission the host already refused, sent again unchanged
         // after a later finish_build got past that refusal, is no new refusal and sets none. When
         // the latest host refusal names a step that fixes it, in core's instruction
-        // (`namedStepReasons`) or a host's rationale (`rationaleStepReasons`), the first report on
-        // its reason goes back with that step, and the next is taken. The owner's no to a
-        // confirm question, to a question a step's script asked (`ownerDeclined`), or to a login,
-        // is `owner_declined`; a question handed back unanswered
+        // (`namedStepReasons`), a host's rationale (`namesOwnStep`) or a preflight reason the host
+        // marked `namesStep`, the first report on it goes back with that step, and the next is
+        // taken. The owner's no to a confirm question, to a question a step's script asked
+        // (`ownerDeclined`), or to a login, is `owner_declined`; a question handed back unanswered
         // is `question_unanswered`: no answer is no consent, so the minter may end the build
         // safely instead of going on past what it asked. A policy report that stands only on
         // one of those takes its name, so neither ever ends as policy. `owner_ended` needs the
@@ -4887,7 +4975,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // the owner picked, which the build then checked and met, ends as the caller's own rule.
         if (
           reason === "caller_input" &&
-          !citesCallerRequest(intent, request.intent, taskState.businessInput) &&
+          !citesCallerRequest(
+            intent,
+            request.callerInstruction ?? request.intent,
+            taskState.businessInput,
+          ) &&
           !citesConfirmedUpdate(intent, taskState.updates)
         )
           return refused(
@@ -4965,16 +5057,21 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // tests never stand beside it: they need Guardian's denial of the latest publication, and a
         // host refusal of a later one ends that denial.
         const latestHostRefusal = hostRefused ? standingHostRefusals.at(-1)?.refusal : undefined;
+        // A preflight refusal the host marked `namesStep` names its fix in its reason.
+        const preflightStep =
+          latestHostRefusal?.source === "preflight" &&
+          namedStepInstructions.has(JSON.stringify(latestHostRefusal))
+            ? JSON.stringify(latestHostRefusal)
+            : undefined;
         const namedStep =
           latestHostRefusal?.source === "publication" &&
           latestHostRefusal.reason !== undefined &&
           (namedStepReasons.has(latestHostRefusal.reason) ||
-            (rationaleStepReasons.has(latestHostRefusal.reason) &&
-              namedStepRationales.has(latestHostRefusal.reason)) ||
+            namedStepRationales.has(latestHostRefusal.reason) ||
             (registryStepReasons.has(latestHostRefusal.reason) &&
               namedStepInstructions.has(latestHostRefusal.reason)))
             ? latestHostRefusal.reason
-            : undefined;
+            : preflightStep;
         if (
           reason === "host_refused" &&
           namedStep !== undefined &&
@@ -4990,6 +5087,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           namedStepsOffered.add(namedStep);
           const told = namedStepInstructions.get(namedStep);
           const rationale = namedStepRationales.get(namedStep);
+          if (namedStep === preflightStep)
+            return refused(
+              "host_refusal_names_step",
+              "The host's preflight refused a step before it ran, and its reason, refusalInstruction, names what fixes it, so the build has not ended. Prefer fixing that and running the step again; if the host still refuses it, you may report host_refused again.",
+              { refusedReason: "preflight", refusalInstruction: told },
+            );
           return refused(
             "host_refusal_names_step",
             "The host's last refusal, refusedReason, names a step that fixes it in its instruction or rationale, so the build has not ended. Prefer doing that step and calling finish_build again; if publication still cannot pass, you may report host_refused again.",
@@ -5855,7 +5958,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const outputKey = (entrypoint: string, id: string) => `${liveTestVersion(entrypoint)}\n${id}`;
       /**
        * Each case's latest output fields, by version and case id, as paths and counts with no
-       * value but the listed ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
+       * value but the listed, true or false and list number ones it returned, and the source it ran: this attempt's runs only. A field no case on the same source
        * filled is flagged on each, and on the example at publication.
        */
       const liveTestFills = new Map<
@@ -6437,6 +6540,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               run,
               "list" in shape ? shape.list : undefined,
               played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+              "inputSchema" in shape ? shape.inputSchema : undefined,
             );
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
@@ -6465,11 +6569,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ),
               });
           // Whether the site blocked or challenged a browser in this batch: a run judged
-          // inconclusive on a site block or a challenge.
+          // inconclusive on a reason that stops using the browser.
           const blockedBatch = judgedRuns.some(
             ({ judged }) =>
               judged.verdict === "inconclusive" &&
-              (judged.got === "site_block" || judged.got === "challenge"),
+              Object.entries(liveTestInconclusiveStopsBrowser).some(
+                ([reason, stops]) => stops && reason === judged.got,
+              ),
           );
           for (const { run, testCase, judged, keepsRecord } of judgedRuns) {
             // Passes count as `passed`, since a host may mask a value named `pass` as a password.
@@ -6507,10 +6613,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   );
             const excerpt = outputExcerpt(screened);
             // The same output check an example gets, on the output the verdict judged; a sample
-            // is a value from it, so it is screened like the output.
+            // is a value from it, so it is screened like the output. A refusal's choices get
+            // their own check.
             const findings =
               judged.output === undefined
-                ? []
+                ? run.outcome.status === "invalid_input"
+                  ? lintChoices(run.outcome.available ?? [])
+                  : []
                 : lintOutput(judged.output, {
                     ...("outputSchema" in shape ? { outputSchema: shape.outputSchema } : {}),
                     alsoTested: fillsOnSource(request.entrypoint, sourceDigest, outputAt),
@@ -7257,11 +7366,43 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 });
                 record(evidence, submitted.purpose);
                 if (availability.hostRefusal === true) {
-                  refuseByHost({ source: "preflight" });
+                  const refusal = {
+                    source: "preflight" as const,
+                    purpose: submitted.purpose,
+                    target: submitted.target,
+                  };
+                  refuseByHost(refusal);
+                  // One the host also marks `namesStep` names its fix in its reason, which a
+                  // `host_refused` report right after it repeats once.
+                  const fix =
+                    availability.namesStep === true
+                      ? yield* screenMintText(dependencies, availability.reason).pipe(
+                          Effect.map((screened) =>
+                            capped(screened.trim(), ledgerBounds.instructionChars),
+                          ),
+                          Effect.orElseSucceed(() => ""),
+                        )
+                      : "";
+                  if (fix === "") namedStepInstructions.delete(JSON.stringify(refusal));
+                  else namedStepInstructions.set(JSON.stringify(refusal), fix);
                   yield* recordHostRefusal("execute", evidence.status, availability.reason);
                 }
                 return yield* visible(evidence, submitted.purpose);
               }
+              // A step that passes preflight ends a preflight refusal of its purpose and target.
+              dropHostRefusals(
+                (refusal) =>
+                  refusal.source === "preflight" &&
+                  refusal.purpose === submitted.purpose &&
+                  refusal.target === submitted.target,
+              );
+              namedStepsOffered.delete(
+                JSON.stringify({
+                  source: "preflight",
+                  purpose: submitted.purpose,
+                  target: submitted.target,
+                }),
+              );
               if (submitted.purpose === "residual") yield* dependencies.authorizeResidual;
               if (submitted.purpose === "authenticate") {
                 unresolvedSignIn = undefined;
@@ -7656,11 +7797,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   !refusedWithChoices(evidence) &&
                   (evidence.status !== "completed" || !evidence.resultRef)) ||
                 purposes.get(evidence.executionId) === "authenticate" ||
-                purposes.get(evidence.executionId) === "test" ||
                 purposes.get(evidence.executionId) === "command" ||
-                // A write maintenance's inspection or residual step is its repair receipt.
+                // A write maintenance's inspection or residual step is its repair receipt, and a
+                // test run is one where the host allows it.
                 (!repair &&
-                  (purposes.get(evidence.executionId) === "inspect" ||
+                  (purposes.get(evidence.executionId) === "test" ||
+                    purposes.get(evidence.executionId) === "inspect" ||
                     purposes.get(evidence.executionId) === "residual"))
               ) {
                 const reason = !evidence
@@ -7670,11 +7812,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     : !evidence.resultRef
                       ? "missing_protected_result"
                       : "wrong_execution_purpose";
-                pendingDecision = hostRefusalDecision(
-                  reason,
-                  evidence?.executionId,
-                  buildEffect === "write",
-                );
+                // A host check refusing the step, which names the run that fixes it, unless
+                // Guardian denied a publication since: its decision is then what stops the build.
+                const counted = publicationDenial === undefined;
+                pendingDecision = {
+                  ...hostRefusalDecision(reason, evidence?.executionId, buildEffect === "write"),
+                  hostChecksRefused: counted,
+                };
+                if (counted)
+                  refuseByHost({ source: "publication", code: "PublicationUnavailable", reason });
                 yield* diagnose({
                   phase: "publication",
                   code: "PublicationUnavailable",
@@ -7685,6 +7831,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "PublicationUnavailable",
                   reason,
                   userInputRequired: false,
+                  instruction: receiptRefusalInstruction(write),
                   executionContext: yield* executionContext(),
                 });
               }
@@ -7749,6 +7896,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               }
               const minterCoverage = yield* screenMintText(dependencies, proposed.coverage);
               const assumptions = yield* screenAssumptions(proposed.assumptions);
+              const leftOut = yield* screenLeftOut(proposed.leftOut);
               const readBackUnavailable = withheld
                 ? yield* screenMintText(dependencies, proposed.readBackUnavailable ?? "")
                 : undefined;
@@ -8095,29 +8243,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         }),
                         other.review === undefined ? undefined : yield* minterReview(other.review),
                       );
-                      // A listed refusal that names its fix keeps that fix on record as the
-                      // refusal it answers with does, for a host_refused report on it.
-                      if (known !== undefined) {
-                        if (other.reason !== undefined && namedStepReasons.has(other.reason)) {
-                          const told = yield* screenMintText(dependencies, known.instruction).pipe(
-                            Effect.map((screened) =>
-                              capped(screened.trim(), ledgerBounds.instructionChars),
-                            ),
-                            Effect.orElseSucceed(() => ""),
-                          );
-                          if (told === "") namedStepInstructions.delete(other.reason);
-                          else namedStepInstructions.set(other.reason, told);
-                        }
-                        return known.reply;
-                      }
+                      // Each keeps the step it names as the refusal it answers with does, for a
+                      // host_refused report on it.
+                      keepStepInstruction(
+                        other.reason,
+                        known === undefined ? "" : yield* stepText(known.instruction),
+                      );
+                      yield* keepStepRationale(other);
+                      if (known !== undefined) return known.reply;
                       if (other.review?.rationale === undefined)
                         return { code: other.code, reason: other.reason };
                       const instruction = capped(
                         (yield* screenRationale(other.review.rationale)).trim(),
                         ledgerBounds.instructionChars,
                       );
-                      if (other.reason !== undefined && rationaleStepReasons.has(other.reason))
-                        namedStepRationales.set(other.reason, instruction);
                       return { code: other.code, reason: other.reason, instruction };
                     }),
                 );
@@ -8149,25 +8288,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 // The review as the minter reads it, screened once for every reply below.
                 const review =
                   error.review === undefined ? undefined : yield* minterReview(error.review);
-                if (
-                  error.code === "PublicationUnavailable" &&
-                  error.reason !== undefined &&
-                  (namedStepReasons.has(error.reason) || rationaleStepReasons.has(error.reason))
-                ) {
-                  // Screened on its own, so a screen that fails keeps no rationale rather than
-                  // the delivery notice the minter's copy of the review takes in its place.
-                  const rationale =
-                    error.review === undefined
-                      ? ""
-                      : yield* screenMintText(dependencies, error.review.rationale).pipe(
-                          Effect.map((screened) =>
-                            capped(screened.trim(), ledgerBounds.instructionChars),
-                          ),
-                          Effect.orElseSucceed(() => ""),
-                        );
-                  if (rationale === "") namedStepRationales.delete(error.reason);
-                  else namedStepRationales.set(error.reason, rationale);
-                }
+                if (error.code === "PublicationUnavailable") yield* keepStepRationale(error);
                 if (review !== undefined)
                   yield* recordDenial({
                     review: "publication",
@@ -8427,7 +8548,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       : " A fresh reviewed example read requires an available live host and host repeatableRead:true within the same input/account after confirmed executor cleanup. Otherwise never repeat the example or a write step that may have committed."),
                 );
               }
-              return yield* publicationResult(publication.right, coverage, assumptions);
+              return yield* publicationResult(publication.right, coverage, assumptions, leftOut);
             }).pipe(recordPublicationDecision),
           ),
         // One open request at a time: the execution permit is held while the caller decides.
@@ -9896,6 +10017,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                                   recoveredTool.publication.coverage,
                                 ),
                                 yield* screenAssumptions(recoveredTool.publication.assumptions),
+                                yield* screenLeftOut(submittedLeftOut(call.arguments)),
                               );
                               return { result: recoveredTool.result ?? result };
                             }

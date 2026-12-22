@@ -23,7 +23,11 @@ import type { CredentialRejectedField, WebsiteCredentials } from "../runtime/aut
 import { credentialMessage, credentialPrompt } from "../runtime/credential-prompts.js";
 import { failureDetail } from "../runtime/failure-detail.js";
 import { primaryPageCode } from "../runtime/host-execute.js";
-import { InputRequestFailure, type InputAsker } from "../runtime/input-request.js";
+import {
+  InputRequestFailure,
+  type InputAsker,
+  type SignInPurpose,
+} from "../runtime/input-request.js";
 import { sameSite } from "../runtime/same-site.js";
 import type { SignInReplayBrowser } from "../runtime/sign-in-replay.js";
 
@@ -221,6 +225,24 @@ const loginFailure = (cause: unknown) =>
 export const repeatedLoginFailure = (field: CredentialRejectedField) =>
   loginFailure(new Error(`The corrected login repeats the ${field} the site rejected`));
 
+/** The rejected fields a corrected login's identifier answers. */
+const identifierFields: ReadonlySet<CredentialRejectedField> = new Set([
+  "username",
+  "email",
+  "phone",
+  "account_number",
+  "private_identifier",
+]);
+
+/**
+ * What the local host's login question asks for: the password or the identifier again after the
+ * site rejected it, else (a first login, or another field rejected) `other`.
+ */
+const correctedPurpose = (rejected: CredentialRejectedField | undefined): SignInPurpose => {
+  if (rejected === "password") return "corrected_password";
+  return rejected !== undefined && identifierFields.has(rejected) ? "corrected_username" : "other";
+};
+
 /**
  * The local host's login for one build: one `credential` question, asked when a screen first
  * needs it, and one more after the site rejected it. Nothing is saved, and the answer is masked
@@ -237,6 +259,8 @@ export const localSignInLogin = (options: {
     reason: "missing_credentials" | "invalid_credentials",
     username?: string,
     triesLeft?: number,
+    /** The field the site rejected, which says what the login is asked again for. */
+    rejected?: CredentialRejectedField,
   ) =>
     Effect.gen(function* () {
       const answers = yield* options
@@ -255,6 +279,7 @@ export const localSignInLogin = (options: {
               siteOrigin: options.siteOrigin,
               ...(reason === "missing_credentials" ? { allowDecline: true } : {}),
               ...(username === undefined || username === "" ? {} : { username }),
+              signIn: { purpose: correctedPurpose(rejected) },
             },
           ],
         })
@@ -278,7 +303,7 @@ export const localSignInLogin = (options: {
     values: Effect.suspend(() =>
       held === undefined ? askLogin("missing_credentials") : Effect.succeed(held),
     ),
-    correct: (_field, rejected, triesLeft) =>
-      askLogin("invalid_credentials", rejected.username, triesLeft),
+    correct: (field, rejected, triesLeft) =>
+      askLogin("invalid_credentials", rejected.username, triesLeft, field),
   };
 };

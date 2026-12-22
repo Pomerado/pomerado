@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { Browser, BrowserServer } from "playwright";
-import { Cause, Effect, Exit, Fiber, Schema, type Scope } from "effect";
+import { Cause, Data, Effect, Exit, Fiber, Schema, type Scope } from "effect";
 import {
   CredentialReadBack,
   type CredentialKeyboard,
 } from "../destinations/credential-keyboard.js";
 import { BrowserExecuteResponse, type BrowserExecute } from "../runtime/browser-execution.js";
+import type { Dispatch } from "../runtime/errors.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import {
   NativeWorkerAttach,
@@ -103,12 +104,59 @@ export interface TypingWatch {
   readonly typed: () => ReadonlySet<number>;
 }
 
+/** An answer to a native call: Kernel's, with `timedOut` on the answer to a call past its time. */
+const NativeResponse = Schema.Struct({
+  ...BrowserExecuteResponse.fields,
+  timedOut: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+});
+
+/**
+ * `BrowserExecute` with the grace Kernel's client waits past Kernel's own `timeout_sec`. Given
+ * `graceSec`, a call whose code is still running at `timeoutSec` while the browser answers gets
+ * Kernel's answer to it, `{ success: false, error: "Execution timed out" }`, with `timedOut: true`
+ * so a host can tell it from a script's own error of those words, and the executor stops, which
+ * ends the code, as Kernel ends the call; only a call left unanswered `graceSec` longer fails, as
+ * uncertain. Without it, a call still running at `timeoutSec` fails then.
+ */
+export type NativeExecute = (
+  code: string,
+  timeoutSec?: number,
+  graceSec?: number,
+) => Effect.Effect<typeof NativeResponse.Type, Error>;
+
+/** Why a native executor stopped; `failed` is another failure, such as a malformed worker reply. */
+export type NativeStopReason =
+  | "timeout"
+  | "cancelled"
+  | "disconnected"
+  | "worker_exited"
+  | "closed"
+  | "failed";
+
+/**
+ * A call that failed because its executor stopped, with fixed codes beside its message, which
+ * stays as it was. `dispatch` is `not_sent` for a call refused because the executor had already
+ * stopped, which reached no page, and `unknown` for one that may have run. `reason` says why the
+ * executor stopped: a call ran past its time or was cancelled, the browser disconnected, the worker
+ * thread ended (out of memory too), or the executor was closed. A stop whose cleanup is unconfirmed
+ * fails as an `AggregateError` whose first error is this one.
+ */
+export class NativeExecutorStopped extends Data.TaggedError("NativeExecutorStopped")<{
+  readonly message: string;
+  readonly dispatch: Exclude<Dispatch, "sent">;
+  readonly reason: NativeStopReason;
+  /** The worker's own error, when its thread ended on one. */
+  readonly cause?: unknown;
+}> {}
+const stoppedBy = (reason: NativeStopReason, message: string) =>
+  new NativeExecutorStopped({ message, dispatch: "unknown", reason });
+
 export interface PlaywrightExecutor {
   readonly sessionId: string;
   readonly targetId: string;
   /** The IANA zone the page ran in when the executor started, a script's `browserTimeZone`. */
   readonly timeZone?: string;
-  readonly executeResponse: BrowserExecute;
+  readonly executeResponse: NativeExecute;
   /** Runs page code as `executeResponse` does, watching which of `values` it types `where`. */
   readonly watchTyping: (
     values: readonly string[],
@@ -156,7 +204,8 @@ interface NativeOwnership {
   supervisor?: Browser;
   worker?: Worker;
   contextId?: string;
-  stopped: boolean;
+  /** Why the executor stopped, once it has. */
+  stopped?: NativeStopReason;
   stopFiber?: Fiber.RuntimeFiber<void, Error>;
 }
 
@@ -246,7 +295,7 @@ const releaseNativeOwnership = (owner: NativeOwnership, reason: Error, others: E
 
 const stopNative = (owner: NativeOwnership, reason: Error, others = reason) =>
   Effect.suspend(() => {
-    owner.stopped = true;
+    owner.stopped ??= reason instanceof NativeExecutorStopped ? reason.reason : "failed";
     owner.stopFiber ??= Effect.runFork(
       releaseNativeOwnership(owner, reason, others).pipe(Effect.interruptible),
     );
@@ -263,6 +312,17 @@ const stopFromCallback = <A>(
     onExit: (exit) =>
       resume(Effect.fail(Exit.isFailure(exit) ? asError(Cause.squash(exit.cause)) : reason)),
   });
+
+/** Kernel's answer to a call still running at its limit: the executor stops, ending its code. */
+const answeredTimeout = (owner: NativeOwnership) =>
+  stopNative(
+    owner,
+    stoppedBy("timeout", "Native browser execution timed out and was stopped"),
+    stoppedBy(
+      "timeout",
+      "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
+    ),
+  ).pipe(Effect.as({ success: false, error: "Execution timed out", timedOut: true }));
 
 const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeoutMs: number) =>
   Effect.async<{ targetId: string; timeZone?: string }, Error>((resume) => {
@@ -291,7 +351,8 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
           }),
         );
       } else if (reply.kind === "disconnected") {
-        if (!owner.stopped) fail(new Error("Native browser disconnected; completion uncertain"));
+        if (!owner.stopped)
+          fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
       } else {
         if (owner.stopped) return;
         const complete = owner.pending.get(reply.id);
@@ -299,17 +360,35 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
         complete?.(
           reply.kind === "failure"
             ? Effect.fail(new Error(reply.error))
-            : Effect.succeed(reply.value),
+            : reply.kind === "timeout"
+              ? answeredTimeout(owner)
+              : Effect.succeed(reply.value),
         );
       }
     });
-    worker.on("error", fail);
+    // The thread ends after an error it didn't catch, such as running out of memory.
+    worker.on("error", (error) =>
+      fail(
+        new NativeExecutorStopped({
+          message: asError(error).message,
+          dispatch: "unknown",
+          reason: "worker_exited",
+          cause: error,
+        }),
+      ),
+    );
     worker.on("exit", (code) => {
       if (!owner.stopped)
-        fail(new Error(`Native execution worker exited (${code}); completion uncertain`));
+        fail(
+          stoppedBy(
+            "worker_exited",
+            `Native execution worker exited (${code}); completion uncertain`,
+          ),
+        );
     });
     owner.supervisor?.on("disconnected", () => {
-      if (!owner.stopped) fail(new Error("Native browser disconnected; completion uncertain"));
+      if (!owner.stopped)
+        fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
     });
     return Effect.sync(() => clearTimeout(timer)).pipe(
       Effect.zipRight(stopNative(owner, new Error("Native browser startup cancelled"))),
@@ -322,14 +401,24 @@ const dispatchNative = (
   worker: Worker,
   payload: NativePayload,
   timeoutSec: number,
+  graceSec?: number,
 ) =>
   Effect.gen(function* () {
     yield* Effect.try({
       try: () => {
         if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300)
           throw new Error("timeout_sec must be an integer between 1 and 300");
+        if (
+          graceSec !== undefined &&
+          (!Number.isInteger(graceSec) || graceSec < 1 || graceSec > 300)
+        )
+          throw new Error("graceSec must be an integer between 1 and 300");
         if (owner.stopped)
-          throw new Error("Native executor invalidated; execution was not replayed");
+          throw new NativeExecutorStopped({
+            message: "Native executor invalidated; execution was not replayed",
+            dispatch: "not_sent",
+            reason: owner.stopped,
+          });
       },
       catch: asError,
     });
@@ -340,21 +429,24 @@ const dispatchNative = (
         owner.pending.delete(id);
         stopFromCallback(
           owner,
-          new Error(
+          stoppedBy(
+            "timeout",
             "Native browser execution timed out; completion uncertain; call was not replayed",
           ),
           resume,
-          new Error(
+          stoppedBy(
+            "timeout",
             "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
           ),
         );
-      }, timeoutSec * 1_000);
+      }, (timeoutSec + (graceSec ?? 0)) * 1_000);
       owner.pending.set(id, (result) => {
         clearTimeout(timer);
         resume(result);
       });
       try {
-        worker.postMessage({ id, ...payload });
+        // Given a grace, the worker answers at `timeoutSec` itself, as Kernel does.
+        worker.postMessage({ id, ...payload, ...(graceSec === undefined ? {} : { timeoutSec }) });
       } catch (cause) {
         clearTimeout(timer);
         owner.pending.delete(id);
@@ -367,10 +459,12 @@ const dispatchNative = (
         Effect.zipRight(
           stopNative(
             owner,
-            new Error(
+            stoppedBy(
+              "cancelled",
               "Native browser execution cancelled; completion uncertain; call was not replayed",
             ),
-            new Error(
+            stoppedBy(
+              "cancelled",
               "Native browser execution stopped because another call was cancelled; completion uncertain; call was not replayed",
             ),
           ),
@@ -510,10 +604,9 @@ export const makePlaywrightExecutor = (
     const owner: NativeOwnership = {
       remote: options.endpoint !== undefined || options.cdp !== undefined,
       cleanupTimeoutMs,
-      stopped: false,
       pending: new Map(),
     };
-    const close = stopNative(owner, new Error("Native browser executor closed"));
+    const close = stopNative(owner, stoppedBy("closed", "Native browser executor closed"));
     yield* Effect.addFinalizer(() => close.pipe(Effect.orDie));
     // Over CDP the worker's connection is the only one: it reports its own disconnection.
     const endpoint =
@@ -560,11 +653,11 @@ export const makePlaywrightExecutor = (
     const ready = yield* bindNativeWorker(owner, worker, startupTimeoutMs);
     // A plain call takes one place; a typing watch or credential call takes them all and runs alone.
     const gate = yield* makeCallGate(callsAtOnce);
-    const call = (payload: NativePayload, timeoutSec: number) =>
-      dispatchNative(owner, worker, payload, timeoutSec).pipe(gate(payload));
-    const executeResponse: BrowserExecute = (code, timeoutSec = 60) =>
-      call({ kind: "execute", code }, timeoutSec).pipe(
-        Effect.flatMap((response) => Schema.decodeUnknown(BrowserExecuteResponse)(response)),
+    const call = (payload: NativePayload, timeoutSec: number, graceSec?: number) =>
+      dispatchNative(owner, worker, payload, timeoutSec, graceSec).pipe(gate(payload));
+    const executeResponse: NativeExecute = (code, timeoutSec = 60, graceSec) =>
+      call({ kind: "execute", code }, timeoutSec, graceSec).pipe(
+        Effect.flatMap((response) => Schema.decodeUnknown(NativeResponse)(response)),
         Effect.mapError(asError),
       );
     const watchTyping = (

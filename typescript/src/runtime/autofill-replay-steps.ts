@@ -187,6 +187,13 @@ export const isTwoFactorOption = (
  *   no code marker after its code went in, before it asks for another code, given the page's
  *   visible texts, normalized, that it did not show as the state showed (`page`), for `locked`:
  *   a modal dialog's first, and text under aria-hidden or inert last.
+ * - `landingEnds`: for a replay of a site sign-in's states, whether the page as it is now says
+ *   how the sign-in ended, on a page it would end on as an unknown state at the step wait, of text
+ *   alone or of boxes no known state holds or grows into, not blank, once that page held still and
+ *   the host's early challenge look found none there: true ends the step wait there, its last look
+ *   and checks run at once. Asked once for each such page, never by a host with no challenge look
+ *   or page state, where a known state sits in a pop-up, or after a look cleared a challenge. A
+ *   read that fails answers false. Absent, or false, the page gets the whole step wait.
  */
 /**
  * What a site's own answer to a submitted credential screen that came back says, as a host reads
@@ -226,6 +233,7 @@ export interface HostedSignIn<
   readonly resubmit?: ((session: ReplaySession<E, V, L>) => ClearThenResubmit<E, V>) | undefined;
   readonly allowedChoices?: readonly SignInChoice[] | undefined;
   readonly siteAnswer?: ((page?: readonly string[]) => Effect.Effect<SiteAnswer | undefined>) | undefined;
+  readonly landingEnds?: Effect.Effect<boolean> | undefined;
 }
 
 export interface AutofillReplayInput<
@@ -281,7 +289,8 @@ export interface AutofillReplayInput<
   /**
    * The marker wait after the screens ends at a code screen the recipe never recorded
    * (`unrecordedCodeShown`), looking for one between its marker checks: for a caller that hands
-   * over at such a screen. Every other replay never looks, and waits.
+   * over at such a screen. Every other replay looks so only once a recorded code screen never
+   * showed, and otherwise waits.
    */
   readonly endAtUnrecordedCode?: boolean;
   /** Set once a submit may have sent the login, for a caller whose replay failed part way. */
@@ -303,12 +312,15 @@ export interface AutofillReplayInput<
   readonly onScreen?: ((recorded: SignInRecipeStep) => Effect.Effect<void, E>) | undefined;
 }
 
-/** Asks the caller one host-written question and returns its answer. */
+/**
+ * Asks the caller one host-written question and returns its answer. Each run of it is a request of
+ * its own, under a new id, so a question asked again is never taken for the one before.
+ */
 export const askOne = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures">,
   question: Question,
 ) =>
-  input.ask({ id: randomUUID(), source: "system", questions: [question] }).pipe(
+  Effect.suspend(() => input.ask({ id: randomUUID(), source: "system", questions: [question] })).pipe(
     Effect.mapError(input.failures.unanswered),
     Effect.map((answers) => answers[question.id]),
   );
@@ -354,6 +366,7 @@ export const pickMethod = <E extends YieldableError, V extends string, L extends
         type: "choice",
         prompt: `How should ${input.site} confirm it's you?`,
         options,
+        signIn: { purpose: "choose_sign_in_method" },
       },
       ...(offered === undefined ? [] : [offered]),
     ];
