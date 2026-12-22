@@ -3,7 +3,7 @@
 exports[`renders the pinned standalone authoring 1`] = `
 [
   [
-    "ca9dd3705407131ebc9ec6d2d873fbebec1aeffa65d286728d6ced4cf4b955b9",
+    "f6f076393e3c12905e11b784fb31f86cdbda23ae3349780e009783f3ed8a4ebb",
     "core",
   ],
   [
@@ -27,7 +27,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "forms",
   ],
   [
-    "eb6af8c21498b5b2f528e2269af8e708b8d5bb56a548626d71925f9bdebd7deb",
+    "51f0e5dab376da8c08cf59d6ccf4a81b5c9b7f275898e65c229ba061cc396209",
     "writes",
   ],
   [
