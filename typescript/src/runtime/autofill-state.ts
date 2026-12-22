@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type {
   AutofillInspection,
   AutofillField,
+  AutofillMarkersShown,
   AutofillRefusal,
   AutofillScreens,
   AutofillSignedIn,
@@ -82,6 +83,15 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
     challengeScreens?: AutofillScreens,
     at?: SignInCheckAt,
   ) => Effect.Effect<AutofillSignedInCheck>;
+  /**
+   * Which of `indicators` show on the page now, read in one call, as `check` reads each one's
+   * marker (core's `autofillMarkersShown`); undefined where it could not read them. A replay then
+   * checks alone only a marker that shows. A host without it has each marker checked alone.
+   */
+  readonly markersShown?: (
+    indicators: readonly AutofillSignedIn[],
+    screens: AutofillScreens,
+  ) => Effect.Effect<AutofillMarkersShown | undefined>;
   /**
    * The marker check that ends a sign-in: a password field of the sign-in's own `screens` left on
    * the page fails it, as does a recorded code, recovery-code or security-answer control of

@@ -5,11 +5,13 @@ import type { FailureDetail } from "../runtime/failure-detail.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import { frameCrossing, unsupportedSelector } from "./autofill-locate-code.js";
 import {
+  autofillMarkersShownCode,
   autofillSignedInCode,
   autofillStepCode,
   type ControlIdentity,
   coveringControlNameLimit,
   coveringControlsLimit,
+  MarkersShownPage,
   SignedInPage,
 } from "./autofill-page-code.js";
 import { openAutofillLogin } from "./autofill-page.js";
@@ -1462,5 +1464,48 @@ export const checkAutofillSignedIn = (input: {
       return { signedIn: false as const, failed: "challenge_form_visible" as const, url };
     return { signedIn: true as const, url };
   });
+
+/** Which of a list of markers show on the page, in their order, and the page's address then. */
+export interface AutofillMarkersShown {
+  readonly url: string;
+  readonly shown: readonly boolean[];
+}
+
+/**
+ * Which of `indicators` show on the page now, all read in one page call
+ * (`autofillMarkersShownCode`), each as `checkAutofillSignedIn` reads its marker, so only one that
+ * shows needs that check; undefined where the page could not be read. It opens no page, and a
+ * frame-crossing selector, which that check refuses, never shows.
+ */
+export const autofillMarkersShown = (input: {
+  readonly indicators: readonly AutofillSignedIn[];
+  readonly page: AutofillPage;
+  readonly siteOrigin: string;
+  readonly screens: AutofillScreens;
+}): Effect.Effect<AutofillMarkersShown | undefined> =>
+  input.page
+    .execute(
+      autofillMarkersShownCode(
+        input.page.targetId,
+        input.indicators,
+        siteHost(input.siteOrigin),
+        input.screens.flatMap((screen) => (screen.popup === undefined ? [] : [screen.popup])),
+      ),
+      15,
+    )
+    .pipe(
+      Effect.flatMap(Schema.decodeUnknown(MarkersShownPage)),
+      Effect.map(({ url, shown }) =>
+        shown.length === input.indicators.length
+          ? {
+              url,
+              shown: shown.map(
+                (shows, index) => shows && !frameCrossing(input.indicators[index]?.selector ?? ""),
+              ),
+            }
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
 
 export { openAutofillLogin };

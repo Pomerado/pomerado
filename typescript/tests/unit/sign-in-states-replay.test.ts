@@ -930,34 +930,42 @@ it("takes a state by its control alone only once the page held still, as a whole
   expect(moving.clicks).toEqual(["#log-in", "#continue", "#go"]);
 });
 
-it("checks every marker once on each look it reads, and only the first again until the look changes", async () => {
+it("reads every marker in one call where the host can, and checks alone only one that shows", async () => {
   const signIn = [
     { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
     { fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") },
   ];
-  // Three sign-ins of the same states, each with its own marker; the newest is checked first.
+  // Three sign-ins of the same states, each with its own marker.
   const library = ["#account", "#profile", "#avatar"].reduce<SignInStates>((built, selector) => {
     const appended = appendSignInStates(built, { states: signIn, signedIn: { selector } });
     if ("refused" in appended) throw new Error(appended.refused);
     return appended.library;
   }, signInStatesOf({}, []));
-  const loading: Screen = { path: "/sign-in", boxes: [], texts: ["one moment"] };
-  const site = scriptedSite({ start: (looks) => (looks <= 10 ? loading : emailScreen), password: passwordScreen }, (_at, clicked) =>
+  const site = scriptedSite({ start: emailScreen, password: passwordScreen }, (_at, clicked) =>
     clicked === "#continue" ? "password" : clicked === "#go" ? "home" : undefined,
   );
+  const reads: number[] = [];
   const checked: (string | undefined)[] = [];
-  const check: AutofillHooks<TestFailure>["check"] = (indicator, ...rest) => {
-    checked.push(indicator.selector);
-    return site.hooks.check(indicator, ...rest);
+  const hooks: AutofillHooks<TestFailure> = {
+    ...site.hooks,
+    // Only an older sign-in's marker draws on the signed-in page.
+    markersShown: (indicators) =>
+      Effect.sync(() => {
+        reads.push(indicators.length);
+        const home = site.site.screen === "home";
+        return { url: `${origin}/home`, shown: indicators.map((indicator) => home && indicator.selector === "#profile") };
+      }),
+    check: (indicator, ...rest) => {
+      checked.push(indicator.selector);
+      return site.hooks.check(indicator, ...rest);
+    },
   };
-  expect(await replay({ ...site, hooks: { ...site.hooks, check } }, library, { stepWaitMs: 10_000 })).toMatchObject({
-    outcome: "signed_in",
-  });
-  // The older markers once on each of the two looks read before the password box, where none is
-  // checked first (`asksSecret`): not on each of the ten reads of the page that drew late.
-  expect(checked.filter((selector) => selector === "#account")).toHaveLength(2);
-  expect(checked.filter((selector) => selector === "#profile")).toHaveLength(2);
-  expect(checked.filter((selector) => selector === "#avatar").length).toBeGreaterThan(10);
+  expect(await replay({ ...site, hooks }, library)).toMatchObject({ outcome: "signed_in" });
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every((count) => count === 3)).toBe(true);
+  // The marker that never shows is never checked alone; the one that shows is.
+  expect(checked).not.toContain("#account");
+  expect(checked).toContain("#profile");
 });
 
 it("never takes another login's state by its control where the login's own state should show", async () => {
