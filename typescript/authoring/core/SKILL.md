@@ -644,6 +644,8 @@ of no use to a caller.
   crossed-out one.
 - A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero:
   prefer returning it marked as a minimum.
+- When you check a total against its rows, count every charge and credit row the price summary
+  shows, never a fixed list of named rows.
 - Expand collapsed text (a "more", "show all" or similar control) before reading it, and read it
   back: a value that ends in an ellipsis or holds the control's own label was read collapsed or
   cut short.
