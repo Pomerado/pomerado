@@ -2129,6 +2129,21 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let loginHeld = recovered?.loginHeld === true;
       /** The owner declined a login: no sign-in runs, and every authenticate hears why. */
       let loginDeclined = recovered?.loginDeclined;
+      /**
+       * How many executions the build had when the owner last withheld consent: a no to the
+       * minter's own confirm, a question handed back as no answer, or a declined login. Only a
+       * no the host took as proof in an execution recorded since goes back as
+       * `owner_declined_proof`. Kept in memory only: a takeover that restores any of them counts
+       * it as after every execution before the takeover.
+       */
+      let consentWithheldAt =
+        noAnswerHandBacks > 0 ||
+        loginDeclined !== undefined ||
+        [...answeredQuestions.values()].some(
+          ({ answer }) => typeof answer === "object" && "confirmed" in answer && !answer.confirmed,
+        )
+          ? executions.length
+          : undefined;
       /** The build gave up signing in; see `MintHarnessSnapshot.signInAbandoned`. */
       let signInAbandoned = recovered?.signInAbandoned === true;
       let destinationEvidenceRefusals = recovered?.destinationEvidenceRefusals ?? 0;
@@ -2497,6 +2512,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 if (mark === undefined) markedQuestions.delete(question.id);
                 else markedQuestions.set(question.id, mark);
                 ownerAnsweredLast = true;
+                const { answer } = entry;
+                if (
+                  mark === undefined &&
+                  typeof answer === "object" &&
+                  "confirmed" in answer &&
+                  !answer.confirmed
+                )
+                  consentWithheldAt = executions.length;
               }),
             ),
           ),
@@ -3282,6 +3305,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         Effect.sync(() => {
           noAnswerHandBacks += 1;
           handedBackQuestion = requestId;
+          consentWithheldAt = executions.length;
         }).pipe(
           Effect.zipRight(
             reportBestEffort(
@@ -4922,17 +4946,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         };
         // The first report that would end as `owner_declined` while the latest no to a script's
         // question is one the host took as the build's proof (`ownerDeclined.proof`) goes back
-        // once to publish on it, and the next is taken. A declined login keeps its ending.
+        // once to publish on it, and the next is taken; so does one while Guardian's correctable
+        // denial of a publication stands, which the minter fixes first. A no to the minter's own
+        // confirm, a question handed back as no answer or a declined login since that execution
+        // (`consentWithheldAt`) keeps the ending: no answer is no consent.
+        const proofAt = executions.findLastIndex((entry) => entry.ownerDeclined !== undefined);
         const declineProofGoesBack =
           !declineProofOffered &&
-          loginDeclined === undefined &&
-          executions.findLast((entry) => entry.ownerDeclined !== undefined)?.ownerDeclined
-            ?.proof === true;
+          executions[proofAt]?.ownerDeclined?.proof === true &&
+          (consentWithheldAt === undefined || proofAt >= consentWithheldAt);
         const declineProof = () => {
           declineProofOffered = true;
           return refused(
             "owner_declined_proof",
-            "The caller's no at the tool's own confirm is this build's proof, and nothing was placed, so the build has not ended. Keep your edits and call finish_build; if the last finish_build refusal named a rerun, do it first. If publication still cannot pass, you may report again.",
+            "The caller's no at the tool's own confirm is this build's proof, and nothing was placed, so the build has not ended. Keep the edits the no proves, fix what the last finish_build refusal or denial names, such as a rerun, which stops at the tool's confirm again (never place the order), then call finish_build again. If publication still cannot pass, you may report again.",
           );
         };
         const stopDeclined = declined("endsBuild");
@@ -7661,6 +7688,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (error) =>
                   Effect.gen(function* () {
                     const decline = error.loginDeclined ?? "public_only";
+                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
                     loginDeclined = decline;
                     unresolvedSignIn = undefined;
                     yield* diagnose({
@@ -8785,6 +8813,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       : ("unavailable" as const));
                   if (login === "supplied" || login === "held") loginHeld = true;
                   if (login === "no_account" || login === "public_only") {
+                    // The owner's earlier decline, heard again, withholds nothing new.
+                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
                     loginDeclined = login;
                     // An earlier failed sign-in is no longer the minter's to resolve, so its
                     // guidance never contradicts the owner's answer.

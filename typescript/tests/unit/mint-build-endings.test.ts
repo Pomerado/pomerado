@@ -206,10 +206,105 @@ it.each([
       expect(resultOf(f.requests[proofs.length + 1], "first")).toMatchObject({
         status: "blocked_refused",
         reason: "owner_declined_proof",
-        instruction: expect.stringContaining("Keep your edits and call finish_build"),
+        instruction: expect.stringMatching(/Keep the edits the no proves.*never place the order/),
       });
       expect(f.requests).toHaveLength(proofs.length + 2);
     } else expect(f.requests).toHaveLength(proofs.length + 1);
+    expect(outcome).toMatchObject({
+      build: "incomplete",
+      blocked: { reason: "owner_declined", explanation },
+      stopReason: "owner_declined",
+    });
+  },
+);
+
+// No answer is no consent: once the owner said no to the minter's own confirm, left a question
+// unanswered or declined a login after the proof no, the report ends the build as before. One
+// before it, such as a login declined before a guest checkout's confirm, sends the report back,
+// and so does that decline heard again by a later sign-in question, which asks nobody.
+it.each([
+  { steps: ["proof", "ownNo"], reason: "owner_declined", sentBack: false },
+  { steps: ["proof", "handBack"], reason: "policy", sentBack: false },
+  { steps: ["proof", "loginDeclined"], reason: "owner_declined", sentBack: false },
+  { steps: ["loginDeclined", "proof"], reason: "owner_declined", sentBack: true },
+  { steps: ["ownNo", "proof"], reason: "owner_declined", sentBack: true },
+  { steps: ["loginDeclined", "proof", "loginAsked"], reason: "owner_declined", sentBack: true },
+] as const)(
+  "after $steps, sends $reason back: $sentBack",
+  async ({ steps, reason, sentBack }) => {
+    const explanation = "The owner declined, so this build stops.";
+    let executed = 0;
+    const f = await fixture(
+      (_request, index) =>
+        [
+          ...steps.map((step, at) =>
+            step === "proof"
+              ? call("execute", { ...pureExample, target: "liveBrowser" }, `step_${at}`)
+              : step === "loginDeclined"
+                ? call("execute", authenticate, `step_${at}`)
+                : call(
+                    "request_input",
+                    step === "ownNo"
+                      ? {
+                          questions: [
+                            { id: "again", type: "confirm", prompt: "May I run the test again?" },
+                          ],
+                        }
+                      : ask(
+                          step === "loginAsked"
+                            ? "What is your password?"
+                            : "Which order should the test use?",
+                        ),
+                    `step_${at}`,
+                  ),
+          ),
+          call("report_blocked", { reason, explanation }, "first"),
+          call("report_blocked", { reason, explanation }, "second"),
+        ][index] ?? prose("Stopping."),
+      {
+        reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+          submitted.purpose === "authenticate"
+            ? Effect.fail(new MintFailure({ code: "Unavailable", loginDeclined: "public_only" }))
+            : beforeDispatch(readAllow).pipe(
+                Effect.as({
+                  executionId: `execution_declined_${executed++}`,
+                  status: "failed" as const,
+                  effect: "not_sent" as const,
+                  observations: { message: "The caller declined the order; nothing was placed." },
+                  ownerDeclined: { proof: true },
+                }),
+              ),
+        // Guardian routes a password question to the host's login request.
+        reviewQuestion: (candidate) =>
+          Effect.succeed(
+            JSON.stringify(candidate).includes("password")
+              ? { outcome: "authentication" as const, rationale: "Asks for a login." }
+              : { outcome: "allow_business" as const, rationale: "Plain." },
+          ),
+        requestLogin: () => Effect.succeed("public_only" as const),
+        // A confirm gets a no; any other question goes unanswered and back to the minter.
+        askInput: (request) =>
+          request.questions[0]?.type === "confirm"
+            ? Effect.succeed({ again: { type: "confirm" as const, value: { confirmed: false } } })
+            : Effect.fail(
+                new MintFailure({ code: "Unavailable", noResponse: { possibleCommit: false } }),
+              ),
+      },
+    );
+    const outcome = await f.run();
+    // The question went unanswered and back to the minter, which went on.
+    const handedBack = (steps as readonly string[]).indexOf("handBack");
+    if (handedBack !== -1)
+      expect(resultOf(f.requests[handedBack + 1], `step_${handedBack}`)).toMatchObject({
+        status: "no_answer",
+      });
+    if (sentBack) {
+      expect(resultOf(f.requests[steps.length + 1], "first")).toMatchObject({
+        status: "blocked_refused",
+        reason: "owner_declined_proof",
+      });
+      expect(f.requests).toHaveLength(steps.length + 2);
+    } else expect(f.requests).toHaveLength(steps.length + 1);
     expect(outcome).toMatchObject({
       build: "incomplete",
       blocked: { reason: "owner_declined", explanation },

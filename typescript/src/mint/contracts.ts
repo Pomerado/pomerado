@@ -1418,7 +1418,8 @@ export interface ExecutionEvidence {
    * Trusted host marker: the caller said no to a question this execution's script asked, with a
    * confirm's no or an option marked `declines`. An `owner_declined` block stands on it, as on a no
    * to the minter's own confirm question. `proof`: the host takes that no as the proof of the
-   * build's change, and the minter is told to keep its edits and call finish_build.
+   * build's change, and the minter is told to keep its edits and call finish_build; a report
+   * that would end the build on it goes back once, as the blocked reason `owner_declined` says.
    */
   readonly ownerDeclined?: { readonly proof: boolean };
   /** Emitted only by the harness when capability preflight rejects before a claim. */
@@ -1698,7 +1699,11 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   and nothing ran since.
  * - `owner_declined`: the owner explicitly said no to a step the build needs: a confirm question
  *   answered no, or a login request declined. A new build's first report that stands only on a no
- *   to the minter's own plain confirm goes back once (`owner_declined_step`).
+ *   to the minter's own plain confirm goes back once (`owner_declined_step`). A build's first
+ *   report while the latest no to a script's question is one the host took as the build's proof
+ *   (`ExecutionEvidence.ownerDeclined`) goes back once too (`owner_declined_proof`), unless the
+ *   owner since said no to the minter's own confirm, left a question unanswered or declined a
+ *   login.
  * - `question_unanswered`: a question the build needed went unanswered, and the build cannot go
  *   on without its answer.
  * - `owner_ended`: the owner chose in an answer to end the build, such as after confirming that a
