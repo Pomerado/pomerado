@@ -20,7 +20,7 @@ import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
 import { hostOnSiteSource } from "../runtime/same-site.js";
 import { submissionGuardCode } from "./autofill-submission-guard.js";
 import { holdsFocusCode } from "./field-focus-code.js";
-import { pageControlsCode } from "./page-controls.js";
+import { pageAlertsLimit, pageControlsCode, passedAlertsLimit } from "./page-controls.js";
 
 /**
  * Page code: where each code field sits among its screen's one-character boxes, as
@@ -431,7 +431,8 @@ ${phoneFieldsCode(phoneReads)}return {
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
  *   (`submitVia`), waits for the page to
  *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
- *   before the click (`newAlerts`) when it read them, and, for a submit key, whether a request
+ *   before the click (`newAlerts`) and which showed only while the page settled
+ *   (`passedAlerts`) when it read them, and, for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
  *   disabled or inert submit it never clicks: it says so and does nothing, and the host calls
  *   again while the page may still enable it.
@@ -573,6 +574,10 @@ export type AutofillFillCall =
 
 /** How long the read of the page's alerts before a submit's click may hold the click back. */
 const alertsBeforeMs = 500;
+/** How often that host's submit call reads the alerts again while it waits for the page to settle. */
+const alertsEveryMs = 250;
+/** How many of those texts the call keeps: the reported ones, and as many that may still show. */
+const shownMeanwhileLimit = pageAlertsLimit + passedAlertsLimit;
 
 /**
  * Page code: when any control differs from the one the host last judged (the submit's `editable`
@@ -1354,6 +1359,23 @@ const alertsBefore = ${
 ])`
       : "null"
   };
+// The alert text the page did not show before the click and showed while the host waited for it to
+// settle, since a message may be gone again by then: read beside that wait, which it never
+// lengthens, and only for a host that counts and whose read before the click finished. Newest
+// last, and only the newest, as a progress text that keeps changing shows many.
+const shownMeanwhile = [];
+const clickedIn = alertsBefore === null ? undefined : await documentStart();
+let settling = clickedIn !== undefined;
+const watchAlerts = async () => {
+  while (settling) {
+    const found = await pageControls(true).catch(() => null);
+    if (!settling) return;
+    for (const text of found?.alerts ?? [])
+      if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
+    if (shownMeanwhile.length > ${shownMeanwhileLimit}) shownMeanwhile.splice(0, shownMeanwhile.length - ${shownMeanwhileLimit});
+    await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
+  }
+};
 const nextNavigation = () =>
   primary
     .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
@@ -1492,7 +1514,10 @@ const lateCommit = !late
       .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
       .then(() => true, () => false);
 let submission = await refusedSubmission();
-if (submission === null && ((await navigated) || (await lateCommit)))
+if (submission === null) void watchAlerts();
+const moved = submission === null && ((await navigated) || (await lateCommit));
+settling = false;
+if (moved)
   await primary.waitForLoadState("domcontentloaded", { timeout: ${call.settleMs} }).catch(() => undefined);
 primary.off("request", noteHop);
 primary.off("request", noteSent);
@@ -1504,6 +1529,11 @@ const settledTitle = await primary.title().catch(() => undefined);
 const controls = await pageControls().catch(() => null);
 const newAlerts =
   controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
+// The messages that showed and went again, on the document the click was on alone: a new document,
+// at any time before the controls were read, shows its own. A full list may leave out one that
+// still shows, so none is named beside it.
+const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
+const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
 return {
   submit: "clicked",
   ...(via === null ? {} : { via }),
@@ -1515,7 +1545,15 @@ return {
     ...(settled === undefined ? {} : { document: settled }),
     ...(typeof settledTitle === "string" ? { title: settledTitle } : {}),
   },
-  ...(controls === null ? {} : { controls: newAlerts === null ? controls : { ...controls, newAlerts } }),
+  ...(controls === null
+    ? {}
+    : {
+        controls: {
+          ...controls,
+          ...(newAlerts === null ? {} : { newAlerts }),
+          ...(passedAlerts.length === 0 ? {} : { passedAlerts }),
+        },
+      }),
 };`;
 };
 
