@@ -287,17 +287,39 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
 }
 
 /**
- * A known state the page shows, told by its control and address alone (`byControl`), a method
- * choice by its methods' controls (`byMethods`), an approval by its recorded origin (`byApproval`),
- * with its code typed by place into the row the page shows (`byPlace`), learned after the login's
- * own state of its look whose box is gone (`newer`, `matchState`), a hand-off on a page that
- * settled (`settled`, `arrive`), or as recorded.
+ * A known state the page shows, told by its control and address alone (`byControl`), in the main
+ * tab for a pop-up's (`inMainTab`), or after a send by one the last state led to
+ * (`ledToByControl`), a method choice by its methods' controls (`byMethods`), an approval by its
+ * recorded origin (`byApproval`), with its code typed by place into the row the page shows
+ * (`byPlace`), learned after the login's own state of its look whose box is gone (`newer`,
+ * `matchState`), a hand-off on a page that settled (`settled`, `arrive`), its look only as read on
+ * its top origin (`readsOn`), a learned look-alike of the state just acted in (`learnedAlike`),
+ * noted without its question (`askedHere`), a code state by its boxes right after a code was sent
+ * (`codeSent`), the first choice that holds back the state of the page's look (`firstChoice`), or
+ * as recorded.
  */
 type Shown = {
   readonly state: StateEntry;
   readonly inspection: AutofillInspection;
-  readonly by?: "control" | "methods" | "origin" | "row" | "newer" | "filled" | "settled";
+  readonly by?: keyof typeof shownBy;
 };
+/** The `reason` a `state` event names for each way a state is told other than as recorded. */
+const shownBy = {
+  control: "same_control",
+  mainTab: "main_tab_control",
+  ledTo: "led_to_control",
+  methods: "same_methods",
+  origin: "approval_origin",
+  row: "code_row",
+  newer: "newer_look_alike",
+  filled: "filled_boxes",
+  settled: "settled_page",
+  framed: "framed_host",
+  learned: "learned_look_alike",
+  asked: "any_question",
+  codeSent: "code_after_send",
+  choice: "first_choice",
+} as const;
 type Ended<V extends string> = { readonly ended: SignInStatesOutcome<V> };
 /**
  * What the state just acted in, showing again, asks of the replay: its press once more
@@ -593,7 +615,7 @@ const askedHere = <E extends YieldableError, V extends string, L extends Autofil
       if (typeof shown === "string") continue;
       const question = questionOf(shown);
       if (question === undefined ? answered.length === 0 : !answered.includes(question))
-        return { state, inspection: shown } satisfies Shown;
+        return { state, inspection: shown, by: "asked" } satisfies Shown;
     }
     return undefined;
   });
@@ -973,7 +995,8 @@ const learnedAlike = <E extends YieldableError, V extends string, L extends Auto
       // whose own press may have one sent could have the site send a second.
       if (types && allowed.sent && !takesCodeIn(run, next) && sendsOnPress(run, next)) continue;
       const shown = yield* shownOn(run, next, resolved(run, next.step));
-      if (typeof shown !== "string") return { state: next, inspection: shown } satisfies Shown;
+      if (typeof shown !== "string")
+        return { state: next, inspection: shown, by: "learned" } satisfies Shown;
     }
     return undefined;
   });
@@ -1137,7 +1160,8 @@ const byControl = <E extends YieldableError, V extends string, L extends Autofil
             if (moved.library.states[index]?.step.popup === undefined)
               steps[index] = withoutPopup(step);
         }
-        return { state: taken, inspection, by: "control" } satisfies Shown;
+        const by = moved === undefined ? "control" : "mainTab";
+        return { state: taken, inspection, by } satisfies Shown;
       }
     }
     return undefined;
@@ -1246,7 +1270,7 @@ const ledToByControl = <E extends YieldableError, V extends string, L extends Au
         hashless(inspection.url) &&
         at(inspection.page, state.step)
       )
-        return { state, inspection, by: "control" } satisfies Shown;
+        return { state, inspection, by: "ledTo" } satisfies Shown;
     }
     return undefined;
   });
@@ -1514,6 +1538,13 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     const taken = (state: StateEntry) =>
       state !== skip && (!codeSent || next.has(state.key) || (loose && takesCodeIn(run, state)));
     const candidates = states.filter((state) => told(state) && !held(state) && taken(state) && forLogin(run, state));
+    // A code state taken by its boxes alone, right after a code was sent.
+    const how = (state: StateEntry) =>
+      codeSent &&
+      !sameFingerprint(state, fingerprint) &&
+      !(inPopup(run, state) && next.has(state.key))
+        ? { by: "codeSent" as const }
+        : {};
     const alike = ranked(run, candidates, told, next, fingerprint);
     let refused: string | undefined;
     let returned: StateEntry | undefined;
@@ -1528,7 +1559,7 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
       const shown = yield* shownOn(run, state, resolved(run, state.step));
       if (typeof shown !== "string") {
         if (askedBefore(run, shown)) continue;
-        return { state, inspection: shown } satisfies Shown;
+        return { state, inspection: shown, ...how(state) } satisfies Shown;
       }
       refused ??= shown;
       pending ||= learned.includes(state);
@@ -1542,7 +1573,7 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
       const shown = yield* shownOn(run, state, resolved(run, state.step));
       if (typeof shown !== "string") {
         if (askedBefore(run, shown)) continue;
-        return { state, inspection: shown } satisfies Shown;
+        return { state, inspection: shown, ...how(state) } satisfies Shown;
       }
       refused ??= shown;
       pending = true;
@@ -1563,7 +1594,8 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
         const shown = yield* shownOn(run, state, resolved(run, state.step));
         if (typeof shown === "string") continue;
         if (yield* returnedTo(run, state)) back ??= state;
-        else if (!askedBefore(run, shown)) return { state, inspection: shown } satisfies Shown;
+        else if (!askedBefore(run, shown))
+          return { state, inspection: shown, by: "framed" } satisfies Shown;
       }
       run.admission = undefined;
       if (back !== undefined) return { returned: back };
@@ -1609,7 +1641,9 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
       : undefined;
     if (choice !== undefined) {
       const shown = yield* shownOn(run, choice, resolved(run, choice.step));
-      return typeof shown === "string" ? shown : ({ state: choice, inspection: shown } satisfies Shown);
+      return typeof shown === "string"
+        ? shown
+        : ({ state: choice, inspection: shown, by: "choice" } satisfies Shown);
     }
     if (candidates.length > 0 || !loose) return refused;
     // Each match by control looks only where the ones before it found none, the first as it was:
@@ -3675,24 +3709,7 @@ const walk = <E extends YieldableError, V extends string, L extends AutofillLogi
       yield* input.emit({
         stage: "state",
         state: arrived.state.key,
-        ...("by" in arrived && arrived.by !== undefined
-          ? {
-              reason:
-                arrived.by === "row"
-                  ? "code_row"
-                  : arrived.by === "newer"
-                    ? "newer_look_alike"
-                    : arrived.by === "methods"
-                      ? "same_methods"
-                      : arrived.by === "origin"
-                        ? "approval_origin"
-                        : arrived.by === "filled"
-                          ? "filled_boxes"
-                          : arrived.by === "settled"
-                            ? "settled_page"
-                            : "same_control",
-            }
-          : {}),
+        ...("by" in arrived && arrived.by !== undefined ? { reason: shownBy[arrived.by] } : {}),
       });
       // The site answered the press that was to have it send the code with an error: it couldn't.
       const refused = run.replay.firstCause.refused();
