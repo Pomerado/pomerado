@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { Browser, BrowserServer } from "playwright";
-import { Cause, Data, Effect, Exit, Fiber, Schema, type Scope } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Fiber, FiberId, Schema, type Scope } from "effect";
 import {
   CredentialReadBack,
   type CredentialKeyboard,
@@ -11,6 +11,7 @@ import type { Dispatch } from "../runtime/errors.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import {
   NativeWorkerAttach,
+  NativeWorkerLoaded,
   NativeWorkerOptions,
   NativeWorkerReply,
   NativeWorkerWarm,
@@ -62,8 +63,10 @@ export interface PlaywrightOptions {
   /**
    * Keeps one worker thread started, with its Playwright library loaded, for the next executor
    * opened with the same library, which then skips that load (most of an open over CDP). The spare
-   * is started as an executor takes the last one, holds no browser, and never keeps the process
-   * running.
+   * is started once the executor opened with this is ready, not while its own worker still loads,
+   * and only when the open succeeds; it holds no browser and never keeps the process running. A
+   * host that limits how many executors open at once can count the spare's load as part of an
+   * open by awaiting `prewarmPlaywrightSpare` after it, which waits for that same spare.
    */
   readonly warmSpare?: boolean;
   /**
@@ -353,6 +356,8 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
       } else if (reply.kind === "disconnected") {
         if (!owner.stopped)
           fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
+      } else if (reply.kind === "loaded") {
+        // A warm worker's library load, which a spare's own listener tracks.
       } else {
         if (owner.stopped) return;
         const complete = owner.pending.get(reply.id);
@@ -499,12 +504,22 @@ interface SpareWorker {
   readonly worker: Worker;
   /** The young generation limit it was started with, fixed for its life. */
   readonly youngGenerationMb: number | undefined;
+  /** Done once its library has loaded, or failed once it ended before that. */
+  readonly loaded: Deferred.Deferred<void, Error>;
+  /** How many `prewarmPlaywrightSpare` calls await its load; it holds the process while any do. */
+  waiters: number;
+  /** Whether an executor took it, which then holds the process through it. */
+  taken: boolean;
   ended: boolean;
-  readonly onEnd: () => void;
 }
 /** One spare per library, for executors opened with `warmSpare`. */
 const spareWorkers = new Map<PlaywrightLibrary, SpareWorker>();
 
+/**
+ * Starts the library's spare. It leaves the map when it ends, unless an executor took it or a
+ * newer spare replaced it first. Its `loaded` keeps tracking the load after an executor takes it,
+ * so a host awaiting the load learns of it either way.
+ */
 const startSpare = (library: PlaywrightLibrary, youngGenerationMb: number | undefined) => {
   const worker = startWorker(
     { warm: { library } } satisfies typeof NativeWorkerWarm.Encoded,
@@ -513,29 +528,57 @@ const startSpare = (library: PlaywrightLibrary, youngGenerationMb: number | unde
   const spare: SpareWorker = {
     worker,
     youngGenerationMb,
+    loaded: Deferred.unsafeMake<void, Error>(FiberId.none),
+    waiters: 0,
+    taken: false,
     ended: false,
-    onEnd: () => {
-      spare.ended = true;
-      if (spareWorkers.get(library) === spare) spareWorkers.delete(library);
-    },
   };
-  worker.on("error", spare.onEnd);
-  worker.on("exit", spare.onEnd);
+  const onMessage = (message: unknown) => {
+    if (!Schema.is(NativeWorkerLoaded)(message)) return;
+    worker.off("message", onMessage);
+    Deferred.unsafeDone(spare.loaded, Effect.void);
+  };
+  const end = (error: Error) => {
+    spare.ended = true;
+    if (spareWorkers.get(library) === spare) spareWorkers.delete(library);
+    // A no-op once the library has loaded.
+    Deferred.unsafeDone(spare.loaded, Effect.fail(error));
+  };
+  worker.on("message", onMessage);
+  worker.once("error", (cause) =>
+    end(new Error("Warm worker failed before its library loaded", { cause })),
+  );
+  worker.once("exit", (code) =>
+    end(new Error(`Warm worker exited (${code}) before its library loaded`)),
+  );
   worker.unref();
   spareWorkers.set(library, spare);
+  return spare;
+};
+
+/**
+ * The library's spare for `youngGenerationMb`: the one waiting or still loading with that limit,
+ * else a new one. A spare with another limit is ended unused, since it serves no executor opened
+ * with this one.
+ */
+const ensureSpare = (library: PlaywrightLibrary, youngGenerationMb: number | undefined) => {
+  const current = spareWorkers.get(library);
+  if (current !== undefined && !current.ended) {
+    if (current.youngGenerationMb === youngGenerationMb) return current;
+    void current.worker.terminate().catch(() => 0);
+  }
+  return startSpare(library, youngGenerationMb);
 };
 
 /**
  * The worker for an executor with `options`: the library's spare when one is waiting with the same
  * young generation limit, sent them as its attach message, else a new one started with them; a
- * spare with another limit is ended unused. With `warm`, a new spare starts after it, with the
- * executor's limit. A spare that fails to start only leaves the next executor to start its own: it
- * never fails this one. A spare whose library fails to load exits, which drops it before an
- * executor takes it.
+ * spare with another limit is ended unused. It starts no spare: an executor opened with
+ * `warmSpare` starts the next one once its worker is ready. A spare whose library fails to load
+ * exits, which drops it before an executor takes it.
  */
 const takeWorker = (
   options: typeof NativeWorkerOptions.Encoded,
-  warm: boolean,
   youngGenerationMb: number | undefined,
 ) => {
   const spare = spareWorkers.get(options.library);
@@ -543,24 +586,62 @@ const takeWorker = (
   const fits = spare !== undefined && !spare.ended && spare.youngGenerationMb === youngGenerationMb;
   // A spare is started for one limit and keeps it, so one for another limit only holds memory.
   if (spare !== undefined && !spare.ended && !fits) void spare.worker.terminate().catch(() => 0);
-  const worker = fits ? attachSpare(spare, options) : startWorker(options, youngGenerationMb);
-  if (warm)
-    try {
-      startSpare(options.library, youngGenerationMb);
-    } catch {
-      // The next executor starts its own worker instead.
-    }
-  return worker;
+  return fits ? attachSpare(spare, options) : startWorker(options, youngGenerationMb);
 };
 
-/** A spare an executor takes: no longer dropped when it ends, and sent the executor's options. */
+/** A spare an executor takes, out of the map already, and sent the executor's options. */
 const attachSpare = (spare: SpareWorker, options: typeof NativeWorkerOptions.Encoded) => {
-  spare.worker.off("error", spare.onEnd);
-  spare.worker.off("exit", spare.onEnd);
+  spare.taken = true;
   spare.worker.ref();
   spare.worker.postMessage({ kind: "attach", options } satisfies typeof NativeWorkerAttach.Encoded);
   return spare.worker;
 };
+
+/**
+ * Starts a warm spare for the next executor opened with `library` (`playwright` when absent) and
+ * `workerYoungGenerationMb`, as `warmSpare` leaves one, and waits until its Playwright library has
+ * loaded. With a spare for them already waiting or loading, it starts nothing and waits for that
+ * one. A host that limits how many executors open at once can call it before the first open, so
+ * that open skips the load, and await it after each open made with `warmSpare`, so the next
+ * spare's load counts against the same limit. It fails when the spare ends before its library
+ * loads; the ended spare is dropped, so the next call or open starts another. While a call waits,
+ * the spare keeps the process running, so a process with nothing else to do still sees the load
+ * finish. Once the last waiting call stops, resolved, failed or interrupted, the spare stays
+ * loading or loaded for the next open, unreferenced, so it never keeps the process running.
+ */
+export const prewarmPlaywrightSpare = (
+  options: Pick<PlaywrightOptions, "library" | "workerYoungGenerationMb"> = {},
+): Effect.Effect<void, Error> =>
+  Effect.gen(function* () {
+    const youngGenerationMb = yield* Effect.try({
+      try: () =>
+        options.workerYoungGenerationMb === undefined
+          ? undefined
+          : youngGenerationLimit(options.workerYoungGenerationMb),
+      catch: asError,
+    });
+    const library = yield* Schema.decodeUnknown(PlaywrightLibrary)(
+      options.library ?? "playwright",
+    ).pipe(Effect.mapError(() => new Error("library must be playwright or patchright")));
+    const spare = yield* Effect.try({
+      try: () => ensureSpare(library, youngGenerationMb),
+      catch: asError,
+    });
+    // The first waiter references the spare and the last one to stop waiting, however it stops,
+    // unreferences it, unless an executor took it meanwhile.
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        spare.waiters += 1;
+        if (spare.waiters === 1 && !spare.taken) spare.worker.ref();
+      }),
+      () => Deferred.await(spare.loaded),
+      () =>
+        Effect.sync(() => {
+          spare.waiters -= 1;
+          if (spare.waiters === 0 && !spare.taken) spare.worker.unref();
+        }),
+    );
+  });
 
 /**
  * Owns one native connection and context. A failed transport invalidates it without replay. Over
@@ -644,13 +725,21 @@ export const makePlaywrightExecutor = (
                   cdp: options.cdp.targetId === undefined ? {} : { targetId: options.cdp.targetId },
                 }),
           },
-          options.warmSpare === true,
           youngGenerationMb,
         ),
       catch: asError,
     });
     owner.worker = worker;
     const ready = yield* bindNativeWorker(owner, worker, startupTimeoutMs);
+    // The next spare loads only once this worker is ready, so an open never runs two loads at once.
+    // A failed open starts none: its cause may fail the next load too, and the next open starts its
+    // own worker. A spare that fails to start never fails this executor.
+    if (options.warmSpare === true)
+      try {
+        ensureSpare(library, youngGenerationMb);
+      } catch {
+        // The next executor starts its own worker instead.
+      }
     // A plain call takes one place; a typing watch or credential call takes them all and runs alone.
     const gate = yield* makeCallGate(callsAtOnce);
     const call = (payload: NativePayload, timeoutSec: number, graceSec?: number) =>

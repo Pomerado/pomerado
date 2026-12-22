@@ -40,6 +40,8 @@ export const NativeWorkerRequest = Schema.Union(
     across: Schema.optional(Schema.Array(CredentialTarget)),
   }),
 );
+/** A warm worker loaded its library; it may come before or after its attach message. */
+export const NativeWorkerLoaded = Schema.Struct({ kind: Schema.Literal("loaded") });
 export const NativeWorkerReply = Schema.Union(
   Schema.Struct({
     kind: Schema.Literal("ready"),
@@ -51,6 +53,7 @@ export const NativeWorkerReply = Schema.Union(
   }),
   /** The worker's own connection to a CDP-attached browser closed. */
   Schema.Struct({ kind: Schema.Literal("disconnected") }),
+  NativeWorkerLoaded,
   Schema.Struct({ kind: Schema.Literal("response"), id: Schema.String, value: Schema.Unknown }),
   Schema.Struct({ kind: Schema.Literal("failure"), id: Schema.String, error: Schema.String }),
   /** The call's code was still running at its `timeoutSec`. */
@@ -104,7 +107,8 @@ export const NativeWorkerOptions = Schema.Struct({
 });
 /**
  * A worker started before its browser is known (`PlaywrightOptions.warmSpare`): it loads its
- * library and waits for the one `NativeWorkerAttach` message that names the browser.
+ * library, answers `loaded`, and waits for the one `NativeWorkerAttach` message that names the
+ * browser.
  */
 export const NativeWorkerWarm = Schema.Struct({
   warm: Schema.Struct({ library: PlaywrightLibrary }),
