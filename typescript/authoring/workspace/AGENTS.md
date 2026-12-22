@@ -166,7 +166,7 @@ are still typed only where the host allows them.
 An `http:` address the request itself names is not encrypted. Look at it and read it like any
 other place the owner named. Before the tool first sends the caller's personal, tax or account
 details there, have it ask once a run with a declared `confirm` question that names the address,
-preferably as "http://forms.example.test is not encrypted, so others could read what is sent to
+preferably as "http://forms.example.com is not encrypted, so others could read what is sent to
 it. Send your details there anyway?", and stop on a no. Never send a sign-in value or a card
 there.
 
