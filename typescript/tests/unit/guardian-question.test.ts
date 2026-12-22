@@ -1283,7 +1283,7 @@ it("names no local, private or internal-only http origin", () => {
     "http://10.0.0.5",
     "http://172.20.0.1",
     "http://192.168.1.1:8080",
-    "http://db.internal",
+    "http://metadata.google.internal",
     "http://printer.local",
     "http://router.home.arpa",
     "http://intranet",
@@ -1293,7 +1293,7 @@ it("names no local, private or internal-only http origin", () => {
   for (const address of [
     "http://forms.example.net:8080",
     "http://93.184.215.14:8081",
-    "https://db.internal",
+    "https://metadata.google.internal",
   ])
     expect(named(address)).toStrictEqual([address]);
 });
