@@ -622,10 +622,10 @@ const learnedLater = async (
     appendSignInStates(recorded, { from: route[0], states: [later, { fingerprint: secret, step: passwordStep }], signedIn: marker }),
   ).library;
   expect(learned.states).toHaveLength(4);
-  return { route, library: learned, later: learned.states.at(-1)?.key };
+  return { route, library: learned };
 };
 
-test("a login whose route holds a state whose box the site renamed signs in by the look-alike learned after it", async ({ page }) => {
+test("a login whose route holds a state whose box the site renamed stops for a repair of its own, never taking the look-alike learned after it", async ({ page }) => {
   const box = { id: "username" };
   const sent = await serve(page, () => form(box.id));
   const identifier = await scanAt(page, "/login/identifier");
@@ -633,7 +633,7 @@ test("a login whose route holds a state whose box the site renamed signs in by t
   // same look, after the one this login's route holds.
   box.id = "login-name";
   const renamed = await scanAt(page, "/login/identifier");
-  const { route, library, later } = await learnedLater(
+  const { route, library } = await learnedLater(
     page,
     { fingerprint: identifier, step: identifierStep("#username") },
     { fingerprint: renamed, step: identifierStep("#login-name") },
@@ -641,10 +641,11 @@ test("a login whose route holds a state whose box the site renamed signs in by t
 
   sent.length = 0;
   await page.context().clearCookies();
+  // The login's own state no longer shows: it stops there, typing into no other login's state.
   const ended = await signIn(page, library, { states: route });
-  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
-  expect(ended.visited).toEqual([route[0], later, route[2]]);
-  expect(sent).toEqual(["/login/identifier", "/login/password"]);
+  expect(ended).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+  expect(ended.visited).toEqual([route[0]]);
+  expect(sent).toEqual([]);
 });
 
 test("a login whose route holds one of two forms on a page takes no other login's form drawn in its place", async ({ page }) => {

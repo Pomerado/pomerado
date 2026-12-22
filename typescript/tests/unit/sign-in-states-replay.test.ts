@@ -990,15 +990,16 @@ it("reads every marker in one call where the host can, and checks alone only one
   expect(checked).toContain("#profile");
 });
 
-it("takes another login's state by its own controls where the login's own state no longer shows", async () => {
+it("never takes another login's state by its control where the login's own state should show", async () => {
   const route = twoStorefronts.states.filter((state) => state.step.submit !== "#sign-in").map((state) => state.key);
-  // The page has the login's own state's whole look, but only the other state's control; then no
-  // state has the page's whole look, and the login's own state's control is gone.
-  for (const start of [{ ...storefront, buttons: ["#sign-in"] }, { ...both, labels: ["~"], buttons: ["#sign-in"] }]) {
-    const site = scriptedSite({ start, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
-    expect(await replay(site, twoStorefronts, { choices: { states: route } })).toMatchObject({ outcome: "signed_in" });
-    expect(site.clicks).toEqual(["#sign-in", "#continue", "#go"]);
-  }
+  // The page has the login's own state's whole look, but only the other state's control.
+  const ownLook = scriptedSite({ start: { ...storefront, buttons: ["#sign-in"] }, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+  expect(await replay(ownLook, twoStorefronts, { choices: { states: route } })).toMatchObject({ reason: "not_found" });
+  expect(ownLook.clicks).toEqual([]);
+  // No state has the page's whole look, and the login's own state's control is gone.
+  const relabeled = scriptedSite({ start: { ...both, labels: ["~"], buttons: ["#sign-in"] }, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+  expect(await replay(relabeled, twoStorefronts, { choices: { states: route } })).toMatchObject({ reason: "unknown_state" });
+  expect(relabeled.clicks).toEqual([]);
 });
 
 it("never takes another login's state by its control in place of the login's own that a choice of account the page never shows holds back", async () => {
@@ -3273,20 +3274,22 @@ const byEmail = { fingerprint: arrival(pick), step: stepAt("/pick", [], "#email"
 const picked = () =>
   scriptedSite({ start: emailScreen, pick }, (_at, clicked) => (clicked === "#continue" ? "pick" : "home"));
 
-it("goes on along the login's own route where known states share a look, before another login's", async () => {
+it("goes on along the login's own route where known states share a look, never another login's", async () => {
   // Another login's route was learned last and its press shows too.
   const library = libraryOf([emailState, byEmail], [emailState, byText]);
   const own = { states: [keyOf(emailState), keyOf(byEmail)] };
   const site = picked();
   expect(await replay(site, library, { choices: own })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#continue", "#email"]);
-  // Its own state no longer shows: once the page settled, another login's is taken by its own
-  // controls, as one whose press has the site send nothing the library knows of.
+  // Its own state no longer shows: it stops there as on a page it does not know, for a repair of
+  // its own to go on from, pressing no other login's.
   const gone = scriptedSite({ start: emailScreen, pick: { ...pick, buttons: ["#text"] } }, (_at, clicked) =>
     clicked === "#continue" ? "pick" : "home",
   );
-  expect(await replay(gone, library, { choices: own })).toMatchObject({ outcome: "signed_in" });
-  expect(gone.clicks).toEqual(["#continue", "#text"]);
+  const ended = await replay(gone, library, { choices: own });
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(ended.unknownState).toMatchObject({ after: keyOf(emailState) });
+  expect(gone.clicks).toEqual(["#continue"]);
 });
 
 it("acts in a login's own state with the dismiss of a look-alike that only adds one, along its own route", async () => {
