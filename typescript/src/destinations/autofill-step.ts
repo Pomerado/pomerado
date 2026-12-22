@@ -704,13 +704,15 @@ export type AutofillStepReport =
         | "none"
         | "page";
       /**
-       * The host clicked a submit that is `refused`: its guard stopped the submission as it fired,
-       * after the page's own handlers ran on the click, so what the step filled may have gone out.
+       * The host clicked a submit that is `refused` or `failed`: its guard stopped the submission as
+       * it fired, or the page stopped a script's click (`clickBehindConsent`) before the submit, after
+       * the page's own handlers ran on the click, so what the step filled may have gone out.
        */
       readonly clicked?: true;
       /**
-       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), or
-       * clicked through the site's own control laid over it (`click_layer`).
+       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), clicked
+       * through the site's own control laid over it (`click_layer`), or clicked by script behind a
+       * consent platform's banner (`behind_consent`).
        */
       readonly via?: "keyboard" | "click_layer" | "behind_consent";
       /**

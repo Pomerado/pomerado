@@ -233,7 +233,7 @@ for (const { name, answer, settleMs, alerts, newAlerts, passedAlerts } of [
   },
 ])
   test(`names apart ${name}`, async ({ page }) => {
-    expect(await answersInPlace(page, answer, { settleMs })).toEqual({ alerts, newAlerts, passedAlerts });
+    expect(await answersInPlace(page, answer, settleMs === undefined ? {} : { settleMs })).toEqual({ alerts, newAlerts, passedAlerts });
   });
 
 test("keeps the newest three of the messages that showed and went", async ({ page }) => {

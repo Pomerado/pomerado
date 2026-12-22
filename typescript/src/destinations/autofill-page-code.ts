@@ -850,18 +850,37 @@ const behindConsentCode = `(element) => {
   const stack = page.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2);
   const over = stack.slice(0, Math.max(0, stack.findIndex((node) => element.contains(node))));
   if (over.length === 0 || !over.every((node) => known(node) !== null && !known(node).contains(element))) return null;
-  const inside = (root) => [...root.querySelectorAll("*")].flatMap((node) => [node, ...(node.shadowRoot === null ? [] : inside(node.shadowRoot))]);
-  const all = inside(page);
-  const modals = all.filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
+  // The elements in a node, through open shadow roots, and through slots when they are asked for.
+  const inside = function* (root, slotted) {
+    for (const node of root.querySelectorAll("*")) {
+      yield node;
+      if (node.shadowRoot !== null) yield* inside(node.shadowRoot, slotted);
+      if (slotted && node.localName === "slot") yield* given(node);
+    }
+  };
+  const given = function* (slot) {
+    for (const node of slot.assignedElements()) {
+      yield node;
+      yield* own(node);
+    }
+  };
+  const own = function* (node) {
+    if (node.shadowRoot !== null) yield* inside(node.shadowRoot, true);
+    yield* inside(node, true);
+  };
+  const any = (nodes, test) => {
+    for (const node of nodes) if (test(node)) return true;
+    return false;
+  };
+  const modals = [...inside(page, false)].filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
   const seen = (node) => {
     const area = node.getBoundingClientRect();
     return area.width > 0 && area.height > 0 && node.checkVisibility({ visibilityProperty: true });
   };
   const asks = (modal) => {
-    const holds = (node) => within(node, (at) => at === modal) !== null;
-    if (holds(element) || known(modal) === modal) return false;
-    if (known(modal) !== null && all.some((node) => node.matches(${JSON.stringify(consentControls.join(", "))}) && holds(node))) return false;
-    return all.some((node) => seen(node) && holds(node));
+    if (within(element, (at) => at === modal) !== null || known(modal) === modal) return false;
+    if (known(modal) !== null && any(own(modal), (node) => node.matches(${JSON.stringify(consentControls.join(", "))}))) return false;
+    return seen(modal) || any(own(modal), seen);
   };
   if (modals.some(asks)) return null;
   let reached = false;
@@ -1514,14 +1533,19 @@ const pressSubmit = async () => {
 };
 // Clicks the submit by script when a consent platform's banner alone sits over it; false, having
 // clicked nothing, otherwise (behindConsentCode). Throws for a click the page stopped before the
-// submit, which its own code may have acted on, so it is neither clicked nor surely unsent. Only a
-// submit in the main frame, where the banner is.
+// submit, or whose call lost its answer, with "scripted" set: page code may have acted on it, so the
+// submit is neither clicked nor surely unsent. Only a submit in the main frame, where the banner is.
+let scripted = false;
 const clickBehindConsent = async () => {
   if (submitFrame !== primary.mainFrame()) return false;
   await submitHandle.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
   const navigates = nextNavigation();
+  scripted = true;
   const clicked = await submitHandle.evaluate(${behindConsentCode});
-  if (clicked === null) return false;
+  if (clicked === null) {
+    scripted = false;
+    return false;
+  }
   if (clicked === "stopped") throw new Error("The page stopped the click before the submit.");
   via = "behind_consent";
   navigated = navigates;
@@ -1582,7 +1606,7 @@ try {
       )
         return unwatched({ submit: "blocked", blockedBy, url: primary.url() });
     } catch {
-      if (!requested) return unwatched({ submit: "failed", url: primary.url() });
+      if (!requested) return unwatched({ submit: "failed", ...(scripted ? { clicked: true } : {}), url: primary.url() });
       late = true;
     }
   }

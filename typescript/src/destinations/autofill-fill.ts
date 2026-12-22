@@ -151,6 +151,8 @@ const FillAnswer = Schema.Union(
      * banner (`behind_consent`).
      */
     via: Schema.optional(Schema.Literal("keyboard", "click_layer", "behind_consent")),
+    /** A `failed` submit whose click by script ran, and page code may have acted on. */
+    clicked: Schema.optional(Schema.Literal(true)),
     /** A request other than a navigation left the page from a submit key's press on. */
     requestSent: Schema.optional(Schema.Literal(true)),
     url: Schema.String,
@@ -477,7 +479,9 @@ interface CallInput {
    * by script, once: for a host that replays a recorded sign-in, with nobody to name the banner's
    * own control as `dismiss`. The banner is never clicked. Any other cover still leaves the submit
    * `blocked`, and so does the banner where another modal dialog also shows, since that one may ask
-   * the person something. A page that ignores a script's click takes it as no submit.
+   * the person something: no later click of the fill's, nor a click again (`resubmitAutofillStep`),
+   * presses past any cover from the keyboard then. A page that ignores a script's click takes it as
+   * no submit.
    */
   readonly clickBehindConsent?: boolean;
 }
@@ -816,7 +820,7 @@ const sendWindow = (input: CallInput) =>
  * The step's submit call, judged against the controls as the host last judged them and guarded,
  * with `boxes`, the step's code boxes, each of which must hold exactly one character before the
  * click. `pressCovered`, on a click again only, presses the submit from the keyboard when another
- * element catches its click.
+ * element catches its click, never for a host that clicks behind a consent banner alone.
  */
 const submitCall = (
   input: CallInput,
@@ -836,7 +840,7 @@ const submitCall = (
         : configuredOrigins(input.inspection),
     codeBoxes: boxes,
     alertsBefore: input.countNewAlerts === true,
-    pressCovered,
+    pressCovered: pressCovered && input.clickBehindConsent !== true,
     clickBehindConsent: input.clickBehindConsent === true,
   });
 
@@ -1972,7 +1976,7 @@ const submitStep = (
             trusted: [input.inspection.siteOrigin, ...input.inspection.authenticationOrigins],
           });
     return {
-      ...filledReport(step, progress, answer.submit, answer.url),
+      ...filledReport(step, progress, answer.submit, answer.url, undefined, answer.clicked),
       ...(answer.via === undefined ? {} : { via: answer.via }),
       ...(answer.requestSent === true ? { requestSent: true as const } : {}),
       ...(navigated === undefined ? {} : { navigated }),

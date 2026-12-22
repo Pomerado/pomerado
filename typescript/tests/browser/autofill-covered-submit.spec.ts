@@ -3,6 +3,7 @@ import type { Page } from "playwright";
 import { Effect } from "effect";
 import { inspectAutofillStep, type AutofillStep } from "../../src/destinations/autofill-step.js";
 import { fillAutofillStep, resubmitAutofillStep } from "../../src/destinations/autofill-fill.js";
+import { maySend } from "../../src/destinations/autofill-refusal.js";
 import { hostKeyboard, hostPage } from "./autofill-host-page.js";
 
 // A fixed footer that sits over a sign-in form's Log In button catches the host's click, and has
@@ -72,10 +73,10 @@ const fill = async (page: Page, options: { readonly clickBehindConsent?: boolean
 };
 
 /** The host's click again of the blocked screen, sent again unchanged, typing nothing. */
-const clickAgain = async (page: Page) => {
+const clickAgain = async (page: Page, options: { readonly clickBehindConsent?: boolean } = {}) => {
   const { hosted, inspection } = await inspect(page);
   return Effect.runPromise(
-    resubmitAutofillStep({ step: signInStep, inspection, page: hosted, settleMs: 1_000 }),
+    resubmitAutofillStep({ step: signInStep, inspection, page: hosted, settleMs: 1_000, ...options }),
   );
 };
 
@@ -208,16 +209,35 @@ document.getElementById("log-in").addEventListener("click", post);`,
     expect(await page.evaluate(() => sessionStorage.getItem("covers"))).toBeNull();
   });
 
-test("a page that stops the click before Log In: a fill told to click behind a banner reports it failed, never clicked", async ({
-  page,
-}) => {
-  const received = await serve(
+// The page's own code may send the form on a click it stops, so the host never takes it as unsent.
+for (const { name, act, sent } of [
+  { name: "does nothing more", act: "", sent: 0 },
+  { name: "posts the form", act: "post();", sent: 1 },
+  { name: "submits the form", act: 'document.querySelector("form").requestSubmit();', sent: 1 },
+  {
+    name: "clicks Log In a moment later",
+    act: 'setTimeout(() => { stopping = false; document.getElementById("log-in").click(); }, 50);',
+    sent: 1,
+  },
+])
+  test(`a page that stops the click before Log In and ${name}: a fill told to click behind a banner says it may have sent, never that it clicked`, async ({
     page,
-    `document.getElementById("footer").remove();${banner}window.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); }, true);`,
-  );
-  expect(await fill(page, { clickBehindConsent: true })).toMatchObject({ outcome: "filled", submit: "failed" });
-  expect(received).toEqual([]);
-});
+  }) => {
+    const received = await serve(
+      page,
+      `document.getElementById("footer").remove();${banner}${post}let stopping = true;
+window.addEventListener("click", (event) => {
+  if (!stopping) return;
+  event.preventDefault();
+  event.stopPropagation();
+  ${act}
+}, true);`,
+    );
+    const report = await fill(page, { clickBehindConsent: true });
+    expect(report).toMatchObject({ outcome: "filled", submit: "failed", clicked: true });
+    expect(maySend(report)).toBe(true);
+    await expect.poll(() => received.length).toBe(sent);
+  });
 
 test("a submit nothing covers is clicked by the mouse, by a fill told to click behind a banner too", async ({ page }) => {
   const received = await serve(
@@ -365,4 +385,17 @@ field.addEventListener("keydown", (event) => { if (event.key === "Escape") field
   );
   expect(await run(bannered)).toMatchObject({ outcome: "filled", submit: "blocked", blockedBy: { tag: "div" } });
   expect(unsent).toEqual([]);
+});
+
+test("new terms over Log In: a host told to click behind a cookie banner sends nothing on a click again either", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `document.getElementById("footer").remove();${cover('<div role="dialog" aria-modal="true" STYLE>Our terms changed <button>I agree</button></div>', 10)}`,
+  );
+  const blocked = { outcome: "filled", submit: "blocked" };
+  expect(await fill(page, { clickBehindConsent: true })).toMatchObject(blocked);
+  expect(await clickAgain(page, { clickBehindConsent: true })).toMatchObject(blocked);
+  expect(received).toEqual([]);
 });
