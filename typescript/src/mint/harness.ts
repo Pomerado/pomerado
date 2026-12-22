@@ -3981,15 +3981,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         ) {
           const path = error.screening?.path ?? "the source";
           const placeholder = error.reason === "session_token_placeholder";
+          const tokens = error.screening?.tokens ?? [];
+          const route =
+            'from the response, cookie or page that issues it (src/tool-http.mjs reads a cookie with http.readStorage and area "cookie")';
           return reply(
             error.code,
             error.reason,
-            { path: error.screening?.path, section: error.screening?.section },
+            {
+              path: error.screening?.path,
+              section: error.screening?.section,
+              tokens: error.screening?.tokens,
+            },
             placeholder
-              ? `Not published: ${path} still reads [session token withheld] where an earlier release withheld a live token, so it no longer matches what ran. Do not paste a token back in: edit the source to read the token at run time from the response, cookie or page that issues it, then call finish_build again; the existing example and result remain recorded.`
+              ? `Not published: ${path} still reads [session token withheld] where an earlier release withheld a live token, so it no longer matches what ran. Do not paste a token back in: edit the source to read the token at run time ${route}, then call finish_build again; the existing example and result remain recorded.`
               : error.screening?.section === "loginUrl"
                 ? "Not published: the login URL holds a literal session token observed during sign-in. Run authenticate again with the site's stable sign-in page URL, without the token, then call finish_build again with the same executionId. The host keeps the URL unchanged for your HTTP work and does not end this build."
-                : `Not published: ${path} holds a literal session token from captures/session-tokens.json. Published code never contains a token. Edit the source to read the token at run time from the response, cookie or page that issues it, then call finish_build again; the existing example and result remain recorded. Your workspace keeps the token for your own HTTP work. If the file is src/tool-http.mjs, run its live test again first, because the edit invalidates the last one.`,
+                : `Not published: ${path} holds a literal session token from captures/session-tokens.json${tokens.length === 0 ? "" : `: the value of ${tokens.join(", ")}`}. Published code never contains a token. Edit the source to read the token at run time ${route}, then call finish_build again; the existing example and result remain recorded. Your workspace keeps the token for your own HTTP work. If the file is src/tool-http.mjs, run its live test again first, because the edit invalidates the last one.`,
           );
         }
         if (error.reason === "confirm_action_unmatched")
