@@ -124,6 +124,8 @@ it.each([
                   ],
                 }),
           call("report_blocked", { reason, explanation }, "after"),
+          // A plain no's first report goes back once.
+          call("report_blocked", { reason, explanation }, "again"),
         ][index] ?? prose("Stopping."),
       reason === "owner_declined"
         ? {
@@ -5176,4 +5178,58 @@ it("refuses to read a no to a proposed narrowing as owner_declined or owner_ende
   expect(JSON.stringify(f.requests[2]?.input.at(-1))).toContain("owner_kept_going");
   expect(JSON.stringify(f.requests[3]?.input.at(-1))).toContain("owner_kept_going");
   expect(outcome).not.toHaveProperty("blocked");
+});
+
+// A no to one step refuses that step, not the build: the first report that stands only on it goes
+// back to finish without the step or ask for an alternative, and the next report stands.
+it.each(["owner_declined", "policy"] as const)(
+  "sends a build's first %s report on a plain no back once, then ends as owner_declined",
+  async (reason) => {
+    const explanation = "The owner declined replacing the saved email.";
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", {
+            questions: [{ id: "replace", type: "confirm", prompt: "Replace the saved email?" }],
+          }),
+          call("report_blocked", { reason, explanation }, "first"),
+          call("report_blocked", { reason, explanation }, "second"),
+        ][index] ?? prose("Stopping."),
+      {
+        askInput: () =>
+          Effect.succeed({ replace: { type: "confirm", value: { confirmed: false } } }),
+      },
+    );
+    const outcome = await f.run();
+    expect(resultOf(f.requests[2], "first")).toMatchObject({
+      status: "blocked_refused",
+      reason: "owner_declined_step",
+      instruction: expect.stringContaining("Never take that step."),
+    });
+    expect(f.requests).toHaveLength(3);
+    expect(outcome).toMatchObject({
+      build: "incomplete",
+      blocked: { reason: "owner_declined", explanation },
+      stopReason: "owner_declined",
+    });
+  },
+);
+
+// A no to going on at all is the owner's choice to end the build, so its report never goes back.
+it("ends at once as owner_ended on a no to going on at all", async () => {
+  const explanation = "The owner chose not to go on.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "go_on", type: "confirm", prompt: "Go on with this build?" }],
+        }),
+        call("report_blocked", { reason: "owner_ended", explanation }),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: () => Effect.succeed({ go_on: { type: "confirm", value: { confirmed: false } } }),
+    },
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "owner_ended", explanation } });
+  expect(f.requests).toHaveLength(2);
 });

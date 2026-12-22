@@ -43,7 +43,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "publication",
   ],
   [
-    "c35dc2d1448dfc0b1c05984963eafacfcdd13373b37933d83131be19624555ed",
+    "ccd6fd9386316b30a2c4e967e9a22ff42f838bf4ce5477347935395fabbf4f3e",
     "workspace/AGENTS.md",
   ],
   [
@@ -81,7 +81,7 @@ exports[`renders the search URL fast path only when a host turns it on 1`] = `
     "search",
   ],
   [
-    "79e9ead9cf7ec05be3ce38cc3a18dcd1377d8d6b991721e4454f9761a957f30a",
+    "6d8dbbf654e555c05b46f28f39d7fb4f32d29c964ae4928b1a595834bcc6570c",
     "workspace/AGENTS.md",
   ],
 ]
