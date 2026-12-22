@@ -6,8 +6,9 @@ import type { PendingExecution } from "./review.js";
  * the requested work lives, such as their own tenant or instance of a product on another
  * registrable domain than its marketing or login site. Guardian reviews work there like work on
  * the site (`trusted_authority.ownerNamedOrigins`). An http address counts only where the requested
- * intent itself names it, on the site's own host too, and Guardian then allows personal details sent
- * there only after the owner's yes to a question that names it as unencrypted.
+ * intent itself names it, and on the site's own domain never in a signed-in session, whose cookies
+ * it could send unencrypted. Guardian allows personal details sent to one only after the owner's yes
+ * to a question that names it as unencrypted.
  *
  * The owner's words count: `requestedIntent` (the intent as the owner submitted it) and every
  * answer in `answeredQuestions`, its text, the option labels the owner picked, their own option
@@ -20,7 +21,10 @@ import type { PendingExecution } from "./review.js";
  * every caller computes the same list from the same pending review.
  */
 export const ownerNamedOrigins = (
-  pending: Pick<PendingExecution, "requestedIntent" | "answeredQuestions" | "allowedOrigins">,
+  pending: Pick<
+    PendingExecution,
+    "requestedIntent" | "answeredQuestions" | "allowedOrigins" | "mintContext"
+  >,
 ): readonly string[] => {
   const { requestedIntent = "", answeredQuestions = [], allowedOrigins } = pending;
   const answered = answeredQuestions.flatMap(({ answer, other, note }): readonly string[] => [
@@ -34,6 +38,11 @@ export const ownerNamedOrigins = (
     ...(other === undefined ? [] : [other]),
     ...(note === undefined ? [] : [note]),
   ]);
+  const signedIn = pending.mintContext?.session === "signed_in";
+  const onSiteDomain = (url: URL) => {
+    const secure = new URL(url.href.replace(/^http:/u, "https:"));
+    return allowedOrigins.some((origin) => sameSite(origin, secure));
+  };
   const named = new Set<string>();
   for (const [index, text] of [requestedIntent, ...answered].entries())
     for (const [match] of text.matchAll(/https?:\/\/[^\s"'`<>()[\]{}]+/giu)) {
@@ -41,7 +50,7 @@ export const ownerNamedOrigins = (
       const url = URL.parse(match.replace(/[.,;:!?]+$/u, ""));
       if (
         url !== null &&
-        (url.protocol === "https:" || index === 0) &&
+        (url.protocol === "https:" || (index === 0 && !(signedIn && onSiteDomain(url)))) &&
         !allowedOrigins.some((origin) => origin === url.origin || sameSite(origin, url))
       )
         named.add(url.origin);

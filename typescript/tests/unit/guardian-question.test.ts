@@ -1250,3 +1250,21 @@ it("takes an http origin as owner-named only where the request itself names it",
   expect(named("Request my invoice.", "http://forms.example.net/new")).toStrictEqual([]);
   expect(named("Read http://127.0.0.1:4000/orders.")).toStrictEqual([]);
 });
+
+it("names no http origin on the site's own domain in a signed-in session", () => {
+  const named = (session: "signed_in" | "signed_out") =>
+    ownerNamedOrigins({
+      requestedIntent:
+        "Check my orders on http://www.example.com, then use http://forms.example.net/new.",
+      allowedOrigins: ["https://shop.example.com"],
+      mintContext: {
+        repeatableRead: true,
+        operationSources: [],
+        browser: "active",
+        session,
+        executions: [],
+      },
+    });
+  expect(named("signed_in")).toStrictEqual(["http://forms.example.net"]);
+  expect(named("signed_out")).toStrictEqual(["http://www.example.com", "http://forms.example.net"]);
+});

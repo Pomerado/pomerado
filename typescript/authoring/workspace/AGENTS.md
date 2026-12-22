@@ -163,12 +163,14 @@ On an off-site place nobody named, Guardian allows navigation and read-only disc
 the task, but escalates a write there or sending the caller's input or answers there. Credentials
 are still typed only where the host allows them.
 
-An `http:` address the request itself names is not encrypted. Look at it and read it like any
-other place the owner named. Before the tool first sends the caller's personal, tax or account
-details there, have it ask once a run with a declared `confirm` question that names the address,
-preferably as "http://forms.example.com is not encrypted, so others could read what is sent to
-it. Send your details there anyway?", and stop on a no. Never send a sign-in value or a card
-there.
+An `http:` address is not encrypted. Prefer the page's `https:` version where the site has one, and
+never open an `http:` address on the site's own domain in a signed-in session. The caller's
+personal, tax or account details go only to an `http:` address the request itself names. An answer
+can't name one, so don't ask for it. Before the tool first sends them, have it ask once a run with
+a declared `confirm` question that names the exact origin, its port included, preferably as
+"http://forms.example.com is not encrypted, so others could read what is sent to it. Send your
+details there anyway?", and stop on a no. Never send a sign-in value, a login's username included,
+or a card there.
 
 Read-only exploration can inspect the retained page, enter non-secret search terms and
 try transient filters before the requested input appears in the URL or a selected option.
