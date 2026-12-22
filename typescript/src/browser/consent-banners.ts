@@ -42,3 +42,12 @@ export const consentCovers: readonly string[] = [
   ...consentBanners.map(({ banner }) => banner),
   ...consentLayers,
 ];
+
+/**
+ * The platforms' own controls in their banners. A dialog inside a banner's container is the
+ * platform's own only when it holds one: any other there is the site's, with a question of its own.
+ */
+export const consentControls: readonly string[] = [
+  ...consentBanners.map(({ reject }) => reject),
+  "#onetrust-accept-btn-handler",
+];

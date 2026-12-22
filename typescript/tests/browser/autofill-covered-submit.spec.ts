@@ -55,7 +55,7 @@ const inspect = async (page: Page) => {
   return { hosted, inspection };
 };
 
-const fill = async (page: Page, options: { readonly pressBehindConsent?: boolean } = {}) => {
+const fill = async (page: Page, options: { readonly clickBehindConsent?: boolean } = {}) => {
   const { hosted, inspection } = await inspect(page);
   const { keyboard } = await hostKeyboard(page);
   return Effect.runPromise(
@@ -129,30 +129,111 @@ const noted = `addEventListener("click", (event) => {
   if (event.target.id !== "log-in") sessionStorage.setItem("covers", "clicked");
 }, true);`;
 const banner = cover('<div id="onetrust-banner-sdk" role="dialog" STYLE>We use cookies <button>Accept all</button></div>', 10);
-/** Sends the form by the page's own script and leaves it on the page, so a second press would send it again. */
+/** Sends the form by the page's own script and leaves it on the page, so a second click would send it again. */
 const inPlace = `document.querySelector("form").addEventListener("submit", (event) => {
   event.preventDefault();
   void fetch("/session", { method: "POST", body: new URLSearchParams(new FormData(event.target)) });
 });`;
 
+/** Posts the form by the page's own script. */
+const post = 'const post = () => void fetch("/session", { method: "POST", body: new URLSearchParams(new FormData(document.querySelector("form"))) });';
+/** A banner that keeps focus on its own Accept while it shows. */
+const trapped = (when: string) => `${banner}
+const accept = document.querySelector("#onetrust-banner-sdk button");
+const keep = () => accept.focus();
+${when}`;
+
 for (const { name, script } of [
   { name: "", script: banner },
-  { name: ", whose form stays on the page", script: banner + inPlace },
+  { name: "whose form stays on the page", script: banner + inPlace },
+  {
+    name: "on a page whose Enter clicks Log In too",
+    script: `${banner}${inPlace}document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") document.getElementById("log-in").click();
+});`,
+  },
+  {
+    name: "on a page that posts on Enter and on a click",
+    script: `${banner}${post}document.addEventListener("keypress", (event) => { if (event.key === "Enter") post(); });
+document.getElementById("log-in").addEventListener("click", (event) => { event.preventDefault(); post(); });`,
+  },
+  {
+    name: "whose Log In posts on a key and on a click",
+    script: `${banner}${post}for (const type of ["keydown", "click"]) document.getElementById("log-in").addEventListener(type, (event) => {
+  if (type === "click") event.preventDefault();
+  post();
+});`,
+  },
+  {
+    name: "whose banner takes focus back at once",
+    script: trapped('document.addEventListener("focusin", (event) => { if (event.target.id === "log-in") queueMicrotask(keep); });'),
+  },
+  {
+    name: "whose banner takes focus back a moment later",
+    script: trapped('document.addEventListener("focusin", (event) => { if (event.target.id === "log-in") setTimeout(keep, 0); });'),
+  },
+  {
+    name: "whose banner takes focus back on a key",
+    script: trapped('window.addEventListener("keydown", (event) => { if (event.target.id === "log-in") keep(); }, true);'),
+  },
+  {
+    name: "whose form cancels Enter",
+    script: `${banner}document.querySelector("form").addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); });`,
+  },
+  {
+    name: "whose Log In is a div that hears only a click",
+    script: `${banner}${post}document.getElementById("log-in").outerHTML = '<div id="log-in" role="button" tabindex="0">Log In</div>';
+document.getElementById("log-in").addEventListener("click", post);`,
+  },
+  {
+    name: "whose banner holds its own dialog",
+    script: cover(
+      '<div id="onetrust-banner-sdk" STYLE><div role="alertdialog" aria-modal="true">We use cookies <button id="onetrust-accept-btn-handler">Accept all</button></div></div>',
+      10,
+    ),
+  },
 ])
-  test(`a cookie banner of a consent platform over Log In${name}: a fill told so presses it from the keyboard, sends once and clicks nothing on the banner`, async ({
+  test(`a consent platform's banner over Log In ${name}: a fill told so clicks Log In itself, sends once and clicks nothing on the banner`, async ({
     page,
   }) => {
     const received = await serve(page, `document.getElementById("footer").remove();${noted}${script}`);
-    expect(await fill(page, { pressBehindConsent: true })).toMatchObject({
+    expect(await fill(page, { clickBehindConsent: true })).toMatchObject({
       outcome: "filled",
       fields: filled,
       submit: "clicked",
-      via: "keyboard",
+      via: "behind_consent",
     });
     await page.waitForTimeout(1_000);
     expect(received).toEqual([{ username, password }]);
     expect(await page.evaluate(() => sessionStorage.getItem("covers"))).toBeNull();
   });
+
+test("a page that stops the click before Log In: a fill told to click behind a banner reports it failed, never clicked", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `document.getElementById("footer").remove();${banner}window.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); }, true);`,
+  );
+  expect(await fill(page, { clickBehindConsent: true })).toMatchObject({ outcome: "filled", submit: "failed" });
+  expect(received).toEqual([]);
+});
+
+test("a submit nothing covers is clicked by the mouse, by a fill told to click behind a banner too", async ({ page }) => {
+  const received = await serve(
+    page,
+    'document.getElementById("footer").remove();document.getElementById("log-in").addEventListener("click", (event) => { if (!event.isTrusted) event.preventDefault(); });',
+  );
+  const report = await fill(page, { clickBehindConsent: true });
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(report).not.toHaveProperty("via");
+  expect(received).toEqual([{ username, password }]);
+});
+
+/** A place at the top of the page, over the banner and away from Log In. */
+const corner = 'style="position:fixed;top:0;left:0;width:200px;height:60px;z-index:20;background:#fff"';
+const aside = (inner: string) =>
+  `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(inner.replace("AT", corner))});`;
 
 // What a person has to answer is never sent past, with a cookie banner over it or beside it too.
 for (const { name, script } of [
@@ -169,13 +250,31 @@ for (const { name, script } of [
     script: cover('<div STYLE><iframe title="Verify you are human"></iframe></div>', 5) + banner,
   },
   {
+    name: "a cookie banner, beside a question away from it,",
+    script: `${banner}${aside('<div role="dialog" AT>Are you over 18? <button>Yes</button></div>')}`,
+  },
+  {
+    name: "a cookie banner, beside a question in a shadow root,",
+    script: `${banner}const host = document.createElement("div");
+document.body.append(host);
+host.attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(`<div role="dialog" aria-modal="true" ${corner}>Our terms changed <button>I agree</button></div>`)};`,
+  },
+  {
+    name: "a cookie banner, beside a question whose wrapper has no box,",
+    script: `${banner}${aside('<div aria-modal="true" style="display:contents"><div AT>Our terms changed <button>I agree</button></div></div>')}`,
+  },
+  {
+    name: "a cookie banner that holds a question of the site's",
+    script: `${banner}document.getElementById("onetrust-banner-sdk").insertAdjacentHTML("beforeend", '<div role="dialog" aria-modal="true">Are you over 18? <button>Yes</button></div>');`,
+  },
+  {
     name: "a notice that only speaks of cookies",
     script: cover('<div class="cookie-notice" STYLE>We use cookies and changed our terms <button>Accept</button></div>', 10),
   },
 ])
-  test(`${name} over Log In: a fill told to press behind a cookie banner sends nothing`, async ({ page }) => {
+  test(`${name} over Log In: a fill told to click behind a cookie banner sends nothing`, async ({ page }) => {
     const received = await serve(page, `document.getElementById("footer").remove();${script}`);
-    expect(await fill(page, { pressBehindConsent: true })).toMatchObject({ outcome: "filled", submit: "blocked" });
+    expect(await fill(page, { clickBehindConsent: true })).toMatchObject({ outcome: "filled", submit: "blocked" });
     expect(received).toEqual([]);
   });
 

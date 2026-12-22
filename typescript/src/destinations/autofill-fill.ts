@@ -146,10 +146,11 @@ const FillAnswer = Schema.Union(
     /** `disabled`: the submit was disabled, so the call clicked nothing. */
     submit: Schema.Literal("clicked", "failed", "disabled", "none"),
     /**
-     * A `clicked` submit the call pressed from the keyboard, or clicked through the site's own
-     * control laid over it with its name (`click_layer`).
+     * A `clicked` submit the call pressed from the keyboard, clicked through the site's own control
+     * laid over it with its name (`click_layer`), or clicked by script behind a consent platform's
+     * banner (`behind_consent`).
      */
-    via: Schema.optional(Schema.Literal("keyboard", "click_layer")),
+    via: Schema.optional(Schema.Literal("keyboard", "click_layer", "behind_consent")),
     /** A request other than a navigation left the page from a submit key's press on. */
     requestSent: Schema.optional(Schema.Literal(true)),
     url: Schema.String,
@@ -472,13 +473,13 @@ interface CallInput {
    */
   readonly countNewAlerts?: boolean;
   /**
-   * Whether a submit that a known consent platform's cookie banner alone covers is pressed from the
-   * keyboard, once, in place of the click the banner would catch: for a host that replays a
-   * recorded sign-in, with nobody to name the banner's own control as `dismiss`. The banner is
-   * never clicked. Any other cover still leaves the submit `blocked`, and so does the banner where
-   * another modal dialog also shows, since that one may ask the person something.
+   * Whether a submit whose click a known consent platform's cookie banner caught is clicked itself
+   * by script, once: for a host that replays a recorded sign-in, with nobody to name the banner's
+   * own control as `dismiss`. The banner is never clicked. Any other cover still leaves the submit
+   * `blocked`, and so does the banner where another modal dialog also shows, since that one may ask
+   * the person something. A page that ignores a script's click takes it as no submit.
    */
-  readonly pressBehindConsent?: boolean;
+  readonly clickBehindConsent?: boolean;
 }
 
 interface FillInput extends CallInput {
@@ -836,7 +837,7 @@ const submitCall = (
     codeBoxes: boxes,
     alertsBefore: input.countNewAlerts === true,
     pressCovered,
-    pressBehindConsent: input.pressBehindConsent === true,
+    clickBehindConsent: input.clickBehindConsent === true,
   });
 
 /**

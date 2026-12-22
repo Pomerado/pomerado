@@ -710,7 +710,8 @@ export const noteRefill = (state: AutofillSignInState, slot: RefillSlot = "passw
  * Records what a fill did once it returns: a field it did not fill is not held as filled, nor a
  * saved security answer typed, a step that reached nothing leaves the recipe, a step the host
  * clicked records it, with `submitVia` when it pressed the submit from the keyboard or clicked
- * through the site's own control over it, a code screen that closed in place before the host
+ * through the site's own control over it (a consent banner over it is no part of the screen, so a
+ * click behind one records none), a code screen that closed in place before the host
  * clicked anything (`closedInPlace`) records no submit or submit key, as the page sends it, or, on
  * a sign-in that keeps it (`recordsPageSends`), keeps it marked `pageSends`, and one whose click
  * another element caught is the open sign-in's `blocked` screen. Returns whether anything reached
@@ -739,7 +740,9 @@ export const recordStep = (
     state.steps[state.steps.length - 1] = {
       ...last,
       submittedBy: "host",
-      ...(stepReport.outcome === "filled" && stepReport.via !== undefined
+      ...(stepReport.outcome === "filled" &&
+      stepReport.via !== undefined &&
+      stepReport.via !== "behind_consent"
         ? { submitVia: stepReport.via }
         : {}),
     };
