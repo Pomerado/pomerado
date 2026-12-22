@@ -77,6 +77,15 @@ describe("parseHtml", () => {
     expect(listing?.text()).toBe("In stock Ships today $10 123 Main St Springfield");
   });
 
+  it("selects the siblings after a node on a wide, deep page in linear time", () => {
+    const document = parseHtml(`${"<div>".repeat(200)}<ul>${"<li>x</li>".repeat(20_000)}</ul>`);
+    const started = performance.now();
+    expect(document.selectOne("li")?.select("~ li")).toHaveLength(19_999);
+    // A quadratic pass over the siblings and their ancestors takes tens of seconds here; a linear
+    // one, well under a second.
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
   it("has no title when the page has none", () => {
     expect(parseHtml("<p>Hello</p>").title()).toBeUndefined();
   });
