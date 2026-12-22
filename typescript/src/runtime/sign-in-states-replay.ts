@@ -1525,9 +1525,11 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     const next = nextKeys(run, after);
     const learned = learnedNext(run, after);
     const codeSent = sent && showsCode(fingerprint);
+    const looks = (state: StateEntry) =>
+      sameFingerprint(state, fingerprint) && (fingerprint.message === undefined || !untold(state));
     // In place, a state in a pop-up where the route leads is told by its controls, not the look.
     const shows = (state: StateEntry) =>
-      ((sameFingerprint(state, fingerprint) && (fingerprint.message === undefined || !untold(state))) ||
+      (looks(state) ||
         (inPopup(run, state) && next.has(state.key)) ||
         (codeSent && loose && takesCodeIn(run, state) && sameBoxes(state, fingerprint, true))) &&
       (after !== undefined || run.input.inPlace !== true || leadsToNewMarker(run, state));
@@ -1540,9 +1542,7 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     const candidates = states.filter((state) => told(state) && !held(state) && taken(state) && forLogin(run, state));
     // A code state taken by its boxes alone, right after a code was sent.
     const how = (state: StateEntry) =>
-      codeSent &&
-      !sameFingerprint(state, fingerprint) &&
-      !(inPopup(run, state) && next.has(state.key))
+      codeSent && !looks(state) && !(inPopup(run, state) && next.has(state.key))
         ? { by: "codeSent" as const }
         : {};
     const alike = ranked(run, candidates, told, next, fingerprint);
