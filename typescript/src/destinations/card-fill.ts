@@ -58,9 +58,12 @@ export interface CardFillFields {
   readonly savedCard?: SavedCardShown | undefined;
 }
 
-/** A card saved on the site as its checkout shows it: its brand and last four digits. */
+/**
+ * A card saved on the site as its checkout shows it: its last four digits and, when the checkout
+ * names it, its brand.
+ */
 export interface SavedCardShown {
-  readonly brand: string;
+  readonly brand?: string | undefined;
   readonly last4: string;
 }
 

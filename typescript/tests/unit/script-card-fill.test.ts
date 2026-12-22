@@ -287,9 +287,10 @@ describe("a script's card questions and fillCard", () => {
     savedCard: { brand: "Visa", last4: "1002" },
   };
   const savedCardCodeRefusal =
-    "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step, with savedCard, the saved card's brand and last four as the page shows them.";
+    "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step, with savedCard, the saved card's last four and any brand as the page shows them.";
   it.each<[string, unknown, { called: boolean; message?: string }]>([
     ["only the security code's field", codeOnly, { called: true }],
+    ["only the security code's field, with the saved card's last four alone", { ...codeOnly, savedCard: { last4: "1002" } }, { called: true }],
     ["only the security code's field, with no saved card", { ...codeOnly, savedCard: undefined }, { called: false, message: savedCardCodeRefusal }],
     ["every card field", slots, { called: false, message: savedCardCodeRefusal }],
     [
