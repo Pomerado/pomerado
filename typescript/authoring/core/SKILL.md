@@ -1246,6 +1246,11 @@ compares with `sameText`, and choosing among results follows the proper-noun rul
 product or catalog search the product-search rule above, since this loose match also accepts
 another record whose name adds or drops a word, such as Bay Diner for Big Bay Diner.
 
+Any other tie of text one page shows to text another page shows for the same thing, such as a
+title or name, compares with `sameText` from `pomerado/runtime`, and an address as the address
+rule above says, never with equality or decoding of your own: pages can write the same text with
+different character references, accents, apostrophes or spacing.
+
 Target identity guards, effect authority and semantic completion are separate.
 A dispatched click is not completed work. Missing completion after a possible
 write, login or other consequential effect requires reconciliation before repeating

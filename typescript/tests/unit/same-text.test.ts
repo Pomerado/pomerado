@@ -114,6 +114,47 @@ it("drops characters that never show, as normalizeText does", () => {
   expect(sameText("Jo\u00ADhn Smith", "\uFEFFJohn\u2060 Smith")).toBe(true);
 });
 
+it("reads text two pages write differently alike: character references, Unicode forms, apostrophes, spacing", () => {
+  expectEach(
+    [
+      ["L&#39;&eacute;t&eacute; au jardin", "L’été au jardin"],
+      ["L&#x27;&Eacute;T&Eacute; AU JARDIN", "l'été au jardin"],
+      ["Caf&#233; cr&egrave;me", "Café crème"],
+      ["Na&iuml;ve&nbsp;Art", "Naïve Art"],
+      ["Joe&rsquo;s Diner", "Joe's Diner"],
+      ["Pens &amp; Pencils", "Pens & Pencils"],
+      ["Pens &amp; Pencils", "pens and pencils"],
+      ["&amp;", "&"],
+      ["Fran&ccedil;ois &amp; Fils", "François & Fils"],
+      // A decomposed accent reads as the composed one.
+      ["Cafe\u0301 cre\u0300me", "Caf\u00e9 cr\u00e8me"],
+      ["L’e\u0301te\u0301 au jardin", "L&#39;&eacute;t&eacute; au jardin"],
+      // Curly and straight apostrophes read alike.
+      ["Joe’s Diner", "Joe's Diner"],
+      ["Joe‘s Diner", "Joe&apos;s Diner"],
+      // Spaces around and between words, a no-break space included, read as one.
+      ["  L'été \n au   jardin ", "L'été au jardin"],
+      ["L'été\u00a0au jardin", "L&#39;&eacute;t&eacute;&nbsp; au  jardin"],
+    ],
+    true,
+  );
+  expectEach(
+    [
+      ["L&#39;&eacute;t&eacute; au jardin", "L'hiver au jardin"],
+      ["L&#39;&eacute;t&eacute; au jardin", "L'été au jardin d'hiver"],
+      ["Caf&eacute; cr&egrave;me", "Café noir"],
+      ["Pens &amp; Pencils", "Pens"],
+      // A reference escaped twice decodes once, as a page shows it.
+      ["&amp;eacute;t&amp;eacute;", "été"],
+    ],
+    false,
+  );
+  expect(sameText("12 Elm &amp; Oak Pkwy", "12 Elm & Oak Parkway", { rewrite: true })).toBe(true);
+  // A name it doesn't know, or a number past the last character, stays as written.
+  expect(sameText("AT&T;", "AT&T;")).toBe(true);
+  expect(sameText("&#99999999; Lane", "&#99999999; Lane")).toBe(true);
+});
+
 it("still matches a page that shows a short word for a different longer wanted word, a known limit", () => {
   expect(sameText("Ms", "Miss")).toBe(true);
 });
@@ -517,4 +558,5 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("+1 (555) 123-4567", "555.123.4567", { rewrite: true })).toBe(true);
   expect(embedded("1420 Lark Rd Apt 2", "1420 Larkspur Road", { rewrite: true })).toBe(false);
   expect(embedded("Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm", { ignoreClockTimes: true })).toBe(true);
+  expect(embedded("L&#39;&eacute;t&eacute; au jardin", "L’été au jardin")).toBe(true);
 });

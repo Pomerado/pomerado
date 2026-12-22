@@ -244,12 +244,14 @@ export const matchOption = (
  * Whether `shown`, text read from the page, names what `wanted` names, as a person reads them.
  * Case, accents on Latin, Greek and Cyrillic letters, spacing and apostrophes are ignored, and so
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
- * such as Hindi, Thai and Japanese, still count. A word `shown` writes short, such as St for Saint
- * or Blvd for Boulevard, matches the full word in `wanted` when it starts with the same letter,
- * keeps its letters in order, is at most half as long and lacks a letter the full word has, so X
- * never stands for XX. This holds only for words of Latin letters, never inside an email,
- * domain or file name. A short word in `wanted` never matches a longer one in `shown`, so a
- * wanted Pen never matches a shown Pencil. Both texts need the same
+ * such as Hindi, Thai and Japanese, still count. An HTML character reference in either text reads
+ * as the character it stands for, so &eacute;t&eacute; matches été, &#39; matches ' and &amp;
+ * matches &, while one escaped twice, such as &amp;eacute;, decodes once. A word `shown` writes
+ * short, such as St for Saint or Blvd for Boulevard, matches the full word in `wanted` when it
+ * starts with the same letter, keeps its letters in order, is at most half as long and lacks a
+ * letter the full word has, so X never stands for XX. This holds only for words of Latin letters,
+ * never inside an email, domain or file name. A short word in `wanted` never matches a longer one
+ * in `shown`, so a wanted Pen never matches a shown Pencil. Both texts need the same
  * number of words in the same order, and a word holding a digit or another symbol, such as a slash
  * or a bracket, must be the same word, so 12 never matches 123, C++ never matches C and Blue/Green
  * never matches Blue Green. A space, hyphen, dash, slash or parentheses between digits is one
@@ -315,6 +317,38 @@ export const sameText = (
     readonly query?: boolean;
   } = {},
 ): boolean => {
+  // An HTML character reference reads as the character it stands for, numbered or named, and a
+  // name for a letter with an accent, such as eacute or Ccedil, as that letter. Case is folded
+  // below, so a name reads alike in any case. One pass, as a page decodes it.
+  const named: Readonly<Record<string, string>> = {
+    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", shy: "\u00ad",
+    lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+    bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+    hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+    oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+    reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+    cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+  };
+  const marks: Readonly<Record<string, string>> = {
+    grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+    ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+  };
+  const decode = (text: string) =>
+    String(text ?? "").replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : reference;
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  shown = decode(shown);
+  wanted = decode(wanted);
   if (options?.ignoreClockTimes === true) {
     // The same times readBackMatches leaves out: a time of day, an hour before am or pm, the
     // first hour of such a range, and a count of minutes or hours.
