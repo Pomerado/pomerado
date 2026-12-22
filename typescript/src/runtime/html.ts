@@ -10,11 +10,16 @@ import type { HttpFailure, SiteHttpRequest, SiteHttpService } from "./site-http.
 /** One element of a parsed page. */
 export interface HtmlNode {
   /**
-   * The element's text as a reader sees it: entities decoded, each run of whitespace one space,
-   * trimmed, without the text of any script, style, template or noscript element inside it.
+   * The element's text as a reader sees it: entities decoded, a space at a `<br>`, at each edge of
+   * a block element such as a paragraph or list item, and between table cells, each run of
+   * whitespace one space, trimmed, without the text of any script, style, template or noscript
+   * element inside it.
    */
   readonly text: () => string;
-  /** The element's text as `text` reads it, but with the text of every element inside it. */
+  /**
+   * The element's text as `text` reads it, but with the text of every element inside it and none
+   * of the spaces `text` adds.
+   */
   readonly rawText: () => string;
   /** An attribute's value with entities decoded, or undefined when the element has none. */
   readonly attr: (name: string) => string | undefined;
@@ -43,13 +48,21 @@ const ownAttribute = (element: Element, name: string): string | undefined =>
 /** Elements whose text a browser never shows. */
 const unseen = new Set(["script", "style", "template", "noscript"]);
 
-/** A node's text without that of any `unseen` element inside it. */
-const seenText = (node: AnyNode): string =>
-  hasChildren(node)
-    ? node.children
-        .map((child) => (isTag(child) && unseen.has(child.name) ? "" : seenText(child)))
-        .join("")
-    : textContent(node);
+/** Elements a browser shows apart from the text beside them by default, and the line break. */
+const lineBreaks = new Set(
+  `address article aside blockquote br caption center dd details dialog div dl dt fieldset
+  figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr legend li main menu nav ol
+  option p pre search section summary table td th tr ul`.split(/\s+/u),
+);
+
+/** A node's text without that of any `unseen` element inside it, and a space at each line break. */
+const seenText = (node: AnyNode): string => {
+  if (!hasChildren(node)) return textContent(node);
+  const text = node.children
+    .map((child) => (isTag(child) && unseen.has(child.name) ? "" : seenText(child)))
+    .join("");
+  return isTag(node) && lineBreaks.has(node.name) ? ` ${text} ` : text;
+};
 
 const collapsed = (text: string) => text.replace(/\s+/gu, " ").trim();
 
