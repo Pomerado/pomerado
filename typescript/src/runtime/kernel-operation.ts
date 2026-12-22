@@ -241,6 +241,12 @@ export interface KernelOperationContext<
     request: ScriptCardApprovalRequest,
   ) => Promise<{ readonly approved: true } | { readonly approved: false; readonly asksAtFill: true }>;
   /**
+   * True when the host fills the card from a payment method but this run has none: its
+   * `approveCard` and `fillCard` then stop the run with nothing charged, and the host tells the
+   * caller what to send. False on any other run, and on a host that fills no payment method.
+   */
+  readonly noPaymentMethod: boolean;
+  /**
    * One runtime-written call that waits up to 30 s for Kernel's solver to clear a bot challenge,
    * polling `ready`, a code body that returns true once the page is usable. It throws
    * `ChallengeFailure` with the time waited when the challenge stays, so the host can climb.
@@ -506,6 +512,11 @@ interface ScriptBrowser {
   readonly cardApproval?: (
     request: ScriptCardApprovalRequest,
   ) => Promise<ScriptCardApprovalAnswer>;
+  /**
+   * Set by a host that fills a payment method when this run has none, whose `cardApproval` and
+   * `cardFill` then stop the run: the script reads it as `noPaymentMethod`, before a site's hold.
+   */
+  readonly noPaymentMethod?: boolean;
   /** Hosted HTTP authoring diagnostics; native browser scripts use the portable errors. */
   readonly scriptError?: (error: unknown, dispatch: Dispatch) => OperationFailure;
   /** The host's file service for this run, bound only when the host moves files. */
@@ -1015,6 +1026,7 @@ const makeKernelOperationContext = <Input>(
     handOff: scriptHandOff(ask, options.questions),
     fillCard: scriptFillCard(options),
     approveCard: scriptApproveCard(options),
+    noPaymentMethod: options.noPaymentMethod === true,
     files: scriptFiles(options),
     waitPastChallenge: async ({ ready }) => {
       // The SDK accepts only a whole-millisecond request timeout.
