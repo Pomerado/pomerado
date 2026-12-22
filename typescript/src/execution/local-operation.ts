@@ -242,7 +242,7 @@ const siteCardConfirmedRefusal =
  * card (`savedCard`).
  */
 const siteCardCodeOnlyRefusal =
-  "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step, with savedCard, the saved card's brand and last four as the page shows them.";
+  "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step, with savedCard, the saved card's last four and any brand as the page shows them.";
 
 /** Why a step naming a saved card fills nothing unless the last confirm named that card's code. */
 const siteCardCodeUnconfirmedRefusal =

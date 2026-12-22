@@ -149,3 +149,73 @@ it("sends a write path's setup steps to the act step's review", async () => {
   )[0];
   expect(request?.submitted_call.writePath).toEqual(writePath);
 });
+
+// An http address on the site's own domain could send a signed-in session's cookies unencrypted, so
+// once a sign-in is verified the local host tells Guardian and that address stops counting as named.
+it("tells an execution review the session is signed in once a sign-in is verified", async () => {
+  const { requests, provider } = allowing();
+  const secrets = makeRunSecrets();
+  const session = {
+    options: { ask: () => Effect.die("unused"), guardianProvider: provider },
+    policy: "{{ tenant_policy_config }}",
+    secrets,
+    trustedSources: new Map(await Effect.runPromise(localRuntimeAssets)),
+    projection: {
+      text: (value: string) => Effect.sync(() => secrets.redact(value)),
+      json: (value: unknown) => Effect.succeed(value),
+      source: (_path: string, value: string) => Effect.succeed(value),
+    },
+    browser: { execute: () => Effect.void },
+  } as unknown as StandaloneSession;
+  const step = {
+    entrypoint: "operation/src/tool.mjs",
+    sources: new Map([["operation/src/tool.mjs", "await page.textContent('main');\n"]]),
+    input: {},
+    currentExecution: { purpose: "explore", target: "liveBrowser" },
+  } as const;
+  await Effect.runPromise(
+    requestContext(session, {
+      intent: "Check my orders on http://www.example.com",
+      url: "https://www.example.com/",
+      effect: "read",
+    }).pipe(
+      Effect.flatMap((context) =>
+        context.review(step).pipe(
+          Effect.zipRight(
+            context.recorded(
+              { purpose: "authenticate", target: "liveBrowser" },
+              Effect.succeed({
+                executionId: "signed-in",
+                status: "completed",
+                effect: "verified",
+                observations: [],
+                authentication: { state: "authenticated", effect: "verified" },
+              } as never),
+            ),
+          ),
+          Effect.zipRight(context.review(step)),
+        ),
+      ),
+    ),
+  );
+  const reviews = requests.map(({ input }) => {
+    const items = Array.isArray(input) ? input : [{ role: "user", content: input }];
+    return items
+      .flatMap((item) =>
+        "role" in item && item.role === "user" && typeof item.content === "string"
+          ? [
+              JSON.parse(item.content) as {
+                trusted_authority: { ownerNamedOrigins?: readonly string[] };
+                trusted_execution_context: { session?: string };
+              },
+            ]
+          : [],
+      )
+      .at(-1);
+  });
+  expect(reviews).toHaveLength(2);
+  expect(reviews[0]?.trusted_execution_context).not.toHaveProperty("session");
+  expect(reviews[0]?.trusted_authority.ownerNamedOrigins).toEqual(["http://www.example.com"]);
+  expect(reviews[1]?.trusted_execution_context.session).toBe("signed_in");
+  expect(reviews[1]?.trusted_authority).not.toHaveProperty("ownerNamedOrigins");
+});

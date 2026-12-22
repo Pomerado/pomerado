@@ -23,15 +23,18 @@ const CardFillTotal = Schema.Struct({
 export type CardFillTotal = typeof CardFillTotal.Type;
 
 /**
- * The card saved on the caller's account on the site as its checkout shows it, its brand, with no
- * digit in it, and last four digits, which a host that fills a payment method checks against that
- * payment method before it types only its security code into that card's field.
+ * The card saved on the caller's account on the site as its checkout shows it: its last four digits
+ * and, when the checkout names it, its brand, with no digit in it. A host that fills a payment
+ * method checks them against that payment method before it types only its security code into that
+ * card's field.
  */
 const SavedCard = Schema.Struct({
-  brand: Schema.String.pipe(
-    Schema.pattern(/^\D{1,40}$/u),
-    // Any script's digit too, kept out of the pattern a model's tool schema carries.
-    Schema.filter((brand) => !/\p{Nd}/u.test(brand)),
+  brand: Schema.optional(
+    Schema.String.pipe(
+      Schema.pattern(/^\D{1,40}$/u),
+      // Any script's digit too, kept out of the pattern a model's tool schema carries.
+      Schema.filter((brand) => !/\p{Nd}/u.test(brand)),
+    ),
   ),
   last4: Schema.String.pipe(Schema.pattern(/^\d{4}$/u)),
 });
