@@ -634,19 +634,18 @@ const siteMessageCode = String.raw`
  * `outcome_refused` after a commit's click when the page shows the site's refusal instead.
  */
 const outcomeCode = String.raw`
-// errors: the last error each check threw, if any, named after what it saw.
+// errors: the last error each check or URL function threw, if any, named after what it saw.
 const outcomeWaitSeen = (observations, errors = new Map()) =>
   Object.entries(observations)
     .map(([name, observation]) => {
       const { kind, count, visible, changed, matched, invalid, seen } = observation;
+      const threw = errors.has(name) ? ', last threw "' + outcomeWaitClean(String(errors.get(name)), 200) + '"' : "";
       if (kind === undefined || kind === "gone")
         return name + (kind === "gone" ? " (gone) " : " ") + visible + " visible of " + count +
           (changed === 0 && visible > 0 ? ", unchanged" : "");
       if (kind === "invalid") return name + " " + invalid + " invalid fields";
-      if (kind === "url") return name + (matched ? " URL matched" : " URL not matched");
-      if (kind === "check")
-        return name + (matched ? " check true" : " check not true") +
-          (errors.has(name) ? ', last threw "' + outcomeWaitClean(String(errors.get(name)), 200) + '"' : "");
+      if (kind === "url") return name + (matched ? " URL matched" : " URL not matched") + threw;
+      if (kind === "check") return name + (matched ? " check true" : " check not true") + threw;
       if (kind === "announced") return name + (matched ? " announced" : " no matching announcement of " + seen + " seen");
       return name + (matched ? " " + kind + " matched" : " no matching " + kind + " of " + seen + " seen");
     })
@@ -1126,19 +1125,21 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       }
       if (shown !== undefined) {
         const observation = observations?.[shown.name];
-        // After a commit's click, whether a look shows the winner more than once, every visible match
-        // new since the click, and no other outcome, a pending one from before the click aside.
-        const allNew = (observed) => observed?.[shown.name]?.visible > 1 && observed[shown.name].changed === observed[shown.name].visible &&
+        // Whether a look shows the winner more than once, every match visible or, after a commit's
+        // click, every visible match new since the click, and no other outcome, a pending one from
+        // before the action aside.
+        const alone = (observed) => observed?.[shown.name]?.visible > 1 &&
+          (committing ? observed[shown.name].changed : observed[shown.name].count) === observed[shown.name].visible &&
           !candidates.some((each) => each !== shown &&
             outcomeWaitShows(each, observed[each.name], state, stale || pendingNames.has(each.name), now));
         // A locator with more than one match decides only when it shows more than once, its visible
-        // matches all read the same, and none is left from before the action beside a new one. After
-        // a commit's click, visible matches all new since the click decide however they read, while
+        // matches all read the same, and none is left from before the action beside a new one. While
         // no other outcome shows at this look and the next, since a look reads the outcomes listed
-        // after the winner before it.
+        // after the winner before it, matches that are all visible decide however they read, and
+        // after a commit's click, visible matches all new since the click do instead.
         if (shown.kind === "locator" && observation.count > 1 && !(observation.visible > 1 &&
             !(observation.changed > 0 && observation.changed < observation.visible) &&
-            ((committing && allNew(observations) && allNew(await look())) ||
+            ((alone(observations) && alone(await look())) ||
               (await waitBounded(outcomeWaitSameText(shown.locator).catch(() => false), Math.max(250, Math.min(1000, beforeStop())), false))))) {
           const failure = outcomeWaitFailure("outcome_ambiguous", ": " + outcomeWaitSeen(observations), observations, {
             outcome: shown.name,
@@ -1175,8 +1176,6 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           !outcomeWaitShows(shown, observation, state, true, now);
         return result(shown, observations ?? last ?? {}, evidence, early);
       }
-      // A check that threw a third time in a row at a look no outcome shows at fails the wait.
-      if (state.checkFailed !== undefined) throw state.checkFailed;
       if (events.unnamedDialog() !== undefined) {
         const opened = events.unnamedDialog();
         // After a commit's click, one that says the write failed is the site's refusal, as
@@ -1194,6 +1193,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         finish({ reason }, failure.message);
         throw failure;
       }
+      // A check or URL function that threw a third time in a row at a look no outcome other than a
+      // pending one shows at fails the wait.
+      if (state.checkFailed !== undefined) throw state.checkFailed;
       // A look that decides nothing samples the page's progress, unless the early release above did.
       if (!sampled) {
         await sampleProgress();
@@ -1793,9 +1795,10 @@ const waitForChange = async (fields, options = {}) => {
  * `OutcomeWaitFailure` has `observations` (`OutcomeObservation` by key) and one of these reasons:
  *
  * - `outcome_ambiguous`, when the winning outcome's locator matches more than one element, unless
- *   more than one is visible and the visible ones all read the same text or, after a commit's click
- *   (below), are all new since it while no other outcome shows; its `outcome` is that key. Scope
- *   the locator, for example with `.filter({ visible: true })`.
+ *   more than one is visible and the visible ones all read the same text or, while no other outcome
+ *   shows, every match is visible, except after a commit's click (below), where the visible ones
+ *   must instead all be new since it; its `outcome` is that key. Scope the locator, for example
+ *   with `.filter({ visible: true })`.
  * - `outcome_unknown`, when no outcome shows and the page made no progress for `noProgressMs`: a
  *   challenge, the site's error or a layout the code does not handle, never slowness. Also, after a
  *   commit's click (below), when an outcome that is the site's message shows while a request that
@@ -1836,7 +1839,8 @@ const waitForChange = async (fields, options = {}) => {
  *   action, and unchanged, follow the same `unchangedMs` rule as a locator.
  * - `{ url }`: the page's URL matches a string (the whole URL, its path, or path and query), a
  *   RegExp or a function of the `URL`. After an `action` it counts only once the page navigated,
- *   by a document load or a route change, so an edit page whose URL already matched waits.
+ *   by a document load or a route change, so an edit page whose URL already matched waits. A
+ *   function that throws reads as not matched at that look, as a `check` that throws does.
  * - `{ response }`: a response arrived, from before the action, that a function of the Playwright
  *   `Response` accepts, or that matches `{ method, url, status, navigation }` (`status` a number,
  *   `[low, high]` or a function). It races the page's answers, so a request the site batches,
@@ -1861,8 +1865,8 @@ const waitForChange = async (fields, options = {}) => {
  * - `{ check: async () => value }`: a condition of your own, true once it returns a truthy value.
  *   It has no stale rule: one already true before the action wins at the first look. A look at
  *   which it throws reads it as not true. From its third throw in a row, a look at which no
- *   outcome shows fails the wait with that error; a wait that ends as `outcome_timeout`,
- *   `outcome_unknown` or `outcome_refused` names the last error it threw.
+ *   outcome other than a `pending` one shows fails the wait with that error; a wait that ends as
+ *   `outcome_timeout`, `outcome_unknown` or `outcome_refused` names the last error it threw.
  *
  * `waitForOutcomeResult(outcomes, options?)` is the same wait returning `OutcomeResult`: the
  * winning `outcome` and its `kind`, `afterMs`, `looks`, the `observations`, and `evidence` of what
@@ -1911,7 +1915,9 @@ const waitForChange = async (fields, options = {}) => {
  * `aria-busy` around it, no spinner inside it), in the same place on two looks, and what a click
  * at its centre would hit is the control itself, not an overlay. It also waits while an `overlays`
  * locator shows, while `pending` (a function run in the page, such as
- * `() => window.jQuery?.active ?? 0`) returns a truthy count, and until `until()` is true. Once
+ * `() => window.jQuery?.active ?? 0`) returns a truthy count, and until `until()` is true. A
+ * `pending` or `until()` that throws holds the control back at that look; its third throw in a row
+ * fails the wait with that error, and a wait that ends not ready names the last error it threw. Once
  * anything held it back, ready must hold for `stableMs` (default `settle`), so a spinner that
  * flickers off between two requests does not count as gone. `expand` names the toggle of the
  * control's section: it clicks it once while the control is hidden and the toggle says the

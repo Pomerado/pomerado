@@ -32,7 +32,9 @@ import {
   type AuthoringOptions,
   loadAuthoringSkills,
   loadWorkspaceGuide,
+  skillReferenceFiles,
 } from "../../src/mint/skills.js";
+import { skillPagePath, skillReadLength } from "../../src/mint/workspace.js";
 import { ExecutionContext, makeEffectJournal } from "../../src/runtime/context.js";
 import { Deadline } from "../../src/runtime/deadline.js";
 import { readBackMatches, sameText } from "../../src/runtime/text.js";
@@ -169,6 +171,30 @@ it("loads standalone text by default", async () => {
   const guide = await Effect.runPromise(loadWorkspaceGuide("typescript/authoring"));
   for (const text of [...contents(skills), ...guide.files.values()])
     expect(text).not.toContain("<!-- pomerado:");
+});
+
+/*
+ * One read_source of a skill page returns at most `skillReadLength` UTF-16 code units, the unit it
+ * slices in, and a model that never follows `nextOffset` misses every rule past that. Each page
+ * that read returns fits in one read, as the local host renders it and with the search URL fast
+ * path on. The workspace AGENTS.md is the model's instructions, sent whole every turn, so the cap
+ * never applies to it.
+ */
+it("keeps every skill page within one skill read", async () => {
+  const over: string[] = [];
+  for (const [render, options] of [
+    ["", {}],
+    ["fast path ", { searchUrlFastPath: true }],
+  ] as const) {
+    const skills = await Effect.runPromise(
+      loadAuthoringSkills("typescript/authoring", undefined, options),
+    );
+    const pages = [...skillReferenceFiles(skills)].filter(([path]) => skillPagePath.test(path));
+    expect(pages).toHaveLength(skills.length);
+    for (const [path, text] of pages)
+      if (text.length > skillReadLength) over.push(`${render}${path}: ${text.length}`);
+  }
+  expect(over).toStrictEqual([]);
 });
 
 it("reads every skill and guide file through a host's render, with its key", async () => {
@@ -377,13 +403,13 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // A form can open filled in from an earlier search, so the code first sets or clears every field
   // it fills. Only what the caller asked for decides whether a tool books or refuses, each check
   // guards the caller's request or the tool's own change and passes where the task went right,
-  // every listed option gets read, a repair fixes a broken input but keeps a caller's documented
+  // every listed option gets read, a choice the site asks for first is an input, a repair fixes a broken input but keeps a caller's documented
   // design decision, a fix covers every required control the input has no value for rather than
   // the one that failed, and a format read from one sample breaks on the next value, so the
   // minter reads it off the page.
   [
     "core",
-    "never just the example's value. The example's values are one case, never limits. A form can open filled in from an earlier search: first set or clear every field the code fills, and don't rely on what a field showed before. - Prefer keying only on what the caller asked for. A detail that changes from one listing to the next, such as a seating label or a room name, shouldn't decide whether the tool books or refuses unless the caller chose it. A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page. When a build, repair or change edits a tool, it may drop a check that repeats an earlier check of the same fact that the tool makes on every run that reaches it, with no action, navigation, reload or question between them. A re-check another skill asks for before a fill, a press or a commit is never such a repeat. Name in `finish_build` coverage each dropped check and the check that covers it. - Read results for every option the schema lists. When an option leads to a page with a different structure (other fields or sections), handle that layout too, and on a read signed out run it live as a test case (testing skill); an option that only reorders or filters the same rows needs no case of its own. Never return results for another option in its place. - A repair that finds a declared input broken, never applied or always reported unsupported fixes it in the same repair, whether or not a caller is waiting. Keeping a tool's contract means every input and output it declares works, not leaving a broken one as it was. An input whose description starts \"By design:\" is applied in the use it records, a caller's decision: keep that use and its description word for word, and change them only after asking the same design question again (the input schema, \"Inputs that tailor the answer\"). - Prefer fixing the whole class of a failure over its one instance: when the page requires a control the input has no value for, prefer making every such control a declared caller question with the page's live options over throwing for it. - Never derive a format from one sample: not an input format, an element key, a selector, a URL path or a label. A key the page showed for the example's value says nothing about the next value, as when a calendar keyed December 3 as `12-3-2026` where the tool expected `12-03-2026`. Read the format off the page for the value you need, such as the day cell whose visible label or accessible name is the caller's date, or a key the page itself lists, never a key rebuilt from the one you saw. - Inputs are values a caller knows",
+    "never just the example's value. The example's values are one case, never limits. A form can open filled in from an earlier search: first set or clear every field the code fills, and don't rely on what a field showed before. - Prefer keying only on what the caller asked for. A detail that changes from one listing to the next, such as a seating label or a room name, shouldn't decide whether the tool books or refuses unless the caller chose it. A tool's check guards what the caller asked for or what the tool itself changes: it proves the caller's request before the step it guards and the tool's own change after it, stops on anything else only for a problem the page shows, not for something it can't find, and passes on every page where the task went right. A write never stops on page state the caller did not ask for and its action does not depend on, and reads it as it is and reports it; its action depends on whether the site refuses it and, for a purchase, on what it buys and how many, each paid option, the price or total against a limit the caller set, the address, the payment and the final confirm with the items and total it showed. Compare a value with the caller's input only where the page shows it in full; a summary that shows only part of it is unknown, not a mismatch. Don't require the page's text to match exactly: sites add to, shorten and reword their labels. A repair's first move on a check that stopped a run where the task went right is to loosen it, or remove it when it guards neither the caller's request nor the tool's own change, not to add another; a check on what a write's action depends on stays, and the repair fixes how it reads and matches the page. When a build, repair or change edits a tool, it may drop a check that repeats an earlier check of the same fact that the tool makes on every run that reaches it, with no action, navigation, reload or question between them. A re-check another skill asks for before a fill, a press or a commit is never such a repeat. Name in `finish_build` coverage each dropped check and the check that covers it. - Read results for every option the schema lists. When an option leads to a page with a different structure (other fields or sections), handle that layout too, and on a read signed out run it live as a test case (testing skill); an option that only reorders or filters the same rows needs no case of its own. Never return results for another option in its place. In a read, a choice the site asks for before it shows the data is an input too: left out, the tool returns the options the site offers instead of asking, and reads each option's data itself only when there are three or fewer in the call and its answer needs them all. - A repair that finds a declared input broken, never applied or always reported unsupported fixes it in the same repair, whether or not a caller is waiting. Keeping a tool's contract means every input and output it declares works, not leaving a broken one as it was. An input whose description starts \"By design:\" is applied in the use it records, a caller's decision: keep that use and its description word for word, and change them only after asking the same design question again (the input schema, \"Inputs that tailor the answer\"). - Prefer fixing the whole class of a failure over its one instance: when the page requires a control the input has no value for, prefer making every such control a declared caller question with the page's live options over throwing for it. - Never derive a format from one sample: not an input format, an element key, a selector, a URL path or a label. A key the page showed for the example's value says nothing about the next value, as when a calendar keyed December 3 as `12-3-2026` where the tool expected `12-03-2026`. Read the format off the page for the value you need, such as the day cell whose visible label or accessible name is the caller's date, or a key the page itself lists, never a key rebuilt from the one you saw. - Inputs are values a caller knows",
   ],
   // The minter reads the never-loosened needed values, the facts a caller could use, typed output
   // and kept rows before it writes the schema and the parser, so a fact the code could not read
@@ -400,7 +426,7 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // Every field is read from the page on every run and typed as the page states it.
   [
     "core",
-    "Then, for every field: - Prefer parsing what the page shows into typed fields over returning a result row, card or itinerary as one text blob or summary, and keep every result row of the main list the page shows, up to the call's `limit` (pagination skill). - A new tool's build sees only some of a list's rows, so type each row field other than the row's identity as `Schema.NullOr(...)` and pass it to `waitForRows` as `optional`; a row that lacks one stays in the list with that field null (List items, above). - Read every output from the page or response on every run, so every returned field has observable support: never a literal, a default you invented, or a constant `null`, `[]`, `false`, `0` or fixed label where the page can show the value. - Return `null` for a field that is not a needed value only when this record's page lacks it or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a placeholder, a label or another record's value in its place. - One field per fact, as the page states it, and variants as the dimensions and values the page lists. - Prefer numbers for amounts and counts, ISO 8601 for dates and times and minutes for durations; type a date-only value as the runtime's `CalendarDate` (forms skill) and name its zone in its description. A value that does not parse cleanly may be the site's own text; return each time it holds as a timestamp too. Compare a site's date or time with today or now only in the site's or the place's zone, never UTC's: `todayIn` and `zonedTime` from `pomerado/runtime` give both. - Give each time its zone when you can: with a clock time alone, such as \"7:45 PM\" or \"12:38-12:59 AM\", a caller cannot tell which moment it is. Return it as a timestamp with its offset, with `zonedClock` from `pomerado/runtime` for a clock time the page shows, and name the IANA zone the site's text is in,",
+    "Then, for every field: - Prefer parsing what the page shows into typed fields over returning a result row, card or itinerary as one text blob or summary, and keep every result row of the main list the page shows, up to the call's `limit` (pagination skill). - A new tool's build sees only some of a list's rows, so type each row field other than the row's identity as `Schema.NullOr(...)` and pass it to `waitForRows` as `optional`; a row that lacks one stays in the list with that field null (List items, above). - Read every output from the page or response on every run, so every returned field has observable support: never a literal, a default you invented, or a constant `null`, `[]`, `false`, `0` or fixed label where the page can show the value. A flag or count whose read failed or was skipped is null, never `false` or `0`. - Return `null` for a field that is not a needed value only when this record's page lacks it or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a placeholder, a label or another record's value in its place. - One field per fact, as the page states it, and variants as the dimensions and values the page lists. - Prefer numbers for amounts and counts, ISO 8601 for dates and times and minutes for durations; type a date-only value as the runtime's `CalendarDate` (forms skill) and name its zone in its description. A value that does not parse cleanly may be the site's own text; return each time it holds as a timestamp too. Compare a site's date or time with today or now only in the site's or the place's zone, never UTC's: `todayIn` and `zonedTime` from `pomerado/runtime` give both. - Give each time its zone when you can: with a clock time alone, such as \"7:45 PM\" or \"12:38-12:59 AM\", a caller cannot tell which moment it is. Return it as a timestamp with its offset, with `zonedClock` from `pomerado/runtime` for a clock time the page shows, and name the IANA zone the site's text is in,",
   ],
   // Output a caller can filter and compare on is parsed into typed fields.
   [
@@ -613,10 +639,10 @@ it("lets a host replace when a write's declared refusal completes the run", asyn
     (texts.get(name) ?? "").replace(/\s+/g, " ");
   const local = await renderedTexts("typescript/authoring");
   expect(text(local, "writes")).toContain(
-    'with those choices. Before any commit mark is entered, the run reports that it changed nothing, so throw a refusal before the mark. A write may instead declare its refusals in its output schema: a branch that requires `status` `"refused"` and a `reason` from a listed set of stable lowercase codes, such as `over_price_limit`, beside the values the caller needs, such as the total and the limit, with no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own branch of the output\'s top-level union, and prefer a listed `status` on every other branch, such as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. Returned before the first commit mark, or after only steps named in `write.settings`, a declared refusal completes the run with that output and reports the write not applied. A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change. See `references/write-session.ts`',
+    'with those choices. Before any commit mark is entered, the run reports that it changed nothing, so throw a refusal before the mark. A write may instead declare its refusals in its output schema: a branch that requires `status` `"refused"` and a `reason` from a listed set of stable lowercase codes, such as `over_price_limit`, beside the values the caller needs, such as the total and the limit, with no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own branch of the output\'s top-level union, and prefer a listed `status` on every other branch, such as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it before its first commit mark, or after only steps named in `write.settings`, rather than throwing it, so a run with the limit below the price tests it without buying; a host may refuse to publish a paying one without it. Returned before the first commit mark, or after only steps named in `write.settings`, a declared refusal completes the run with that output and reports the write not applied. A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change. See `references/write-session.ts`',
   );
   expect(text(local, "publication")).toContain(
-    "never a login; - a write runs every check that can refuse, such as a limit on its total, before the mark of the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output schema declares before its first mark, never in an undeclared output shape; - a composed write",
+    "never a login; - a write runs every check that can refuse, such as a limit on its total, before the mark of the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output schema declares before its first mark, never in an undeclared output shape; one that takes a price limit returns `over_price_limit` that way; - a composed write",
   );
   const replaced = new Set(["writes.declared-refusal", "publication.declared-refusal"]);
   const root = await authoringCopy((_path, file) =>
@@ -1036,7 +1062,7 @@ it("has a write's last question before a commit that pays pass order, in any cha
     " ",
   );
   expect(writes).toContain(
-    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
+    "public schema (core's input schema rules). Only the last choice or confirm asked before a commit that buys or pays, once the page shows that commit's items and total, or its items and their prices when it shows no final total before the buying click or, on a checkout that asks for the card first, before the card fill, passes `order` (the caller-input skill). A booking whose checkout holds its slot only for minutes asks it before the step that starts that hold instead, when the page shows the amount due now before it (caller-input skill). When the page shows that amount or its terms only once that hold has started, ask it on that checkout, then choose the same slot again after the yes and pay on that fresh hold (caller-input skill). When you change a script whose last such question passes none, add it, whatever the change is for. Ask it right before that commit, or that hold, once every step in `write.settings` and every other step that can change the items or total has run. Fill `order` as the checkout shows it,",
   );
 });
 
@@ -1075,6 +1101,24 @@ it("has a cart tool find an item by its ID among cards that show only names", as
   );
   expect(cart).toContain(
     "Where the page carries no item ID, open each card with the requested name in turn and keep the one whose own details prove the requested ID; when each card's details show another ID, refuse with `InvalidInput` before the add's commit mark, naming those IDs.",
+  );
+});
+
+/*
+ * A checkout matched its order summary to the cart by item ID alone. A marketplace's summary
+ * listed the same product under another ID, so the tool refused a correct cart, and its refusal
+ * showed nothing of what the summary held. The cart skill has the tool take the one changed ID as
+ * the one requested line the summary lacks, on a unique match of name, quantity and unit price,
+ * after asking the caller, name that ID in the confirm line's `name`, and list the summary's lines
+ * in a refusal.
+ */
+it("has a checkout take one changed item ID in its order summary and list the lines it refuses", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(cart).toContain(
+    "In a tool that places the order, when the page shows no cart control and no empty-cart label, take the cart as empty. Then read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it holds only the requested items, each at its requested options and quantity. A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one requested line is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name, quantity and unit price match the missing line's and no other cart line the order buys; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, a requested ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
   );
 });
 
@@ -1242,6 +1286,20 @@ it("has a write confirm from its first matching read-back, never from state befo
   expect(
     (await readFile("typescript/authoring/examples/write-readback.ts", "utf8")).replace(/\s+/g, " "),
   ).toContain("// The 201 with its Location confirmed the write. Record it now, with no further call.");
+});
+
+/*
+ * A purchase whose receipt gave no order number opened the order history before its confirm to
+ * note the orders already there, and opened another page to check an address the checkout already
+ * showed. A write opens no side page before its commit only to note records, check the checkout
+ * again or find the order it joins, and reads the list once after it to pick today's record.
+ */
+it("has a write open no side page before its commit, and find a receipt's missing number after it", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
+  expect(text("writes")).toContain(
+    "Before a commit, and any confirm asked for it, never open a page the task doesn't pass through only to note the records already there, to check again a fact the checkout or review page shows, or to find which existing order the write joins; ask that confirm with what the task's own pages show, and take the list read before a create's write (\"The session\") only from a page the task passes through. When the commit's answer confirms the write but shows no number or time, the tool may read the account's order or record list once after it and match the records the site dates today by what the write entered and any total it showed. When not exactly one matches, return the identifier null with a field saying why, as for a value the record's page doesn't show (core skill), since the commit's answer showed none.",
+  );
 });
 
 /*
@@ -1572,6 +1630,23 @@ it("has a paying step fill the card and press through to pay in one reviewed ste
   );
 });
 
+// A booking site that shows its amount due now or its cancellation terms only once its checkout
+// holds the slot gets its confirm asked there, as the caller-input skill said, but the publication
+// review then refused the card approval and fill after the yes on that hold. So after the yes the
+// tool chooses the same slot again for a fresh hold and pays on it, approveCard included, and
+// Guardian's approveCard rule allows that.
+it("has a booking whose terms show only once the slot is held confirm there, then pay on a fresh hold", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const callerInput = (texts.get("caller-input") ?? "").replace(/\s+/g, " ");
+  expect(callerInput).toContain(
+    "When the amount due now, or its refund or cancellation terms, show only once the hold has started, choose the slot, then ask the purchase's final confirm on that checkout with its amount due now as `total`, its prompt quoting the terms it shows. Never fill on that hold, which came before the yes: after the yes, call `approveCard({ total })` as above, then in that same step choose the same slot again for a fresh hold, read the checkout's amount due now and, when it is that total, fill the card and press pay as above.",
+  );
+  expect(callerInput).not.toContain("ask once the checkout shows it");
+  expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+    "or a deposit with the refund or cancellation terms that confirm quoted; or, where the page showed that amount or those terms only on the checkout of an earlier hold, where that confirm was asked, when the same step then chooses the same slot again for a fresh hold and fills and pays on it, never on the earlier hold. Judge the fill and pay press after it by the rules above, and allow choosing the same slot again once after the site's hold ran out, which is its timer, not a refusal, besides choosing it again for the fresh hold above.",
+  );
+});
+
 // Guardian judges a save setting by what the page shows a person, and an earlier execution's
 // change by its commit record and source, not by a test attribute or a guess.
 it("has Guardian judge saved payment and earlier writes only from what shows them", () => {
@@ -1788,7 +1863,7 @@ it("has a write follow the site's substitute only when the caller's task asks fo
   const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
   // The refusal rule, which leaves a site's no to the rule below, and the exception right after it.
   expect(writes).toContain(
-    "- When one of those checks rules the task out, such as a total over the caller's limit, a variant the page does not offer or no control for the action at all, the script refuses before the mark with `InvalidInput` (the caller-input skill, \"Throw the error that matches what happened\"), or returns a refusal its output schema declares before its first mark (below).",
+    "- When one of those checks rules the task out, such as a total over the caller's limit (its `over_price_limit` is returned, below), a variant the page does not offer or no control for the action at all, the script refuses before the mark with `InvalidInput` (the caller-input skill, \"Throw the error that matches what happened\"), or returns a refusal its output schema declares before its first mark (below).",
   );
   expect(writes).toContain(
     "A report of the form's fields, its validation messages or the options to pick from is a refusal (`InvalidInput` with `available`) or a failure (`OperationFailure`), not the write's output.",
@@ -1851,7 +1926,10 @@ it("has a tool return the site's no to a valid request as a declared refusal quo
     "A refusal returned in a shape the schema does not declare, or returned or thrown after a mark outside `write.settings`, reports a possible change.",
   );
   expect(text("caller-input")).toContain(
-    "- A write that declines the task because the caller's own limit or value rules it out, such as a total over the caller's price limit or a product number whose page names another item than the caller's: `InvalidInput`, thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available` where the page lists choices,",
+    "- A write whose total is over the caller's price limit, such as `max_total`, before its first commit mark, or after only setting steps (`write.settings`): return the refusal its output schema declares, `status` `\"refused\"` and `reason` `\"over_price_limit\"` beside the total the page shows and the limit (writes skill), never throw it.",
+  );
+  expect(text("caller-input")).toContain(
+    "- A write that declines the task because the caller's own value otherwise rules it out, such as a product number whose page names another item than the caller's: `InvalidInput`, thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason as a stable lowercase token such as `item_mismatch`, and `available` where the page lists choices,",
   );
   expect(text("caller-input")).toContain(
     "A write returns a refusal as its output only when its output schema declares that refusal, and only where the writes skill says one completes the run, such as before its first mark: any other output a write returns without `verified()` reports a possible change.",
@@ -1860,7 +1938,7 @@ it("has a tool return the site's no to a valid request as a declared refusal quo
     "- When the site itself says no to a valid request, such as an item out of stock, return the writes skill's refusal quoting the site. - A write whose steps",
   );
   expect(text("caller-input")).toContain(
-    "(writes skill). - A read whose site says no to the whole request, such as a product it no longer sells, prefers returning that no as a declared refusal with `site_message` over throwing (writes skill). - A write that declines",
+    "(writes skill). - A read whose site says no to the whole request, such as a product it no longer sells, prefers returning that no as a declared refusal with `site_message` over throwing (writes skill). - A write whose total is over",
   );
   expect(text("caller-input")).toContain(
     "The cases above that return results with what applied, and a declared refusal, are the only exceptions.",
@@ -1911,22 +1989,32 @@ it("has a tool read a filter's options before acting on one named after the call
   );
 });
 
+// A tool read a directory's categories only to its first page, A to C, and refused a valid one
+// from later in the list.
+it("has a tool read a site's whole list of choices before refusing a value", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
+    'Read the whole list before matching the value or refusing it: every page, letter or section the site splits it into and whatever a "show more" hides, never only its first page or first 50 or 100 options.',
+  );
+});
+
 // A tool that read a list of records failed the whole call when one record could not be read, so
 // the caller got none of the records it did read.
 it("has a read return what it could read over failing for one record or part", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
-    "When a read cannot return everything the call asked for, prefer returning what it could read and listing each record or part it could not, over failing the whole call. Fail the call only when it has nothing usable to return. Catch only that record's or part's own read failure: a block, a challenge, the site's rate limit and a caller's value the site refused or did not apply still end the call, as the rules above say, so tell a block from the record's own failure before listing it,",
+    "When a read cannot return everything the call asked for, prefer returning what it could read and listing each record or part it could not, over failing the whole call, and never answer from part of the data as if it were all. Fail the call only when it has nothing usable to return. Catch only that record's or part's own read failure: a block, a challenge, the site's rate limit and a caller's value the site refused or did not apply still end the call, as the rules above say, so tell a block from the record's own failure before listing it,",
   );
 });
 
 // A page that showed the same control twice, once per offer, matched both copies, and repairs kept
 // failing on the second match instead of scoping to the requested offer's container. A checkout
-// that also kept a hidden or disabled copy of its submit made tools refuse or act on that copy.
+// that also kept a hidden or disabled copy of its submit made tools refuse or act on that copy, and
+// a tool threw when a search box and its copy pinned in a sticky header both showed.
 it("has a tool scope a control the page repeats to the requested item's container", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
-    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more than one matched.",
+    "When the page shows a control or item more than once, prefer scoping the read and the click to the container of the requested item or offer, else the first visible, enabled copy when every such copy reads the same and belongs to that item or offer, over failing because more than one matched. A site can show the same control twice, such as a search box and its copy pinned in a sticky header: act on the copy in view, and don't require exactly one there.",
   );
 });
 
@@ -1984,7 +2072,7 @@ it("has a cart or checkout buy into an open order, count only charged fees and c
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
   expect(text("cart")).toContain(
-    "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins. When the tool's",
+    "Read that state before the commit mark. A buy control the page replaces with one that adds the item to an open order is still the purchase: take it under the buy's commit mark, and name in the confirm the order the item joins as that page shows it. When the tool's",
   );
   expect(text("cart")).toContain(
     "tax isn't included, never calling it the order total. When the caller set a limit and the page shows no final total and not every item's price, refuse with `InvalidInput`, `field` the limit, before the purchase click.",
@@ -2105,7 +2193,7 @@ it("has a cart tool read preselected choices as defaults and a listed choice pai
     'can\'t fail the read before `verified()` (writes skill, "Check the read-back"). Report other lines as the page shows them, a line with no quantity control or price included, rather than as an error. Prefer comparing each requested option with the line\'s options and the options nested under them.',
   );
   expect(text("caller-input")).toContain(
-    "When those choices are ids, prefer giving each one's name in the message, plus whatever tells near-duplicates apart. In any list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart.",
+    "When those choices are ids, give each one's name beside it in the message, never a bare id alone, plus whatever tells near-duplicates apart, so the caller can pick. In any list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart.",
   );
 });
 
@@ -2127,8 +2215,8 @@ it("has a URL input accept the site's link forms and a record found by name take
 
 // A checkout labeled each saved address with only part of what the page showed for it, so two of
 // a caller's entries read alike and a host refused to ask. The caller-input skill has each option's
-// label hold everything the page shows for its entry, and its place in the list when two still
-// read alike, and the cart skill says so for a saved address or payment method.
+// label hold everything the page shows for its entry, and the first detail that differs when two
+// still read alike, and the cart skill says so for a saved address or payment method.
 it("has a choice's labels hold everything the page shows for each entry, so none read alike", async () => {
   const texts = await renderedTexts("typescript/authoring");
   const text = (name: string) => (texts.get(name) ?? "").replace(/\s+/g, " ");
@@ -2136,7 +2224,7 @@ it("has a choice's labels hold everything the page shows for each entry, so none
     "Each option has a `value` the script acts on and a `label` the caller reads, with everything the page shows for its entry;",
   );
   expect(text("caller-input")).toContain(
-    "A host may refuse a choice whose labels read alike, ignoring case, accents and spacing: when two still do, add each one's place in the page's list, as `entry N of M`.",
+    "when two still do, add to each label the first detail the page shows that differs between them, such as a phone number, recipient, card expiry or bed type, never its place in the page's list, and leave alike the options the page shows nothing different for.",
   );
   expect(text("cart")).toContain(
     "asking rather than refusing when it matches none or several, each option labeled with everything the page shows for its entry so no two read alike.",
@@ -2144,38 +2232,32 @@ it("has a choice's labels hold everything the page shows for each entry, so none
 });
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+const pinsMessage =
+  "A pinned digest changed: after reading the rendered text, run corepack pnpm pins:update";
 
 /*
  * Pins everything the package gives a standalone minting model: each skill's name, description,
- * text and references in catalog order, the instructions and the workspace README. Change a digest
- * only for an intended authoring change, after reading the rendered text. Each digest comes before
- * its name so a secret scanner does not read a name such as `auth` as a key for it.
+ * text and references in catalog order, the instructions and the workspace README. The digests here
+ * and below are in __snapshots__/. Change one only for an intended authoring change, after reading
+ * the rendered text, with `corepack pnpm pins:update`, which also clears a merge conflict there.
+ * Each digest comes before its name so a secret scanner does not read a name such as `auth` as a
+ * key for it.
  */
 it("renders the pinned standalone authoring", async () => {
   const skills = await Effect.runPromise(loadAuthoringSkills("typescript/authoring"));
   const guide = await Effect.runPromise(loadWorkspaceGuide("typescript/authoring"));
   expect(guide.instructions).toBe(guide.files.get("AGENTS.md"));
-  expect([
-    ...skills.map((skill) => [sha256(JSON.stringify(skill)), skill.name]),
-    // The publication review's rules are Guardian's policy text, held equal to it above, so a
-    // policy change moves no digest here.
-    ...[...guide.files]
-      .filter(([path]) => path !== "reference/publication-review.md")
-      .map(([path, text]) => [sha256(text), `workspace/${path}`]),
-  ]).toStrictEqual([
-    ["0287800c8fb9ee043f75740fc5df9baea209bf64a6c69998803045e581ed7ae0", "core"],
-    ["73931afeb75cc3a04b99780f2b394b606cc96f4e111e531fa816f40c0f4a85db", "search"],
-    ["cc46b6ebae045dbdbfdc0fbaed2f21b76e034c35ef5f10cb52e73ab8006065a2", "auth"],
-    ["6c4c4587e313fa50c2a7588af55c6a92fa4b4782dedc2c76d22f415b7dfd51a0", "testing"],
-    ["0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919", "pagination"],
-    ["65c93ba64c20afd5e624e300bc71e46f8b6acb439091327bb79851fd47b85c34", "forms"],
-    ["415b541a2cbdd916ddfabdd560b914968fb3e564211c626e5b562bb2dba4547d", "writes"],
-    ["3730a0d1b2924af33ac125b7f5388a2d7bb95e7ed8ad5cc51cf4b254837d23f2", "cart"],
-    ["f149bfdb8e909bb7e02ef62b5179910b4b2f8b5c319bae04c24cdf735bfe5aca", "caller-input"],
-    ["c881e89c59c7019afe5565d9e974f5532c0780647fd0c5543bddfe293ee93280", "publication"],
-    ["22846bf66d9342123257dddf5151223dc921e6e720f05e3efe57276809ebe753", "workspace/AGENTS.md"],
-    ["9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035", "workspace/README.md"],
-  ]);
+  expect(
+    [
+      ...skills.map((skill) => [sha256(JSON.stringify(skill)), skill.name]),
+      // The publication review's rules are Guardian's policy text, held equal to it above, so a
+      // policy change moves no digest here.
+      ...[...guide.files]
+        .filter(([path]) => path !== "reference/publication-review.md")
+        .map(([path, text]) => [sha256(text), `workspace/${path}`]),
+    ],
+    pinsMessage,
+  ).toMatchSnapshot();
 });
 
 /*
@@ -2207,14 +2289,14 @@ part and every other part copied as the site wrote it, once the build checked th
 
 On every run, set each input the site has a control for through that control, or through the URL
 or data request the site itself uses for it when the control is unreliable (testing skill), never
-by filtering the returned rows, then read it back from the site's committed state: the
+by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 `,
     on: `## Apply and read back
 
 On every run, set each input the site has a control for through that control, through the
 results URL when the site's URL reliably carries it (\`AGENTS.md\`, "Work through the page's own
 controls"), or through the data request the site itself uses for it when the control is
-unreliable (testing skill), never by filtering the returned rows, then read it back from the site's committed state: the
+unreliable (testing skill), never by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 `,
   },
   data: {
@@ -2311,13 +2393,13 @@ it("renders the search URL fast path only when a host turns it on", async () => 
     expect(mode.search.replace(/\s+/g, " ").split(dataRequestSentence)).toHaveLength(2);
   }
   expect(on.guide.files.get("AGENTS.md")).toBe(on.guide.instructions);
-  expect([
-    ...on.digests.filter(([, name]) => name === "search"),
-    [sha256(on.agents), "workspace/AGENTS.md"],
-  ]).toStrictEqual([
-    ["77096fe44cab42c388d538085610dcee7ee1de857e1b6f7e31a5582b56090cdb", "search"],
-    ["92247d03a745cd6be38a800b8d58bf551e543a4a8b9e9065a456ea4639b46297", "workspace/AGENTS.md"],
-  ]);
+  expect(
+    [
+      ...on.digests.filter(([, name]) => name === "search"),
+      [sha256(on.agents), "workspace/AGENTS.md"],
+    ],
+    pinsMessage,
+  ).toMatchSnapshot();
   expect(on.digests.filter(([, name]) => name !== "search")).toStrictEqual(
     off.digests.filter(([, name]) => name !== "search"),
   );
@@ -2390,12 +2472,8 @@ it("renders the pinned standalone input-feedback instructions", () => {
         `${write ? "write" : "read"}, ${rounds} left`,
       ]),
     ),
-  ).toStrictEqual([
-    ["1a94b79fa24a04688858a40ff9dd2ac9032513c1db0a66f80f8df74897324826", "read, 1 left"],
-    ["8e76f66af49b8d1b3f11a878ffccacdb3c1130d296d94fdd95dcf18d63b8c5af", "read, 0 left"],
-    ["69251e38f92d913fa76481a0b64b8e1e7fdcc432343f7aee27f05d5c75854e61", "write, 1 left"],
-    ["aa9c3a9e371b8e866c38261effae2900476899a5f63d8bea12da3c15775c30f5", "write, 0 left"],
-  ]);
+    pinsMessage,
+  ).toMatchSnapshot();
 });
 
 it.each([

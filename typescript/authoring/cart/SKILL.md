@@ -195,9 +195,16 @@ that cart in `available` the same way.
 In a tool that places the order, when the page shows no cart control and no empty-cart label,
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
-the requested items, each at its requested options and quantity; when it holds anything else,
-return the writes skill's refusal for a site's no, naming the site's state, before the order's
-commit mark.
+the requested items, each at its requested options and quantity. A marketplace's order summary
+can list a different item ID for the same product than its cart did, so never match the summary
+to the cart by item ID alone. When exactly one requested line is missing from the summary and
+exactly one summary line holds an ID the cart lacks, take that summary line as the missing line
+only when its name, quantity and unit price match the missing line's and no other cart line the
+order buys; then ask the caller whether to continue or stop before the final confirm, and name the
+summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else,
+a second changed ID, a requested ID at another quantity or a match that isn't unique included,
+return the writes skill's refusal for a site's no, naming the site's state and listing each
+summary line as read, by its item ID, quantity and name, before the order's commit mark.
 
 ## Several carts on one account
 
@@ -288,9 +295,11 @@ site's message about it among the answers of the add's wait as a refusal.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and
-refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
-and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
-page shows what it needs, before any check of the page's state that fails the run. Check only the
+returns the refusal its output schema declares, `reason: "over_price_limit"`, giving the total
+and the limit, before its first commit mark, or after only setting steps (`write.settings`),
+rather than throwing it (the caller-input and writes skills). Run each refusal of the
+caller's own input as soon as the page shows what it needs, before any check of the page's
+state that fails the run. Check only the
 options the tool sets or the caller asked for, never every checked box, and never fail or refuse
 because the page served one ticked. Before the purchase's final confirm, untick with one click
 a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
@@ -325,7 +334,8 @@ order or a line already in the cart instead. A product already in the cart can s
 quantity control in place of its add control, so wait for either with `waitForOutcome` (the core
 skill), not for the add control alone. Read that state before the commit mark. A buy control the
 page replaces with one that adds the item to an open order is still the purchase: take it under
-the buy's commit mark, and name in the confirm the order the item joins. When the tool's
+the buy's commit mark, and name in the confirm the order the item joins as that page shows
+it. When the tool's
 inputs cover that change, as its quantity does for a line already in the cart (Quantity, above),
 continue, bringing a line whose quantity control shows in place of its add control to the earlier
 quantity plus the input, or to the input, with that control under the add's commit mark; otherwise

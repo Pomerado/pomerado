@@ -344,6 +344,19 @@ const script = (
     } satisfies BrowserExecuteResponse & { readonly typed?: readonly Delivery[] };
   });
 
+/** Runs `then` once the browser answers a command of its own, which a hung page doesn't hold up. */
+const browserAnswers = (browser: Browser, then: () => void) =>
+  promise(() => browser.newBrowserCDPSession()).pipe(
+    Effect.flatMap((session) =>
+      promise(() => session.send("Browser.getVersion")).pipe(
+        Effect.tap(() => Effect.sync(then)),
+        Effect.ensuring(promise(() => session.detach()).pipe(Effect.ignore)),
+      ),
+    ),
+    Effect.ignore,
+    Effect.runPromise,
+  );
+
 const credential = (
   request: Extract<typeof NativeWorkerRequest.Type, { readonly kind: "credential" }>,
   context: BrowserContext,
@@ -526,6 +539,21 @@ await Effect.runPromise(
         );
         // A plain call takes one place; a typing watch or credential call takes them all.
         yield* Effect.gen(function* () {
+          // One answer per call: its code's, or Kernel's timeout once the code ran `timeoutSec`.
+          // That one waits for the browser to answer, so a browser that stopped answering leaves
+          // the call unanswered, as Kernel's executor, on the browser's machine, can't answer then.
+          let answered = false;
+          const answer = (message: object) => {
+            if (answered) return;
+            answered = true;
+            port.postMessage(message);
+          };
+          const timer =
+            request.kind === "execute" && request.timeoutSec !== undefined
+              ? setTimeout(() => {
+                  void browserAnswers(browser, () => answer({ kind: "timeout", id: request.id }));
+                }, request.timeoutSec * 1_000)
+              : undefined;
           const response = yield* Effect.gen(function* () {
             if (request.kind === "execute")
               return yield* script(
@@ -538,7 +566,8 @@ await Effect.runPromise(
               );
             return yield* credential(request, context, target.targetId);
           }).pipe(Effect.either);
-          port.postMessage(
+          clearTimeout(timer);
+          answer(
             response._tag === "Right"
               ? { kind: "response", id: request.id, value: response.right }
               : {

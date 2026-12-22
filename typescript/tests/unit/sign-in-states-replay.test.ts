@@ -1592,6 +1592,26 @@ it("takes an approval on another page of its recorded origin, as a recipe's appr
   expect(Date.now() - began).toBeLessThan(5_000);
 });
 
+// The site takes the owner's yes well after it, past a screen's wait, on an approval found on another
+// page of its recorded origin: the replay waits for that page to move on.
+it("waits after the yes for an approval taken on another page of its recorded origin", { timeout: 10_000 }, async () => {
+  const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) },
+  ]);
+  const shown: Screen = { path: "/approve/a7f3", boxes: [], texts: ["approve the sign-in on ~ ~"] };
+  let yesAt: number | undefined;
+  const named = () => {
+    if (yesAt !== undefined && Date.now() - yesAt > 600) site.site.screen = "home";
+    return shown;
+  };
+  const site = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
+  const ended = await replay(site, library, { approve: () => void (yesAt = Date.now()) });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(ended.asked).toEqual(["approved"]);
+});
+
 it("goes on once an approval signs the page in, with no answer", { timeout: 10_000 }, async () => {
   const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
   const library = libraryOf([
@@ -2414,6 +2434,8 @@ const replayOnClock = (
     readonly hosted?: HostedSignIn<TestFailure>;
     /** How the host says the login signs in; a code login holds no password. */
     readonly loginWay?: SignInStatesReplayInput["loginWay"];
+    /** The owner answers every question, each asked one noted here, and confirms with a yes. */
+    readonly asked?: string[];
   } = {},
 ) => {
   const events: Readonly<Record<string, unknown>>[] = [];
@@ -2436,11 +2458,21 @@ const replayOnClock = (
           ...(extra.choices === undefined ? {} : { choices: extra.choices }),
           ...(extra.loginWay === undefined ? {} : { loginWay: extra.loginWay }),
           ask: makeInputAsker((request) =>
-            codes
-              ? Effect.succeed(
-                  Object.fromEntries(request.questions.map((question) => [question.id, "246810"])) as InputAnswers,
+            extra.asked !== undefined
+              ? Effect.sync(
+                  () =>
+                    Object.fromEntries(
+                      request.questions.map((question) => {
+                        extra.asked?.push(question.id);
+                        return [question.id, question.type === "confirm" ? { confirmed: true } : "246810"];
+                      }),
+                    ) as InputAnswers,
                 )
-              : Effect.dieMessage("Unexpected question"),
+              : codes
+                ? Effect.succeed(
+                    Object.fromEntries(request.questions.map((question) => [question.id, "246810"])) as InputAnswers,
+                  )
+                : Effect.dieMessage("Unexpected question"),
           ),
           broker: { register: () => Effect.void, registeredSecretMatches: () => Effect.succeed([]) },
           site: "example.test",
@@ -2465,6 +2497,72 @@ const replayOnClock = (
     }).pipe(Effect.provide(TestContext.TestContext)),
   );
 };
+
+// A site may take a push the owner picked a while after their yes: the page the push's press left
+// is watched for about 90 s, and one that still shows it then has the owner asked once more, and
+// only once.
+it.each([
+  ["lands 60 s in", 60_000, ["approved"]],
+  ["still shows 90 s after the yes", 110_000, ["approved", "approved"]],
+] as const)("watches a picked push the owner said yes to that %s", async (_case, landsAt, asks) => {
+  const methods: Screen = { path: "/verify", boxes: [], buttons: ["#push", "#text"], texts: ["how should we check it's you"] };
+  const pushed: Screen = { path: "/verify", boxes: [], texts: ["approve the sign-in on your phone"] };
+  const site = scriptedSite({ start: emailScreen, methods, pushed }, (_at, clicked) =>
+    clicked === "#continue" ? "methods" : clicked === "#push" ? "pushed" : undefined,
+  );
+  const byMethod = stepAt("/verify", [], "#text", {
+    methods: [
+      { method: "push" as const, selector: "#push" },
+      { method: "sms" as const, selector: "#text" },
+    ],
+  });
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    { fingerprint: arrival(methods), step: byMethod },
+  ]);
+  const lands = Effect.sleep(Duration.millis(landsAt)).pipe(Effect.andThen(() => void (site.site.screen = "home")));
+  const asked: string[] = [];
+  const { ended, endedAt } = await replayOnClock(site, library, undefined, lands, true, false, {
+    choices: { method: "push" },
+    asked,
+  });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#push"]);
+  expect(asked).toEqual(asks);
+  expect(endedAt).toBeGreaterThanOrEqual(landsAt);
+  expect(endedAt).toBeLessThan(landsAt + 3_000);
+});
+
+// A push's page a sign-in learned, with a button the person presses once they approved: the replay
+// presses it right after the yes, with no wait and no second question.
+it("presses a learned push page's button right after the yes", async () => {
+  const methods: Screen = { path: "/verify", boxes: [], buttons: ["#push", "#text"], texts: ["how should we check it's you"] };
+  const pushed: Screen = { path: "/verify", boxes: [], buttons: ["#done"], texts: ["approve on your phone, then press done"] };
+  const next: Readonly<Record<string, string>> = { "#continue": "methods", "#push": "pushed", "#done": "home" };
+  const site = scriptedSite({ start: emailScreen, methods, pushed }, (_at, clicked) => next[clicked]);
+  const library = libraryOf([
+    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
+    {
+      fingerprint: arrival(methods),
+      step: stepAt("/verify", [], "#push", {
+        methods: [
+          { method: "push" as const, selector: "#push" },
+          { method: "sms" as const, selector: "#text" },
+        ],
+      }),
+    },
+    { fingerprint: arrival(pushed), step: stepAt("/verify", [], "#done") },
+  ]);
+  const asked: string[] = [];
+  const { ended, endedAt } = await replayOnClock(site, library, undefined, Effect.void, true, false, {
+    choices: { method: "push" },
+    asked,
+  });
+  expect(ended).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#push", "#done"]);
+  expect(asked).toEqual(["approved"]);
+  expect(endedAt).toBeLessThan(30_000);
+});
 
 const checkpoint: Screen = { path: "/sign-in", boxes: [], buttons: ["#go-on"], texts: ["press the button to go on"] };
 const twoStates = libraryOf([
@@ -2497,6 +2595,22 @@ const timed = (site: ReturnType<typeof scriptedSite>) => {
     });
   return { timedSite: { ...site, hooks: { ...site.hooks, fill } }, at };
 };
+
+it("ends on a page no state knows once it held still and the host ends there, long before the step wait", async () => {
+  const unknown: Screen = { path: "/sign-in", boxes: [], texts: ["no account has that email"] };
+  const site = scriptedSite({ start: emailScreen, unknown }, () => "unknown");
+  let asked = 0;
+  const landingEnds = Effect.sync(() => ++asked > 0);
+  const none = Effect.succeed(undefined);
+  const { ended, endedAt, events } = await replayOnClock(site, twoStates, none, Effect.void, true, false, {
+    hosted: { landingEnds },
+  });
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(asked).toBe(1);
+  expect(endedAt).toBeLessThan(5_000);
+  // The step wait's own last pass runs at once, its deadline look included.
+  expect(lookEvents(events).map((event) => event.look)).toEqual(["early", "deadline"]);
+});
 
 it("looks at a checkpoint page once it held still, long before the step wait, through the host's click again, and signs in", async () => {
   const site = scriptedSite({ start: checkpoint, email: emailScreen, password: passwordScreen }, toPassword);
@@ -4891,6 +5005,45 @@ it("presses in place a pop-up screen that only presses, once the typed one befor
   expect(ended).toMatchObject({ outcome: "signed_in", visited: library.states.map((state) => state.key) });
   expect(site.fills).toEqual(["email"]);
   expect(site.clicks).toEqual(["#next", "#keep"]);
+});
+
+it("signs in through pop-up states in the main tab when no pop-up opens and their controls show there, by a marker only", async () => {
+  const inTab = { popup: { opener: "primary", origin } } as const;
+  const rejected = { rejectedMarkers: [{ selector: "#wrong", slot: "password" }] };
+  const library = libraryOf([
+    { fingerprint: { ...arrival(emailScreen), popup: true }, step: stepAt("/sign-in", [email], "#continue", inTab) },
+    { fingerprint: { ...arrival(passwordScreen), popup: true }, step: stepAt("/password", [password], "#go", { ...inTab, ...rejected }) },
+  ]);
+  // The login page shows the form in its main tab: no pop-up ever opens.
+  const missing: AutofillRefusal = { outcome: "refused", reason: "popup_missing", target: "popup" };
+  const inPopup = (step: { readonly popup?: unknown }) => step.popup !== undefined;
+  // A pop-up that hands its sign-in back to the page that opened it ends on a page that can't tell.
+  const handedBack: Screen = { path: "/done", boxes: [], texts: ["you may close this window"] };
+  const wrong: Screen = { ...passwordScreen, errors: ["#wrong"], texts: ["that password is not right"] };
+  const screens = { start: emailScreen, password: passwordScreen, handed_back: handedBack, wrong };
+  const ends = [
+    ["home", { outcome: "signed_in" }],
+    ["handed_back", { outcome: "unclear", reason: "unknown_state" }],
+    ["wrong", { outcome: "unclear", reason: "password_rejected" }],
+  ] as const;
+  for (const [after, end] of ends) {
+    const site = scriptedSite(screens, (_at, clicked) =>
+      clicked === "#continue" ? "password" : clicked === "#go" ? after : undefined,
+    );
+    const hooks: AutofillHooks<TestFailure> = {
+      ...site.hooks,
+      confirmCantTell: () => Effect.void,
+      inspect: (step) => (inPopup(step) ? Effect.succeed(missing) : site.hooks.inspect(step)),
+      fill: (asked) => (inPopup(asked.step) ? Effect.succeed(missing) : site.hooks.fill(asked)),
+      // A marker looked for in a pop-up never shows, as none is open.
+      markerVisible: (selector, page, popup) =>
+        (popup === undefined ? site.hooks.markerVisible?.(selector, page) : undefined) ?? Effect.succeed(false),
+    };
+    const ended = await replay({ ...site, hooks }, library);
+    expect(ended).toMatchObject({ ...end, visited: library.states.map((state) => state.key) });
+    expect(site.fills).toEqual(["email", "password"]);
+    expect(site.clicks).toEqual(["#continue", "#go"]);
+  }
 });
 
 // A known state's controls, a hand-off, a page drawn in phases and a value-free check get the waits

@@ -210,7 +210,8 @@ needs one case with each. Name the branch in the case's `purpose`.
 
 A blank or over-long value of a free-text input needs no live case: the input schema refuses it
 before the site is touched, so bound every free-text input there, non-empty and with a
-`maxLength` no longer than the site's own field takes (core skill), and
+`maxLength` no longer than the site's own field takes (core skill; an input whose one value fills
+every box the caller didn't answer takes no one box's limit and fills only the boxes it fits), and
 publication reads that schema. So does a value
 outside an enum input. An input that takes the site's URLs is the exception: keep one case
 with a URL on a host that is none of the site's, expecting `invalid_input`, even when the
@@ -261,9 +262,11 @@ Write them in `test/cases.json`, as in these four of a first batch:
 `purpose` says in a sentence what the case establishes. `expect` is `result`, `empty`,
 `invalid_input` or `error`: a loud refusal the tool throws on purpose, `InputNotApplied`; any
 other throw is a bug and fails the case. Expect `empty`, `invalid_input` or `error` only for an
-input the site really has no results for, does not offer or cannot apply; a value the input schema
-refuses, such as a blank or over-long one, needs no case, since the schema bound is its test,
-except an off-site URL on a URL input (above). An
+input the site really has no results for, does not offer or cannot apply, or `invalid_input` for
+one that matches several of the site's options equally where the tool refuses with them as
+`available` for the caller to choose one (core skill), naming in `purpose` the capture of the
+site's own list of them; a value the input schema refuses, such as a blank or over-long one, needs
+no case, since the schema bound is its test, except an off-site URL on a URL input (above). An
 input that tailors the answer and that the site won't apply expects `result`, labeled with the
 applied value, or `error` when the registered source throws `InputNotApplied` for it. Apart from a made-up value in the no-results
 case, use real values the site offers, which you saw while
@@ -310,7 +313,9 @@ loading page: for `empty`, a page that reads back the input as the site applied 
 site's no-results state; for `result`, such a page listing the site's own results for it, such as
 near matches for a query nothing matches exactly; for `invalid_input` or `error`, the site's own
 form refusing that input, with its own validation message or, where the captures hold the site's
-responses, a 400, 413, 414 or 422 response to the request its form sent. A refusal of the request
+responses, a 400, 413, 414 or 422 response to the request its form sent, or, for `invalid_input`
+on a value that matches several of the site's options equally, the site's own list of them. A
+refusal of the request
 your tool made proves nothing, since that request can be wrong, and neither does a 401, 403, 404,
 405, 429 or 5xx. Then change the expectation to what the site shows, and name that capture in the
 case's `purpose` and in `coverage`; review accepts the change only against it. Name a capture by

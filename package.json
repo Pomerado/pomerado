@@ -1057,6 +1057,7 @@
     "mcp": "node dist/typescript/src/standalone/mcp-cli.js",
     "test": "node tools/check-host-protocol.ts && node tools/check-workflows.ts && vitest run",
     "test:browser": "playwright test",
+    "pins:update": "node -e \"require('node:fs').rmSync('typescript/tests/unit/__snapshots__/mint-authoring.test.ts.snap', { force: true })\" && vitest run typescript/tests/unit/mint-authoring.test.ts --update",
     "prepack": "corepack pnpm build"
   },
   "dependencies": {

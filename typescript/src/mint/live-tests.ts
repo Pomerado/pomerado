@@ -377,7 +377,50 @@ export type LiveTestInconclusiveReason =
    * The site blocked the browser's egress, such as an edge refusal of the page's own data call
    * or a bot vendor's block page, so the case tested nothing about the tool.
    */
-  | "site_block";
+  | "site_block"
+  /**
+   * The site challenged the browser during the case and the host cleared the challenge, but the
+   * case could not run again after it, so it tested nothing about the tool. Unlike `challenge`,
+   * the browser got past it, so it is no reason to stop using the browser.
+   */
+  | "challenge_cleared";
+
+/**
+ * What stopped a case an inconclusive reason names: `site`, the site, as a challenge or a block;
+ * `host`, the browser or the host; `tool`, the tool's own run, as a question it asked or a first
+ * page with no cursor; `not_run`, the batch's deadline, before the case ran. `site` includes a
+ * challenge the browser got past (`challenge_cleared`), so a `site` reason alone is no sign to stop
+ * using the browser; `liveTestInconclusiveStopsBrowser` names the ones that are.
+ */
+export type LiveTestInconclusiveClass = "site" | "host" | "tool" | "not_run";
+
+/** Every inconclusive reason with its class, so a host can read a reason it doesn't name itself. */
+export const liveTestInconclusiveClasses = {
+  challenge: "site",
+  host: "host",
+  deadline: "not_run",
+  asked: "tool",
+  no_next_page: "tool",
+  site_block: "site",
+  challenge_cleared: "site",
+} as const satisfies Readonly<Record<LiveTestInconclusiveReason, LiveTestInconclusiveClass>>;
+
+/**
+ * Every inconclusive reason with whether it is a sign to stop using the browser its case ran on:
+ * the site turned that browser away, as a challenge the host could not clear (`challenge`) or a
+ * block of its egress (`site_block`). A challenge the browser got past (`challenge_cleared`) is no
+ * such sign, and neither is a fault of the browser or the host (`host`). A host that stops using a
+ * browser at these can read a reason added later from it instead of keeping its own list.
+ */
+export const liveTestInconclusiveStopsBrowser = {
+  challenge: true,
+  host: false,
+  deadline: false,
+  asked: false,
+  no_next_page: false,
+  site_block: true,
+  challenge_cleared: false,
+} as const satisfies Readonly<Record<LiveTestInconclusiveReason, boolean>>;
 
 /** What one run of a case's input showed. Outputs stay with the host until judged. */
 export type LiveTestOutcome =
@@ -561,6 +604,7 @@ const inconclusiveDetail: Readonly<Record<LiveTestInconclusiveReason, string>> =
   asked: "The script asked a question, which nobody answers during a test. A read that needs an answer from its caller declares the question; run cases that do not need one.",
   no_next_page: "Page 1 returned no cursor, so the host could not run a next page. Use a query with more than one page of results, or fix how the tool returns its cursor.",
   site_block: "The site refused this test browser the page or its data call, or showed a block page, so the case tested nothing about the tool. That is the site's refusal, not a script failure, and the script needs no change for it. It counts neither as a pass nor a fail toward review. The host opened this browser for testing, so a caller's rule about stopping at blocks, which is about the tool's own runs, does not cover it. Prefer going on: publish with this case inconclusive and say so in coverage.",
+  challenge_cleared: "The site challenged this browser during the case and the host cleared it, but the case could not run again after it. It does not count against the tool.",
 };
 
 /** The start of an obvious refusal's message (`errors.InvalidInput`). */
@@ -578,16 +622,87 @@ const declaredRefusals: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What is wrong with a refusal's choices whatever its caller sent, as a run takes them for the
+ * tool's bug: none is a value the input schema takes for `field`, or one is listed twice once case
+ * and spacing fold. Text is read as the value it stands for, such as "2" for a number, and a
+ * true/false or number choice is judged as itself or as one item of a list. Undefined when it lists
+ * no choices or 20 or more, `field` is no input the schema declares, or the schema doesn't compile;
+ * a field that takes objects is judged only for a repeat. Only a bound outside any condition, such
+ * as one branch of `anyOf`, refuses a choice, so a nullable or union field takes any. Whether the
+ * caller's own value is among them is the run's to judge. A write's refusal never reaches it, since
+ * a write runs no live tests.
+ */
+const choicesFault = (
+  inputSchema: unknown,
+  field: string | undefined,
+  available: readonly RefusalValue[] | undefined,
+): string | undefined => {
+  if (field === undefined || available === undefined || !isRecord(inputSchema)) return undefined;
+  if (available.length === 0 || available.length >= 20) return undefined;
+  const compile = (coerce: boolean) => {
+    try {
+      return new Ajv({
+        strict: false,
+        allErrors: true,
+        validateSchema: false,
+        validateFormats: false,
+        logger: false,
+        ...(coerce ? { coerceTypes: "array" as const } : {}),
+      }).compile(inputSchema);
+    } catch {
+      return undefined;
+    }
+  };
+  const asText = compile(true);
+  const asValue = available.every((choice) => typeof choice === "string") ? asText : compile(false);
+  if (asText === undefined || asValue === undefined) return undefined;
+  const at = `/${pointerSegment(field)}`;
+  let undeclared = false;
+  let objects = false;
+  const takes = (validate: NonNullable<typeof asText>, value: unknown) => {
+    if (validate({ [field]: value })) return true;
+    let refused = false;
+    for (const error of validate.errors ?? []) {
+      const params: Readonly<Record<string, unknown>> = error.params;
+      if (error.keyword === "additionalProperties" && params["additionalProperty"] === field)
+        undeclared = true;
+      if (underCondition(error.schemaPath)) continue;
+      if (error.instancePath !== at && !error.instancePath.startsWith(`${at}/`)) continue;
+      refused = true;
+      if (error.keyword === "type" && String(params["type"]).includes("object")) objects = true;
+    }
+    return !refused;
+  };
+  const taken = available.filter((choice) =>
+    typeof choice === "string"
+      ? takes(asText, choice)
+      : takes(asValue, choice) || takes(asValue, [choice]),
+  );
+  if (undeclared) return undefined;
+  if (taken.length === 0 && !objects)
+    return `No choice in the refusal's available is a value the input schema takes for ${field}. List each as a value the caller can send back as-is in that field, as its schema takes it.`;
+  const folded = available.map((choice) =>
+    String(choice).replace(/\s+/gu, " ").trim().toLowerCase(),
+  );
+  return new Set(folded).size < available.length
+    ? `The refusal's available lists a choice for ${field} twice. List each choice once.`
+    : undefined;
+};
+
+/**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
  * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
+ * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
+ * failed when its choices are wrong whatever its caller sent (`choicesFault`).
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
   browserPassed = false,
+  inputSchema?: unknown,
 ): JudgedCase => {
   const outcome =
     run.outcome.status === "completed" && run.followUp !== undefined ? run.followUp : run.outcome;
@@ -653,20 +768,23 @@ export const judgeCase = (
         outcome.message?.startsWith(callerInputErrorPrefix) === false &&
         outcome.available === undefined &&
         outcome.kind === undefined;
-      if (testCase.expect === "invalid_input" || testCase.expect === "error")
-        return unmarked
-          ? {
-              ...base,
-              verdict: "fail",
-              detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
-            }
-          : {
-              ...base,
-              verdict: "pass",
-              ...(outcome.available === undefined || outcome.available.length === 0
-                ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
-                : {}),
-            };
+      if (testCase.expect === "invalid_input" || testCase.expect === "error") {
+        if (unmarked)
+          return {
+            ...base,
+            verdict: "fail",
+            detail: `${page}The refusal neither starts "Caller input error:" nor lists choices (available). Start it so when the refusal is obvious; otherwise list the page's choices for the input, or available: [] when it offers none.`,
+          };
+        const fault = choicesFault(inputSchema, outcome.field, outcome.available);
+        if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
+        return {
+          ...base,
+          verdict: "pass",
+          ...(outcome.available === undefined || outcome.available.length === 0
+            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+            : {}),
+        };
+      }
       return {
         ...base,
         verdict: "fail",
@@ -1114,7 +1232,7 @@ const siteAnswerCapture: Readonly<Record<SiteAnswer, string>> = {
   no_results:
     "the site's own no-results state for this exact input: a page reached through the site's own controls or a URL they produce, that reads back the input as the site applied it, or, where the site offers no control for the input at all, its own page showing that state, reached through its own links",
   refusal:
-    "the site's own controls refusing this exact input: its own validation message for it on its own form, or, where the captures hold the site's responses, a 400, 413, 414 or 422 response to the request its own form sent with it; never the request this tool made, and never a 401, 403, 404, 405 or 429, a 5xx or a timeout",
+    "the site's own controls refusing this exact input: its own validation message for it on its own form, or, where the captures hold the site's responses, a 400, 413, 414 or 422 response to the request its own form sent with it, or, for a lead expecting invalid_input on a value that matches more than one of the site's options equally, its own controls listing those options for it; never the request this tool made, and never a 401, 403, 404, 405 or 429, a 5xx or a timeout",
 };
 
 /**

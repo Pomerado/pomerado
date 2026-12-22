@@ -1,5 +1,5 @@
 import { Effect, Either, Schema } from "effect";
-import type { BrowserExecute } from "./browser-execution.js";
+import type { NativeExecute } from "../execution/playwright-execute.js";
 import type { KernelExecuteClient } from "./kernel-execute-client.js";
 
 const ExecuteRequest = Schema.Struct({
@@ -14,11 +14,13 @@ const RequestOptions = Schema.Struct({
 
 /**
  * The native executor's generated-code view. Session checks and request deadlines happen
- * before dispatch; SDK retry options never replay a native website action.
+ * before dispatch; SDK retry options never replay a native website action. A request deadline
+ * past the script's own limit gives the executor that spare time, whole seconds up to 300, as its
+ * grace, so a script still running at its limit is answered as timed out, as Kernel answers it.
  */
 export const makeKernelCompatibility = (
   sessionId: string,
-  executeResponse: BrowserExecute,
+  executeResponse: NativeExecute,
 ): KernelExecuteClient => ({
   browsers: {
     playwright: {
@@ -48,7 +50,16 @@ export const makeKernelCompatibility = (
                   (cause) => new Error("Invalid browser execution options", { cause }),
                 ),
               );
-              const execution = executeResponse(request.code, request.timeout_sec ?? 60);
+              const timeoutSec = request.timeout_sec ?? 60;
+              const graceSec =
+                requestOptions.timeout === undefined
+                  ? 0
+                  : Math.min(300, Math.floor(requestOptions.timeout / 1_000 - timeoutSec));
+              const execution = executeResponse(
+                request.code,
+                timeoutSec,
+                graceSec >= 1 ? graceSec : undefined,
+              );
               return yield* requestOptions.timeout === undefined
                 ? execution
                 : execution.pipe(

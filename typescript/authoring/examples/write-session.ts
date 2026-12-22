@@ -42,6 +42,20 @@ const Placed = Schema.Struct({
     description: "Order number from the confirmation",
   }),
 });
+// A total over the caller's limit is a refusal the output declares and the write returns before
+// its first mark, never throws: a run with a limit below the price then tests the write without
+// buying. Its values are optional strings, so a change can add it to a published tool's output.
+const OverPriceLimit = Schema.Struct({
+  status: Schema.Literal("refused"),
+  reason: Schema.Literal("over_price_limit"),
+  total: Schema.optional(
+    Schema.String.annotations({ description: "Order total the review showed, in minor units" }),
+  ),
+  limit: Schema.optional(
+    Schema.String.annotations({ description: "The caller's max_total_minor" }),
+  ),
+});
+export const OrderOutcome = Schema.Union(Placed, OverPriceLimit);
 const RequiredField = Schema.Struct({
   label: Schema.String,
   shape: Schema.String,
@@ -259,13 +273,15 @@ export const checkReview = async ({ kernel, sessionId, input, errors }: Context)
   // failure, never the caller's input.
   if (!sameText(review.item, input.item))
     throw new errors.OperationFailure("review_item_mismatch", { dispatch: "not_sent" });
-  // Over the caller's own limit is a refusal: InvalidInput naming the input, a stable kind and
-  // both values, thrown before the mark so the run reports that it changed nothing.
+  // Over the caller's own limit is the declared refusal with both values, which the write returns
+  // before its first mark, so the run reports that it changed nothing.
   if (input.max_total_minor !== undefined && review.total_minor > input.max_total_minor)
-    throw new errors.InvalidInput(
-      `The order total is ${review.total_minor}, over max_total_minor ${input.max_total_minor}`,
-      { field: "max_total_minor", kind: "over_price_limit" },
-    );
+    return {
+      status: "refused" as const,
+      reason: "over_price_limit" as const,
+      total: String(review.total_minor),
+      limit: String(input.max_total_minor),
+    };
   return review.total_minor;
 };
 
@@ -338,6 +354,12 @@ export const placeAndConfirm = async (context: FillContext, checkedTotal: number
     if (!(await askAndFill(context, "Review", result.blocked)))
       throw new errors.OperationFailure("not_confirmed", { dispatch: "not_sent" });
     const recheckedTotal = await checkReview(context);
+    // After a mark, even one recorded unsent, the refusal is thrown, never returned.
+    if (typeof recheckedTotal !== "number")
+      throw new errors.InvalidInput(
+        `The order total is ${recheckedTotal.total}, over max_total_minor ${recheckedTotal.limit}`,
+        { field: "max_total_minor", kind: "over_price_limit" },
+      );
     enteringCommit("place-order");
     result = await clickPlace(context, recheckedTotal);
   }
@@ -352,6 +374,12 @@ export const placeAndConfirm = async (context: FillContext, checkedTotal: number
   // The site's own confirmation for this submission, read back: the write landed.
   verified();
   return result;
+};
+
+/** The review's checks, then the commit when they pass: the order, or the refusal they returned. */
+const placeChecked = async (context: FillContext) => {
+  const checked = await checkReview(context);
+  return typeof checked === "number" ? placeAndConfirm(context, checked) : checked;
 };
 
 /** Act step 1: fills the checkout on the site origin page and stops before the commit. */
@@ -375,10 +403,10 @@ export const placeStep = defineOperation(
   {
     name: "place_order",
     input: OrderInput,
-    output: Placed,
+    output: OrderOutcome,
     questions: fieldQuestions,
   },
-  async (context) => placeAndConfirm(context, await checkReview(context)),
+  placeChecked,
 );
 
 /** The composed script, published without another run: the whole flow from the site origin page. */
@@ -386,12 +414,12 @@ export default defineOperation(
   {
     name: "place_order",
     input: OrderInput,
-    output: Placed,
+    output: OrderOutcome,
     questions: fieldQuestions,
     write: { confirmation: "readback", commits: ["place-order"] },
   },
   async (context) => {
     await fillCheckout(context);
-    return placeAndConfirm(context, await checkReview(context));
+    return placeChecked(context);
   },
 );

@@ -205,8 +205,8 @@ const CommitMarkName = Schema.String.pipe(
 /**
  * The host check that refused a step the build needs, which a `host_refused` ending stands on, by
  * closed codes alone, never page text:
- * - `publication`: the host's own publication checks refused a finish_build, with the failure's
- *   code and its reason;
+ * - `publication`: the host's own publication checks, or the harness's receipt check, refused a
+ *   finish_build, with the failure's code and its reason;
  * - `sign_in_step`: the host refused a sign-in step, with the sign-in's code and the check that
  *   refused it;
  * - `task_update`: the host refused to apply a task update, with its reason, or `other` for one
@@ -217,14 +217,15 @@ const CommitMarkName = Schema.String.pipe(
  *   source broke a host source rule core states, with the rule: a placed or downloaded file's
  *   bytes stay with the host (`file_readback`), or a typed card does (`card_readback`);
  * - `preflight`: the host's preflight refused an execution before it ran and marked the refusal
- *   `hostRefusal`, as one no change to the request gets past;
+ *   `hostRefusal`, as one no change to the request gets past, with the step's purpose and target;
  * - `commit_hold`: in a repair that runs no outcome review, the host held an act step at a commit
  *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark.
  */
 export const HostRefusalSource = Schema.Union(
   Schema.Struct({
     source: Schema.Literal("publication"),
-    // Only the host's own publication checks set it, which fail as this code.
+    // Only the host's own publication checks and the harness's receipt check set it, which fail
+    // as this code.
     code: Schema.Literal("PublicationUnavailable"),
     reason: Schema.optionalWith(ClosedCode, { exact: true }),
   }),
@@ -255,7 +256,15 @@ export const HostRefusalSource = Schema.Union(
     source: Schema.Literal("source_rule"),
     rule: Schema.Literal("file_readback", "card_readback"),
   }),
-  Schema.Struct({ source: Schema.Literal("preflight") }),
+  Schema.Struct({
+    source: Schema.Literal("preflight"),
+    purpose: Schema.optionalWith(ClosedCode, { exact: true }),
+    // A target is named in camelCase, such as `liveBrowser`.
+    target: Schema.optionalWith(
+      Schema.String.pipe(Schema.pattern(/^[a-z][A-Za-z0-9]*$/u), Schema.maxLength(64)),
+      { exact: true },
+    ),
+  }),
   Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
 );
 export type HostRefusalSource = typeof HostRefusalSource.Type;
@@ -377,6 +386,12 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
    * execution checks are unchanged. Absent otherwise, and the minter hears what it always has.
    */
   readonly rerunBeforeSave?: true;
+  /**
+   * Set by a host on a publication refusal whose review rationale names the step that fixes it and
+   * offers no ending, so a `host_refused` report right after it goes back once with that
+   * rationale, as for a host reason core lists itself. Absent, core reads only its own lists.
+   */
+  readonly namesStep?: true;
   /**
    * Set on a `write_path_unfinished` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnReadBack`, so the minter hears how a session whose page
@@ -730,6 +745,14 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
 export const MintRequest = Schema.Struct({
   mode: Schema.Literal("mint", "maintenance"),
   intent: Schema.String.pipe(Schema.minLength(1)),
+  /**
+   * The caller's own words, when `intent` holds more than them, such as a repair's intent that is
+   * the host's own brief: what a `caller_input` ending's intent may quote to cite the caller's
+   * request (`citesCallerRequest`). Empty when the caller wrote none, such as for a failure
+   * repair, so only the input's field names cite it. Absent, `intent` is the caller's words. The
+   * minter never reads it.
+   */
+  callerInstruction: Schema.optional(Schema.String),
   businessInput: Schema.Unknown,
   /**
    * More example inputs the caller sent beside `businessInput`, in the caller's order. A read's
@@ -872,9 +895,11 @@ export const SignInStep = Schema.Union(
     dismiss: Schema.optional(SignInSelector),
     /**
      * The answered questions of this build where the owner allowed `dismiss` to accept a notice
-     * that blocks the sign-in and is not a cookie banner. The host refuses a step that names a
-     * question with no answer in this build or one the owner declined, and the recipe leaves that
-     * dismiss out, so runs never accept the notice.
+     * that blocks the sign-in and is not a cookie banner, or, on a method choice, picked the method
+     * `submit` takes. The host refuses a step that names a question with no answer in this build or
+     * one the owner declined, and the recipe leaves that dismiss out, so runs never accept the
+     * notice. A step with neither names none: a plain click recorded with the owner's pick would
+     * replay that one pick on every run.
      */
     confirmedBy: Schema.optional(ConfirmedBy),
     /**
@@ -895,6 +920,16 @@ export const SignInStep = Schema.Union(
           !step.fields.some((field) => field.selector === step.dismiss) &&
           !(step.methods ?? []).some((option) => option.selector === step.dismiss)),
       { message: () => "dismiss names the covering notice's own control, none of the step's" },
+    ),
+    Schema.filter(
+      (step) =>
+        (step.confirmedBy ?? []).length === 0 ||
+        step.dismiss !== undefined ||
+        step.methods !== undefined,
+      {
+        message: () =>
+          "confirmedBy cites the answers that allowed dismiss, or the owner's pick of a method choice: send a pick among the screen's ways to sign in as a method choice, every method in methods, and any other step without confirmedBy",
+      },
     ),
     Schema.filter(
       (step) =>
@@ -1002,7 +1037,8 @@ export type SignInStep = typeof SignInStep.Type;
 /**
  * A host card-fill step: the payment card fields on the checkout showing now, each with the card
  * handle the host types into it, or each with its card slot and the checkout's total for a host
- * that fills a payment method. It clicks nothing. Each handle is a card answer's, named once.
+ * that fills a payment method, with the saved card as the page shows it when the step names only
+ * its security code (`savedCard`). It clicks nothing. Each handle is a card answer's, named once.
  */
 export const CardFillStep = cardFillFields(
   Schema.Struct({
@@ -1584,6 +1620,20 @@ export const PublicationRequest = Schema.Struct({
     ).pipe(Schema.maxItems(8)),
   ),
   /**
+   * Parts of the request the published tool leaves out, each with why. The host keeps each one
+   * that passes privacy screening unchanged, as it does an assumption.
+   */
+  leftOut: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        part: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(120)),
+        reason: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(120)),
+      }),
+    )
+      .pipe(Schema.maxItems(8))
+      .annotations({ description: "Parts of the request the tool leaves out, each with why" }),
+  ),
+  /**
    * Output check findings the minter says are wrong about a correct value, each with why: the
    * tool's intended output, such as code, or page text that only resembles code. A blocking one no
    * longer refuses publication, and the publication review checks every override and its reason.
@@ -2047,6 +2097,8 @@ export type MintOutcome = {
   readonly publicationDenial?: PublicationDenial;
   /** Site defaults the build took instead of asking, as screened entries without private data. */
   readonly assumptions?: readonly BuildAssumption[];
+  /** Parts of the request a published tool leaves out, as screened entries without private data. */
+  readonly leftOut?: NonNullable<PublicationRequest["leftOut"]>;
   /**
    * Set by the harness on an unpublished build whose ending it can name; see `mintStopReasons`.
    * Absent on a published build, and on an ending none of them names.
@@ -2110,7 +2162,7 @@ export interface BuildAssumption {
  * the request the caller reads is a plain confirm. Only the host closes a question on its own.
  */
 export const ProposedConfirmQuestion = Schema.Struct({
-  ...ConfirmQuestion.omit("closesOnItsOwn").fields,
+  ...ConfirmQuestion.omit("closesOnItsOwn", "signIn").fields,
   endsBuild: Schema.optional(Schema.Boolean),
   narrowsRequest: Schema.optional(Schema.Boolean),
   confirmsReview: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(200))),
@@ -2127,9 +2179,9 @@ export const AgentRequest = Schema.Struct({
     Schema.Union(
       ProposedChoiceQuestion,
       ProposedMultiChoiceQuestion,
-      TextQuestion,
+      TextQuestion.omit("signIn"),
       ProposedConfirmQuestion,
-      SecretQuestion,
+      SecretQuestion.omit("signIn"),
       FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
@@ -2489,6 +2541,7 @@ export interface MintHarnessSnapshot {
     | "publicationRef"
     | "artifact"
     | "assumptions"
+    | "leftOut"
     | "summary"
     | "recoveryReason"
     | "hostFailure"
@@ -2695,6 +2748,10 @@ const HarnessTerminal = Schema.Struct({
     ),
     { exact: true },
   ),
+  leftOut: Schema.optionalWith(
+    Schema.Array(Schema.Struct({ part: Schema.String, reason: Schema.String })),
+    { exact: true },
+  ),
   recoveryReason: Schema.optionalWith(
     Schema.Literal(
       "reauthentication_required",
@@ -2857,7 +2914,9 @@ export interface PublicationDecision {
    * the example could not make available, a refusal the host asks only once, the ask to test an
    * HTTP version, a refusal the harness makes before the publication runs, and a submission the
    * host already refused sent again unchanged after a later one got past that refusal. A Guardian
-   * denial that also carries a counted host refusal is true. Absent from a decision recorded before
+   * denial that also carries a counted host refusal is true, and so is the harness's refusal of an
+   * execution that is no receipt, such as `missing_receipt`, while no Guardian denial of a
+   * publication stands. Absent from a decision recorded before
    * hosts kept it.
    */
   readonly hostChecksRefused?: boolean;
@@ -3538,13 +3597,20 @@ export interface MintDependencies {
   /**
    * Validate available host facilities before reserving the one-use example claim. No execution.
    * A refusal is the minter's to fix unless it sets `hostRefusal`: no change to the request gets
-   * past it, so the harness records it as a host refusal (`HostRefusalSource` `preflight`).
+   * past it, so the harness records it as a host refusal (`HostRefusalSource` `preflight`) until a
+   * later step of the same purpose and target passes preflight. One that also sets `namesStep`
+   * names the fix in its reason, so a `host_refused` report right after it goes back once with it.
    */
   readonly preflight: (
     request: ExecutionRequest,
   ) => Effect.Effect<
     | { readonly supported: true }
-    | { readonly supported: false; readonly reason: string; readonly hostRefusal?: true },
+    | {
+        readonly supported: false;
+        readonly reason: string;
+        readonly hostRefusal?: true;
+        readonly namesStep?: true;
+      },
     MintFailure
   >;
   /** Each call MUST perform fresh Guardian review, await beforeDispatch after approval,
@@ -3608,8 +3674,9 @@ export interface MintDependencies {
      * live tests on the source it publishes: the host gives it to the review as the host-owned,
      * unpublished file `publication/tests.json`. Never a reason to refuse publication by itself.
      * `testedFields` holds each of those cases' output fields as paths and counts, with no value but
-     * the listed ones each returned: the host passes them to `outputNotes` as `alsoTested`, so a
-     * field no tested run filled is noted.
+     * the listed, true or false and list number ones each returned: the host passes them to
+     * `outputNotes` as `alsoTested`, so a field no tested run filled, or a true or false or number
+     * one none varied, is noted.
      */
     hostEvidence?: { readonly liveTests?: object; readonly testedFields?: readonly FieldFill[] },
   ) => Effect.Effect<MintCompletion, MintFailure>;

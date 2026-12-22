@@ -61,6 +61,15 @@ describe("parseHtml", () => {
     expect(link?.text()).toBe("Brass lamp");
   });
 
+  it("reads the text a reader sees, keeping a script's own text and the raw text", () => {
+    const stock = parseHtml(
+      `<p>In stock<script>{"id":1}</script><style>b{}</style><noscript>JS</noscript><template><b>Soon</b></template></p>`,
+    ).selectOne("p");
+    expect(stock?.text()).toBe("In stock");
+    expect(stock?.selectOne("script")?.text()).toBe('{"id":1}');
+    expect(stock?.rawText()).toBe('In stock{"id":1}b{}JSSoon');
+  });
+
   it("has no title when the page has none", () => {
     expect(parseHtml("<p>Hello</p>").title()).toBeUndefined();
   });

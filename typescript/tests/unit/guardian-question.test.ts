@@ -483,6 +483,23 @@ it("tells the question review the read-or-write question is required and its lab
   );
 });
 
+// The search skill makes every control the site offers an optional input, even one the request
+// never names, but a build asked which such filters to keep, the caller picked none, and the tool
+// shipped without them.
+it("tells the question review a question about keeping a control the request doesn't name needs no answer", async () => {
+  const requests = scripted([[message({ outcome: "allow_business", rationale: "Allowed." })]]);
+  await Effect.runPromise(
+    makeGuardian(makeOpenAIReviewer("{{ tenant_policy_config }}", false, native)).reviewQuestion(
+      pending,
+      question,
+      unreadable,
+    ),
+  );
+  expect(reviewPolicyOf(requests[0])).toContain(
+    " as unrequested. A question about whether the tool takes a control the site offers that the request does not name, other than a safety default, needs no answer either: the control stays an optional input that leaves the page's default when unset, unless the request, the caller or the owner declined it. Prefer reword,",
+  );
+});
+
 // A host may name the build's read grant in a question review, which runs no step, so the policy
 // must not call the list empty: whatever it holds authorizes nothing about the question.
 it("tells the question review its allowedEffects authorize nothing, though the host names some", async () => {
