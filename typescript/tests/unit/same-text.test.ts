@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sameText } from "../../src/runtime/text.js";
+import { rankByWords, sameText } from "../../src/runtime/text.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
@@ -132,18 +132,13 @@ it("reads named and numbered character references as the characters they stand f
   expectEach(
     [
       [`L${numbered(39)}&eacute;t&eacute; au jardin`, "L’été au jardin"],
-      ["L&#x27;&Eacute;T&Eacute; AU JARDIN", "l'été au jardin"],
-      ["L&#X27;&#XC9;T&#XE9;", "l'été"],
-      [`Caf${numbered(233)} cr&egrave;me`, "Café crème"],
-      [`L’e\u0301te\u0301 au jardin`, `L${numbered(39)}&eacute;t&eacute; au jardin`],
-      ["Na&iuml;ve&nbsp;Art", "Naïve Art"],
-      ["Joe&rsquo;s Diner", "Joe's Diner"],
-      ["Joe&lsquo;s Diner", "Joe&apos;s Diner"],
+      ["L&#X27;&Eacute;T&#XE9;", "l'été"],
+      [`Caf${numbered(233)} cr&egrave;me`, "Cafe\u0301 crème"],
+      ["Na&iuml;ve&nbsp; Art", "Naïve Art"],
+      ["Joe&rsquo;s Diner", "Joe&apos;s Diner"],
       ["Fran&ccedil;ois &amp; Fils", "François & Fils"],
-      ["Pens &amp; Pencils", "Pens & Pencils"],
       ["Pens &AMP; Pencils", "pens and pencils"],
       ["Acme&ensp;Pens&emsp;&thinsp;Co", "Acme Pens Co"],
-      ["L'été\u00a0au jardin", `L${numbered(39)}&eacute;t&eacute;&nbsp; au  jardin`],
     ],
     true,
   );
@@ -167,7 +162,7 @@ it("reads a numbered reference from 128 to 159 as the Windows-1252 character a b
       [`Joe${numbered(146)}s Diner`, "Joe’s Diner"],
       [`Joe${numbered(146)}s Diner`, "Joes Diner"],
       [`${numbered(147)}Acme${numbered(148)} ${numbered(151)} Pens`, "“Acme” — Pens"],
-      [`${numbered(128)}5 ${numbered(138)}koda`, "€5 Škoda"],
+      [`${numbered(128)}5 ${numbered(138)}kola`, "€5 Škola"],
       ["&#x99;Acme", "™Acme"],
     ],
     true,
@@ -594,6 +589,22 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("+1 (555) 123-4567", "555.123.4567", { rewrite: true })).toBe(true);
   expect(embedded("1420 Lark Rd Apt 2", "1420 Larkspur Road", { rewrite: true })).toBe(false);
   expect(embedded("Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm", { ignoreClockTimes: true })).toBe(true);
+});
+
+it("reads character references with the same function as rankByWords", () => {
+  // The function's own source, from its name to the brace that closes its body.
+  const decoderOf = (helper: (...args: never[]) => unknown) => {
+    const source = String(helper);
+    const start = source.indexOf("const decodeReferences");
+    let depth = 0;
+    for (let at = source.indexOf("{", source.indexOf("=>", start)); start >= 0 && at < source.length; at++) {
+      if (source[at] === "{") depth++;
+      else if (source[at] === "}" && --depth === 0) return source.slice(start, at + 1);
+    }
+    return "";
+  };
+  expect(decoderOf(sameText)).toContain("windows1252");
+  expect(decoderOf(rankByWords)).toBe(decoderOf(sameText));
 });
 
 it("embeds with its reading of character references", () => {

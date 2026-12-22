@@ -241,54 +241,6 @@ export const matchOption = (
 };
 
 /**
- * `text` with its character references read, in one pass, as the characters a browser shows for
- * them: a set of named ones, for letters with accents and for common punctuation, spaces and
- * symbols, in any case, plus numbered ones. A number from 128 to 159 reads as its Windows-1252
- * character, as browsers read it, and zero, a surrogate or a number past the last character as
- * U+FFFD. Any other name stays as written.
- *
- * It is pure and self-contained. `sameText` and `rankByWords` call it, and the source `String`
- * gives for either binds it, so page code that embeds either still needs nothing else.
- */
-const decodeReferences = (text: string): string => {
-  if (!text.includes("&")) return text;
-  const named: Readonly<Record<string, string>> = {
-    amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
-    emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
-    lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
-    bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
-    hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
-    oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
-    reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
-    cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
-  };
-  // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
-  const marks: Readonly<Record<string, string>> = {
-    grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
-    ring: "\u030a", caron: "\u030c", cedil: "\u0327",
-  };
-  // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
-  const windows1252 =
-    "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
-    "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
-  return text.replace(
-    /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
-    (reference: string, digits?: string, hexDigits?: string, name = "") => {
-      if (digits !== undefined || hexDigits !== undefined) {
-        const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
-        if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
-        const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
-        return lost ? "\ufffd" : String.fromCodePoint(code);
-      }
-      const lower = name.toLowerCase();
-      if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
-      const mark = lower.slice(1);
-      return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
-    },
-  );
-};
-
-/**
  * Whether `shown`, text read from the page, names what `wanted` names, as a person reads them.
  * Case, accents on Latin, Greek and Cyrillic letters, spacing and apostrophes are ignored, and so
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
@@ -367,6 +319,47 @@ export const sameText = (
     readonly query?: boolean;
   } = {},
 ): boolean => {
+  // Character references read, in one pass, as the characters a browser shows for them: a set of
+  // named ones, in any case, and numbered ones, 128 to 159 as Windows-1252 and zero, a surrogate or
+  // a number past the last character as U+FFFD. Any other name stays as written. rankByWords holds
+  // the same function, so page code can embed either alone.
+  const decodeReferences = (text: string): string => {
+    if (!text.includes("&")) return text;
+    const named: Readonly<Record<string, string>> = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
+      emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
+      lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+      bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+      hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+      oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+      reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+      cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+    };
+    // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
+    const marks: Readonly<Record<string, string>> = {
+      grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+      ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+    };
+    // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
+    const windows1252 =
+      "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+      "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+    return text.replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
+          const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+          return lost ? "\ufffd" : String.fromCodePoint(code);
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  };
   shown = decodeReferences(String(shown ?? ""));
   wanted = decodeReferences(String(wanted ?? ""));
   if (options?.ignoreClockTimes === true) {
@@ -676,6 +669,45 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const kept = fraction.replace(/0+$/u, "");
     return kept === "" ? whole : `${whole}.${kept}`;
   };
+  // Character references read as sameText reads them, by the same function, so page code can embed
+  // either alone.
+  const decodeReferences = (text: string): string => {
+    if (!text.includes("&")) return text;
+    const named: Readonly<Record<string, string>> = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
+      emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
+      lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+      bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+      hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+      oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+      reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+      cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+    };
+    // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
+    const marks: Readonly<Record<string, string>> = {
+      grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+      ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+    };
+    // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
+    const windows1252 =
+      "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+      "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+    return text.replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
+          const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+          return lost ? "\ufffd" : String.fromCodePoint(code);
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  };
   const wordsOf = (text: string): string[] => {
     const raw = decodeReferences(String(text ?? ""))
       .replace(/[\u200B\u200E\u200F\u2060\uFEFF\u00AD]/gu, "")
@@ -767,13 +799,6 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
   const own = score(asked);
   return docs.map((doc) => (own === 0 || !sameNumbers(doc) ? 0 : score(doc) / own));
 };
-
-// The source `String` gives for `sameText` and `rankByWords` binds the `decodeReferences` they call,
-// so page code that embeds either alone still runs.
-for (const helper of [sameText, rankByWords]) {
-  const source = `((decodeReferences) => ${Function.prototype.toString.call(helper)})(${String(decodeReferences)})`;
-  Object.defineProperty(helper, "toString", { value: () => source });
-}
 
 /**
  * Whether text read back from the page, `shown`, confirms `wanted`: `sameText(shown, wanted)`
