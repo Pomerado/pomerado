@@ -1613,9 +1613,11 @@ const settledTitle = await primary.title().catch(() => undefined);
 const controls = await pageControls().catch(() => null);
 const newAlerts =
   controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
-// The messages that showed and went again, on the document the click was on alone: a new document,
-// at any time before the controls were read, shows its own. A full list may leave out one that
-// still shows, so none is named beside it.
+// The messages that showed and went again while the main frame kept the document it had at the
+// click: a new one there, at any time before the controls were read, names none. A sign-in form in
+// an iframe may load a new document with the main frame's unchanged, so a message of the frame's
+// earlier document may still be named. A full list may leave out one that still shows, so none is named
+// beside it.
 const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
 const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
 return {
