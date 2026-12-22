@@ -404,7 +404,7 @@ test("a choice of account the page draws late is waited for and made, a login it
   // A login the page never shows the choice to, though its Continue shows, and one it keeps the
   // choice disabled for: nothing is pressed or sent, as the recipe replay stops at its first screen.
   for (const [chosen, disabled, reason] of [
-    [true, false, "not_found"],
+    [true, false, "unknown_state"],
     [false, true, "submit_stayed_disabled"],
   ] as const) {
     Object.assign(shown, { chosen, late: false, disabled });
@@ -495,16 +495,12 @@ test("a method choice on the page of a choice of account the page never shows is
       step: { page: `${site}/login/password`, fields: [{ selector: "#password", slot: "password" }], submit: "#sign-in" },
     },
   ]);
-  // The page offers the methods as recorded, so it has the method choice's look and ends with the
-  // choice's refusal, then fewer, so it is that method choice only by its methods' controls and
-  // ends as a page no state is.
-  for (const [fewer, reason] of [
-    [false, "not_found"],
-    [true, "unknown_state"],
-  ] as const) {
+  // The page offers the methods as recorded, so it has the method choice's look, then fewer, so it
+  // is that method choice only by its methods' controls: either way it ends as a page no state is.
+  for (const fewer of [false, true]) {
     Object.assign(shown, { fewer });
     posted.length = 0;
-    expect(await signIn(page, library)).toMatchObject({ outcome: "unsent", reason });
+    expect(await signIn(page, library)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(posted).toEqual([]);
     expect(new URL(page.url()).pathname).toBe("/login");
   }
@@ -559,13 +555,10 @@ test("another login's method choice of the look of a login's own that a choice o
     }),
   ).library;
   const route = own.states.map((state) => state.key);
-  for (const [fewer, reason] of [
-    [false, "not_found"],
-    [true, "unknown_state"],
-  ] as const) {
+  for (const fewer of [false, true]) {
     Object.assign(shown, { fewer });
     posted.length = 0;
-    expect(await signIn(page, library, { states: route })).toMatchObject({ outcome: "unsent", reason });
+    expect(await signIn(page, library, { states: route })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(posted).toEqual([]);
     expect(new URL(page.url()).pathname).toBe("/login");
   }

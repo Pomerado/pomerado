@@ -545,7 +545,7 @@ it("takes a state whose step types a box the site shows filled already, as an em
   const library = libraryOf([both]);
   expect(await replay(kept, library, { events })).toMatchObject({ outcome: "signed_in", visited: [library.states[0]?.key] });
   expect(kept.fills).toEqual(["email", "password"]);
-  expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "filled_boxes" });
+  expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "own_controls" });
   // A known state with the page's own look is taken as before.
   const passwordHere: Screen = { path: "/", boxes: [{ selector: "#password", kind: "password" }], buttons: ["#continue"] };
   const again = scriptedSite({ start: { ...combined, filled: ["#email"] } }, () => "home");
@@ -678,7 +678,7 @@ it("takes a state recorded on its sign-in host where the site's own page shows i
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, library, { stepWaitMs: 2_000, events })).toMatchObject({ outcome: "signed_in" });
   expect(site.fills).toEqual(["email", "password"]);
-  expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "framed_host" });
+  expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "own_controls" });
   // On another page of the site, where the origin rule refuses the state, the page is still unknown.
   const other = onPages(scriptedSite({ start: inHostFrame(combined) }, () => "home"), { start: www });
   expect(await replay(other, library)).toMatchObject({ reason: "unknown_state" });
@@ -744,7 +744,7 @@ it("never takes another login's framed look-alike of a state that a choice of ac
     );
     const route = library.states.filter((state) => state.step.submit !== "#go2").map((state) => state.key);
     const held = scriptedSite(screens, () => "home");
-    expect(await replay(held, library, { choices: { states: route } })).toMatchObject({ outcome: "unsent", reason: "not_found" });
+    expect(await replay(held, library, { choices: { states: route } })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(held.fills).toEqual([]);
     // A login whose own route never held the choice takes its own state.
     const own = scriptedSite(screens, () => "home");
@@ -816,7 +816,7 @@ it("takes a page with no box whose label gained a word for the state whose contr
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, viaStorefront, { events })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#log-in", "#continue", "#go"]);
-  expect(events).toContainEqual({ stage: "state", state: viaStorefront.states[0]?.key, reason: "same_control" });
+  expect(events).toContainEqual({ stage: "state", state: viaStorefront.states[0]?.key, reason: "own_controls" });
 });
 
 it("takes a page with no box by its control where its path is the recorded one but a per-account segment or a trailing slash", async () => {
@@ -866,7 +866,7 @@ it("never takes a page with no box at another address for a state, though its co
     expect(unmatched).toEqual({
       stage: "states_unmatched",
       unread: expect.any(Number),
-      checks: viaStorefront.states.map((state) => ({ state: state.key, check: "address" })),
+      checks: viaStorefront.states.map((state, at) => ({ state: state.key, check: at === 0 ? "address" : "look" })),
     });
     expect(unmatched?.["unread"]).toBeGreaterThan(0);
   }
@@ -880,11 +880,18 @@ it("never takes a page with no box at another address for a state, though its co
   );
 });
 
-it("takes a state with boxes by the controls it types and presses at its address, where the page's whole look differs", async () => {
+it("never takes a state on a page that shows another empty box it would leave unfilled, though its controls show", async () => {
   const grown: Screen = { ...emailScreen, boxes: [...emailScreen.boxes, { selector: "#code", kind: "code" }] };
   const site = scriptedSite({ start: grown, password: passwordScreen }, (_at, clicked) => storefrontNext[clicked]);
-  expect(await replay(site, libraryOf([typedEmail, typedPassword]))).toMatchObject({ outcome: "signed_in" });
-  expect(site.fills).toEqual(["email", "password"]);
+  expect(await replay(site, libraryOf([typedEmail, typedPassword]))).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+  expect(site.fills).toEqual([]);
+  // A press alone, as a "Next" whose control shows at its address, on a page that shows a box.
+  const next: Screen = { path: "/sign-in", boxes: [], buttons: ["#next"], texts: ["one more step"], labels: ["~"] };
+  const boxed: Screen = { ...next, boxes: [{ selector: "#phone", kind: "identifier", takes: "phone" }] };
+  const pressed = scriptedSite({ start: boxed, password: passwordScreen }, () => "password");
+  const nextFirst = libraryOf([{ fingerprint: arrival(next), step: stepAt("/sign-in", [], "#next") }, typedPassword]);
+  expect(await replay(pressed, nextFirst)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+  expect(pressed.clicks).toEqual([]);
 });
 
 it("never takes a page with no box by its control alone where its press may have a code sent", async () => {
@@ -910,7 +917,7 @@ it("takes a state whose whole look the page shows before one told by its control
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, twoStorefronts, { events })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#log-in", "#continue", "#go"]);
-  expect(events).not.toContainEqual(expect.objectContaining({ reason: "same_control" }));
+  expect(events).not.toContainEqual(expect.objectContaining({ reason: "own_controls" }));
 });
 
 it("orders states told by their control alone as states of one look, the login's own first", async () => {
@@ -983,16 +990,15 @@ it("reads every marker in one call where the host can, and checks alone only one
   expect(checked).toContain("#profile");
 });
 
-it("never takes another login's state by its control where the login's own state should show", async () => {
+it("takes another login's state by its own controls where the login's own state no longer shows", async () => {
   const route = twoStorefronts.states.filter((state) => state.step.submit !== "#sign-in").map((state) => state.key);
-  // The page has the login's own state's whole look, but only the other state's control.
-  const ownLook = scriptedSite({ start: { ...storefront, buttons: ["#sign-in"] }, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
-  expect(await replay(ownLook, twoStorefronts, { choices: { states: route } })).toMatchObject({ reason: "not_found" });
-  expect(ownLook.clicks).toEqual([]);
-  // No state has the page's whole look, and the login's own state's control is gone.
-  const relabeled = scriptedSite({ start: { ...both, labels: ["~"], buttons: ["#sign-in"] }, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
-  expect(await replay(relabeled, twoStorefronts, { choices: { states: route } })).toMatchObject({ reason: "unknown_state" });
-  expect(relabeled.clicks).toEqual([]);
+  // The page has the login's own state's whole look, but only the other state's control; then no
+  // state has the page's whole look, and the login's own state's control is gone.
+  for (const start of [{ ...storefront, buttons: ["#sign-in"] }, { ...both, labels: ["~"], buttons: ["#sign-in"] }]) {
+    const site = scriptedSite({ start, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
+    expect(await replay(site, twoStorefronts, { choices: { states: route } })).toMatchObject({ outcome: "signed_in" });
+    expect(site.clicks).toEqual(["#sign-in", "#continue", "#go"]);
+  }
 });
 
 it("never takes another login's state by its control in place of the login's own that a choice of account the page never shows holds back", async () => {
@@ -1026,19 +1032,17 @@ it("makes at the step wait a choice of account whose control shows on the page o
 });
 
 // After a press, a page at the address of the state just pressed that still shows another state's
-// control, as one waiting on that press, is a state only where the press was learned to lead there.
+// control is that state once it settled, first one the press was learned to lead to.
 const changed: Screen = { ...storefront, buttons: ["#sign-in"], labels: ["~"] };
 const pressedOn = () =>
   scriptedSite({ start: both, changed, ...toSignIn }, (_at, clicked) => (clicked === "#log-in" ? "changed" : storefrontNext[clicked]));
 
-it("never takes by its control, on the page of a state just pressed, a state that press never led to", async () => {
+it("takes by its own controls, on the page of a state just pressed once it settled, a state that press never led to", async () => {
   const route = twoStorefronts.states.filter((state) => state.step.submit !== "#sign-in").map((state) => state.key);
   for (const choices of [undefined, { states: route }]) {
     const site = pressedOn();
-    expect(await replay(site, twoStorefronts, choices === undefined ? {} : { choices })).toMatchObject({
-      reason: "unknown_state",
-    });
-    expect(site.clicks).toEqual(["#log-in"]);
+    expect(await replay(site, twoStorefronts, choices === undefined ? {} : { choices })).toMatchObject({ outcome: "signed_in" });
+    expect(site.clicks).toEqual(["#log-in", "#sign-in", "#continue", "#go"]);
   }
   // A state a repair learned right after that press is taken there.
   const [first] = twoStorefronts.states;
@@ -1120,10 +1124,10 @@ it("takes by its control a reworded page read as a dialog over the page, as the 
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, led, { events })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#continue", "#go", "#yes"]);
-  expect(events).toContainEqual({ stage: "state", state: led.states[2]?.key, reason: "led_to_control" });
+  expect(events).toContainEqual({ stage: "state", state: led.states[2]?.key, reason: "own_controls" });
 });
 
-it("takes by its control, once the login went out, only a state the state just acted in led to, with its buttons", async () => {
+it("takes by its own controls, once the login went out, a state whose control shows at its address whatever its words, never one that presses the control just pressed", async () => {
   const stay: Screen = { path: "/stay", boxes: [], buttons: ["#yes", "#no"], texts: ["stay signed in"], labels: ["~", "~ now"] };
   const stayState = { fingerprint: arrival(stay), step: stepAt("/stay", [], "#yes") };
   const next: Readonly<Record<string, string>> = { "#continue": "password", "#go": "stay", "#yes": "home" };
@@ -1131,16 +1135,17 @@ it("takes by its control, once the login went out, only a state the state just a
   const relabeled = { ...stay, labels: ["~", "~ ~"] };
   const site = (shown: Screen) =>
     scriptedSite({ start: emailScreen, password: passwordScreen, stay: shown }, (_at, clicked) => next[clicked]);
-  // The password state led to it: taken whatever its message, and heard as told by its control.
+  // The password state led to it: taken whatever its message, and heard as told by its controls.
   const led = libraryOf([typedEmail, typedPassword, stayState]);
   const events: Readonly<Record<string, unknown>>[] = [];
   const taken = site(reworded);
   expect(await replay(taken, led, { events })).toMatchObject({ outcome: "signed_in" });
   expect(taken.clicks).toEqual(["#continue", "#go", "#yes"]);
-  expect(events).toContainEqual({ stage: "state", state: led.states[2]?.key, reason: "led_to_control" });
+  expect(events).toContainEqual({ stage: "state", state: led.states[2]?.key, reason: "own_controls" });
   const apart = libraryOf([typedEmail, typedPassword], [stayState]);
   const again = libraryOf([typedEmail, typedPassword, { fingerprint: arrival(stay), step: stepAt("/stay", [], "#go") }]);
-  // A state whose buttons read as another page's may: one alone, or only lone words, each masked alike.
+  // So is one learned after no other state, or whose buttons read as another page's may: one alone,
+  // or only lone words, each masked alike.
   const notice: Screen = { path: "/stay", boxes: [], buttons: ["#yes"], texts: ["we noticed a new sign-in"], labels: ["~"] };
   const bare = (shown: Screen) =>
     libraryOf([typedEmail, typedPassword, { fingerprint: arrival(shown), step: stepAt("/stay", [], "#yes") }]);
@@ -1150,15 +1155,18 @@ it("takes by its control, once the login went out, only a state the state just a
     ["buttons other than its own", led, relabeled],
     ["learned after no other state, its message drifted", apart, reworded],
     ["learned after no other state, its buttons drifted", apart, relabeled],
-    ["pressing the password state's own submit", again, { ...reworded, buttons: ["#go", "#no"] }],
     ["one button, another page", bare(oneButton), { ...oneButton, texts: ["add a phone number"] }],
     ["one lone-word button, another page", bare(notice), { ...notice, texts: ["add a phone number"] }],
     ["only lone-word buttons, another page", bare(twoBare), { ...twoBare, texts: ["too many attempts"] }],
   ] as const) {
-    const stopped = site(shown);
-    expect(await replay(stopped, library), name).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
-    expect(stopped.clicks, name).toEqual(["#continue", "#go"]);
+    const pressed = site(shown);
+    expect(await replay(pressed, library), name).toMatchObject({ outcome: "signed_in" });
+    expect(pressed.clicks, name).toEqual(["#continue", "#go", "#yes"]);
   }
+  // One that presses the password state's own submit, which would go out once more.
+  const stopped = site({ ...reworded, buttons: ["#go", "#no"] });
+  expect(await replay(stopped, again)).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(stopped.clicks).toEqual(["#continue", "#go"]);
 });
 
 it("tells, at a state no one knows, its shape and the stored ones it was told from, value-free", async () => {
@@ -1619,62 +1627,28 @@ it("asks for a new code when the site refuses one from a code box that sends its
   expect(site.fills).toEqual(["code", "code"]);
 });
 
-it("takes an approval on another page of its recorded origin, as a recipe's approval screen is", { timeout: 12_000 }, async () => {
+it("never takes an approval, which has no control of its own, on a page of another look", async () => {
   const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
   const library = libraryOf([
     { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
     { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) },
   ]);
-  // This time the page holds a code of its own in its path and names the phone.
+  // A page of its recorded origin that holds a code of its own in its path, or its own recorded
+  // page with an error, whether or not the login's own route names it next.
   const named: Screen = { path: "/approve/a7f3", boxes: [], texts: ["approve the sign-in on ~ ~"] };
-  const site = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
-  const events: Readonly<Record<string, unknown>>[] = [];
-  const ended = await replay(site, library, { events, approve: () => void (site.site.screen = "home") });
-  expect(ended).toMatchObject({ outcome: "signed_in" });
-  expect(ended.asked).toEqual(["approved"]);
-  expect(events).toContainEqual({ stage: "state", state: library.states[1]?.key, reason: "approval_origin" });
-  // Never on a page of a state it recorded, such as the sign-in page come back with no box.
-  const back = scriptedSite({ start: emailScreen, back: { ...named, path: "/sign-in" } }, (at) => (at === "start" ? "back" : undefined));
-  expect(await replay(back, library)).toMatchObject({ outcome: "unclear", reason: "unknown_state", asked: [] });
-  // Nor on its own recorded page, where a page of another look, such as an error, is none of it.
-  const error = scriptedSite({ start: emailScreen, error: { ...approval, texts: ["something went wrong"] } }, (at) =>
-    at === "start" ? "error" : undefined,
-  );
-  expect(await replay(error, library)).toMatchObject({ reason: "unknown_state", asked: [] });
-  // Nor where the host's challenge look finds a challenge there.
-  const walled = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
-  const challenge = Effect.succeed({ outcome: "failed" as const, vendor: "first_party" });
-  expect(await replay({ ...walled, hooks: { ...walled.hooks, challenge } }, library)).toMatchObject({
-    reason: "challenge_unsolved",
-    asked: [],
-  });
-  // One the login's own route names next is taken once the page settled, before the step wait.
-  const routed = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
-  const began = Date.now();
-  const states = library.states.map((state) => state.key);
-  const taken = await replay(routed, library, { stepWaitMs: 10_000, choices: { states }, approve: () => void (routed.site.screen = "home") });
-  expect(taken).toMatchObject({ outcome: "signed_in", asked: ["approved"] });
-  expect(Date.now() - began).toBeLessThan(5_000);
-});
-
-// The site takes the owner's yes well after it, past a screen's wait, on an approval found on another
-// page of its recorded origin: the replay waits for that page to move on.
-it("waits after the yes for an approval taken on another page of its recorded origin", { timeout: 10_000 }, async () => {
-  const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
-  const library = libraryOf([
-    { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") },
-    { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) },
-  ]);
-  const shown: Screen = { path: "/approve/a7f3", boxes: [], texts: ["approve the sign-in on ~ ~"] };
-  let yesAt: number | undefined;
-  const named = () => {
-    if (yesAt !== undefined && Date.now() - yesAt > 600) site.site.screen = "home";
-    return shown;
-  };
-  const site = scriptedSite({ start: emailScreen, named }, (at) => (at === "start" ? "named" : undefined));
-  const ended = await replay(site, library, { approve: () => void (yesAt = Date.now()) });
-  expect(ended).toMatchObject({ outcome: "signed_in" });
-  expect(ended.asked).toEqual(["approved"]);
+  const error: Screen = { ...approval, texts: ["something went wrong"] };
+  for (const [shown, choices] of [
+    [named, undefined],
+    [named, { states: library.states.map((state) => state.key) }],
+    [error, undefined],
+  ] as const) {
+    const site = scriptedSite({ start: emailScreen, shown }, (at) => (at === "start" ? "shown" : undefined));
+    expect(await replay(site, library, choices === undefined ? {} : { choices })).toMatchObject({
+      outcome: "unclear",
+      reason: "unknown_state",
+      asked: [],
+    });
+  }
 });
 
 it("goes on once an approval signs the page in, with no answer", { timeout: 10_000 }, async () => {
@@ -1686,31 +1660,6 @@ it("goes on once an approval signs the page in, with no answer", { timeout: 10_0
   const site = scriptedSite({ start: emailScreen, approval }, (at) => (at === "start" ? "approval" : undefined));
   const ended = await replay(site, library, { silent: true, approve: () => void (site.site.screen = "home") });
   expect(ended).toMatchObject({ outcome: "signed_in", asked: ["approved"] });
-});
-
-it("takes an approval by its origin only at the step wait, and only one the login's route holds", { timeout: 12_000 }, async () => {
-  const approval: Screen = { path: "/approve", boxes: [], texts: ["approve the sign-in on your phone"] };
-  const start = { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") };
-  const library = libraryOf(
-    [start, { fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") }],
-    [start, { fingerprint: arrival(approval), step: stepAt("/approve", [], undefined, { approval: "device" }) }],
-  );
-  // With no route, a page the site shows for a moment before the password page is no approval.
-  const moment: Screen = { path: "/continue", boxes: [], texts: ["one moment"] };
-  const slow = scriptedSite({ start: emailScreen, moment, password: passwordScreen }, (_at, clicked) => {
-    if (clicked !== "#continue") return "home";
-    setTimeout(() => {
-      slow.site.screen = "password";
-    }, 2_500);
-    return "moment";
-  });
-  const ended = await replay(slow, library, { stepWaitMs: 10_000 });
-  expect(ended).toMatchObject({ outcome: "signed_in", asked: [] });
-  expect(slow.fills).toEqual(["email", "password"]);
-  // A login that signed in through the password is asked for no approval, even at the step wait.
-  const stuck = scriptedSite({ start: emailScreen, moment }, (at) => (at === "start" ? "moment" : undefined));
-  const states = library.states.slice(0, 2).map((state) => state.key);
-  expect(await replay(stuck, library, { choices: { states } })).toMatchObject({ reason: "unknown_state", asked: [] });
 });
 
 it("never picks a sign-in method a second time when the page keeps the choice", async () => {
@@ -1745,7 +1694,7 @@ it("takes a method choice that offers this login fewer methods by its message an
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, library, { hostMethod: "sms", events })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#continue", "#text-me", "#verify"]);
-  expect(events).toContainEqual({ stage: "state", state: keyOf(chooser), reason: "same_methods" });
+  expect(events).toContainEqual({ stage: "state", state: keyOf(chooser), reason: "own_controls" });
   // A page with that message where none of its methods' controls shows is still no state.
   const other = scriptedSite({ start: emailScreen, method: { ...fewer, buttons: ["#help"] } }, (at) =>
     at === "start" ? "method" : undefined,
@@ -2294,7 +2243,7 @@ it("types a code into the boxes of a code state recorded with other words right 
   const events: Readonly<Record<string, unknown>>[] = [];
   expect(await replay(site, library, { hostMethod: "sms", events })).toMatchObject({ outcome: "signed_in" });
   expect(site.fills).toEqual(["code"]);
-  expect(events).toContainEqual({ stage: "state", state: library.states[1]?.key, reason: "code_after_send" });
+  expect(events).toContainEqual({ stage: "state", state: library.states[1]?.key, reason: "own_controls" });
 });
 
 it("never presses again a press on a code page that the page kept, as it may have the site send once more", async () => {
@@ -2348,18 +2297,15 @@ it("hands the browser to a person at a hand-off state after the presses before i
     outcome: "unsent",
     reason: "unknown_state",
   });
-  // Where the login's own route names the hand-off next, that page is the hand-off once it settled,
-  // as at a recipe's hand-off screen.
-  const signed = other();
+  // Nor where the login's own route names the hand-off next: a hand-off has no control of its own.
+  const routed = other();
   expect(
-    await replay(signed, library, {
+    await replay({ ...routed, hooks: { ...routed.hooks, confirmCantTell: () => Effect.void } }, library, {
       valueFree: true,
       choices: { states: [signIn, handOff].map(keyOf) },
-      handOff: () => {
-        signed.site.screen = "home";
-      },
+      handOff: () => undefined,
     }),
-  ).toMatchObject({ outcome: "signed_in", handedOff: true });
+  ).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
 });
 
 it("appends only what a library did not hold, leaving every stored entry as it was", () => {
@@ -2910,7 +2856,7 @@ it("goes on in a learned look-alike of the state just acted in, once the page he
   expect(ended).toMatchObject({ outcome: "signed_in", loginProved: true });
   expect(learned.clicks).toEqual(["#continue", "#text-me", "#verify"]);
   expect(learned.fills).toEqual(["email", "code"]);
-  expect(events).toContainEqual({ stage: "state", state: library.states[2]?.key, reason: "learned_look_alike" });
+  expect(events).toContainEqual({ stage: "state", state: library.states[2]?.key, reason: "own_controls" });
   // With no learned transition, the page is the state just acted in: a press on a code page, which
   // may have the site send once more, never goes again.
   const unlearned = scriptedSite(pages, (_at, clicked) => next[clicked]);
@@ -3327,22 +3273,20 @@ const byEmail = { fingerprint: arrival(pick), step: stepAt("/pick", [], "#email"
 const picked = () =>
   scriptedSite({ start: emailScreen, pick }, (_at, clicked) => (clicked === "#continue" ? "pick" : "home"));
 
-it("goes on along the login's own route where known states share a look, never another login's", async () => {
+it("goes on along the login's own route where known states share a look, before another login's", async () => {
   // Another login's route was learned last and its press shows too.
   const library = libraryOf([emailState, byEmail], [emailState, byText]);
   const own = { states: [keyOf(emailState), keyOf(byEmail)] };
   const site = picked();
   expect(await replay(site, library, { choices: own })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#continue", "#email"]);
-  // Its own state no longer shows: it stops there as on a page it does not know, for a repair of
-  // its own to go on from, pressing no other login's.
+  // Its own state no longer shows: once the page settled, another login's is taken by its own
+  // controls, as one whose press has the site send nothing the library knows of.
   const gone = scriptedSite({ start: emailScreen, pick: { ...pick, buttons: ["#text"] } }, (_at, clicked) =>
     clicked === "#continue" ? "pick" : "home",
   );
-  const ended = await replay(gone, library, { choices: own });
-  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
-  expect(ended.unknownState).toMatchObject({ after: keyOf(emailState) });
-  expect(gone.clicks).toEqual(["#continue"]);
+  expect(await replay(gone, library, { choices: own })).toMatchObject({ outcome: "signed_in" });
+  expect(gone.clicks).toEqual(["#continue", "#text"]);
 });
 
 it("acts in a login's own state with the dismiss of a look-alike that only adds one, along its own route", async () => {
@@ -5119,7 +5063,7 @@ it("signs in through pop-up states in the main tab when no pop-up opens and thei
     const events: Readonly<Record<string, unknown>>[] = [];
     const ended = await replay({ ...site, hooks }, library, { events });
     expect(ended).toMatchObject({ ...end, visited: library.states.map((state) => state.key) });
-    expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "main_tab_control" });
+    expect(events).toContainEqual({ stage: "state", state: library.states[0]?.key, reason: "own_controls" });
     expect(site.fills).toEqual(["email", "password"]);
     expect(site.clicks).toEqual(["#continue", "#go"]);
   }
@@ -5235,7 +5179,7 @@ it("ends a value-free check on a login entry that settled with no state, marker 
   });
 });
 
-it("takes a page that settled for a hand-off only where the hand-off is the login's next state", async () => {
+it("takes no page that settled for a hand-off, whether or not the hand-off is the login's next state", async () => {
   // An identifier screen leads one login to its password and another to a provider's hand-off.
   const provider: Screen = { path: "/sso", boxes: [{ selector: "#user", kind: "identifier" }], buttons: ["#next"] };
   const identifier = { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") };
@@ -5260,14 +5204,12 @@ it("takes a page that settled for a hand-off only where the hand-off is the logi
     expect(ended).toMatchObject({ outcome: "signed_in", loginProved: true });
     expect(own.fills).toEqual(["email", "password"]);
   }
-  // A login whose route names the hand-off next takes the page that settled for it.
+  // Nor a login whose route names the hand-off next: a hand-off has no control of its own.
   const handed = site();
-  const { ended, endedAt, events } = await replayOnClock(handed, library, undefined, Effect.void, true, false, {
+  const { ended } = await replayOnClock(handed, library, undefined, Effect.void, true, false, {
     choices: { states: [identifier, handOff].map(keyOf) },
   });
-  expect(ended).toMatchObject({ outcome: "unclear", reason: "values_needed" });
-  expect(endedAt).toBeLessThan(30_000);
-  expect(events).toContainEqual(expect.objectContaining({ reason: "settled_page" }));
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
 });
 
 it("never takes a settled page for a hand-off the login's route doesn't name next", async () => {
