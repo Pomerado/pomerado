@@ -278,7 +278,9 @@ already asked for, or to solve a CAPTCHA.
      which reads nothing on the page. So before the fill and again before the press, read
      what the page says is due now: a hold fills and presses only when nothing is due now. An
      amount payable later at the venue, or a no-show or late cancellation fee, is not due
-     now; for a hold this check takes the place of the final total check above. A deposit or
+     now; for a hold this check takes the place of the final total check above. A checkout
+     that asks for the card only to guarantee the booking and shows such a fee but no other
+     amount has nothing due now. A deposit or
      prepayment due now is a charge: read the amount due now from the page, have the
      purchase's final confirm pass it as the `order`'s `total`, its prompt quoting the
      deposit and the refund or cancellation terms the page shows, then pass that amount as
