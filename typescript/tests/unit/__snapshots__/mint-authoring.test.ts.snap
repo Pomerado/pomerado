@@ -3,7 +3,7 @@
 exports[`renders the pinned standalone authoring 1`] = `
 [
   [
-    "0ad81fdb4505a3ef87315f84cb4286cc10acca0608d6163c5fe7c2538d9faab4",
+    "46d120c82cdbcb8d87e1d2cdecbfd63c5d4a0c05112103ed7bca94614539ff8d",
     "core",
   ],
   [
@@ -15,7 +15,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "auth",
   ],
   [
-    "3833f687f3a35dced965608d288662e28c87c8b066608e778a535bf294c0fa1f",
+    "38dd48db4af7815a2b526f42b341f211840fc5640d42d6e7275e82f22860c72a",
     "testing",
   ],
   [

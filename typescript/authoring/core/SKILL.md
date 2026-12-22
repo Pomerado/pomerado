@@ -941,14 +941,15 @@ in its rows or its embedded data, or the
 site's own data request<!-- pomerado:section core.data-request-reference -->, to opening each record's page. When the tool must open
 each record's detail page, keep each to a few calls (open, wait, one read), and consider whether
 the request is better served as two tools, a search and a details read by identifier; say so in
-`coverage`. When each record needs a page or request of its own, a details read takes one
-identifier per call, so a record the site refuses fails alone, and its description says it takes
-one record per call; a host may run many such calls as one batch. It takes a list of identifiers
-instead, up to a bound its schema states, such as 20, and reads them together in one run, in three
-cases: one request to the site returns several records, and the input's description says how many;
-the tool needs the caller's sign-in, since a host may run one login's calls one after another; or
-the request asks for several records in one call or its own input holds a list of them.
-Prefer opening those detail pages only for the rows the call returns, after
+`coverage`. A details read takes one identifier per call when each record needs its own page
+opened, or when the site rate-limits a list of them partway through, so a record the site refuses
+fails alone; its description says it takes one record per call, and a host may run many such
+calls as one batch. Otherwise it takes a list of identifiers and reads them together in one run,
+even at one light data request a record. Either way it takes a list when the tool needs the
+caller's sign-in, since a host may run one login's calls one after another, or when the request
+asks for several records in one call or its own input holds a list of them. A list's schema
+states its maximum (testing skill), and the tool's description tells the caller to send a list of
+up to that many. Prefer opening those detail pages only for the rows the call returns, after
 `readList`, not inside the list reader (pagination skill). When a read opens item pages, pop-ups
 or new tabs to collect details, prefer the list data the page already loads, and close each page
 before opening the next. A browser whose memory fills stops answering, and the run fails. When a
