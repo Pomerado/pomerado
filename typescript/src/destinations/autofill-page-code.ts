@@ -859,15 +859,13 @@ const behindConsentCode = `(element) => {
     }
   };
   const given = function* (slot) {
-    for (const node of slot.assignedElements()) {
+    for (const node of slot.assignedElements({ flatten: true })) {
       yield node;
       yield* own(node);
     }
   };
-  const own = function* (node) {
-    if (node.shadowRoot !== null) yield* inside(node.shadowRoot, true);
-    yield* inside(node, true);
-  };
+  // A host's own children show only through its slots, so its shadow root alone is walked.
+  const own = (node) => inside(node.shadowRoot ?? node, true);
   const any = (nodes, test) => {
     for (const node of nodes) if (test(node)) return true;
     return false;

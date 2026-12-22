@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { inspectAutofillStep, type AutofillStep } from "../../src/destinations/autofill-step.js";
 import { fillAutofillStep, resubmitAutofillStep } from "../../src/destinations/autofill-fill.js";
 import { maySend } from "../../src/destinations/autofill-refusal.js";
+import { stepDiagnostic } from "../../src/runtime/autofill-replay-steps.js";
 import { hostKeyboard, hostPage } from "./autofill-host-page.js";
 
 // A fixed footer that sits over a sign-in form's Log In button catches the host's click, and has
@@ -236,6 +237,7 @@ window.addEventListener("click", (event) => {
     const report = await fill(page, { clickBehindConsent: true });
     expect(report).toMatchObject({ outcome: "filled", submit: "failed", clicked: true });
     expect(maySend(report)).toBe(true);
+    expect(stepDiagnostic(signInStep, report)).toMatchObject({ submit: "failed", clicked: true });
     await expect.poll(() => received.length).toBe(sent);
   });
 
@@ -254,6 +256,19 @@ test("a submit nothing covers is clicked by the mouse, by a fill told to click b
 const corner = 'style="position:fixed;top:0;left:0;width:200px;height:60px;z-index:20;background:#fff"';
 const aside = (inner: string) =>
   `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(inner.replace("AT", corner))});`;
+
+/** Components that lay out what they are given through a slot, and have no box of their own. */
+const components = `for (const [name, inner] of [
+  ["outer-terms", "<inner-terms><slot></slot></inner-terms>"],
+  ["inner-terms", '<div role="dialog" style="display:contents"><slot></slot></div>'],
+  ["plain-frame", "<slot></slot>"],
+])
+  customElements.define(name, class extends HTMLElement {
+    connectedCallback() {
+      this.style.display = "contents";
+      if (this.shadowRoot === null) this.attachShadow({ mode: "open" }).innerHTML = inner;
+    }
+  });`;
 
 // What a person has to answer is never sent past, with a cookie banner over it or beside it too.
 for (const { name, script } of [
@@ -282,6 +297,16 @@ host.attachShadow({ mode: "open" }).innerHTML = ${JSON.stringify(`<div role="dia
   {
     name: "a cookie banner, beside a question whose wrapper has no box,",
     script: `${banner}${aside('<div aria-modal="true" style="display:contents"><div AT>Our terms changed <button>I agree</button></div></div>')}`,
+  },
+  {
+    name: "a cookie banner, beside a question passed on through two components' slots,",
+    script: `${banner}${components}
+document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(`<outer-terms><div ${corner}>Our terms changed <button>I agree</button></div></outer-terms>`)});`,
+  },
+  {
+    name: "a cookie banner, beside a question given to a component inside a dialog,",
+    script: `${banner}${components}
+document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(`<div role="dialog" style="display:contents"><plain-frame><div ${corner}>Our terms changed <button>I agree</button></div></plain-frame></div>`)});`,
   },
   {
     name: "a cookie banner that holds a question of the site's",
