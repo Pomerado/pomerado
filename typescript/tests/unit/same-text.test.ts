@@ -114,6 +114,83 @@ it("drops characters that never show, as normalizeText does", () => {
   expect(sameText("Jo\u00ADhn Smith", "\uFEFFJohn\u2060 Smith")).toBe(true);
 });
 
+it("drops left-to-right and right-to-left marks, written or as references", () => {
+  expectEach(
+    [
+      ["Acme Pens\u200e", "Acme Pens"],
+      ["\u200fAcme\u200e Pens", "Acme Pens"],
+      ["&lrm;Acme Pens&rlm;", "Acme Pens"],
+    ],
+    true,
+  );
+});
+
+/** A numbered character reference to `code`, in decimal. */
+const numbered = (code: number) => `&\u0023${code};`;
+
+it("reads named and numbered character references as the characters they stand for", () => {
+  expectEach(
+    [
+      [`L${numbered(39)}&eacute;t&eacute; au jardin`, "L’été au jardin"],
+      ["L&#x27;&Eacute;T&Eacute; AU JARDIN", "l'été au jardin"],
+      ["L&#X27;&#XC9;T&#XE9;", "l'été"],
+      [`Caf${numbered(233)} cr&egrave;me`, "Café crème"],
+      [`L’e\u0301te\u0301 au jardin`, `L${numbered(39)}&eacute;t&eacute; au jardin`],
+      ["Na&iuml;ve&nbsp;Art", "Naïve Art"],
+      ["Joe&rsquo;s Diner", "Joe's Diner"],
+      ["Joe&lsquo;s Diner", "Joe&apos;s Diner"],
+      ["Fran&ccedil;ois &amp; Fils", "François & Fils"],
+      ["Pens &amp; Pencils", "Pens & Pencils"],
+      ["Pens &AMP; Pencils", "pens and pencils"],
+      ["Acme&ensp;Pens&emsp;&thinsp;Co", "Acme Pens Co"],
+      ["L'été\u00a0au jardin", `L${numbered(39)}&eacute;t&eacute;&nbsp; au  jardin`],
+    ],
+    true,
+  );
+  expectEach(
+    [
+      ["Caf&eacute; cr&egrave;me", "Café noir"],
+      ["L&#x27;&eacute;t&eacute; au jardin", "L'été au jardin d'hiver"],
+      // A reference escaped twice decodes once, as a page shows it.
+      ["&amp;eacute;t&amp;eacute;", "été"],
+      // A reference no longer reads as the word and followed by its name.
+      ["Pens &amp; Pencils", "pens and amp; pencils"],
+    ],
+    false,
+  );
+  expect(sameText("12 Elm &amp; Oak Pkwy", "12 Elm & Oak Parkway", { rewrite: true })).toBe(true);
+});
+
+it("reads a numbered reference from 128 to 159 as the Windows-1252 character a browser shows", () => {
+  expectEach(
+    [
+      [`Joe${numbered(146)}s Diner`, "Joe’s Diner"],
+      [`Joe${numbered(146)}s Diner`, "Joes Diner"],
+      [`${numbered(147)}Acme${numbered(148)} ${numbered(151)} Pens`, "“Acme” — Pens"],
+      [`${numbered(128)}5 ${numbered(138)}koda`, "€5 Škoda"],
+      ["&#x99;Acme", "™Acme"],
+    ],
+    true,
+  );
+});
+
+it("reads zero, a surrogate or a number past the last character as the replacement character", () => {
+  expectEach(
+    [
+      [`Acme${numbered(0)} Pens`, "Acme\ufffd Pens"],
+      ["Acme&#xD800; Pens", "Acme\ufffd Pens"],
+      [`Acme${numbered(99999999)} Pens`, "Acme\ufffd Pens"],
+    ],
+    true,
+  );
+});
+
+it("leaves a name it doesn't know as written, an object's own key names included", () => {
+  expect(sameText("&eacute;t&eacute; &constructor; &toString;", "été &constructor; &toString;")).toBe(true);
+  expect(sameText("&eacute;t&eacute; &constructor;", "été function Object() { [native code] }")).toBe(false);
+  expect(sameText("AT&T; &eacute;t&eacute;", "AT&T; été")).toBe(true);
+});
+
 it("still matches a page that shows a short word for a different longer wanted word, a known limit", () => {
   expect(sameText("Ms", "Miss")).toBe(true);
 });
@@ -517,4 +594,11 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("+1 (555) 123-4567", "555.123.4567", { rewrite: true })).toBe(true);
   expect(embedded("1420 Lark Rd Apt 2", "1420 Larkspur Road", { rewrite: true })).toBe(false);
   expect(embedded("Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm", { ignoreClockTimes: true })).toBe(true);
+});
+
+it("embeds with its reading of character references", () => {
+  const embedded = new Function(`return ${String(sameText)};`)() as typeof sameText;
+  expect(embedded(`L${numbered(39)}&eacute;t&eacute; au jardin`, "L’été au jardin")).toBe(true);
+  expect(embedded(`Joe${numbered(146)}s &amp; Co&lrm;`, "Joe’s & Co")).toBe(true);
+  expect(embedded("&eacute;t&eacute; &constructor;", "été function Object() { [native code] }")).toBe(false);
 });
