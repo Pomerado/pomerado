@@ -90,6 +90,9 @@ const codePrompt = (
   return `${opening}${cutTo(instruction, promptLimit - opening.length - closing.length)}${closing}`;
 };
 
+/** A sign-in question that is no code, approval, method or corrected login (`SignInPurpose`). */
+const other = { purpose: "other" } as const;
+
 /** The question for a value the login does not hold; a code's with its screen's instruction. */
 const question = (
   asked: Asked,
@@ -99,6 +102,8 @@ const question = (
   boxes?: CodeBoxes,
 ): Question => {
   const withNotice = (prompt: string) => (notice === undefined ? prompt : `${notice} ${prompt}`);
+  // An identifier asked with a notice is asked again after the site refused one.
+  const identifier = { purpose: notice === undefined ? "other" : "corrected_username" } as const;
   // A code asked with a notice is asked again, so it asks for the newest code the site sent.
   // Nothing tells the host the site sent another: after a refusal with no resend, the newest is
   // the refused code, which the host never fills again.
@@ -108,6 +113,7 @@ const question = (
       type: "secret",
       secretKind: "one_time_code",
       prompt: codePrompt(site, notice, instruction, boxes),
+      signIn: { purpose: "verification_code" },
     };
   if (asked === "recovery_code")
     return {
@@ -116,6 +122,7 @@ const question = (
       // Not a one-time code: a host that reads texted codes must never answer it with one.
       secretKind: "private_text",
       prompt: withNotice(`Enter one of your ${site} recovery codes.`),
+      signIn: other,
     };
   if (asked === "date_of_birth")
     return {
@@ -125,6 +132,7 @@ const question = (
       prompt: withNotice(
         `What's the date of birth on your ${site} account? Enter it as YYYY-MM-DD.`,
       ),
+      signIn: other,
     };
   if (asked === "zip")
     return {
@@ -132,6 +140,7 @@ const question = (
       type: "secret",
       secretKind: "private_text",
       prompt: withNotice(`What's the ZIP or postal code on your ${site} account?`),
+      signIn: other,
     };
   // Asked by the site's own label for the field, and kept like a password.
   if (asksPrivateIdentifier(asked))
@@ -143,6 +152,7 @@ const question = (
       prompt: withNotice(
         `Enter the ${asked.privateIdentifier} you use to sign in to ${site}. Pomerado keeps it private, like a password.`,
       ),
+      signIn: identifier,
     };
   return {
     id: asked.join("_or_"),
@@ -151,6 +161,7 @@ const question = (
     prompt: withNotice(
       `What's the ${asked.map((kind) => kindNames[kind]).join(" or ")} for your ${site} account?`,
     ),
+    signIn: identifier,
   };
 };
 
@@ -229,7 +240,13 @@ const answerQuestion = (site: string, shown: ShownAnswerField | undefined): Ques
       ? `Enter your ${site} security answer.`
       : `Enter your ${site} answer for "${label.slice(0, 200)}".`;
   })();
-  return { id: "private_answer", type: "secret", secretKind: "private_text", prompt };
+  return {
+    id: "private_answer",
+    type: "secret",
+    secretKind: "private_text",
+    prompt,
+    signIn: other,
+  };
 };
 
 /**

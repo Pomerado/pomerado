@@ -5,7 +5,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { compileFunction } from "node:vm";
 import { format } from "node:util";
 import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright";
-import { Cause, Effect, Exit, Schema } from "effect";
+import { Cause, Effect, Either, Exit, Schema } from "effect";
 import type { BrowserExecuteResponse } from "../runtime/browser-execution.js";
 
 // Match the lease/screening entries: compiled packages need no hook; source tests resolve NodeNext imports.
@@ -31,9 +31,13 @@ if (import.meta.url.endsWith(".ts"))
         : nextLoad(url, context),
   });
 const { makeCredentialKeyboard } = await import("../destinations/credential-keyboard.js");
-const { NativeWorkerOptions, NativeWorkerRequest, makeCallGate } = await import(
-  "./playwright-protocol.js"
-);
+const {
+  NativeWorkerAttach,
+  NativeWorkerOptions,
+  NativeWorkerRequest,
+  NativeWorkerWarm,
+  makeCallGate,
+} = await import("./playwright-protocol.js");
 
 const asError = (cause: unknown): Error =>
   cause instanceof Error ? cause : new Error("Native browser worker failed", { cause });
@@ -56,26 +60,56 @@ const identify = (context: BrowserContext, page: Page) =>
     );
   });
 
-/**
- * The page of a CDP-attached browser's own context the worker drives: the one `targetId` names, or
- * with none the context's first page, opened when it has none. Playwright lists other clients'
- * contexts' pages under the default context too, so a page whose context the browser reports as
- * a created one (`Target.getBrowserContexts` lists every context but the default) is never taken:
- * its cookies and storage are not the ones `context` reads.
- */
-const adoptPage = (browser: Browser, context: BrowserContext, targetId: string | undefined) =>
+/** The contexts the browser reports as created: every one but its default context. */
+const createdContexts = (browser: Browser) =>
   Effect.gen(function* () {
     const session = yield* promise(() => browser.newBrowserCDPSession());
-    const created = yield* promise(() => session.send("Target.getBrowserContexts")).pipe(
+    return yield* promise(() => session.send("Target.getBrowserContexts")).pipe(
       Effect.map(({ browserContextIds }) => new Set(browserContextIds)),
       Effect.ensuring(promise(() => session.detach()).pipe(Effect.orDie)),
     );
-    for (const candidate of context.pages()) {
-      const target = yield* identify(context, candidate);
-      if (created.has(target.browserContextId)) continue;
-      if (targetId === undefined || target.targetId === targetId) return candidate;
+  });
+
+/**
+ * The page of a CDP-attached browser's own context the worker drives, with its target: the one
+ * `targetId` names, or with none the context's first page, opened when it has none. Playwright
+ * lists other clients' contexts' pages under the default context too, so a page whose context the
+ * browser reports as a created one (`Target.getBrowserContexts` lists every context but the
+ * default) is never taken: its cookies and storage are not the ones `context` reads. The created
+ * contexts and the pages' targets are read together, each a few round trips to a remote browser.
+ * A page whose target can't be read, such as a tab closed since the pages were listed, is passed
+ * over when another page is the one to take; with none, its failure is the open's, since it may be
+ * the page asked for.
+ */
+const adoptPage = (browser: Browser, context: BrowserContext, targetId: string | undefined) =>
+  Effect.gen(function* () {
+    const [created, candidates] = yield* Effect.all(
+      [
+        createdContexts(browser),
+        Effect.forEach(
+          context.pages(),
+          (page) =>
+            identify(context, page).pipe(
+              Effect.map((target) => ({ page, target })),
+              Effect.either,
+            ),
+          { concurrency: "unbounded" },
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    for (const candidate of candidates) {
+      if (Either.isLeft(candidate)) continue;
+      if (created.has(candidate.right.target.browserContextId)) continue;
+      if (targetId === undefined || candidate.right.target.targetId === targetId)
+        return candidate.right;
     }
-    if (targetId === undefined) return yield* promise(() => context.newPage());
+    const unread = candidates.find(Either.isLeft);
+    if (unread !== undefined) return yield* Effect.fail(unread.left);
+    if (targetId === undefined) {
+      const page = yield* promise(() => context.newPage());
+      return { page, target: yield* identify(context, page) };
+    }
     return yield* Effect.fail(new Error("CDP target not found in the browser's own context"));
   });
 
@@ -310,6 +344,19 @@ const script = (
     } satisfies BrowserExecuteResponse & { readonly typed?: readonly Delivery[] };
   });
 
+/** Runs `then` once the browser answers a command of its own, which a hung page doesn't hold up. */
+const browserAnswers = (browser: Browser, then: () => void) =>
+  promise(() => browser.newBrowserCDPSession()).pipe(
+    Effect.flatMap((session) =>
+      promise(() => session.send("Browser.getVersion")).pipe(
+        Effect.tap(() => Effect.sync(then)),
+        Effect.ensuring(promise(() => session.detach()).pipe(Effect.ignore)),
+      ),
+    ),
+    Effect.ignore,
+    Effect.runPromise,
+  );
+
 const credential = (
   request: Extract<typeof NativeWorkerRequest.Type, { readonly kind: "credential" }>,
   context: BrowserContext,
@@ -425,13 +472,32 @@ await Effect.runPromise(
   Effect.gen(function* () {
     const port = parentPort;
     if (port === null) return yield* Effect.fail(new Error("Native worker requires parent IPC"));
-    const options = yield* Schema.decodeUnknown(NativeWorkerOptions)(workerData).pipe(
-      Effect.mapError(asError),
-    );
+    const loadChromium = (library: string) =>
+      promise(async () => ((await import(library)) as typeof import("playwright")).chromium);
+    // A warm worker loads its library before its executor knows the browser and says so, then
+    // takes its options from the one attach message, the only message sent before it answers ready.
+    const warm = Schema.decodeUnknownOption(NativeWorkerWarm)(workerData);
+    const preloaded =
+      warm._tag === "Some" ? yield* loadChromium(warm.value.warm.library) : undefined;
+    if (preloaded !== undefined) port.postMessage({ kind: "loaded" });
+    const options =
+      warm._tag === "Some"
+        ? yield* Effect.async<unknown>((resume) => {
+            port.once("message", (message: unknown) => resume(Effect.succeed(message)));
+          }).pipe(
+            Effect.flatMap(Schema.decodeUnknown(NativeWorkerAttach)),
+            Effect.map((attach) => attach.options),
+            Effect.filterOrFail(
+              (attached) => attached.library === warm.value.warm.library,
+              () => new Error("Warm worker attached with another library"),
+            ),
+            Effect.mapError(asError),
+          )
+        : yield* Schema.decodeUnknown(NativeWorkerOptions)(workerData).pipe(
+            Effect.mapError(asError),
+          );
     const resultLimit = options.resultLimitBytes ?? outputLimit;
-    const chromium = yield* promise(
-      async () => ((await import(options.library)) as typeof import("playwright")).chromium,
-    );
+    const chromium = preloaded ?? (yield* loadChromium(options.library));
     const attached = options.cdp;
     const browser = yield* promise(() =>
       attached === undefined
@@ -443,11 +509,16 @@ await Effect.runPromise(
       attached === undefined ? yield* promise(() => browser.newContext()) : browser.contexts()[0];
     if (context === undefined)
       return yield* Effect.fail(new Error("CDP browser has no default context"));
-    const page =
+    const { page, target } =
       attached === undefined
-        ? yield* promise(() => context.newPage())
+        ? yield* promise(() => context.newPage()).pipe(
+            Effect.flatMap((opened) =>
+              identify(context, opened).pipe(
+                Effect.map((found) => ({ page: opened, target: found })),
+              ),
+            ),
+          )
         : yield* adoptPage(browser, context, attached.targetId);
-    const target = yield* identify(context, page);
     // The zone the page runs in, read once here so a script gets it without code in the page.
     const timeZone = yield* promise(() =>
       page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
@@ -468,6 +539,21 @@ await Effect.runPromise(
         );
         // A plain call takes one place; a typing watch or credential call takes them all.
         yield* Effect.gen(function* () {
+          // One answer per call: its code's, or Kernel's timeout once the code ran `timeoutSec`.
+          // That one waits for the browser to answer, so a browser that stopped answering leaves
+          // the call unanswered, as Kernel's executor, on the browser's machine, can't answer then.
+          let answered = false;
+          const answer = (message: object) => {
+            if (answered) return;
+            answered = true;
+            port.postMessage(message);
+          };
+          const timer =
+            request.kind === "execute" && request.timeoutSec !== undefined
+              ? setTimeout(() => {
+                  void browserAnswers(browser, () => answer({ kind: "timeout", id: request.id }));
+                }, request.timeoutSec * 1_000)
+              : undefined;
           const response = yield* Effect.gen(function* () {
             if (request.kind === "execute")
               return yield* script(
@@ -480,7 +566,8 @@ await Effect.runPromise(
               );
             return yield* credential(request, context, target.targetId);
           }).pipe(Effect.either);
-          port.postMessage(
+          clearTimeout(timer);
+          answer(
             response._tag === "Right"
               ? { kind: "response", id: request.id, value: response.right }
               : {

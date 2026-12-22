@@ -18,6 +18,11 @@ export const NativeWorkerRequest = Schema.Union(
      * frame (`typed`).
      */
     watch: Schema.optional(Schema.Array(Schema.String)),
+    /**
+     * Kernel's `timeout_sec`: once the code has run this long, the worker answers the call as
+     * timed out (`timeout`) while the browser still answers. Absent, only the code's end answers.
+     */
+    timeoutSec: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -35,6 +40,8 @@ export const NativeWorkerRequest = Schema.Union(
     across: Schema.optional(Schema.Array(CredentialTarget)),
   }),
 );
+/** A warm worker loaded its library; it may come before or after its attach message. */
+export const NativeWorkerLoaded = Schema.Struct({ kind: Schema.Literal("loaded") });
 export const NativeWorkerReply = Schema.Union(
   Schema.Struct({
     kind: Schema.Literal("ready"),
@@ -46,8 +53,11 @@ export const NativeWorkerReply = Schema.Union(
   }),
   /** The worker's own connection to a CDP-attached browser closed. */
   Schema.Struct({ kind: Schema.Literal("disconnected") }),
+  NativeWorkerLoaded,
   Schema.Struct({ kind: Schema.Literal("response"), id: Schema.String, value: Schema.Unknown }),
   Schema.Struct({ kind: Schema.Literal("failure"), id: Schema.String, error: Schema.String }),
+  /** The call's code was still running at its `timeoutSec`. */
+  Schema.Struct({ kind: Schema.Literal("timeout"), id: Schema.String }),
 );
 export const PlaywrightLibrary = Schema.Literal("playwright", "patchright");
 export type PlaywrightLibrary = typeof PlaywrightLibrary.Type;
@@ -94,4 +104,16 @@ export const NativeWorkerOptions = Schema.Struct({
   callsAtOnce: Schema.optional(Schema.Number),
   /** Attach over CDP and drive the browser's own context, at this page (its first when absent). */
   cdp: Schema.optional(Schema.Struct({ targetId: Schema.optional(Schema.String) })),
+});
+/**
+ * A worker started before its browser is known (`PlaywrightOptions.warmSpare`): it loads its
+ * library, answers `loaded`, and waits for the one `NativeWorkerAttach` message that names the
+ * browser.
+ */
+export const NativeWorkerWarm = Schema.Struct({
+  warm: Schema.Struct({ library: PlaywrightLibrary }),
+});
+export const NativeWorkerAttach = Schema.Struct({
+  kind: Schema.Literal("attach"),
+  options: NativeWorkerOptions,
 });

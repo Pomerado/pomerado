@@ -55,6 +55,17 @@ test("pickValue types into an ARIA combobox and clicks the matching option", asy
   expect(await submitted(page)).toEqual({ person: "3" });
 });
 
+test("pickValue counts a pick whose option opens its own page as done, with no wait for the field that went", async ({ page }) => {
+  await serve(page, combobox.replace("hidden.value = option.dataset.value;", 'location.href = "/person/" + option.dataset.value;'), undefined, { "/person/3": "<h1>Jordan Reyes</h1>" });
+  const started = Date.now();
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", fast);`),
+  ).toMatchObject({ result: { picked: true, label: "Jordan Reyes", refills: 0 } });
+  // Waiting for the field to come back would take the action's 5 s.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await page.waitForURL("**/person/3");
+});
+
 // A place search that lists matches for the typed words, and a name search behind "See more
 // results" with other place data, as some ride and map sites show.
 const moreResults = `
@@ -982,6 +993,55 @@ test("pickValue's wait for the page to go quiet is bounded on a page that never 
   // About 1.3 s for each wait the page's requests stretch, and 2 s for the quiet the page never
   // reaches; waiting on until a third of the call is left would take over 9 s.
   expect(Date.now() - started).toBeLessThan(9000);
+});
+
+test("pickValue's confirm stops waiting on a request of the page's that stays open", async ({ page }) => {
+  // Every 200 ms the page opens a request of its own to a new address, which the server holds
+  // open for 6 s, as a long-poll does; the pick sends none of them.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>let beat = 0; setInterval(() => fetch("/api/live?n=" + beat++, { method: "POST", body: "{}" }), 200);</script>`,
+    () => ({ delayMs: 6000, body: {} }),
+  );
+  const started = Date.now();
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", fast);`)).toMatchObject({
+    result: { picked: true, label: "4" },
+  });
+  // The requests that started within a second of the pick hold the confirm until they have been
+  // open 2 s, about 3 s in all; waiting for them to end would take over 7 s.
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test("pickValue's confirm waits for a slow save of the pick's own that puts the old value back", async ({ page }) => {
+  // The pick's save takes 3 s, longer than a request of the page's own is waited for, then the
+  // site sets the old value back.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>const field = document.querySelector("select"); field.addEventListener("change", async () => { await fetch("/api/save"); field.value = "1"; });</script>`,
+    () => ({ delayMs: 3000, body: {} }),
+  );
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", { ...fast, refills: 1 });`)).toEqual({
+    error: "not_committed",
+  });
+});
+
+test("pickValue's confirm waits for a slow save that posts to the same address as the page's searches", async ({ page }) => {
+  // The page's searches and the pick's 3 s save both post to /graphql, told apart only by their
+  // operation names, then the site sets the old value back.
+  await serve(
+    page,
+    `${combobox}<script>
+const graphql = (operationName, query = "") => fetch("/graphql" + query, { method: "POST", body: JSON.stringify({ operationName, variables: { q: input.value } }) });
+input.addEventListener("input", () => graphql("Search"));
+list.addEventListener("click", async () => { await graphql("Save", "?wait=1"); input.value = ""; hidden.value = ""; });
+</script>`,
+    (params) => ({ delayMs: params.has("wait") ? 3000 : 0, body: {} }),
+  );
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", { ...fast, refills: 0 });`),
+  ).toEqual({ error: "not_committed" });
 });
 
 test("pickValue waits for debounced suggestions that show no loading sign", async ({ page }) => {

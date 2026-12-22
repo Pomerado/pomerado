@@ -175,6 +175,20 @@ describe("asksAsDeclared", () => {
     expect(asksAsDeclared({ ...asked, notice: "Read this first." }, declared)).toBe(false);
     expect(asksAsDeclared({ ...asked, source: "agent" }, declared)).toBe(false);
   });
+
+  it("refuses a question the script marked as a sign-in's, which only the host marks", () => {
+    const asked = requestFor(declared, { code: {} });
+    const marked = {
+      ...asked,
+      questions: asked.questions.map((question) =>
+        question.type === "secret"
+          ? { ...question, signIn: { purpose: "verification_code" as const, channel: "text" as const } }
+          : question,
+      ),
+    };
+    expect(asksAsDeclared(asked, declared)).toBe(true);
+    expect(asksAsDeclared(marked, declared)).toBe(false);
+  });
 });
 
 // One invalid declaration would leave the run with none, so the draft check names it before a step runs.

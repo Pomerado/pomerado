@@ -61,15 +61,16 @@ const typed = (declaration: ScriptQuestionDeclaration): Typed =>
 /**
  * Whether one asked question is exactly one its operation declared: the same id, type and prompt,
  * and the same bounds on what the caller may answer. Only a choice's options come from the page
- * at ask time, and a site field's label. The host checks this against the declarations
- * publication reviewed, never against the ones the running script reports, since the sandbox runs
- * the minted code.
+ * at ask time, and a site field's label. It carries no sign-in mark (`signIn`), which only the
+ * host sets. The host checks this against the declarations publication reviewed, never against
+ * the ones the running script reports, since the sandbox runs the minted code.
  */
 const matchesDeclaration = (
   question: Question,
   declaration: ScriptQuestionDeclaration | undefined,
 ): boolean => {
-  if (declaration === undefined) return false;
+  if (declaration === undefined || ("signIn" in question && question.signIn !== undefined))
+    return false;
   const declared = typed(declaration);
   if (declared.type !== "site_field" && question.prompt !== declared.prompt) return false;
   return keepsBounds[declared.type](question, declared);

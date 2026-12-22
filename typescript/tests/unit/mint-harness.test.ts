@@ -1637,6 +1637,7 @@ it("records each publication decision, refused and published, through the host's
       executionId: "execution_one",
       decidedAt: expect.any(Number),
       failedChecks: ["write_not_submitted"],
+      hostChecksRefused: true,
       recovery: "write_completion",
       // Whole, so a review reads the instruction's last step too.
       instruction: Reflect.get(Object(answers[0]), "instruction"),
@@ -1648,6 +1649,7 @@ it("records each publication decision, refused and published, through the host's
       executionId: "execution_one",
       decidedAt: expect.any(Number),
       failedChecks: [],
+      hostChecksRefused: false,
       recovery: "none",
     },
   ]);
@@ -1656,10 +1658,11 @@ it("records each publication decision, refused and published, through the host's
   );
 });
 
-// A contract mismatch is a source fix in a read, and a write the session did not demonstrate as
-// declared in a write build, which never runs the write again.
+// A contract mismatch needs a new example in a read, whose fix changes the source the example
+// ran, and is a write the session did not demonstrate as declared in a write build, which never
+// runs the write again.
 it.each([
-  { effect: "read", purpose: "example", recovery: "correct_source" },
+  { effect: "read", purpose: "example", recovery: "new_observation" },
   { effect: "write", purpose: "act", recovery: "write_completion" },
 ] as const)(
   "records a contract mismatch in a $effect build with recovery $recovery",
@@ -1757,7 +1760,8 @@ it("returns the host's output issues with a contract output mismatch, at most 20
 
 // A write build's output mismatch asks for a schema its output decodes against, sends the minter to
 // the step that confirmed the write, and lets a field a later cancel, refund or delete left
-// unreadable go optional so the tool can publish. A read's text is unchanged.
+// unreadable go optional so the tool can publish. Fails while a read's says to call again with the
+// same executionId: its schema fix changes the source, which the old example no longer proves.
 it("words a write build's output mismatch apart from a read build's", async () => {
   const instructions: Record<string, string> = {};
   for (const { effect, purpose } of [
@@ -1782,7 +1786,7 @@ it("words a write build's output mismatch apart from a read build's", async () =
     await f.run({ ...request, effect });
   }
   expect(instructions).toStrictEqual({
-    read: "Not published: the script's output schema rejects the output this read's example returned. Correct the schema so that output decodes: a field the example did not return must be optional or removed. Then call finish_build again with the same executionId. The host extracts the contract offline; never run the write or the example again for this.",
+    read: "Not published: the script's output schema rejects the output this read's example returned. Correct the schema so that output decodes: a field the example did not return must be optional or removed. Then run the example again and call finish_build with that new executionId.",
     write:
       "Not published: the script's output schema rejects the output this write's confirming step returned. Correct the schema so that output decodes, such as a status value the site returned that its enum lacks. Return each missing field from the step that confirms the write, read from the commit's response or the page it left. If the commit's own response or page showed the write went through but the record was later cancelled, refunded or deleted, so a field can no longer be read, make that field optional so the tool can publish, and say why in its description. Then call finish_build again with the same executionId. The host extracts the contract offline; never run the write or the example again for this.",
   });
@@ -3172,6 +3176,28 @@ it("publishes without assumptions when the build lists none", async () => {
   const outcome = await f.run();
   expect(outcome.build).toBe("published");
   expect(outcome).not.toHaveProperty("assumptions");
+});
+
+it("keeps on the published outcome each part left out that screening leaves unchanged", async () => {
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        yield* turn.actions.finish({
+          ...publication,
+          leftOut: [
+            { part: "Delivery details", reason: "Their page did not load" },
+            { part: "Notes for secret-canary", reason: "Not shown" },
+          ],
+        });
+      }),
+    { projection: portableMintProjection(["secret-canary"]) },
+  );
+  const outcome = await f.run();
+  expect(outcome.build).toBe("published");
+  expect(outcome.leftOut).toEqual([
+    { part: "Delivery details", reason: "Their page did not load" },
+  ]);
 });
 
 it("returns a finite detector subtype for unavailable publication review and keeps the build open without another example", async () => {
@@ -5429,6 +5455,41 @@ it("refuses read_source ranges outside the source and a path outside the workspa
   expect(reached).toBe(true);
 });
 
+it("answers a read_source of a missing file, a range past the source or a path outside the workspace with its own code, and a failed read of an existing file as the host's failure", async () => {
+  let reached = false;
+  const f = await fixture((turn) =>
+    Effect.gen(function* () {
+      // The workspace refuses a source over its size bound as it refuses any failed read.
+      const failed = yield* Effect.either(turn.actions.readSource("src/oversize.ts"));
+      expect(failed).toMatchObject({ _tag: "Left", left: { code: "ScopeDenied" } });
+      expect(Either.isLeft(failed) ? failed.left.failureDetail : undefined).toMatchObject({
+        subCause: "mint_host_dependency_failed",
+        operation: "session.readFile",
+      });
+      const missing = yield* Effect.either(turn.actions.readSource("src/missing.ts"));
+      expect(missing).toMatchObject({
+        _tag: "Left",
+        left: { code: "InvalidRequest", reason: "source_not_found" },
+      });
+      expect(Either.isLeft(missing) ? missing.left.failureDetail : "read").toBeUndefined();
+      const { total } = Schema.decodeUnknownSync(Schema.Struct({ total: Schema.Number }))(
+        JSON.parse(yield* turn.actions.readSource("src/tool.ts")),
+      );
+      expect(
+        yield* Effect.either(turn.actions.readSource("src/tool.ts", { offset: total + 1 })),
+      ).toMatchObject({ _tag: "Left", left: { code: "InvalidRequest" } });
+      expect(yield* Effect.either(turn.actions.readSource("../src/tool.ts"))).toMatchObject({
+        _tag: "Left",
+        left: { code: "ScopeDenied" },
+      });
+      reached = true;
+    }),
+  );
+  await writeFile(join(f.workspace.root, "src/oversize.ts"), "x".repeat(8 * 1024 * 1024 + 1));
+  await f.run();
+  expect(reached).toBe(true);
+});
+
 it("permits a corrected host-authorized read and publishes its exact successful receipt", async () => {
   let calls = 0;
   let claims = 0;
@@ -6871,6 +6932,66 @@ describe("a write's other example inputs", () => {
     expect(await f.run(others)).toMatchObject({ build: "published" });
     expect(host.steps()).toBe(3);
     expect(host.claims).toEqual([2, 1]);
+  });
+
+  // A host may let a session that sent nothing run once more (`otherExamples.rerun`), such as one
+  // step it stops before its first save, and that session then runs only the steps it lets run.
+  // Fails while each example's session never runs again.
+  it("runs an example's session once more where its host lets it and it sent nothing", async () => {
+    const asked: (number | undefined)[] = [];
+    const reopened: number[] = [];
+    const host = examples((step) =>
+      step === 2
+        ? {
+            executionId: "act_2",
+            status: "completed",
+            effect: "verified",
+            confirmation: "message",
+            resultRef: "result_2",
+            observations: "Added",
+          }
+        : {
+            executionId: `act_${step}`,
+            status: "failed",
+            effect: "not_sent",
+            observations: "Refused before any save",
+          },
+    );
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute(act);
+          yield* turn.actions.execute({ ...act, example: 1 });
+          yield* turn.actions.execute(act);
+          refused(yield* turn.actions.execute(act), /never runs again/u);
+          // Never a session whose write may have been sent, nor one that already ran again.
+          refused(yield* turn.actions.execute({ ...act, example: 1 }), /never runs again/u);
+          yield* turn.actions.execute({ ...act, example: 2 });
+          refused(yield* turn.actions.execute(act), /never runs again/u);
+          const reportBlocked = turn.actions.reportBlocked;
+          if (reportBlocked === undefined) throw new Error("Missing report_blocked");
+          yield* reportBlocked({ reason: "host_unavailable", explanation: "The site stopped." });
+        }),
+      {
+        ...host.dependencies,
+        otherExamples: {
+          ...host.dependencies.otherExamples,
+          rerun: {
+            allowed: (submitted) =>
+              Effect.sync(() => {
+                asked.push(submitted.example);
+                return asked.length === 1;
+              }),
+            reopen: (example) => Effect.sync(() => void reopened.push(example)),
+          },
+        },
+      },
+    );
+    await f.run(others);
+    expect(host.steps()).toBe(4);
+    expect(asked).toEqual([undefined, undefined]);
+    expect(reopened).toEqual([0]);
+    expect(host.claims).toEqual([1, 2]);
   });
 });
 

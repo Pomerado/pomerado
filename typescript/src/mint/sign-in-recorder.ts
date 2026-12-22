@@ -32,7 +32,11 @@ import {
 } from "../destinations/sign-in-recipe.js";
 import type { CredentialRejectedField, WebsiteCredentials } from "../runtime/authentication.js";
 import { logicalRejectedField, recordedRejections } from "../runtime/autofill-rejection.js";
-import { approvalNumber, withApprovalNumber } from "../runtime/autofill-replay-approval.js";
+import {
+  approvalNumber,
+  approvalSignIn,
+  withApprovalNumber,
+} from "../runtime/autofill-replay-approval.js";
 import {
   armStep,
   type AutofillHooks,
@@ -314,9 +318,13 @@ export const makeSignInRecorder = (input: {
   /** The page calls the shared rules make, over the build's browser. */
   const hooks: AutofillHooks<Error> = {
     inspect: (step) => browser.inspect(step),
-    // One-character code boxes take the code one character each, as the host types it.
+    // One-character code boxes take the code one character each, and a phone number goes in as
+    // its field takes it, as the host types them.
     fill: (filling) =>
-      browser.fill({ ...filling, values: typedValues(filling.step, filling.values) }),
+      browser.fill({
+        ...filling,
+        values: typedValues(filling.step, filling.values, filling.inspection),
+      }),
     ...(browser.resubmit === undefined ? {} : { resubmit: browser.resubmit }),
     check: (indicator, screens, challengeScreens) =>
       browser.confirm(indicator, screens, challengeScreens ?? screens),
@@ -765,6 +773,7 @@ export const makeSignInRecorder = (input: {
                       "Approve the site's sign-in request on your device, then confirm here.",
                       number,
                     ),
+              signIn: approvalSignIn(step.approval),
             },
           ],
         }),

@@ -13,6 +13,7 @@ import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
 import {
   type ExecutionEvidence,
+  HostRefusalSource,
   MintFailure,
   MintHarnessSnapshot,
 } from "../../src/mint/contracts.js";
@@ -617,6 +618,25 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
     blocked: { reason: "caller_input", explanation: conflictExplanation },
     stopReason: "caller_input",
   });
+});
+
+// A host whose intent is its own brief, such as a failure repair's, names the caller's words apart
+// in `callerInstruction`: words of the brief alone cite nothing the caller asked.
+it("refuses caller_input that quotes only the host's brief", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("report_blocked", {
+          reason: "caller_input",
+          explanation: conflictExplanation,
+          intent: "The request says to stop if the facts contradict each other or their cited source.",
+        }),
+      ][index] ?? prose("Stopping."),
+    {},
+    { ...stopOnConflict, callerInstruction: "" },
+  );
+  await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
 });
 
 // A real site gap keeps its own reason, with no citation, beside a request that could stop itself.
@@ -1337,6 +1357,24 @@ it("ends as host_refused on a card refill the host refused", async () => {
   expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "card_refill" }] });
 });
 
+// A checkout's card form that requires fields no card or billing slot covers can't be filled, and
+// asking the caller for them through prompts the host doesn't have can't help. With no other refusal
+// standing, the minter's host_refused report was refused as host_not_refused, so its only way out
+// was a caller question. The report now stands on the host's record of the card fill it refused.
+it("ends as host_refused on a card form whose required fields the host can't fill", async () => {
+  const explanation = "The card form requires a company name, which the host can't fill.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("report_blocked", { reason: "host_refused", explanation }, "report")][index] ??
+      prose("Stopping."),
+    { cardFieldsUnfillable: () => true },
+  );
+  const outcome = await f.run();
+  expect(f.requests).toHaveLength(1);
+  expect(outcome).toMatchObject({ blocked: { reason: "host_refused", explanation } });
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "card_fields" }] });
+});
+
 // A download over the host's own file caps is the host's limit, which no change to the source gets
 // past. A repair's host_refused report was refused as host_not_refused, so its minter could stop
 // only by asking the owner to narrow the request. The failed example now names the cap, and the
@@ -1656,6 +1694,40 @@ it.each([
     basis: "with a review of its own after a finish_build got past the first",
     publish: [variantsUnsupported, guardianCorrection, reviewedHostRefusal],
   },
+  // A nested refusal its host no longer marks clears the rationale an earlier marked one kept.
+  {
+    basis: "nested, no longer marked",
+    publish: [
+      new MintFailure({
+        code: "PublicationUnavailable",
+        reason: "input_contract_changed",
+        review: { outcome: "deny", rationale: "Fresh sign-in failure." },
+        namesStep: true,
+      }),
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({ code: "PublicationUnavailable", reason: "input_contract_changed" }),
+        ],
+      }),
+    ],
+  },
+  // A nested refusal whose rationale is blank names no step, as it would on its own.
+  {
+    basis: "nested, with a blank rationale",
+    publish: [
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({
+            code: "PublicationUnavailable",
+            reason: "no_match_case_untested" as NonNullable<MintFailure["reason"]>,
+            review: { outcome: "deny", rationale: "   " },
+          }),
+        ],
+      }),
+    ],
+  },
 ])(
   "ends as host_refused when a host check refused the latest publication $basis",
   async ({ publish }) => {
@@ -1714,6 +1786,20 @@ const ownOptionPick = new MintFailure({
   code: "PublicationUnavailable",
   reason: "own_option_pick" as NonNullable<MintFailure["reason"]>,
   review: { outcome: "deny", rationale: ownOptionRationale },
+});
+const missingReceiptRationale =
+  "Name a run this attempt made in finish_build, then call finish_build again.";
+const missingReceipt = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "missing_execution_receipt",
+  review: { outcome: "deny", rationale: missingReceiptRationale },
+});
+const savedCasesDeniedRationale =
+  "Guardian denied running this source on a, b. Change the code so that running it on those inputs only reads, then call finish_build again.";
+const savedCasesDenied = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "regression_inputs_not_rerun" as NonNullable<MintFailure["reason"]>,
+  review: { outcome: "deny", rationale: savedCasesDeniedRationale },
 });
 
 // A host refusal whose instruction or rationale names the step that fixes it is no reason the
@@ -1785,6 +1871,67 @@ it.each([
     step: { refusalRationale: ownOptionRationale },
     absent: "refusalInstruction",
   },
+  {
+    refusal: missingReceipt,
+    reason: "missing_execution_receipt",
+    step: { refusalRationale: missingReceiptRationale },
+    absent: "refusalInstruction",
+  },
+  // A host's hold of a repair whose saved test inputs Guardian denied running names its fix too.
+  {
+    refusal: savedCasesDenied,
+    reason: "regression_inputs_not_rerun",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  // A host refusal core does not list names its fix when its host marks it so.
+  {
+    refusal: new MintFailure({
+      code: "PublicationUnavailable",
+      reason: "varied_cases_untested" as NonNullable<MintFailure["reason"]>,
+      review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+      namesStep: true,
+    }),
+    reason: "varied_cases_untested",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  // So does one core has its own text for, beside Guardian's denial of the same submission.
+  {
+    refusal: new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [
+        new MintFailure({
+          code: "PublicationUnavailable",
+          reason: "input_contract_changed",
+          review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+          namesStep: true,
+        }),
+      ],
+    }),
+    reason: "input_contract_changed",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  {
+    refusal: publicationRefused("source_changed_since_example"),
+    reason: "source_changed_since_example",
+    step: {
+      refusalInstruction: expect.stringContaining("Run the example again on the current source"),
+    },
+    absent: "refusalRationale",
+  },
+  // A host's refusal of a receipt that isn't one names the run to publish, as the harness's does.
+  {
+    refusal: publicationRefused("receipt_incomplete"),
+    reason: "receipt_incomplete",
+    step: {
+      refusalInstruction: expect.stringContaining(
+        "Run an example on the current source that completes",
+      ),
+    },
+    absent: "refusalRationale",
+  },
 ])(
   "refuses the first host_refused after a $refusal.code naming $reason, which names its fix, and accepts a second",
   async ({ refusal, reason, step, absent }) => {
@@ -1821,12 +1968,101 @@ it.each([
   },
 );
 
+// A write's refusal for source changed since its example gets core's generic text, so nested
+// beside Guardian's denial it gets none: the earlier refusal's instruction never stands for it.
+it("sends host_refused back without an earlier refusal's instruction after a nested one with none", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const refusals = [
+    publicationRefused("source_changed_since_example"),
+    new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [publicationRefused("source_changed_since_example")],
+    }),
+  ];
+  let published = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, purpose: "act" }),
+        finishAs(0),
+        finishAs(1),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(refusals[published++] ?? guardianCorrection) },
+    { effect: "write", siteOrigin: "https://shop.example.test" },
+  );
+  await f.run();
+  const first = resultOf(f.requests[4], "first");
+  expect(first).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "source_changed_since_example",
+  });
+  expect(first).not.toHaveProperty("refusalInstruction");
+});
+
+// finish_build naming a run that is no receipt, such as one the attempt never made, was refused
+// with no next step and recorded no host refusal, so a host_refused report after it was refused
+// and the build could end only under another reason, such as the caller's input. The refusal now
+// names the run to publish, and a host_refused report on it goes back once with that step, then
+// stands.
+it("names the next step after finish_build names no receipt, and takes host_refused on it", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+  );
+  const outcome = await f.run();
+  const step = expect.stringContaining("Run an example on the current source that completes");
+  expect(resultOf(f.requests[2], "finish")).toMatchObject({
+    status: "not_published",
+    reason: "missing_receipt",
+    instruction: step,
+  });
+  expect(resultOf(f.requests[3], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "missing_receipt",
+    refusalInstruction: step,
+  });
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "host_refused", explanation },
+    stopReason: "host_refused",
+  });
+  expect(blockedRecord(outcome)).toMatchObject({
+    hostRefusals: [{ source: "publication", reason: "missing_receipt" }],
+  });
+});
+
+// Once a finish_build reached Guardian and was denied, a later one naming a run that is no receipt
+// makes no host refusal: Guardian's denial is what stops the build, so host_refused is refused.
+it("takes no host_refused on a receipt refusal while Guardian's denial of a publication stands", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        finishAs(0),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(guardianCorrection) },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[3], "finish")).toMatchObject({ reason: "missing_receipt" });
+  expect(resultOf(f.requests[4], "first")).toMatchObject({ reason: "host_not_refused" });
+  expect(resultOf(f.requests[5], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
+});
+
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
-it.each([
-  { refusal: "no_match_case_untested" },
-  { refusal: "source_changed_since_example" },
-])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
+it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
   const explanation = "A Pomerado check refused publication, so no tool was published.";
   const f = await fixture(
     (_request, index) =>
@@ -2186,7 +2422,50 @@ it("records a preflight refusal the host marks as a host refusal", async () => {
     blocked: { reason: "host_refused", explanation },
     stopReason: "host_refused",
   });
-  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "preflight" }] });
+  const recorded = { source: "preflight", purpose: "example", target: "liveBrowser" };
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [recorded] });
+  // A takeover reads it back from the checkpoint with the same schema.
+  expect(Schema.decodeUnknownSync(HostRefusalSource)(recorded)).toEqual(recorded);
+});
+
+// A preflight refusal the host also marks `namesStep` names its fix in its reason: the first
+// host_refused report right after it goes back once with that reason, and once the same step
+// passes preflight, the refusal no longer stands.
+it("sends a report back to a preflight refusal that names its step, until the step passes", async () => {
+  const explanation = "The host refused the step this build needs before it ran.";
+  const reason = "Show the order's total in the confirm question before this step runs.";
+  const step = { ...pureExample, target: "liveBrowser" };
+  let preflights = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", step, "refused"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("execute", step, "fixed"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    {
+      preflight: () =>
+        Effect.succeed(
+          preflights++ === 0
+            ? {
+                supported: false as const,
+                reason,
+                hostRefusal: true as const,
+                namesStep: true as const,
+              }
+            : { supported: true as const },
+        ),
+    },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[2], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "preflight",
+    refusalInstruction: reason,
+  });
+  expect(resultOf(f.requests[4], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
 });
 
 const makeWrite = call(

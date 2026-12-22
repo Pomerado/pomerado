@@ -216,8 +216,9 @@ it("reads several files in one call, in order, each as its own host read", async
       expect.objectContaining({
         path: "src/missing.ts",
         status: "tool_failed",
-        code: "ScopeDenied",
-        instruction: expect.stringContaining("Source read failed."),
+        code: "InvalidRequest",
+        reason: "source_not_found",
+        instruction: expect.stringContaining("No file exists at this path"),
       }),
     ],
   });

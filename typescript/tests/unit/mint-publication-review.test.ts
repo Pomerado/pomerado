@@ -1155,6 +1155,54 @@ describe("reviewPublication", () => {
     expect(failure.review?.findings?.[1]?.explanation).not.toContain('"items[].name"');
   });
 
+  // The host's own check of the requested names needs no model, so a denial carries its findings
+  // too: the minter fixes them in the same round instead of after the next review allows.
+  it("adds the requested names the schemas lack to Guardian's denial of the same candidate", async () => {
+    const guardianFinding = {
+      path: "operation/src/tool.mjs",
+      byteStart: 0,
+      byteEnd: 5,
+      category: "unsupported_claim" as const,
+      explanation: "The description claims a filter the code never applies.",
+    };
+    const denial = new MintFailure({
+      code: "ReviewDenied",
+      review: {
+        outcome: "deny",
+        reason: "evidence",
+        reviewId: "review_x",
+        rationale: "A claim is unsupported.",
+        findings: [guardianFinding],
+      },
+    });
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        reviewPublication(() => Effect.fail(denial), {
+          ...candidate,
+          outputSchema: { type: "object", properties: { status: { type: "string" } } },
+          requested: { outputs: ["status", "city"] },
+        }),
+      ),
+    );
+    const outputAt = Buffer.byteLength(definition.slice(0, definition.indexOf('"outputSchema"')));
+    expect(failure.review).toMatchObject({
+      outcome: "deny",
+      reason: "evidence",
+      reviewId: "review_x",
+      findings: [
+        guardianFinding,
+        {
+          path: "publication/definition.json",
+          byteStart: outputAt,
+          byteEnd: outputAt + '"outputSchema"'.length,
+          category: "schema_mismatch",
+        },
+      ],
+    });
+    expect(failure.review?.rationale).toContain("A claim is unsupported.");
+    expect(failure.review?.findings?.[1]?.explanation).toContain('"city"');
+  });
+
   it("publishes when every requested name is in the schemas", async () => {
     expect(
       await Effect.runPromise(
@@ -1256,6 +1304,139 @@ describe("reviewPublication", () => {
         ),
       ]),
     ).toEqual(["price.amount", "rating"]);
+  });
+
+  /** A synthetic fare search whose cabin menu the Playwright code `choose` drives. */
+  const fareSearch = (choose: string) => `import { Schema } from "effect";
+import { PickOutcome, defineOperation, pickRefusal, pickerCode } from "pomerado/browser";
+
+export default defineOperation(
+  {
+    name: "search_fares",
+    input: Schema.Struct({ cabin: Schema.String }),
+    output: Schema.Struct({ cabin: Schema.String }),
+  },
+  async ({ kernel, sessionId, input, errors }) => {
+    const answer = await kernel.browsers.playwright.execute(sessionId, {
+      timeout_sec: 60,
+      code: \`
+        \${pickerCode}
+        const cabin = \${JSON.stringify(input.cabin)};
+        ${choose}
+      \`,
+    });
+    if (!answer.success) throw new errors.OperationFailure(String(answer.error));
+    return { cabin: input.cabin };
+  },
+);
+`;
+
+  // A cabin the site doesn't offer for the search leaves a locator found by the caller's value
+  // empty, so the click waits out its timeout instead of refusing with the cabins it offers.
+  it("sends back a click on an option found by the caller's value once Guardian allows", async () => {
+    const choose = `await page.getByRole("button", { name: "Cabin" }).click();
+        await page.getByRole("option", { name: cabin }).click();
+        return cabin;`;
+    const tool = fareSearch(choose);
+    const failure = await Effect.runPromise(
+      Effect.flip(
+        reviewPublication(recordingReview().review, {
+          ...candidate,
+          files: new Map([["src/tool.ts", tool]]),
+        }),
+      ),
+    );
+    const click = 'page.getByRole("option", { name: cabin }).click()';
+    const start = Buffer.byteLength(tool.slice(0, tool.indexOf(click)));
+    expect(failure.review).toMatchObject({
+      outcome: "deny",
+      reason: "source_correction",
+      reviewId: "review_1",
+      findings: [
+        {
+          path: "operation/src/tool.ts",
+          byteStart: start,
+          byteEnd: start + click.length,
+          category: "schema_mismatch",
+        },
+      ],
+    });
+    expect(failure.review?.findings?.[0]?.explanation).toContain("pickRefusal");
+  });
+
+  // Guardian's denial of the same candidate carries the host's click findings after its own. A
+  // denial that was input feedback alone becomes a source correction once the host's findings
+  // need the code changed, so the minter fixes the source rather than only the inputs.
+  it.each([
+    { denied: "evidence", reason: "evidence" },
+    { denied: "input_feedback", reason: "source_correction" },
+  ] as const)(
+    "adds a click on an option found by the caller's value to Guardian's $denied denial",
+    async ({ denied, reason }) => {
+      const choose = `await page.getByRole("button", { name: "Cabin" }).click();
+        await page.getByRole("option", { name: cabin }).click();
+        return cabin;`;
+      const tool = fareSearch(choose);
+      const guardianFinding = {
+        path: "operation/src/tool.ts",
+        byteStart: 0,
+        byteEnd: 6,
+        category: "unsupported_claim" as const,
+        explanation: "The description claims a filter the code never applies.",
+      };
+      const denial = new MintFailure({
+        code: "ReviewDenied",
+        review: {
+          outcome: "deny",
+          reason: denied,
+          reviewId: "review_x",
+          rationale: "A claim is unsupported.",
+          findings: [guardianFinding],
+        },
+      });
+      const failure = await Effect.runPromise(
+        Effect.flip(
+          reviewPublication(() => Effect.fail(denial), {
+            ...candidate,
+            files: new Map([["src/tool.ts", tool]]),
+          }),
+        ),
+      );
+      const click = 'page.getByRole("option", { name: cabin }).click()';
+      const start = Buffer.byteLength(tool.slice(0, tool.indexOf(click)));
+      expect(failure.review).toMatchObject({
+        outcome: "deny",
+        reason,
+        reviewId: "review_x",
+        findings: [
+          guardianFinding,
+          {
+            path: "operation/src/tool.ts",
+            byteStart: start,
+            byteEnd: start + click.length,
+            category: "schema_mismatch",
+          },
+        ],
+      });
+      expect(failure.review?.rationale).toContain("A claim is unsupported.");
+    },
+  );
+
+  it("publishes a cabin chosen with pickValue, or a fixed option clicked", async () => {
+    for (const choose of [
+      `return await pickValue(page.getByRole("combobox", { name: "Cabin" }), cabin);`,
+      `await page.getByRole("button", { name: "Cabin" }).click();
+        await page.getByRole("option", { name: "Economy" }).click();
+        return "Economy";`,
+    ])
+      expect(
+        await Effect.runPromise(
+          reviewPublication(recordingReview().review, {
+            ...candidate,
+            files: new Map([["src/tool.ts", fareSearch(choose)]]),
+          }),
+        ),
+      ).toBe("review_1");
   });
 
   it("checks nothing for an example that ran the caller's own input", async () => {

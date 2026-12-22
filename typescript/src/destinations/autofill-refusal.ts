@@ -13,6 +13,7 @@ import type {
   Targets,
 } from "./autofill-step.js";
 import { InsertionRefusal } from "./credential-keyboard.js";
+import { onPaymentFrameOrigin } from "./payment-frames.js";
 
 /**
  * Where a step call found a control's one visible match: that frame's URL, and how many it
@@ -168,6 +169,23 @@ export const targetEvidence = (
           ? { actionScript: scriptEvidence(target.scriptCode) }
           : {}),
       };
+
+/**
+ * What kind of frame a control sits in, never its origin: the tab's top document, a frame on the
+ * top document's origin, a frame on one of `paymentFrameOrigins`, or a frame on another origin.
+ */
+export const frameCategory = (
+  target: (typeof Targets.Type)["fields"][number] | null | undefined,
+  pageUrl: string,
+  paymentFrameOrigins: readonly string[],
+) => {
+  if (target === undefined || target === null || target.ownerUrl === null) return "unknown";
+  if (target.topFrame === true) return "top_document";
+  if (urlOrigin(target.ownerUrl) === urlOrigin(pageUrl)) return "same_origin_frame";
+  return onPaymentFrameOrigin(target.ownerUrl, paymentFrameOrigins)
+    ? "payment_frame"
+    : "cross_origin_frame";
+};
 
 /** The control a refusal is about, among the step's controls a call found. */
 export const foundFor = (at: typeof FoundAt.Type | undefined, target: AutofillRefusal["target"]) =>

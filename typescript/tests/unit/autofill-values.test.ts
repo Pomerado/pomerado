@@ -219,7 +219,10 @@ it("asks for an identifier the login does not hold once per attempt, and keeps i
       ),
     ).toMatchObject({ values: ["+1 415 555 0142"] });
   expect(asked).toEqual(["phone"]);
-  expect(registered).toEqual(["+1 415 555 0142"]);
+  // The answer, and each other form the host may type it in, are masked.
+  expect(new Set(registered)).toEqual(
+    new Set(["+1 415 555 0142", "4155550142", "+14155550142", "14155550142"]),
+  );
   // A successor restored with the attempt's answers fills it without asking.
   const successor = values({ current: { ...given.current } });
   expect(
@@ -488,6 +491,7 @@ it("asks the owner for a code as given, masked with and without its separators, 
         type: "secret",
         secretKind: "one_time_code",
         prompt: "Enter the sign-in code example.test sent you.",
+        signIn: { purpose: "verification_code" },
       },
     ],
   ]);
@@ -568,7 +572,13 @@ it("ends a screen of code boxes unanswered after three codes that do not fit the
   );
   expect(result).toEqual(new Unanswered(codeDoesNotFit));
   const question = (prompt: string) => [
-    { id: "code", type: "secret", secretKind: "one_time_code", prompt },
+    {
+      id: "code",
+      type: "secret",
+      secretKind: "one_time_code",
+      prompt,
+      signIn: { purpose: "verification_code" },
+    },
   ];
   const again = question(
     "That answer didn't fit the sign-in screen's 6-character code boxes. Nothing was typed, so the website's code still works. Enter the sign-in code example.test sent you.",

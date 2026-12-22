@@ -474,6 +474,11 @@ export const makeRunFiles = (options: {
   readonly siteOrigin: string | undefined;
   readonly resolve: (reference: string) => string | undefined;
   readonly limits?: FileLimits;
+  /**
+   * Whether `collectAll` leaves a download over the caps out, as `failed` with the cap it went
+   * over, and keeps the rest. Unset, it fails the call as `collect` does.
+   */
+  readonly skipsOverCap?: boolean;
 }): Effect.Effect<RunFiles> =>
   Effect.gen(function* () {
     const limits = options.limits ?? defaultFileLimits;
@@ -670,16 +675,28 @@ export const makeRunFiles = (options: {
                   failed("over_max");
                   continue;
                 }
+                // Over a cap, the take fails as `collect` does, marking the cap it went over,
+                // unless the host leaves that download out.
+                const overCapMember = (reason: "too_large" | "run_limit") =>
+                  options.skipsOverCap === true
+                    ? Effect.sync(() => failed(reason))
+                    : refuseOverCap(reason);
                 // The host stops once the first `room` ended, so one past them may still be
                 // running; it goes over the run's caps however far it got.
-                if (index >= room) return yield* refuseOverCap("run_limit");
+                if (index >= room) {
+                  yield* overCapMember("run_limit");
+                  continue;
+                }
                 if ("ended" in download) {
                   failed(download.ended);
                   continue;
                 }
-                // Over a cap, the take fails as `collect` does, marking the cap it went over.
-                if (download.size > limits.fileBytes) return yield* refuseOverCap("too_large");
-                if (!(yield* fits(download.size))) return yield* refuseOverCap("run_limit");
+                if (download.size > limits.fileBytes || !(yield* fits(download.size))) {
+                  yield* overCapMember(
+                    download.size > limits.fileBytes ? "too_large" : "run_limit",
+                  );
+                  continue;
+                }
                 const bytes = yield* download.read.pipe(Effect.option);
                 if (bytes._tag === "None" || bytes.value.byteLength !== download.size) {
                   failed("unavailable");

@@ -411,7 +411,8 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   }
   if (kind === "url") {
     const href = page.url();
-    const matched = outcomeWaitUrlMatches(candidate.spec, href) &&
+    const urlMatched = await outcomeWaitTried(name, state, () => outcomeWaitUrlMatches(candidate.spec, href));
+    const matched = urlMatched &&
       (state.urlBefore === undefined || href !== state.urlBefore || events.navigatedSince(state.actedAt));
     return { kind, matched };
   }
@@ -422,16 +423,29 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
     return { kind, matched: text !== undefined, seen: texts.length };
   }
   if (kind === "check") {
-    try {
-      const value = await candidate.spec();
-      if (value) state.checked.set(name, value);
-      return { kind, matched: Boolean(value) };
-    } catch (error) {
-      if (waitContextLost(error)) return { kind, matched: false };
-      throw error;
-    }
+    const value = await outcomeWaitTried(name, state, candidate.spec);
+    if (value) state.checked.set(name, value);
+    return { kind, matched: Boolean(value) };
   }
   return outcomeWaitEventRead(candidate, events);
+};
+// A check, or a URL function, that throws, as one reading a frame whose address is not set yet
+// may, is not true at that look. From its third throw in a row, a look at which no outcome other
+// than a pending one shows fails the wait with that error. A wait that ends with no outcome names
+// its last.
+const outcomeWaitTried = async (name, state, read) => {
+  try {
+    const value = await read();
+    state.checkThrows.delete(name);
+    return value;
+  } catch (error) {
+    if (waitContextLost(error)) return false;
+    const thrown = (state.checkThrows.get(name) ?? 0) + 1;
+    state.checkThrows.set(name, thrown);
+    state.checkErrors.set(name, error);
+    if (thrown >= 3) state.checkFailed = error;
+    return false;
+  }
 };
 // What an outcome the page announces as an event (a response, a dialog or a popup) matched so far.
 const outcomeWaitEventRead = ({ kind, name }, events) => ({ kind, matched: events.hit(name) !== undefined, seen: events.seen(kind) });
@@ -601,6 +615,25 @@ const waitForReady = async (target, options = {}) => {
   const progress = waitProgress({ ...options, loading, noProgressMs });
   const spec = { editable: options.editable === true, signs: waitLoadingSigns + ", " + waitLoadingClasses };
   const waitedFor = new Set();
+  // The throws in a row of the code's own until() and pending, and the last error each threw.
+  const ownThrows = new Map();
+  const ownErrors = new Map();
+  // A check of the code's own that throws, as one reading a frame whose address is not set yet may,
+  // holds the control back at that look. Its third throw in a row fails the wait with that error,
+  // and a wait that ends not ready names its last.
+  const holds = async (name, check, held) => {
+    try {
+      const value = await check();
+      ownThrows.delete(name);
+      return held(value);
+    } catch (error) {
+      if (waitContextLost(error)) return true;
+      ownThrows.set(name, (ownThrows.get(name) ?? 0) + 1);
+      ownErrors.set(name, error);
+      if (ownThrows.get(name) >= 3) throw error;
+      return true;
+    }
+  };
   let looks = 0;
   let dismissed = 0;
   let screensClosed = 0;
@@ -685,8 +718,10 @@ const waitForReady = async (target, options = {}) => {
             state.blockers.push("overlay");
             break;
           }
-        if (options.pending !== undefined && (await page.evaluate(options.pending))) state.blockers.push("pending");
-        if (options.until !== undefined && !(await options.until())) state.blockers.push("until");
+        if (options.pending !== undefined && (await holds("pending", () => page.evaluate(options.pending), Boolean)))
+          state.blockers.push("pending");
+        if (options.until !== undefined && (await holds("until()", options.until, (value) => !value)))
+          state.blockers.push("until");
         return state;
       };
       let state;
@@ -727,7 +762,8 @@ const waitForReady = async (target, options = {}) => {
         await watch();
         return Object.defineProperty(result, "release", { value: release, enumerable: false });
       }
-      const said = readyWaitSaid(state.blockers, state.details, state.visible);
+      const threw = [...ownErrors].map(([name, error]) => ", " + name + ' last threw "' + outcomeWaitClean(String(error), 200) + '"');
+      const said = readyWaitSaid(state.blockers, state.details, state.visible) + threw.join("");
       const reasonOf = (fallback) => (state.blockers[0] === "ambiguous" ? "ready_ambiguous" : fallback);
       if (now >= until) {
         const reason = reasonOf("ready_timeout");
