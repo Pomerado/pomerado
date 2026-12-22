@@ -771,7 +771,9 @@ Then, for every field:
   from the script's own clock, the caller's place or an address,
   since the browser's clock can be in another zone than the caller's. Use the zone the page
   names instead when it names one, such as a store's hours or a flight's local times, and a
-  timestamp in the page's own data, such as its embedded JSON, over its text. When the zone is
+  timestamp in the page's own data, such as its embedded JSON, over its text. When the site's data
+  holds the timestamp behind a date the page shows, return that timestamp too, not only the date,
+  since the date changes with the browser's zone. When the zone is
   unknown, return the site's local time in a field whose description says it is local time,
   with an output override giving the reason; a missing zone never stops a build, repair or
   change.
