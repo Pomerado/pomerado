@@ -130,3 +130,138 @@ test("a read before the click that a frame answers late gives no count and holds
   expect(posted).toHaveLength(1);
   expect(report.controls?.newAlerts).toBeUndefined();
 });
+
+/**
+ * Signs in on a page whose own script answers in place: `answer` runs at the submit, with
+ * `show(text, from, to, polite)`, which shows an alert, or a polite live region, from one time after
+ * it to another, for good with no `to`.
+ */
+const answersInPlace = async (page: Page, answer: string, countNewAlerts = true) => {
+  const script = `<script>
+const show = (text, from, to, polite = false) => setTimeout(() => {
+  const message = document.createElement("div");
+  message.setAttribute(polite ? "aria-live" : "role", polite ? "polite" : "alert");
+  message.textContent = text;
+  document.body.append(message);
+  if (to !== undefined) setTimeout(() => message.remove(), to - from);
+}, from);
+document.querySelector("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  ${answer}
+});
+</script>`;
+  await page.route(`${site}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: new URL(route.request().url()).pathname === "/home"
+        ? "<h1>Your account</h1>"
+        : `${banner}${form('<input id="password" name="password" type="password">')}${script}`,
+    }),
+  );
+  await page.goto(`${site}/login`);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({
+      step,
+      page: await hostPage(page),
+      siteOrigin: site,
+      authenticationOrigins: [],
+    }),
+  );
+  if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values: ["synthetic-alert-password"],
+      inspection,
+      page: await hostPage(page),
+      keyboard: (await hostKeyboard(page)).keyboard,
+      settleMs: 1_500,
+      ...(countNewAlerts ? { countNewAlerts: true } : {}),
+    }),
+  );
+  if (report.outcome !== "filled") throw new Error(`Fill did not complete: ${report.outcome}`);
+  const { alerts, newAlerts, passedAlerts } = report.controls ?? {};
+  return { alerts, newAlerts, passedAlerts };
+};
+
+const before = "We use cookies on this site";
+const refusal = "Your email or password is incorrect";
+
+// What showed and went is named apart, whatever it says: progress is no error, and only its words
+// tell the two apart, so the alerts and their count stay what the page shows at the end.
+for (const { name, answer, alerts, newAlerts, passedAlerts } of [
+  {
+    name: "an error that hides itself",
+    answer: `show("${refusal}", 100, 1000);`,
+    alerts: [before],
+    newAlerts: 0,
+    passedAlerts: [refusal],
+  },
+  {
+    name: "the progress of a sign-in that worked",
+    answer: 'show("Signing in...", 50, 900, true);',
+    alerts: [before],
+    newAlerts: 0,
+    passedAlerts: ["Signing in..."],
+  },
+  {
+    name: "a validation message that flashes for 300 ms",
+    answer: 'show("Enter a valid password", 100, 400);',
+    alerts: [before],
+    newAlerts: 0,
+    passedAlerts: ["Enter a valid password"],
+  },
+  {
+    name: "progress before an error that stays",
+    answer: `show("Signing in...", 50, 700, true); show("${refusal}", 800);`,
+    alerts: [before, refusal],
+    newAlerts: 1,
+    passedAlerts: ["Signing in..."],
+  },
+  {
+    name: "a message on a page that then changes its own address",
+    answer: `show("${refusal}", 100, 700); setTimeout(() => history.pushState({}, "", "/login?step=2"), 1000);`,
+    alerts: [before],
+    newAlerts: 0,
+    passedAlerts: [refusal],
+  },
+])
+  test(`names apart ${name}`, async ({ page }) => {
+    expect(await answersInPlace(page, answer)).toEqual({ alerts, newAlerts, passedAlerts });
+  });
+
+test("keeps the newest three of the messages that showed and went", async ({ page }) => {
+  const progress = [0, 1, 2, 3].map(
+    (step) => `show("Loading ${step + 1}", ${step * 300}, ${step * 300 + 300}, true);`,
+  );
+  const { newAlerts, passedAlerts } = await answersInPlace(page, progress.join(""));
+  expect(passedAlerts).toEqual(["Loading 2", "Loading 3", "Loading 4"]);
+  expect(newAlerts).toBe(0);
+});
+
+test("names no passed message beside a full list of alerts, which may leave out one that still shows", async ({
+  page,
+}) => {
+  const { alerts, passedAlerts } = await answersInPlace(
+    page,
+    `show("${refusal}", 100, 700); for (let line = 0; line < 12; line++) show("Error " + line, 800);`,
+  );
+  expect(alerts).toHaveLength(10);
+  expect(passedAlerts).toBeUndefined();
+});
+
+test("names no passed message to a host that does not ask for the count", async ({ page }) => {
+  const read = await answersInPlace(page, `show("${refusal}", 100, 1000);`, false);
+  expect(read).toEqual({ alerts: [before], newAlerts: undefined, passedAlerts: undefined });
+});
+
+// The page the click was on may leave during the wait, or just as it ends.
+for (const leavesAt of [1_000, 1_450, 1_500, 1_550])
+  test(`names no message of the page a sign-in left after ${leavesAt} ms`, async ({ page }) => {
+    const { alerts, passedAlerts } = await answersInPlace(
+      page,
+      `show("${refusal}", 100, 800); setTimeout(() => location.assign("/home"), ${leavesAt});`,
+    );
+    // Read before the page left, the report may name the message or not; read after, never.
+    if (alerts?.includes(before) !== true) expect(passedAlerts).toBeUndefined();
+  });

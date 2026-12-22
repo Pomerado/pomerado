@@ -467,6 +467,8 @@ interface CallInput {
    * Whether the submit call reads the page's alerts just before its click, so its report counts
    * the ones after it that are new (`newAlerts`). The read waits for every frame, so only a host
    * that reads the count asks; a read that takes longer than `alertsBeforeMs` counts nothing.
+   * Then the report also names, apart from its alerts and their count, the text that showed only
+   * while the page settled (`passedAlerts`), such as a message that hides itself again.
    */
   readonly countNewAlerts?: boolean;
   /**

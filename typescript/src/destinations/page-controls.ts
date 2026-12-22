@@ -21,13 +21,18 @@ export type PageControl = typeof PageControl.Type;
  * the visible error and alert text it shows (`alerts`, at most `pageAlertsLimit`): a site's
  * refusal of a submit may be gone by the time anyone looks again. A reader that predates `alerts`
  * drops it. Host-only, never shown to the minter: `newAlerts`, how many of `alerts` the page did
- * not show right before a submit's click, absent when the page was not read then.
+ * not show right before a submit's click, absent when the page was not read then; and, with that
+ * count, `passedAlerts`, the alert text the page showed only for a while after the click and no
+ * more when it was read, newest last, at most `passedAlertsLimit`, absent when there was none. Such
+ * text may be a refusal that hid itself, or progress ("Signing in...") that says nothing went
+ * wrong, so only its words tell; it is in neither `alerts` nor `newAlerts`.
  */
 export const PageControls = Schema.Struct({
   controls: Schema.Array(PageControl),
   total: Schema.Number,
   alerts: Schema.optional(Schema.Array(Schema.String)),
   newAlerts: Schema.optional(Schema.NonNegativeInt),
+  passedAlerts: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PageControls = typeof PageControls.Type;
 
@@ -36,6 +41,9 @@ export const pageControlsLimit = 100;
 
 /** At most this many alert lines are kept, the first in page order. */
 export const pageAlertsLimit = 10;
+
+/** At most this many alert lines that showed and went again are kept, the newest. */
+export const passedAlertsLimit = 3;
 
 /**
  * The longest role or name text page code returns for one control. Longer text is dropped whole,
@@ -200,7 +208,7 @@ const shown = (value: string | null, length: number) => {
  * The controls as the minter reads them, from controls already screened for typed values: each
  * role its first word, each name in single spaces and at most 120 characters, and each alert line
  * in single spaces and at most 200, kept only when the page showed one; never the host-only
- * `newAlerts`. Screen before this, never after: cutting a name first can leave part of a typed
+ * `newAlerts` and `passedAlerts`. Screen before this, never after: cutting a name first can leave part of a typed
  * value no screening finds.
  */
 export const presentControls = (screened: PageControls): PageControls => {
