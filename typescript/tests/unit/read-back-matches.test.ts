@@ -156,6 +156,27 @@ it("embeds as self-contained source, so page code can use it", () => {
   );
 });
 
+it("reads character references on both of its steps", () => {
+  expect(rankByWords("Café Lumière", ["Caf&eacute; Lumi&egrave;re", "Caf&eacute; Noir"])).toEqual([1, expect.any(Number)]);
+  expect(rankByWords("Pens & Pencils", ["Pens &amp; Pencils"])).toEqual(rankByWords("Pens & Pencils", ["Pens & Pencils"]));
+  expect(rankByWords("Acme Pens", ["Acme&lrm; Pens&rlm;"])).toEqual([1]);
+  expect(readBackMatches("Caf&eacute; Lumi&egrave;re Paris", "Café Lumière")).toBe(true);
+  expect(readBackMatches("Café Lumière Paris", "Caf&eacute; Lumi&egrave;re")).toBe(true);
+  expect(readBackMatches("Joe&#x2019;s &amp; Sons Diner", "Joe's & Sons")).toBe(true);
+  expect(readBackMatches("Caf&eacute; Noir Paris", "Café Lumière")).toBe(false);
+});
+
+it("embeds rankByWords alone, and readBackMatches after the two it calls, with their reading of references", () => {
+  const ranked = new Function(`return ${String(rankByWords)};`)() as typeof rankByWords;
+  expect(ranked("Café Lumière", ["Caf&eacute; Lumi&egrave;re"])).toEqual([1]);
+  const embedded = new Function(
+    `const sameText = ${String(sameText)};\nconst rankByWords = ${String(rankByWords)};\nreturn ${String(readBackMatches)};`,
+  )() as typeof readBackMatches;
+  expect(embedded("Caf&eacute; Lumi&egrave;re Paris", "Café Lumière")).toBe(true);
+  expect(embedded("Caf&eacute; Lumi&egrave;re", "Café Lumière")).toBe(true);
+  expect(embedded("Caf&eacute; Noir Paris", "Café Lumière")).toBe(false);
+});
+
 it("confirms whatever sameText confirms, the short-word rule included", () => {
   for (const [shown, wanted] of [
     ["St-Exemple-sur-Lac", "Saint-Exemple-sur-Lac"],

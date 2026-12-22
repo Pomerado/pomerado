@@ -244,12 +244,16 @@ export const matchOption = (
  * Whether `shown`, text read from the page, names what `wanted` names, as a person reads them.
  * Case, accents on Latin, Greek and Cyrillic letters, spacing and apostrophes are ignored, and so
  * are periods, commas and hyphens between letters, while marks that change a word in other scripts,
- * such as Hindi, Thai and Japanese, still count. A word `shown` writes short, such as St for Saint
- * or Blvd for Boulevard, matches the full word in `wanted` when it starts with the same letter,
- * keeps its letters in order, is at most half as long and lacks a letter the full word has, so X
- * never stands for XX. This holds only for words of Latin letters, never inside an email,
- * domain or file name. A short word in `wanted` never matches a longer one in `shown`, so a
- * wanted Pen never matches a shown Pencil. Both texts need the same
+ * such as Hindi, Thai and Japanese, still count. A set of named character references, for letters
+ * with accents and for common punctuation, spaces and symbols, plus numbered ones, read in either
+ * text as the characters a browser shows for them, so `&eacute;t&eacute;` matches `été`, `&#x27;`
+ * and `&rsquo;` match `'` and `&amp;` matches `&`, while one escaped twice, such as `&amp;eacute;`,
+ * decodes once, and any other name stays as written. Left-to-right and right-to-left marks drop.
+ * A word `shown` writes short, such as St for Saint or Blvd for Boulevard, matches the full word in
+ * `wanted` when it starts with the same letter, keeps its letters in order, is at most half as long
+ * and lacks a letter the full word has, so X never stands for XX. This holds only for words of
+ * Latin letters, never inside an email, domain or file name. A short word in `wanted` never matches
+ * a longer one in `shown`, so a wanted Pen never matches a shown Pencil. Both texts need the same
  * number of words in the same order, and a word holding a digit or another symbol, such as a slash
  * or a bracket, must be the same word, so 12 never matches 123, C++ never matches C and Blue/Green
  * never matches Blue Green. A space, hyphen, dash, slash or parentheses between digits is one
@@ -315,6 +319,49 @@ export const sameText = (
     readonly query?: boolean;
   } = {},
 ): boolean => {
+  // Character references read, in one pass, as the characters a browser shows for them: a set of
+  // named ones, in any case, and numbered ones, 128 to 159 as Windows-1252 and zero, a surrogate or
+  // a number past the last character as U+FFFD. Any other name stays as written. rankByWords holds
+  // the same function, so page code can embed either alone.
+  const decodeReferences = (text: string): string => {
+    if (!text.includes("&")) return text;
+    const named: Readonly<Record<string, string>> = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
+      emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
+      lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+      bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+      hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+      oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+      reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+      cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+    };
+    // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
+    const marks: Readonly<Record<string, string>> = {
+      grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+      ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+    };
+    // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
+    const windows1252 =
+      "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+      "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+    return text.replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
+          const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+          return lost ? "\ufffd" : String.fromCodePoint(code);
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  };
+  shown = decodeReferences(String(shown ?? ""));
+  wanted = decodeReferences(String(wanted ?? ""));
   if (options?.ignoreClockTimes === true) {
     // The same times readBackMatches leaves out: a time of day, an hour before am or pm, the
     // first hour of such a range, and a count of minutes or hours.
@@ -333,7 +380,7 @@ export const sameText = (
     return kept === "" ? whole : `${whole}.${kept}`;
   };
   const fold = (text: string) => {
-    const raw = String(text ?? "").replace(/[\u00AD\u200B\u2060\uFEFF]/gu, "");
+    const raw = String(text ?? "").replace(/[\u00AD\u200B\u200E\u200F\u2060\uFEFF]/gu, "");
     const read =
       options?.query === true
         ? raw
@@ -523,8 +570,9 @@ export const sameText = (
  * it. A text that repeats the query's words can score above 1, as "Smith Smith Smith" does for
  * Smith. Apart from the numbers rule below, ranking texts by it ranks them by plain BM25.
  *
- * Words are read as `foldChoiceText` reads names: case, accents, apostrophes and periods, commas
- * and hyphens between letters are ignored. A whole text that names one date, such as
+ * Character references read as `sameText` reads them, and words as `foldChoiceText` reads names:
+ * case, accents, apostrophes and periods, commas and hyphens between letters are ignored, and
+ * left-to-right and right-to-left marks drop. A whole text that names one date, such as
  * "Nov 5, 2026", "5 November 2026", "2026-11-05" or "25/11/2026", is one word, that date, unless
  * its day and month could be either way round, as in "03/04/2026". A whole text of 7 to 15 digits
  * with only spaces, periods, hyphens, brackets and a leading +, other than a decimal number such
@@ -621,9 +669,48 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
     const kept = fraction.replace(/0+$/u, "");
     return kept === "" ? whole : `${whole}.${kept}`;
   };
+  // Character references read as sameText reads them, by the same function, so page code can embed
+  // either alone.
+  const decodeReferences = (text: string): string => {
+    if (!text.includes("&")) return text;
+    const named: Readonly<Record<string, string>> = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
+      emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
+      lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+      bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+      hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+      oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+      reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+      cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+    };
+    // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
+    const marks: Readonly<Record<string, string>> = {
+      grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+      ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+    };
+    // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
+    const windows1252 =
+      "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+      "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+    return text.replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
+          const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+          return lost ? "\ufffd" : String.fromCodePoint(code);
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  };
   const wordsOf = (text: string): string[] => {
-    const raw = String(text ?? "")
-      .replace(/[\u200B\u2060\uFEFF\u00AD]/gu, "")
+    const raw = decodeReferences(String(text ?? ""))
+      .replace(/[\u200B\u200E\u200F\u2060\uFEFF\u00AD]/gu, "")
       .replace(/[\s\u0085]+/gu, " ")
       .trim();
     const date = dateOf(raw);
@@ -718,11 +805,11 @@ export const rankByWords = (query: string, texts: readonly string[]): number[] =
  * holds, or `shown` holds enough of `wanted`'s words, a `rankByWords` score for `wanted` of 0.7 or
  * more with `shown` as the only text. `wanted` is the label of the option the tool picked when it
  * picked one, and the caller's value otherwise, since California never confirms a caller's CA
- * that the tool picked as California. Case, accents,
- * spacing and punctuation between letters are ignored either way. The second step accepts the
- * wanted words in another order and among other words: a one-word value is confirmed by text
- * that adds up to two words to it, and text that drops one of the wanted words is not, unless the
- * value has eleven words or more. So a wanted name inside a longer one, such as Lakeside in North
+ * that the tool picked as California. Case, accents, spacing and punctuation between letters are
+ * ignored, and character references read as their characters, on both steps. The second step
+ * accepts the wanted words in another order and among other words: a one-word value is confirmed
+ * by text that adds up to two words to it, and text that drops one of the wanted words is not,
+ * unless the value has eleven words or more. So a wanted name inside a longer one, such as Lakeside in North
  * Lakeside, is confirmed. `shown` must hold the numbers `wanted` holds and no others, in the same
  * order: dates, phone numbers, amounts and decimals as `rankByWords` reads them, so 1,875 confirms
  * 1875 and a site's 1,50 confirms a caller's 1.5, and other numbers the same, so 125 Main St never
