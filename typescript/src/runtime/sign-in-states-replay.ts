@@ -1751,18 +1751,25 @@ const notFound = <E extends YieldableError, V extends string, L extends Autofill
 /**
  * A signed-in marker that may sign the replay in (`markersNow`) on the page as it is, checked
  * without opening anything, then verified in full (`verifyMarker`); a marker that shows but fails
- * the full check, with no other that passes, stops the replay.
+ * the full check, with no other that passes, stops the replay. Where the host reads them all in
+ * one call (`markersShown`), as each check reads the page anew, only one that shows is checked.
  */
 const signedInHere = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
 ) =>
   Effect.gen(function* () {
     const { replay, input } = run;
+    const markers = markersNow(run).filter((marker) => marker.selector !== undefined || marker.urlPath !== undefined);
+    const onPage = (marker: (typeof markers)[number]) => ({ selector: marker.selector, urlPath: marker.urlPath });
+    const read =
+      markers.length > 1 && input.hooks.markersShown !== undefined
+        ? yield* input.hooks.markersShown(markers.map(onPage), run.as.recipe.steps)
+        : undefined;
+    if (read !== undefined) run.page = read.url;
     let failed = false;
-    for (const marker of markersNow(run)) {
-      const onPage = { selector: marker.selector, urlPath: marker.urlPath };
-      if (onPage.selector === undefined && onPage.urlPath === undefined) continue;
-      const check = yield* input.hooks.check(onPage, run.as.recipe.steps, replay.state.steps);
+    for (const [index, marker] of markers.entries()) {
+      if (read?.shown[index] === false) continue;
+      const check = yield* input.hooks.check(onPage(marker), run.as.recipe.steps, replay.state.steps);
       run.page = check.url;
       if (!check.signedIn) continue;
       if (yield* verifyMarker(run, marker)) return signedIn(run, marker);
