@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { consentControls, consentCovers } from "../browser/consent-banners.js";
 import { formControlsCode } from "../browser/form-controls.js";
 import { accessibleNames } from "./accessible-name.js";
 import {
@@ -429,8 +430,8 @@ ${phoneFieldsCode(phoneReads)}return {
  *   submit with its name (`clickLayerCode`), on a click another element caught or first when the
  *   step says to (`submitVia`), or presses Enter on the submit itself once focus landed on it, when
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
- *   (`submitVia`), waits for the page to
- *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
+ *   (`submitVia`), or clicks the submit by script when a consent platform's banner alone caught the
+ *   click (`clickBehindConsent`), waits for the page to settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
  *   before the click (`newAlerts`) and which showed only while the page settled
  *   (`passedAlerts`) when it read them, and, for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
@@ -570,6 +571,11 @@ export type AutofillFillCall =
        * site's own control over the submit with its name, which any call clicks as the submit.
        */
       readonly pressCovered?: true;
+      /**
+       * Click the submit by script once a known consent platform's cookie banner, alone over it,
+       * caught its click (`behindConsentCode`).
+       */
+      readonly clickBehindConsent?: true;
     };
 
 /** How long the read of the page's alerts before a submit's click may hold the click back. */
@@ -809,6 +815,83 @@ const coveringCode = `(element) => {
   const kept = new Set([...found.filter(first), ...found.filter((control) => !first(control))].slice(0, ${coveringControlsLimit}));
   const role = modal === null ? cover.getAttribute("role")?.slice(0, 40) ?? null : modal.matches('[role~="alertdialog"]') ? "alertdialog" : "dialog";
   return { tag: String(cover.tagName).slice(0, 40), role, controls: found.filter((control) => kept.has(control)) };
+}`;
+
+/**
+ * Page code: clicks `element`, a submit whose click another element caught, by script, when all that
+ * sits over its centre is a known consent platform's cookie banner or its layer (`consentCovers`),
+ * which asks nothing the sign-in depends on: `reached` once that click reached the submit, `stopped`
+ * when the page stopped it on its way there, and null, having clicked nothing, for any other cover.
+ * The checks and the click are one call, so no page code runs between them.
+ *
+ * Never where anything else lies over the submit too, nor where a person sees a modal dialog other
+ * than the banner's and the submit's own, such as new terms, an age question or a human check: that
+ * one is theirs to answer. Such a dialog is looked for in open shadow roots too, and shows when it or
+ * anything in it has a visible box, since a wrapper whose children are all fixed has none. One
+ * inside the banner's container is the banner's only when it holds the platform's own control
+ * (`consentControls`). Any other cover is no such banner, whatever it says.
+ *
+ * A script's click moves no focus and presses no key, so a page that also sends on Enter sends once.
+ * The listener on the submit's parent, the last to run there, sees whether the page stopped the click
+ * before the submit; a disabled submit gets none.
+ */
+const behindConsentCode = `(element) => {
+  const page = element.ownerDocument;
+  const box = element.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0 || element.getRootNode() !== page || typeof element.click !== "function") return null;
+  // The node around another as the page lays them out, through slots and open shadow roots.
+  const around = (node) => node.assignedSlot ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentElement);
+  const within = (node, test) => {
+    for (let at = node; at; at = around(at)) if (test(at)) return at;
+    return null;
+  };
+  const covers = ${JSON.stringify(consentCovers.join(", "))};
+  const known = (node) => within(node, (at) => at.matches(covers));
+  const stack = page.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const over = stack.slice(0, Math.max(0, stack.findIndex((node) => element.contains(node))));
+  if (over.length === 0 || !over.every((node) => known(node) !== null && !known(node).contains(element))) return null;
+  // The elements in a node, through open shadow roots, and through slots when they are asked for.
+  const inside = function* (root, slotted) {
+    for (const node of root.querySelectorAll("*")) {
+      yield node;
+      if (node.shadowRoot !== null) yield* inside(node.shadowRoot, slotted);
+      if (slotted && node.localName === "slot") yield* given(node);
+    }
+  };
+  const given = function* (slot) {
+    for (const node of slot.assignedElements({ flatten: true })) {
+      yield node;
+      yield* own(node);
+    }
+  };
+  // A host's own children show only through its slots, so its shadow root alone is walked.
+  const own = (node) => inside(node.shadowRoot ?? node, true);
+  const any = (nodes, test) => {
+    for (const node of nodes) if (test(node)) return true;
+    return false;
+  };
+  const modals = [...inside(page, false)].filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
+  const seen = (node) => {
+    const area = node.getBoundingClientRect();
+    return area.width > 0 && area.height > 0 && node.checkVisibility({ visibilityProperty: true });
+  };
+  const asks = (modal) => {
+    if (within(element, (at) => at === modal) !== null || known(modal) === modal) return false;
+    if (known(modal) !== null && any(own(modal), (node) => node.matches(${JSON.stringify(consentControls.join(", "))}))) return false;
+    return seen(modal) || any(own(modal), seen);
+  };
+  if (modals.some(asks)) return null;
+  let reached = false;
+  const note = (event) => {
+    if (event.target === element) reached = !event.cancelBubble;
+  };
+  element.parentElement.addEventListener("click", note, true);
+  try {
+    element.click();
+  } finally {
+    element.parentElement?.removeEventListener("click", note, true);
+  }
+  return reached ? "reached" : "stopped";
 }`;
 
 /**
@@ -1426,7 +1509,8 @@ primary.on("framenavigated", noteCommit);
 let late = false;
 // "keyboard" once the host pressed Enter on the submit itself, which activates it as a click does
 // and which no element over it can catch; "click_layer" once it clicked the site's own control
-// over the submit as the submit.
+// over the submit as the submit; "behind_consent" once its script's click reached a submit under a
+// consent platform's banner.
 let via = null;
 // Presses the submit from the keyboard only once focus landed on that same element; false, having
 // pressed nothing, when focus went anywhere else.
@@ -1443,6 +1527,26 @@ const pressSubmit = async () => {
   via = "keyboard";
   navigated = nextNavigation();
   await submitHandle.press("Enter", { timeout: 5000 });
+  return true;
+};
+// Clicks the submit by script when a consent platform's banner alone sits over it; false, having
+// clicked nothing, otherwise (behindConsentCode). Throws for a click the page stopped before the
+// submit, or whose call lost its answer, with "scripted" set: page code may have acted on it, so the
+// submit is neither clicked nor surely unsent. Only a submit in the main frame, where the banner is.
+let scripted = false;
+const clickBehindConsent = async () => {
+  if (submitFrame !== primary.mainFrame()) return false;
+  await submitHandle.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  const navigates = nextNavigation();
+  scripted = true;
+  const clicked = await submitHandle.evaluate(${behindConsentCode});
+  if (clicked === null) {
+    scripted = false;
+    return false;
+  }
+  if (clicked === "stopped") throw new Error("The page stopped the click before the submit.");
+  via = "behind_consent";
+  navigated = navigates;
   return true;
 };
 // Clicks the submit's centre as a person's pointer does, only when the site's own control with the
@@ -1488,17 +1592,19 @@ try {
       : null;
     if (blockedBy === null) return unwatched({ submit: "failed", url: primary.url() });
     // The site's own control over the submit, with its name, in its form or dialog, is clicked as
-    // the submit on any call. Otherwise, on a click again, the covered submit is pressed from the
-    // keyboard instead, and the element over it is never clicked. Any other call reports it
-    // blocked, so a covering notice is dismissed first.
+    // the submit on any call. Otherwise, for a host that asks, one a consent platform's banner
+    // alone covers is clicked by script; and, on a click again, the covered submit is pressed from
+    // the keyboard. The element over it is never clicked. Any other call reports it blocked, so a
+    // covering notice is dismissed first.
     try {
       if (
         !(await clickLayer()) &&
+        (!${JSON.stringify(call.clickBehindConsent === true)} || !(await clickBehindConsent())) &&
         (!${JSON.stringify(call.pressCovered === true)} || !(await pressSubmit()))
       )
         return unwatched({ submit: "blocked", blockedBy, url: primary.url() });
     } catch {
-      if (!requested) return unwatched({ submit: "failed", url: primary.url() });
+      if (!requested) return unwatched({ submit: "failed", ...(scripted ? { clicked: true } : {}), url: primary.url() });
       late = true;
     }
   }
@@ -1529,9 +1635,11 @@ const settledTitle = await primary.title().catch(() => undefined);
 const controls = await pageControls().catch(() => null);
 const newAlerts =
   controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
-// The messages that showed and went again, on the document the click was on alone: a new document,
-// at any time before the controls were read, shows its own. A full list may leave out one that
-// still shows, so none is named beside it.
+// The messages that showed and went again while the main frame kept the document it had at the
+// click: a new one there, at any time before the controls were read, names none. A sign-in form in
+// an iframe may load a new document with the main frame's unchanged, so a message of the frame's
+// earlier document may still be named. A full list may leave out one that still shows, so none is named
+// beside it.
 const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
 const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
 return {

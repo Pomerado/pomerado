@@ -675,7 +675,9 @@ export type AutofillStepReport =
        * on it. With `via: "click_layer"`, the element over the submit was the site's own control
        * for it, with the submit's own accessible name, in the submit's closest form or dialog and
        * holding no field, and the host clicked the submit's centre with the mouse, so that control
-       * took the click as a person's would.
+       * took the click as a person's would. With `via: "behind_consent"`, a consent platform's
+       * banner alone caught the click and the host clicked the submit itself by script
+       * (`clickBehindConsent`), a click that reached it.
        * `failed`: the click or press threw before any such request went out.
        * `blocked`: another element sat over the submit and caught the host's click (`blockedBy`),
        * and it was no control of the site's own for the submit, so nothing was sent; the fields
@@ -702,15 +704,17 @@ export type AutofillStepReport =
         | "none"
         | "page";
       /**
-       * The host clicked a submit that is `refused`: its guard stopped the submission as it fired,
-       * after the page's own handlers ran on the click, so what the step filled may have gone out.
+       * The host clicked a submit that is `refused` or `failed`: its guard stopped the submission as
+       * it fired, or the page stopped a script's click (`clickBehindConsent`) before the submit, after
+       * the page's own handlers ran on the click, so what the step filled may have gone out.
        */
       readonly clicked?: true;
       /**
-       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), or
-       * clicked through the site's own control laid over it (`click_layer`).
+       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), clicked
+       * through the site's own control laid over it (`click_layer`), or clicked by script behind a
+       * consent platform's banner (`behind_consent`).
        */
-      readonly via?: "keyboard" | "click_layer";
+      readonly via?: "keyboard" | "click_layer" | "behind_consent";
       /**
        * Host-only, on a `clicked` submit key: a request other than a navigation, a fetch, an XHR or
        * a POST, left the page from the press until the page settled, as a page's own script sends

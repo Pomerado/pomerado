@@ -415,6 +415,7 @@ export const stepDiagnostic = (step: AutofillStep, stepReport: AutofillStepRepor
     ? {
         statuses: stepReport.fields.map((field) => field.status).join(","),
         submit: stepReport.submit,
+        ...(stepReport.clicked === undefined ? {} : { clicked: stepReport.clicked }),
       }
     : { reason: stepReport.reason }),
   ...refusalEvidence(stepReport),

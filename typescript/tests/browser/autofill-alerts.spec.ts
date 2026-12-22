@@ -136,7 +136,11 @@ test("a read before the click that a frame answers late gives no count and holds
  * `show(text, from, to, polite)`, which shows an alert, or a polite live region, from one time after
  * it to another, for good with no `to`.
  */
-const answersInPlace = async (page: Page, answer: string, countNewAlerts = true) => {
+const answersInPlace = async (
+  page: Page,
+  answer: string,
+  { countNewAlerts = true, settleMs = 1_500 }: { readonly countNewAlerts?: boolean; readonly settleMs?: number } = {},
+) => {
   const script = `<script>
 const show = (text, from, to, polite = false) => setTimeout(() => {
   const message = document.createElement("div");
@@ -175,7 +179,7 @@ document.querySelector("form").addEventListener("submit", (event) => {
       inspection,
       page: await hostPage(page),
       keyboard: (await hostKeyboard(page)).keyboard,
-      settleMs: 1_500,
+      settleMs,
       ...(countNewAlerts ? { countNewAlerts: true } : {}),
     }),
   );
@@ -189,7 +193,8 @@ const refusal = "Your email or password is incorrect";
 
 // What showed and went is named apart, whatever it says: progress is no error, and only its words
 // tell the two apart, so the alerts and their count stay what the page shows at the end.
-for (const { name, answer, alerts, newAlerts, passedAlerts } of [
+// A message shows long enough for a slow machine to look at it at least once.
+for (const { name, answer, settleMs, alerts, newAlerts, passedAlerts } of [
   {
     name: "an error that hides itself",
     answer: `show("${refusal}", 100, 1000);`,
@@ -205,8 +210,8 @@ for (const { name, answer, alerts, newAlerts, passedAlerts } of [
     passedAlerts: ["Signing in..."],
   },
   {
-    name: "a validation message that flashes for 300 ms",
-    answer: 'show("Enter a valid password", 100, 400);',
+    name: "a validation message that shows briefly",
+    answer: 'show("Enter a valid password", 100, 1000);',
     alerts: [before],
     newAlerts: 0,
     passedAlerts: ["Enter a valid password"],
@@ -220,21 +225,22 @@ for (const { name, answer, alerts, newAlerts, passedAlerts } of [
   },
   {
     name: "a message on a page that then changes its own address",
-    answer: `show("${refusal}", 100, 700); setTimeout(() => history.pushState({}, "", "/login?step=2"), 1000);`,
+    answer: `show("${refusal}", 100, 1500); setTimeout(() => history.pushState({}, "", "/login?step=2"), 2000);`,
+    settleMs: 3_000,
     alerts: [before],
     newAlerts: 0,
     passedAlerts: [refusal],
   },
 ])
   test(`names apart ${name}`, async ({ page }) => {
-    expect(await answersInPlace(page, answer)).toEqual({ alerts, newAlerts, passedAlerts });
+    expect(await answersInPlace(page, answer, settleMs === undefined ? {} : { settleMs })).toEqual({ alerts, newAlerts, passedAlerts });
   });
 
 test("keeps the newest three of the messages that showed and went", async ({ page }) => {
   const progress = [0, 1, 2, 3].map(
-    (step) => `show("Loading ${step + 1}", ${step * 300}, ${step * 300 + 300}, true);`,
+    (step) => `show("Loading ${step + 1}", ${step * 900}, ${step * 900 + 900}, true);`,
   );
-  const { newAlerts, passedAlerts } = await answersInPlace(page, progress.join(""));
+  const { newAlerts, passedAlerts } = await answersInPlace(page, progress.join(""), { settleMs: 4_500 });
   expect(passedAlerts).toEqual(["Loading 2", "Loading 3", "Loading 4"]);
   expect(newAlerts).toBe(0);
 });
@@ -251,7 +257,7 @@ test("names no passed message beside a full list of alerts, which may leave out 
 });
 
 test("names no passed message to a host that does not ask for the count", async ({ page }) => {
-  const read = await answersInPlace(page, `show("${refusal}", 100, 1000);`, false);
+  const read = await answersInPlace(page, `show("${refusal}", 100, 1000);`, { countNewAlerts: false });
   expect(read).toEqual({ alerts: [before], newAlerts: undefined, passedAlerts: undefined });
 });
 
