@@ -463,12 +463,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
     "workspace/AGENTS.md",
     "When the task needs a file the request doesn't carry, prefer asking the owner for it with a request_input file question that names the file and why the site needs it. When the host refuses that question or no file comes, say so in report_blocked, naming the file the owner should attach when they build again.",
   ],
-  // The host takes `owner_declined` only after a confirm answered no, and a confirm asked after
-  // the owner picked a stop option repeats their answer, so a plain go-on-or-stop decision is
-  // asked as a confirm. Going on with a changed task still needs an option pick or their words.
+  // A plain go-on-or-stop decision is asked as a confirm, whose no is the owner's choice to end the
+  // build: the host sends the first `owner_declined` on a plain no back, never `owner_ended`. Going on with a changed task still needs an option pick or their words.
   [
     "workspace/AGENTS.md",
-    "When the owner decides only whether to go on as asked or stop, prefer a `confirm` question whose no stops the build over a stop option in a `choice` question, so you can end it as `owner_declined` on their no.",
+    "When the owner decides only whether to go on as asked or stop, prefer a `confirm` question whose no stops the build over a stop option in a `choice` question, so you can end it as `owner_ended` on their no.",
   ],
   // A site can quietly stop answering the data request its results come from while its page shows
   // its no-results message and another part of the page still shows results for the same inputs.

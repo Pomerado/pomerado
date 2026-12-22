@@ -1962,6 +1962,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let ownerAskOffered = false;
       /**
+       * A new build's report that stood only on a plain confirm's no was already sent back
+       * (`owner_declined_step`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
+       */
+      let ownerDeclineOffered = false;
+      /**
        * The latest screened instruction each refusal in `namedStepReasons`, or each registry refusal
        * the minter may fix, gave the minter, which a `host_refused` report sent back to its step
        * repeats; and, by its source, the screened reason of the latest preflight refusal of each
@@ -4888,10 +4893,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               "confirmed" in answer &&
               !answer.confirmed,
           );
-        const ownerRefused =
+        const declinedElsewhere =
           loginDeclined !== undefined ||
-          declined(undefined) ||
           executions.some((entry) => entry.ownerDeclined !== undefined);
+        const ownerRefused = declinedElsewhere || declined(undefined);
+        // A new build's first report that stands only on a no to the minter's own plain confirm
+        // goes back once to finish without that step or ask for an alternative, and the next is
+        // taken. A declined login and a no to a script's question keep their endings, and so does
+        // a no while a sign-in never confirmed, which may be to signing in itself.
+        const declineGoesBack =
+          ownerRefused &&
+          !declinedElsewhere &&
+          !ownerDeclineOffered &&
+          !signInUnconfirmed &&
+          request.mode === "mint";
+        const declinedStep = () => {
+          ownerDeclineOffered = true;
+          return refused(
+            "owner_declined_step",
+            "The owner declined only that step, so the build has not ended. Never take that step. Prefer finishing without it, or asking which alternative they want, such as keeping what the site already has or stopping. If neither is possible, or their no meant stop, report owner_declined again.",
+          );
+        };
         const stopDeclined = declined("endsBuild");
         const keptGoing = (
           ending: "owner_declined" | "owner_ended",
@@ -4940,6 +4962,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             "owner_not_declined",
             "The owner declined nothing in this build: no confirm question was answered no, and no login was declined, so the build has not ended. Use owner_declined only after the owner says no to a step the build needs. Ask the owner with request_input when only they can decide.",
           );
+        if (reason === "owner_declined" && declineGoesBack) return declinedStep();
         if (reason === "question_unanswered" && !unanswered)
           return refused(
             "no_question_unanswered",
@@ -5112,6 +5135,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           actRefusalsInRow < actRefusalsForPolicy &&
           dependencies.policyBlockAllowed?.(screenedExplanation) !== true
         ) {
+          // While Guardian's denial of the last publication stands, the report is about that denial.
+          if (declineGoesBack && publicationDenial === undefined) return declinedStep();
           if (ownerRefused) return { reason: "owner_declined" };
           if (unanswered) return { reason: "question_unanswered" };
           if (stopDeclined && publicationDenial !== undefined) return keptGoing("owner_declined");
