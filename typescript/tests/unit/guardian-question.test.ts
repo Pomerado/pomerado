@@ -1234,3 +1234,66 @@ it("tells the question review when a browser hand-off is allowed", async () => {
     "\n- a browser_handoff question, which a script asks to hand the run's live browser to the user, who does the step its prompt describes and marks it done: allow it when trusted intent or an answer asks for a person to review or do that step and the prompt describes that step; reword one whose step nobody asked a person to do, one that asks the user to solve a CAPTCHA or bot check, and one that asks the user to sign in when nobody asked for a person to sign in.\nReturn reword when the question:",
   );
 });
+
+it("takes an http origin as owner-named only where the request itself names it", () => {
+  const named = (requestedIntent: string, answer = "Yes") =>
+    ownerNamedOrigins({
+      requestedIntent,
+      answeredQuestions: [{ id: "form", question: "Where is the form?", answer }],
+      allowedOrigins: ["https://www.example.com", "http://127.0.0.1:4000"],
+    });
+  // Another host, and the site's own host without encryption.
+  expect(
+    named("Use the form at http://forms.example.net:8080/new, or http://www.example.com/form."),
+  ).toStrictEqual(["http://forms.example.net:8080", "http://www.example.com"]);
+  // An answer names only https, and an allowed http origin is the site itself.
+  expect(named("Request my invoice.", "http://forms.example.net/new")).toStrictEqual([]);
+  expect(named("Read http://127.0.0.1:4000/orders.")).toStrictEqual([]);
+});
+
+it("names no http origin on the site's own domain in a signed-in session", () => {
+  const named = (session: "signed_in" | "signed_out") =>
+    ownerNamedOrigins({
+      requestedIntent:
+        "Check my orders on http://www.example.com, then use http://forms.example.net/new.",
+      allowedOrigins: ["https://shop.example.com"],
+      mintContext: {
+        repeatableRead: true,
+        operationSources: [],
+        browser: "active",
+        session,
+        executions: [],
+      },
+    });
+  expect(named("signed_in")).toStrictEqual(["http://forms.example.net"]);
+  expect(named("signed_out")).toStrictEqual(["http://www.example.com", "http://forms.example.net"]);
+});
+
+it("names no local, private or internal-only http origin", () => {
+  const named = (address: string) =>
+    ownerNamedOrigins({
+      requestedIntent: `Use the form at ${address}/new`,
+      allowedOrigins: ["https://www.example.com"],
+    });
+  for (const address of [
+    "http://169.254.169.254",
+    "http://localhost:9000",
+    "http://127.0.0.1",
+    "http://2130706433",
+    "http://10.0.0.5",
+    "http://172.20.0.1",
+    "http://192.168.1.1:8080",
+    "http://metadata.google.internal",
+    "http://printer.local",
+    "http://router.home.arpa",
+    "http://intranet",
+  ])
+    expect(named(address), address).toStrictEqual([]);
+  // A public host by name or by address, with its port, and https as before.
+  for (const address of [
+    "http://forms.example.net:8080",
+    "http://93.184.215.14:8081",
+    "https://metadata.google.internal",
+  ])
+    expect(named(address)).toStrictEqual([address]);
+});
