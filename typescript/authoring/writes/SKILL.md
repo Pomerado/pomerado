@@ -30,8 +30,8 @@ to call it once per target. Never build one that repeats the write over the list
 target's values as `exampleInput`, so the session writes that target only; called once per target,
 the tool carries out the whole list. A form saved over several pages for one record, one order of
 several items, each added to that order before its one final submit, one action the site takes
-over many targets, such as a send to a group picked in one form, and a read of many things are
-each fine as one tool.
+over many targets, such as a send to a group picked in one form, and a read of many things, when
+the core skill's rule for a details read allows a list, are each fine as one tool.
 
 A read build may search, filter and query, and open a checkout only to read what it offers,
 choosing, entering and saving nothing, but may not fill in or advance a form that
