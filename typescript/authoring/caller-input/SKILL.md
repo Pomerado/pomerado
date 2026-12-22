@@ -429,13 +429,14 @@ already asked for, or to solve a CAPTCHA.
    `"site_saved_code"`: the saved card pays, and the host types only its security code
    from the payment card it fills. Then call `fillCard` naming only the security code's
    field (`card_cvc`), the `total` as above, and `savedCard: { brand, last4 }`, the saved
-   card's brand and last four digits as the page shows them, read from the page's text in
-   that step, never written in the code, and passed only to `fillCard`, never returned or
-   logged. The host types that code only when that card is the one it fills, and fills
-   nothing else after that confirm; call no `approveCard` after it, which follows only a
-   confirm that named `"host_filled"`. When the page shows no brand and last four for the
-   saved card, fill nothing and stop before the commit mark, saying the site asks for the
-   saved card's security code.
+   card's last four digits and, when the page names it in its text or a card logo's `alt`,
+   `aria-label` or `title`, its brand, as the page shows them, read from the page in that
+   step, never written in the code, and passed only to `fillCard`, never returned or
+   logged; leave `brand` out when the page names none. The host types that code only when
+   that card is the one it fills, and fills nothing else after that confirm; call no
+   `approveCard` after it, which follows only a confirm that named `"host_filled"`. When
+   the page shows no last four for the saved card, fill nothing and stop before the commit
+   mark, saying the site asks for the saved card's security code.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;
