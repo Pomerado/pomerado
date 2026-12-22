@@ -213,8 +213,8 @@ export interface KernelOperationContext<
    * after it, under the write's commit rules. It returns `outcome: "filled"` with each field's
    * part and status, and throws `OperationFailure`, with no value in it, when it filled nothing
    * or not every field. After a purchase confirm whose order named the card `site_saved_code`,
-   * name only card_cvc, with `savedCard`, the saved card's brand and last four as the page shows
-   * them: the host types that card's security code from the payment method only when the saved
+   * name only card_cvc, with `savedCard`, the saved card's last four and any brand as the page
+   * shows them: the host types that card's security code from the payment method only when the saved
    * card is that payment method.
    */
   readonly fillCard: (step: ScriptCardFillRequest) => Promise<{
