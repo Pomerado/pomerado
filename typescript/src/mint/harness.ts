@@ -3225,7 +3225,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       };
       /**
        * Why a request is refused before anyone reviews it, if it is: the effect question is one
-       * read-or-write choice, and the capability question is the host's own text question.
+       * read-or-write choice, the capability question is the host's own text question, and a
+       * choice with one option decides nothing.
        */
       const requestShapeRefusal = (
         submitted: AgentInputRequest,
@@ -3249,6 +3250,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             reason: "capability_question_shape",
             instruction:
               "Ask exactly the host's capability question as one text question with that prompt.",
+          };
+        if (
+          submitted.questions.some(
+            (question) => question.type === "choice" && question.options.length < 2,
+          )
+        )
+          return {
+            reason: "one_option_choice",
+            instruction:
+              "Nothing was asked: a choice with one option decides nothing. Act on that option yourself, and ask any other questions again without it.",
           };
         return undefined;
       };
