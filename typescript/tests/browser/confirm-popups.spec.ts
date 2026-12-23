@@ -582,13 +582,12 @@ document.querySelector("#place").onclick = () => { ${site.click} };</script>`,
       expect(seen.ms).toBeLessThan(6000);
     });
 
-  test("a dialog kept on globalThis.dialog is answered through a helper too", async ({ page }) => {
+  test("a dialog kept under another name is answered through a helper too", async ({ page }) => {
     const seen = await answering(
       page,
       { click: post(show("placed", "Order placed")) },
-      `globalThis.dialog = dialog;
-       const answer = () => globalThis.dialog["acc" + "ept"]();
-       try { return await waitForOutcome(${outcomes}, { action: () => answer() }); } finally { delete globalThis.dialog; }`,
+      `const answer = () => dialog["acc" + "ept"]();
+       return await waitForOutcome(${outcomes}, { action: () => answer() });`,
     );
     expect(seen).toMatchObject({ answer: { result: "placed" }, posts: 1 });
   });
@@ -629,17 +628,53 @@ document.querySelector("#place").onclick = () => { ${site.click} };</script>`,
     expect(seen).toMatchObject({ answer: { success: true, result: "unclear" }, posts: 1 });
   });
 
-  test("with no dialog, a page busy for longer still has its reads waited for", async ({ page }) => {
-    await page.setContent(`<p id="placed">Order placed</p>`);
+  const busy = "void page.evaluate(() => { const end = Date.now() + 3000; while (Date.now() < end); });";
+  for (const [name, before, action] of [
+    ["", "", `page.locator(".accept-btn").click()`],
+    [
+      ", after a dialog an earlier step answered",
+      `const earlier = page.waitForEvent("dialog");
+       void page.evaluate(() => confirm("Earlier?"));
+       globalThis.dialog = await earlier;
+       await globalThis.dialog.accept();`,
+      `page.getByRole("button").click()`,
+    ],
+  ] as const)
+    test(`with no dialog open, a busy page's reads are waited for${name}`, async ({ page }) => {
+      await page.setContent(`<button class="accept-btn">OK</button><p id="placed">Order placed</p>`);
+      const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
+        timeout_sec: 20,
+        code: `${waitCode}
+          ${before}
+          try {
+            ${busy}
+            const begun = Date.now();
+            let actedMs;
+            const outcome = await waitForOutcome(${outcomes}, { action: () => { actedMs = Date.now() - begun; return ${action}; } });
+            return { outcome, waited: actedMs >= 2800 };
+          } finally { delete globalThis.dialog; }`,
+      });
+      expect(answer).toEqual({ success: true, result: { outcome: "placed", waited: true } });
+    });
+
+  test("with no dialog open, a commit's new error on a page too busy to read before it is not done", async ({ page }) => {
+    await page.route("https://order.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<button id="place">Place</button><script>
+document.querySelector("#place").onclick = () => fetch("/order", { method: "POST" }).then(() => {
+  document.body.insertAdjacentHTML("beforeend", '<p role="alert">Error: card invalid</p>'); });</script>`,
+      }),
+    );
+    await page.goto("https://order.test/");
     const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
       timeout_sec: 20,
       code: `${waitCode}
-        void page.evaluate(() => { const end = Date.now() + 3000; while (Date.now() < end); });
-        const begun = Date.now();
-        let actedMs;
-        const { outcome } = await waitForOutcomeResult(${outcomes}, { action: () => { actedMs = Date.now() - begun; } });
-        return { outcome, waited: actedMs >= 2800 };`,
+        ${busy}
+        ${confirmCommitCode}
+        const answer = await waitForOutcomeResult({ sent: { response: { method: "POST" } } }, { action: () => page.locator("#place").click() });
+        return (await confirmCommit(answer, page)).state;`,
     });
-    expect(answer).toEqual({ success: true, result: { outcome: "placed", waited: true } });
+    expect(answer).toEqual({ success: true, result: "not_done" });
   });
 });
