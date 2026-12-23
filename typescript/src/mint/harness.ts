@@ -6284,6 +6284,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 .filter(
                   (record) =>
                     record.flaky === true &&
+                    record.hostRetried !== true &&
                     digest !== undefined &&
                     record.sourceDigest === digest &&
                     (!signedIn() || record.signedIn === true),
@@ -6423,7 +6424,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * The cases in `file` with a failing result of `entrypoint`'s version on `digest`, its own
        * latest or a retired one, as `pendingFailureCases` matches them: the ones the host's reserve
        * leaves out until the source changes, since a pass on the source a case failed on excuses
-       * nothing. A siteBlocked failure counts neither way.
+       * nothing. A siteBlocked or hostRetried failure counts neither way.
        */
       const failedOnSourceCases = (file: LiveTestCasesFile, entrypoint: string, digest: string) => {
         const failedHere = new Set(
@@ -6432,6 +6433,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (record) =>
                 record.verdict === "fail" &&
                 record.siteBlocked !== true &&
+                record.hostRetried !== true &&
                 record.sourceDigest === digest,
             )
             .map((record) => record.caseDigest),
@@ -6447,11 +6449,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
        * the batch history Guardian reads keeps only the minter's batches, and a batch the host
        * stopped by its own deadline never marks the attempt out of time: a case that deadline
-       * stopped keeps its earlier result, stale or unrun, for a later rerun.
+       * stopped keeps its earlier result, stale or unrun, for a later rerun. `retry` marks the
+       * host's own run of the cases that just failed (`LiveTestHost.retriesFailure`).
        */
       const runLiveTests = (
         request: LiveTestsRequest,
-        rerun?: { readonly deadlineAt: number },
+        rerun?: { readonly deadlineAt: number; readonly retry?: true },
       ) =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
@@ -6798,6 +6801,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ...previous,
                 retired: true as const,
                 ...(flaky ? { flaky: true as const } : {}),
+                ...(flaky && rerun?.retry === true ? { hostRetried: true as const } : {}),
                 ...(siteBlocked ? { siteBlocked: true as const } : {}),
               };
               if (kept === -1) {
@@ -9737,7 +9741,40 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           show: request.cases ?? [],
                         }),
                       );
-                    return yield* runLiveTests(request);
+                    const answer = yield* runLiveTests(request);
+                    // Each case the host retries (`retriesFailure`) that failed in this batch, on
+                    // the source it ran, in a batch no site block touched, runs once more before
+                    // the minter hears of it: a pass there holds nothing, a second failure counts.
+                    const ran: unknown = JSON.parse(answer);
+                    const read = yield* readCasesFile;
+                    const ids = Either.isRight(read) ? read.right.cases.map(({ id }) => id) : [];
+                    const digest = yield* stepDigest(request.entrypoint);
+                    const retried = [...recordsFor(request.entrypoint).values()]
+                      .filter(
+                        (record) =>
+                          (request.cases ?? ids).includes(record.id) &&
+                          record.verdict === "fail" &&
+                          record.blockedBatch !== true &&
+                          record.sourceDigest === digest &&
+                          record.input !== undefined &&
+                          dependencies.liveTests?.retriesFailure?.({ input: record.input }) === true,
+                      )
+                      .map((record) => record.id);
+                    if (retried.length === 0 || Reflect.get(Object(ran), "status") !== "ran")
+                      return answer;
+                    yield* Effect.ignore(
+                      runLiveTests(
+                        { ...request, cases: retried },
+                        { deadlineAt: Number.POSITIVE_INFINITY, retry: true },
+                      ),
+                    );
+                    return JSON.stringify({
+                      ...Object(ran),
+                      ...(yield* liveTestPlanView(
+                        request.entrypoint,
+                        request.cases === null ? {} : { ran: request.cases },
+                      )),
+                    });
                   }),
                 ),
             }),
