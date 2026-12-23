@@ -47,9 +47,9 @@ export const OutcomeAssessment = Schema.Struct({
    */
   evidence: Schema.Array(evidenceReference).pipe(Schema.maxItems(20)),
   /**
-   * On a `done`: a later step that only read showed the final change the request asks for, made by
-   * this write, although the session never entered its recorded path's last commit step. The
-   * harness keeps it only when such a read-back followed the write.
+   * On a `done`: a later step that only read showed every change the request asks for, this write
+   * making the last, although the session never entered its recorded path's last commit step. The
+   * harness keeps it only when the assessment cites such a read-back that followed the write.
    */
   requestedResult: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** When the reviewer submitted it, in epoch milliseconds. */
@@ -117,6 +117,8 @@ export const OutcomeReviewEvent = Schema.Union(
      * path still had commit steps left.
      */
     readBack: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+    /** With `readBack`: the commit steps of the write path no step had reached. */
+    writePathRemaining: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   }),
   Schema.Struct({
     seq: Schema.Int.pipe(Schema.positive()),
@@ -262,7 +264,8 @@ export const SubmitAssessmentInput = Schema.Struct({
   outcome: OutcomeAssessmentValue,
   explanation: OutcomeAssessment.fields.explanation,
   evidence: OutcomeAssessment.fields.evidence,
-  requestedResult: Schema.optionalWith(Schema.Boolean, { exact: true }),
+  /** Null or absent keeps an earlier `true` while the write stays `done`; `false` withdraws it. */
+  requestedResult: Schema.optionalWith(Schema.NullOr(Schema.Boolean), { exact: true }),
 });
 export type SubmitAssessmentInput = typeof SubmitAssessmentInput.Type;
 /** Asks the minter for a readback that would settle one tracked write. */

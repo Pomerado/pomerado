@@ -278,10 +278,11 @@ export interface OutcomeReviewer {
     readonly action?: GuardianAction;
     readonly status: WriteExecutionStatus;
     readonly readBack?: true;
+    readonly writePathRemaining?: readonly string[];
   }) => Effect.Effect<void>;
   /**
-   * Waits, as `settle` does, for the reviewer to see a read-back that may prove the requested
-   * result; at once when there was none.
+   * Waits until the reviewer saw the latest read-back that may prove the requested result, or is
+   * in an outage or absent; at once when there was none. Nothing later holds it.
    */
   readonly readBackReviewed: Effect.Effect<void>;
   /** A change to the remaining work, which wakes the reviewer only while a write is unresolved. */
@@ -411,14 +412,18 @@ export const makeOutcomeReviewer = (options: {
         const assessment = assessments.get(write.executionId);
         return assessment?.outcome === "done" && assessment.requestedResult !== true;
       });
-    /** Whether a read-back (`readBack`) followed the write's latest event. */
-    const readBackAfter = (executionId: string) => {
+    /** The records of the read-backs (`readBack`) that followed the write's latest event. */
+    const readBacksAfter = (executionId: string) => {
       const at = events.findLastIndex(
         (event) => event.kind === "write" && event.write.executionId === executionId,
       );
       return events
         .slice(at + 1)
-        .some((event) => event.kind === "execution" && event.readBack === true);
+        .flatMap((event) =>
+          event.kind === "execution" && event.readBack === true
+            ? [`execution:${event.executionId}`]
+            : [],
+        );
     };
     const notify = (event: OutcomeReviewEventInput) =>
       Effect.gen(function* () {
@@ -525,14 +530,17 @@ export const makeOutcomeReviewer = (options: {
                 "executionId names no write this build tracks; list the writes in the turn's message",
               );
             const { requestedResult, ...assessed } = request.right;
+            const earlier = assessments.get(write.executionId);
+            const readBacks = readBacksAfter(write.executionId);
+            const proved =
+              requestedResult === true && readBacks.some((ref) => assessed.evidence.includes(ref));
+            const kept = requestedResult !== false && earlier?.requestedResult === true;
             const assessment: OutcomeAssessment = {
               ...assessed,
-              ...(requestedResult === true &&
-              assessed.outcome === "done" &&
-              readBackAfter(write.executionId)
+              ...(assessed.outcome === "done" && (proved || kept)
                 ? { requestedResult: true as const }
                 : {}),
-              version: (assessments.get(write.executionId)?.version ?? 0) + 1,
+              version: (earlier?.version ?? 0) + 1,
               assessedAt: yield* Clock.currentTimeMillis,
             };
             // Recorded before it counts, so no assessment is reported that the journal lacks.
@@ -546,7 +554,18 @@ export const makeOutcomeReviewer = (options: {
               )
                 observationRequests.splice(index, 1);
             yield* save;
-            return JSON.stringify({ status: "recorded", version: assessment.version });
+            return JSON.stringify({
+              status: "recorded",
+              version: assessment.version,
+              ...(requestedResult === true && assessment.requestedResult !== true
+                ? {
+                    instruction:
+                      readBacks.length === 0
+                        ? "requestedResult was not kept: no read-back followed this write."
+                        : `requestedResult was not kept: it needs outcome done and the read-back it rests on in evidence, one of ${readBacks.join(", ")}.`,
+                  }
+                : {}),
+            });
           }),
         ),
       requestObservation: (input) =>
@@ -676,11 +695,14 @@ export const makeOutcomeReviewer = (options: {
             ? Effect.void
             : notify({ kind: "execution", ...execution }),
         ),
-      readBackReviewed: Effect.suspend(() =>
-        events.some((event) => event.kind === "execution" && event.readBack === true)
-          ? caughtUp(lastSeq())
-          : Effect.void,
-      ),
+      readBackReviewed: Effect.suspend(() => {
+        const target = events.findLast(
+          (event) => event.kind === "execution" && event.readBack === true,
+        )?.seq;
+        return target === undefined || fiber === undefined
+          ? Effect.void
+          : until((current) => current.cursor >= target || (!current.running && current.outage));
+      }),
       taskUpdated: (change) =>
         Effect.suspend(() =>
           unresolved().length === 0 ? Effect.void : notify({ kind: "task_updated", change }),
