@@ -21,13 +21,17 @@ export const isTaxId = (answer: string) => {
   return length >= minimumLength && length <= maximumLength;
 };
 
-/**
- * `value` without a word before it (`EIN 12-3456789`) or a two-letter country code
- * (`ESB12345678`), which a site may leave off, where what is left is long enough to tell.
- */
+const opening = /^[\s"'“‘(<[{#]+/u;
+/** An answer without the spaces, quotes, brackets and closing punctuation around it. */
+const withoutPunctuation = (answer: string) =>
+  answer.replace(opening, "").replace(/[\s"'”’)>\]}.,;:]+$/u, "");
+
+/** A label up to its colon (`Tax ID: 12-3456789`), a word (`EIN 12-3456789`), a country code. */
+const prefixes = [/^\p{L}[^:\p{N}]*:/u, /^\p{L}+[\s.:#]+/u, /^[A-Za-z]{2}[\s./_-]*/u];
+/** `value` without what a site may leave off before it, where enough is left to tell. */
 const withoutPrefix = (value: string) =>
-  [/^\p{L}+[\s.:#]+/u, /^[A-Za-z]{2}[\s./_-]*/u].reduce((text, prefix) => {
-    const rest = text.replace(prefix, "");
+  prefixes.reduce((text, prefix) => {
+    const rest = text.replace(prefix, "").replace(opening, "");
     return isTaxId(rest) && lettersAndDigits(rest) >= separableLength ? rest : text;
   }, value);
 
@@ -88,7 +92,7 @@ const nothing = () => /(?!)/gu;
 export const taxIdPattern = (value: string): RegExp => {
   if (!isTaxId(value)) return nothing();
   try {
-    return patternOf(value.toWellFormed().trim());
+    return patternOf(withoutPunctuation(value.toWellFormed()));
     // error-reporting-allow: parse-predicate the engine's error quotes the value, whose exact forms are matched without the pattern
   } catch {
     return nothing();
