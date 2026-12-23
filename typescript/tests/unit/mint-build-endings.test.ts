@@ -1107,6 +1107,39 @@ it.each([
   },
 );
 
+// A no to the question a report went back to ask ends the build; one to a later question about
+// another step doesn't, so its first report still goes back to finish without that step.
+it("keeps building after a no to a later question than the one a report went back to ask", async () => {
+  const calls = [
+    siteDeclined("first"),
+    call("request_input", goAhead, "requested"),
+    call(
+      "request_input",
+      { questions: [{ id: "newsletter", type: "confirm", prompt: "Join the clinic's newsletter?" }] },
+      "later",
+    ),
+    siteDeclined("declined", { reason: "owner_declined" }),
+    siteDeclined("last", { reason: "owner_declined" }),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      askInput: ({ questions }) =>
+        Effect.succeed(
+          Object.fromEntries(
+            questions.map(({ id }) => [
+              id,
+              { type: "confirm" as const, value: { confirmed: id === "uncovered" } },
+            ]),
+          ),
+        ),
+    },
+    booking,
+  );
+  await f.run();
+  expect(lastResult(f.requests[4])).toContain("owner_declined_step");
+});
+
 // The owner's earlier answer never settles what a later step finds, such as a form refused for a
 // field nobody supplied: that report goes back once too, and the next ends the build.
 it("sends back a site's no that a step after the owner's last answer found", async () => {
@@ -1153,12 +1186,13 @@ it("sends back a site's no that a step after the owner's last answer found", asy
   expect(ran).toBe(2);
 });
 
-// A no only for now has nothing to ask, and a host that already sent a report back to ask is
+// A no only for now, or one the host says no answer settles, has nothing to ask, and a host that already sent a report back to ask is
 // never followed by a second one, though its question's review still hears it was requested.
 it.each([
-  { more: { temporary: true }, sentBack: false },
-  { more: {}, sentBack: true },
-])("ends a site's no at once (sent back by the host: $sentBack)", async ({ more, sentBack }) => {
+  { name: "only for now", more: { temporary: true }, sentBack: false, nothingToAsk: false },
+  { name: "the host sent back to ask", more: {}, sentBack: true, nothingToAsk: false },
+  { name: "no answer settles", more: {}, sentBack: false, nothingToAsk: true },
+])("ends a site's no $name at once", async ({ more, sentBack, nothingToAsk }) => {
   const reviewed: (true | undefined)[] = [];
   const calls = [
     ...(sentBack ? [call("request_input", goAhead)] : []),
@@ -1168,6 +1202,7 @@ it.each([
     (_request, index) => calls[index] ?? prose("Stopping."),
     {
       hostSentBackToAsk: () => sentBack,
+      hostNothingToAsk: () => nothingToAsk,
       reviewQuestion: (_question, facts) =>
         Effect.sync(() => {
           if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);

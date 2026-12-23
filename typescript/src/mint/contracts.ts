@@ -3590,6 +3590,12 @@ export interface MintDependencies {
    */
   readonly hostSentBackToAsk?: () => boolean;
   /**
+   * Whether the host's own record shows a stop no answer from the owner settles, such as a payment
+   * that stopped or a site that never judged the example. The harness then sends no report back as
+   * `owner_not_asked`. Absent, the harness knows only its own records.
+   */
+  readonly hostNothingToAsk?: () => boolean;
+  /**
    * Whether the host refused the sign-in's latest `signedIn` although the page showed the
    * signed-in marker, because no screen of that sign-in submitted the login's identifier with a
    * password or code (`credentials_not_submitted`), and that sign-in had sent at least one screen,

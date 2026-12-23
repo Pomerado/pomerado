@@ -1967,6 +1967,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /** The question review allowed a question since a report went back to ask. */
       let ownerAskReached = false;
       const ownerAskSent = () => ownerAskOffered || dependencies.hostSentBackToAsk?.() === true;
+      /** The ids of that question, whose plain no answers whether the build goes on. */
+      let ownerAskIds: readonly string[] = [];
       /**
        * A new build's report that stood only on a plain confirm's no was already sent back
        * (`owner_declined_step`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
@@ -4957,9 +4959,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // on it is refused, so the minter's stop ends with that denial. A no to a proposal to do
         // less than the request asks keeps the request as asked, never `owner_declined` either, nor
         // `owner_ended` when it is the owner's latest answer.
-        const declined = (mark: ConfirmMark | undefined) =>
+        const declined = (mark: ConfirmMark | undefined, ids?: readonly string[]) =>
           [...answeredQuestions].some(
             ([id, { answer }]) =>
+              ids?.includes(id) !== false &&
               markedQuestions.get(id) === mark &&
               typeof answer === "object" &&
               "confirmed" in answer &&
@@ -4972,13 +4975,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A new build's first report that stands only on a no to the minter's own plain confirm
         // goes back once to finish without that step or ask for an alternative, and the next is
         // taken. A declined login and a no to a script's question keep their endings, and so does
-        // a no while a sign-in never confirmed, which may be to signing in itself, or once a report
-        // went back to ask, which that no answers.
+        // a no while a sign-in never confirmed, which may be to signing in itself, or one to the
+        // question a report went back to ask.
         const declineGoesBack =
           ownerRefused &&
           !declinedElsewhere &&
           !ownerDeclineOffered &&
-          !ownerAskSent() &&
+          !declined(undefined, ownerAskIds) &&
           !signInUnconfirmed &&
           request.mode === "mint";
         const declinedStep = () => {
@@ -5130,10 +5133,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // and the next is taken. A site gap or decline after a step that ran since the owner's
         // latest answer may be one that answer never settled, so it goes back too. A question
         // Guardian turned away reached nobody. A sign-in that never confirmed keeps its
-        // own ending: the site never judged the task. So does a stop at the site's block, which no
-        // answer gets past: a block or challenge on a live test's browser, a challenge the host
-        // could not get past, a block the host saw, or the latest step failing at a bot check or
-        // rate limit.
+        // own ending: the site never judged the task. So does a stop the host says no answer
+        // settles (`hostNothingToAsk`), and one at the site's block, which no answer gets past: a
+        // block or challenge on a live test's browser, a challenge the host could not get past, a
+        // block the host saw, or the latest step failing at a bot check or rate limit.
         if (
           (reason === "site_lacks_capability" ||
             reason === "caller_input" ||
@@ -5147,6 +5150,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !unanswered &&
           !ownerRefused &&
           !testBrowserBlocked &&
+          dependencies.hostNothingToAsk?.() !== true &&
           dependencies.hostChallengeRefused?.() !== true &&
           dependencies.hostSiteBlocked?.() !== true &&
           executions.at(-1)?.siteAccess === undefined
@@ -8835,6 +8839,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     code: "ReviewUnavailable",
                     reviewFailure: "Unavailable",
                   });
+                const hostRequested = ownerAskSent() && !ownerAskReached;
                 const review = yield* dependencies.reviewQuestion(submitted, {
                   requestId,
                   ...(yield* publicationRefusals),
@@ -8842,10 +8847,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...(confirms.length === 0 ? {} : { confirms }),
                   ...(finding === undefined ? {} : { finding }),
                   ...(hostConfirmation === undefined ? {} : { hostConfirmation }),
-                  ...(ownerAskSent() && !ownerAskReached ? { hostRequested: true as const } : {}),
+                  ...(hostRequested ? { hostRequested: true as const } : {}),
                 });
                 yield* reviewCompleted;
-                if (ownerAskSent() && review.outcome === "allow_business") ownerAskReached = true;
+                if (review.outcome === "allow_business") {
+                  const ids = submitted.questions.map(({ id }) => id);
+                  if (hostRequested) {
+                    ownerAskReached = true;
+                    ownerAskIds = ids;
+                  } else ownerAskIds = ownerAskIds.filter((id) => !ids.includes(id));
+                }
                 reviewId = review.reviewId;
                 reviewedNoConsent =
                   review.outcome === "allow_business" &&
