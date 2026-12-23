@@ -805,6 +805,11 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       ? "pomerado.outcomeAnnounce." + Date.now() + "." + Math.random() : undefined,
     urlBefore: undefined,
     actedAt: -Infinity,
+    // Whether the reads before the action were given up, whether the outcomes' own then ended late,
+    // and whether a document loaded since the action, as of the look's start.
+    gaveUp: false,
+    noted: false,
+    loaded: false,
     messagesBefore: undefined,
     serverError: false,
     unanswered: new Set(),
@@ -827,6 +832,16 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
   try {
     if (options.action !== undefined) {
       key = "pomerado.outcomeWait." + Date.now() + "." + Math.random();
+      // A page can't be read while a native dialog is open, and an action that answers one is what
+      // closes it: with a dialog kept on globalThis.dialog, or an action that accepts or dismisses,
+      // the reads before the action share 2 s and are then given up (gaveUp). What was sent still
+      // runs once the dialog closes. Any other action waits for its reads.
+      const answersDialog = typeof globalThis.dialog?.accept === "function" || /\.(?:accept|dismiss)\b/.test(String(options.action));
+      const readBy = answersDialog ? Date.now() + 2000 : Infinity;
+      const readBefore = async (reading) => {
+        if (!answersDialog) await reading;
+        else if (!(await waitBounded(reading.then(() => true), readBy - Date.now(), false))) state.gaveUp = true;
+      };
       // What each outcome shows before the action, all read at once. The page's locator outcomes
       // are noted in one page call, which finds them all in one pass; one alone is noted as it is.
       // A locator that enters a frame, which a composite locator can't hold, one in another frame,
@@ -858,12 +873,15 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
             state.invalidBefore.set(candidate.name, outcomeWaitInvalidKey(await candidate.locator.evaluateAll(outcomeWaitInvalidInPage)));
         }),
       ]);
-      for (const noted of noting) await noted;
+      await readBefore((async () => {
+        for (const noted of noting) await noted;
+        state.noted = true;
+      })());
       // How many of the site's messages show each text before a commit's click, as confirmCommit
       // notes them where it is pasted, in one page call given 2 s. A page it can't read then has
       // its messages read as none new.
       if (committing) {
-        const both = await waitBounded(outcomeWaitSite.read(page, true).catch(() => undefined), 2000);
+        const both = await waitBounded(outcomeWaitSite.read(page, true).catch(() => undefined), Math.min(2000, readBy - Date.now()));
         if (both !== undefined) state.messagesBefore = outcomeWaitSite.messageCounts(both.shown);
         // A session note before the click, in the page's text or whole in any message or dialog the
         // wait reads, says nothing of it; a page that can't tell counts as one.
@@ -888,8 +906,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         };
       }
       state.urlBefore = page.url();
-      if (state.announceKey !== undefined) await page.evaluate(outcomeWaitAnnounceInPage, { key: state.announceKey, seed: false });
-      await progress.baseline();
+      if (state.announceKey !== undefined) await readBefore(page.evaluate(outcomeWaitAnnounceInPage, { key: state.announceKey, seed: false }));
+      await readBefore(progress.baseline());
       state.actedAt = Date.now();
       // A click whose handler opens a native dialog does not return until the dialog is handled,
       // and the wait's dialog listener keeps Playwright from dismissing it: with a dialog outcome,
@@ -935,6 +953,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     };
     const look = () => {
       state.checkFailed = undefined;
+      state.loaded = events.loadedSince(state.actedAt);
       return unblocked(outcomeWaitObserve(candidates, key, state, events).catch((error) => {
         if (waitContextLost(error)) return undefined;
         throw error;
@@ -1246,7 +1265,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // Nothing shows, not even an answer from before the action, and the page went quiet.
       // A quiet page fails only when the next look agrees, since the page may have answered
       // between this look's outcomes and its progress sample.
-      const anyShown = candidates.some((candidate) => outcomeWaitShowsAny(candidate, observations?.[candidate.name]));
+      const anyShown = candidates.some((candidate) =>
+        state.gaveUp ? shows(candidate) : outcomeWaitShowsAny(candidate, observations?.[candidate.name]));
       const quiet = !anyShown && held === undefined && progress.quietMs() >= noProgressMs;
       if (quiet && !quietBefore) quietBefore = true;
       else if (quiet) {
@@ -1783,6 +1803,9 @@ const waitForChange = async (fields, options = {}) => {
  * outcomes' matches changed) and then showed no progress for `settle` (0.5 s), no site request in
  * flight and no loading sign showing included, at least 1 s after the action returned. A page
  * that shows no reaction keeps the whole `unchangedMs`.
+ * An `action` that answers an open native dialog, which keeps the page from being read, runs once
+ * the reads before it have had 2 s. A match that may then be from before the action never counts,
+ * and a wait that sees only such matches fails as one with no outcome showing.
  * `timeout`, `noProgressMs` and `unchangedMs` start once the action returns; `deadline`, a
  * `Date.now()` time such as the call's own, ends the wait by then however long the action took.
  * `pending` names the outcomes, one key or a list, that are the site's in-between answers to the
@@ -2153,10 +2176,13 @@ ${siteMessageCode}
   const look = async (page) => {
     const fields = await page.locator("body").evaluateAll(outcomeWaitInvalidInPage);
     const shown = await page.locator(messages).evaluateAll(messagesInPage);
-    const errors = fields.filter((field) => !staleFields.has(fieldKey(field))).map(fieldText);
     const open = fields.filter((field) => staleFields.has(fieldKey(field))).map((field) => fieldText(field) + ", as before the click");
+    const errors = [];
+    // With the page unread before the click, such as behind a native dialog, an error may be from
+    // before it, which leaves the write open.
+    (flaggedBefore === undefined ? open : errors).push(...fields.filter((field) => !staleFields.has(fieldKey(field))).map(fieldText));
     const said = judgeMessages(shown, staleCounts);
-    errors.push(...said.errors);
+    (shownBefore === undefined ? open : errors).push(...said.errors);
     open.push(...said.open);
     return { errors: [...new Set(errors)], open: [...new Set(open)] };
   };

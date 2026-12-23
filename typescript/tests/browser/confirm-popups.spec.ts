@@ -5,16 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { Effect, Either, Schema } from "effect";
 import { defineOperation } from "../../src/browser/index.js";
 import { expectedConfirmDigest } from "../../src/browser/dialogs/expected.js";
+import { confirmCommitCode, waitCode } from "../../src/browser/wait.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { makeRunDialogDecider } from "../../src/inputs/dialog.js";
 import { noIncidents } from "../../src/runtime/incidents.js";
 import { InputRequestFailure, type InputRequest } from "../../src/runtime/input-request.js";
 import { createPomerado } from "../../src/standalone/pomerado.js";
 import { RunOutcomeFailure } from "../../src/standalone/run-report.js";
+import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 import {
   call,
   executionIdOf,
@@ -522,4 +524,122 @@ test("the confirm popup contract fails a host that accepts or leaves open what i
   expect(confirmPopupContractFailures(new Map(kept.slice(1)))).toEqual([
     "recorded: the case was not run",
   ]);
+});
+
+test.describe("a wait whose action answers an open confirm", () => {
+  const show = (id: string, text: string) =>
+    `document.body.insertAdjacentHTML("beforeend", '<p id="${id}">${text}</p>');`;
+  const post = (then: string) =>
+    `if (confirm("Place it?")) fetch("/order", { method: "POST" }).then(() => { ${then} });
+     else setTimeout(() => { ${show("kept", "Nothing placed")} }, 100);`;
+  const outcomes = `{ placed: page.locator("#placed"), refused: page.locator("#refused"), kept: page.locator("#kept") }`;
+
+  /** Holds the confirm Place raises open, then runs `code` in a later call; counts the POSTs. */
+  const answering = async (
+    page: Page,
+    site: { readonly click: string; readonly body?: string; readonly posted?: string },
+    code: string,
+  ) => {
+    let posts = 0;
+    await page.route("https://order.test/**", async (route) => {
+      const write = route.request().method() === "POST";
+      if (write) {
+        posts += 1;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      await route.fulfill({
+        contentType: "text/html",
+        body: write
+          ? (site.posted ?? "")
+          : `${site.body ?? ""}<button id="place">Place</button><script>
+document.querySelector("#place").onclick = () => { ${site.click} };</script>`,
+      });
+    });
+    await page.goto("https://order.test/");
+    const run = (body: string) =>
+      makeLocalKernel(page).browsers.playwright.execute("session-1", { timeout_sec: 20, code: body });
+    await run(`const shown = new Promise((resolve) => page.once("dialog", (dialog) => { globalThis.dialog = dialog; resolve(); }));
+      void page.locator("#place").click().catch(() => {});
+      await shown;`);
+    const begun = Date.now();
+    const answer = await run(`${waitCode}
+      const dialog = globalThis.dialog;
+      delete globalThis.dialog;
+      ${code}`);
+    return { answer, posts, ms: Date.now() - begun };
+  };
+  const waiting = (choice: "accept" | "dismiss") =>
+    `return await waitForOutcome(${outcomes}, { action: () => dialog.${choice}(), noProgressMs: 1000 });`;
+
+  for (const [choice, outcome, posts] of [
+    ["accept", "placed", 1],
+    ["dismiss", "kept", 0],
+  ] as const)
+    test(`${choice}: answered within seconds and once`, async ({ page }) => {
+      const seen = await answering(page, { click: post(show("placed", "Order placed")) }, waiting(choice));
+      expect(seen.answer).toEqual({ success: true, result: outcome });
+      expect(seen.posts).toBe(posts);
+      expect(seen.ms).toBeLessThan(6000);
+    });
+
+  test("a dialog kept on globalThis.dialog is answered through a helper too", async ({ page }) => {
+    const seen = await answering(
+      page,
+      { click: post(show("placed", "Order placed")) },
+      `globalThis.dialog = dialog;
+       const answer = () => globalThis.dialog["acc" + "ept"]();
+       try { return await waitForOutcome(${outcomes}, { action: () => answer() }); } finally { delete globalThis.dialog; }`,
+    );
+    expect(seen).toMatchObject({ answer: { result: "placed" }, posts: 1 });
+  });
+
+  test("text from before it is never the answer, and a new refusal is", async ({ page }) => {
+    const body = `<p id="placed">Order placed</p>`;
+    const silent = await answering(page, { body, click: post("") }, waiting("accept"));
+    expect(silent.answer).toMatchObject({ success: false, error: expect.stringMatching(/^outcome_unknown /u) });
+    expect(silent.posts).toBe(1);
+    await page.unrouteAll();
+    const refused = await answering(page, { body, click: post(show("refused", "Sold out")) }, waiting("accept"));
+    expect(refused).toMatchObject({ answer: { success: true, result: "refused" }, posts: 1 });
+  });
+
+  test("the same text on the page the accept loads is the answer", async ({ page }) => {
+    const placed = `<p id="placed">Order placed</p>`;
+    const seen = await answering(
+      page,
+      {
+        body: `${placed}<form id="order" method="post" action="/order"></form>`,
+        click: `if (confirm("Place it?")) document.querySelector("#order").submit();`,
+        posted: placed,
+      },
+      waiting("accept"),
+    );
+    expect(seen).toMatchObject({ answer: { success: true, result: "placed" }, posts: 1 });
+  });
+
+  test("a commit with an error from before it stays unclear", async ({ page }) => {
+    const seen = await answering(
+      page,
+      { body: `<p role="alert">Error: card invalid</p>`, click: post("") },
+      `const __pomeradoCommitting = true;
+       ${confirmCommitCode}
+       const answer = await waitForOutcomeResult({ sent: { response: { method: "POST" } } }, { action: () => dialog.accept() });
+       return (await confirmCommit(answer, page)).state;`,
+    );
+    expect(seen).toMatchObject({ answer: { success: true, result: "unclear" }, posts: 1 });
+  });
+
+  test("with no dialog, a page busy for longer still has its reads waited for", async ({ page }) => {
+    await page.setContent(`<p id="placed">Order placed</p>`);
+    const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
+      timeout_sec: 20,
+      code: `${waitCode}
+        void page.evaluate(() => { const end = Date.now() + 3000; while (Date.now() < end); });
+        const begun = Date.now();
+        let actedMs;
+        const { outcome } = await waitForOutcomeResult(${outcomes}, { action: () => { actedMs = Date.now() - begun; } });
+        return { outcome, waited: actedMs >= 2800 };`,
+    });
+    expect(answer).toEqual({ success: true, result: { outcome: "placed", waited: true } });
+  });
 });
