@@ -1182,6 +1182,12 @@ const oneTimeLoginUrl = new MintFailure({
   code: "PublicationUnavailable",
   reason: "login_url_one_time",
 });
+/** A host's refusal it marks as asked once: finishing again publishes, as with the login URL. */
+const askedOnceHold = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "no_match_case_untested" as NonNullable<MintFailure["reason"]>,
+  askedOnce: true,
+});
 /** An ask the minter always settles: a passing live test of the HTTP version, or httpVersion. */
 const httpUntested = new MintFailure({
   code: "PublicationUnavailable",
@@ -1212,6 +1218,7 @@ it.each([
   { basis: "Guardian", publish: [guardianCorrection], ends: false },
   { basis: "an outage", publish: [publicationOutage, guardianCorrection], ends: false },
   { basis: "one-time login URL advice", publish: [oneTimeLoginUrl], ends: false },
+  { basis: "a hold the host asks once", publish: [askedOnceHold], ends: false },
   { basis: "untested HTTP version advice", publish: [httpUntested], ends: false },
   { basis: "stale HTTP version advice", publish: [httpStale], ends: false },
   { basis: "an unavailable output", publish: [outputUnavailable], ends: false },

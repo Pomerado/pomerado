@@ -8161,6 +8161,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         !publicationOutage(refusal) &&
                         refusal.reason !== "example_output_unavailable" &&
                         !askedOnceReasons.has(refusal.reason ?? "") &&
+                        refusal.askedOnce !== true &&
                         !httpVersionAskReasons.has(refusal.reason ?? ""),
                     );
               const hostChecksRefused = hostRefusal !== undefined;
