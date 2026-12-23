@@ -25,7 +25,10 @@ export type PageControl = typeof PageControl.Type;
  * count, `passedAlerts`, the alert text the page showed only for a while after the click and no
  * more when it was read, newest last, at most `passedAlertsLimit`, absent when there was none. Such
  * text may be a refusal that hid itself, or progress ("Signing in...") that says nothing went
- * wrong, so only its words tell; it is in neither `alerts` nor `newAlerts`.
+ * wrong, so only its words tell; it is in neither `alerts` nor `newAlerts`. `passedUnmarked` is
+ * short text that showed and went so though nothing marks it as an alert, as `watchPassingText` finds
+ * it: weaker still, since "Saved" or "Welcome back" show so too, and in none of the others. Newest
+ * last, at most `passedUnmarkedLimit`, absent when there was none.
  */
 export const PageControls = Schema.Struct({
   controls: Schema.Array(PageControl),
@@ -33,6 +36,7 @@ export const PageControls = Schema.Struct({
   alerts: Schema.optional(Schema.Array(Schema.String)),
   newAlerts: Schema.optional(Schema.NonNegativeInt),
   passedAlerts: Schema.optional(Schema.Array(Schema.String)),
+  passedUnmarked: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PageControls = typeof PageControls.Type;
 
@@ -50,6 +54,29 @@ export const passedAlertsLimit = 3;
  * never cut: a cut could keep the start of a typed value that screening for the whole value misses.
  */
 export const pageControlTextLimit = 32_768;
+
+/** The elements that mark their text as an alert: by a role, a live region, or a class or id. */
+export const alertSelector =
+  '[role~="alert"], [role~="alertdialog"], [aria-live="assertive"], [aria-live="polite"], [class*="error" i], [id*="error" i], [class*="alert" i], [class*="invalid" i]';
+
+/**
+ * Page code: whether a person sees `element`: more than a pixel each way, as a screen reader's text
+ * never is, not transparent or hidden, and not wholly off the page. Self-contained.
+ */
+export const seenByPerson = (element: Element) => {
+  const box = element.getBoundingClientRect();
+  if (box.width <= 1 || box.height <= 1) return false;
+  const page = document.documentElement;
+  const left = box.left + window.scrollX;
+  const top = box.top + window.scrollY;
+  if (left + box.width <= 0 || top + box.height <= 0) return false;
+  if (left >= Math.max(page.scrollWidth, window.innerWidth) || top >= Math.max(page.scrollHeight, window.innerHeight)) return false;
+  return element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+};
+
+/** Page code: whether a class styles `element` as a success or a notice. Self-contained. */
+export const styledAsNotice = (element: Element) =>
+  Array.from(element.classList).some((name) => /(^|[-_])(success|info)([-_]|$)/i.test(name));
 
 /**
  * Page code, with `primary` bound: `pageControls()` reads every frame's form controls, buttons
@@ -126,7 +153,7 @@ export const pageControlsCode = `const pageControls = async (alertsOnly = false)
     // The page's visible error and alert text: an alert or live region, the error a field names
     // as its own, or an element whose class or id says error, alert or invalid. Each element that
     // holds no control, outermost first in page order, its rendered text once, as the page has it.
-    const alertSelector = '[role~="alert"], [role~="alertdialog"], [aria-live="assertive"], [aria-live="polite"], [class*="error" i], [id*="error" i], [class*="alert" i], [class*="invalid" i]';
+    const alertSelector = ${JSON.stringify(alertSelector)};
     const named = [];
     for (const field of document.querySelectorAll('[aria-errormessage], [aria-invalid="true"][aria-describedby]')) {
       const ids = [field.getAttribute("aria-errormessage"), field.getAttribute("aria-invalid") === "true" ? field.getAttribute("aria-describedby") : null];
@@ -137,18 +164,9 @@ export const pageControlsCode = `const pageControls = async (alertsOnly = false)
     }
     // Seen by a person: more than a pixel each way, as a screen reader's text never is, not
     // transparent or hidden, and not wholly off the page.
-    const seen = (element) => {
-      const box = element.getBoundingClientRect();
-      if (box.width <= 1 || box.height <= 1) return false;
-      const page = document.documentElement;
-      const left = box.left + window.scrollX;
-      const top = box.top + window.scrollY;
-      if (left + box.width <= 0 || top + box.height <= 0) return false;
-      if (left >= Math.max(page.scrollWidth, window.innerWidth) || top >= Math.max(page.scrollHeight, window.innerHeight)) return false;
-      return element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-    };
+    const seen = ${String(seenByPerson)};
     // Styled as a success or a notice, as "alert-success" or "toast-info" are: never an error.
-    const notice = (element) => Array.from(element.classList).some((name) => /(^|[-_])(success|info)([-_]|$)/i.test(name));
+    const notice = ${String(styledAsNotice)};
     const candidates = [...new Set([...document.querySelectorAll(alertSelector), ...named])].sort((one, other) =>
       one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
     );
@@ -208,7 +226,7 @@ const shown = (value: string | null, length: number) => {
  * The controls as the minter reads them, from controls already screened for typed values: each
  * role its first word, each name in single spaces and at most 120 characters, and each alert line
  * in single spaces and at most 200, kept only when the page showed one; never the host-only
- * `newAlerts` and `passedAlerts`. Screen before this, never after: cutting a name first can leave part of a typed
+ * `newAlerts`, `passedAlerts` and `passedUnmarked`. Screen before this, never after: cutting a name first can leave part of a typed
  * value no screening finds.
  */
 export const presentControls = (screened: PageControls): PageControls => {
