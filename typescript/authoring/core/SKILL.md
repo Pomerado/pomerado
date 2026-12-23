@@ -1449,7 +1449,8 @@ For a native dialog, the call that raises it keeps it on `globalThis.dialog` fro
 `page.once("dialog")` listener and returns its type, message and URL without awaiting the
 click. Pass that to `decideDialog` with a stable step name, and apply the host's choice in
 the next call with `globalThis.dialog.accept(promptText)` or `globalThis.dialog.dismiss()`,
-as in `references/native-dialog.ts`. Never pre-dismiss the dialog or retry the action.
+as in `references/native-dialog.ts`. The page can't be read while the dialog is open: accept or
+dismiss it first, then read the page. Never pre-dismiss the dialog or retry the action.
 
 ## State-changing requests
 
