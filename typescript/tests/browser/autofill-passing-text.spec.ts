@@ -30,8 +30,8 @@ const layer = (text, from, to, attributes = "") =>
   during(drawn('<div style="position:fixed;bottom:20px;left:20px" ' + attributes + '><div><button><p>' + text + '</p></button></div></div>'), document.body, from, to);
 const form = document.querySelector("form");`;
 
-/** Signs in on a page whose script runs `answer` at the submit, with `extra` in the page before it. */
-const answers = async (
+/** The fill's report on a page whose script runs `answer` at the submit, with `extra` before the form. */
+const fills = async (
   page: Page,
   answer: string,
   options: { readonly extra?: string; readonly settleMs?: number; readonly countNewAlerts?: boolean } = {},
@@ -58,7 +58,7 @@ form.addEventListener("submit", (event) => { event.preventDefault(); ${answer} }
     }),
   );
   if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
-  const report = await Effect.runPromise(
+  return Effect.runPromise(
     fillAutofillStep({
       step,
       values: ["synthetic-passing-password"],
@@ -69,6 +69,11 @@ form.addEventListener("submit", (event) => { event.preventDefault(); ${answer} }
       ...(options.countNewAlerts === false ? {} : { countNewAlerts: true }),
     }),
   );
+};
+
+/** What that page's controls say of its messages once the submit settled. */
+const answers = async (...given: Parameters<typeof fills>) => {
+  const report = await fills(...given);
   if (report.outcome !== "filled") throw new Error(`Fill did not complete: ${report.outcome}`);
   const { alerts, newAlerts, passedAlerts, passedUnmarked } = report.controls ?? {};
   return { alerts, newAlerts, passedAlerts, passedUnmarked };
@@ -105,6 +110,10 @@ for (const { name, answer, extra } of [
     answer: `layer("${refusal}", 0, undefined, 'class="faded"'); document.head.append(Object.assign(document.createElement("style"), { textContent: ".faded { animation: fade 1.2s forwards }" }));`,
   },
   {
+    name: "a message made transparent in place",
+    answer: `layer("${refusal}", 100, undefined, 'id="toast"'); setTimeout(() => (document.querySelector("#toast").style.opacity = "0"), 1000);`,
+  },
+  {
     name: "a message shown while the page redraws a long list",
     answer: `layer("${refusal}", 100, 1000); const news = document.querySelector("#news"); const redraw = setInterval(() => (news.innerHTML = Array.from({ length: 200 }, (_, row) => "<p>Row " + row + " " + Math.random() + "</p>").join("")), 100); setTimeout(() => clearInterval(redraw), 1200);`,
   },
@@ -124,6 +133,14 @@ for (const { name, answer, extra } of [
   {
     name: "words that move elsewhere on the page",
     answer: `layer("${refusal}", 100, 800); during(drawn("${refusal}"), document.querySelector("#news"), 800);`,
+  },
+  {
+    name: "a message hidden in place while its words show elsewhere",
+    answer: `layer("${refusal}", 100, undefined, 'id="toast"'); setTimeout(() => (document.querySelector("#toast").style.display = "none"), 800); during(drawn("${refusal}"), document.querySelector("#news"), 800);`,
+  },
+  {
+    name: "a message hidden in place while an alert says the same",
+    answer: `layer("${refusal}", 100, undefined, 'id="toast"'); setTimeout(() => (document.querySelector("#toast").style.opacity = "0"), 800); during(drawn('<p role="alert">${refusal}</p>'), document.body, 800);`,
   },
   {
     name: "text in the flow of the page",
@@ -205,3 +222,64 @@ test("stops hearing a page past its limit of changes, and leaves out what comes 
   expect(await watched(10)).toEqual([refusal]);
   expect(await watched(60)).toEqual([]);
 });
+
+// The host screens a line for the exact value it typed, so no space in it may change.
+test("returns a line as the page rendered it", async ({ page }) => {
+  const typed = "synthetic  spaced\u00a0password";
+  const { passedUnmarked } = await answers(
+    page,
+    `layer(${JSON.stringify(`No match for ${typed}`)}, 100, 1000, 'class="kept"');`,
+    { extra: "<style>.kept p { white-space: pre }</style>" },
+  );
+  expect(passedUnmarked).toEqual([`No match for ${typed}`]);
+});
+
+test("a page slow to give its text loses no alert, and names nothing unmarked", async ({ page }) => {
+  const said = await answers(
+    page,
+    `layer("${refusal}", 100, 1000); layer("Signing in", 100, 1000, 'role="alert"'); layer("Try again", 1100, undefined, 'role="alert"');`,
+    {
+      extra: `<script>
+const text = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText").get;
+Object.defineProperty(HTMLElement.prototype, "innerText", { get() {
+  if (this === document.body) { const end = Date.now() + 700; while (Date.now() < end); }
+  return text.call(this);
+} });
+</script>`,
+      settleMs: 3_000,
+    },
+  );
+  expect(said).toEqual({
+    alerts: ["Try again"],
+    newAlerts: 1,
+    passedAlerts: ["Signing in"],
+    passedUnmarked: undefined,
+  });
+});
+
+for (const { name, extra, submit } of [
+  { name: "a submit another element covers", extra: '<div style="position:fixed;inset:0">Wait</div>', submit: "blocked" },
+  { name: "a submit that settled", extra: "", submit: "clicked" },
+])
+  test(`leaves no watch in the page after ${name}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const watching = new Set<MutationObserver>();
+      const { observe, disconnect } = MutationObserver.prototype;
+      MutationObserver.prototype.observe = function (...given) {
+        // Playwright keeps an observer of its own, which names no attributes.
+        if (given[1]?.attributeFilter !== undefined) {
+          watching.add(this);
+          Reflect.set(window, "watched", true);
+        }
+        observe.apply(this, given);
+      };
+      MutationObserver.prototype.disconnect = function () {
+        watching.delete(this);
+        disconnect.call(this);
+      };
+      Reflect.set(window, "watching", watching);
+    });
+    const report = await fills(page, "", { extra });
+    expect(report).toMatchObject({ outcome: "filled", submit });
+    expect(await page.evaluate("[watched, watching.size]")).toEqual([true, 0]);
+  });

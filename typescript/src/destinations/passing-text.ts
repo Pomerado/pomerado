@@ -30,7 +30,7 @@ export interface PassingTextRules {
 export interface PassingText {
   /** Reads the elements that changed since the last look. */
   readonly look: () => void;
-  /** Stops the watch and returns the lines that showed and are gone, oldest first. */
+  /** Stops the watch and returns the lines that showed and are gone, as rendered, oldest first. */
   readonly end: () => string[];
 }
 
@@ -49,6 +49,9 @@ export interface PassingText {
  * `keptLimit` of them and `keptPerParent` of one parent's, and stops after `changesLimit` changes; styles and layout are read in a look
  * alone, of at most `nodesPerLook` texts, which starts no new one after `lookMs`. A limit reached
  * leaves a line out and never names a wrong one. Open shadow roots aren't watched.
+ *
+ * Lines come back as the page has them, never collapsed or cut, so the host screens a typed value
+ * echoed in one whole; they are compared in single spaces only here.
  *
  * It is self-contained: `autofill-page-code.ts` embeds this same function.
  */
@@ -82,8 +85,8 @@ export const watchPassingText = (
     if (outer !== submit && outer.querySelector(fields) !== null) form = outer;
 
   const before = pageText();
-  /** Each line found, by its words, with the element that showed it. */
-  const found = new Map<string, HTMLElement>();
+  /** Each line found, by its words in single spaces, with its text as rendered and its element. */
+  const found = new Map<string, { readonly text: string; readonly element: HTMLElement }>();
   /** The changed nodes to look at, oldest first, with how many looks saw nothing shown there. */
   const changed = new Map<Node, number>();
   const keepNewest = (kept: Map<unknown, unknown>, limit: number) => {
@@ -155,11 +158,21 @@ export const watchPassingText = (
     if (block.textContent.length > textLimit * 5) return false;
     if (block.closest(options) !== null || holdsField(block) || marked(block)) return false;
     if (!seen(block)) return true;
-    const line = spaced(block.innerText);
+    const text = block.innerText;
+    const line = spaced(text);
     if (line === "" || line.length > textLimit || before.includes(line) || found.has(line)) return false;
-    if (placed(block)) found.set(line, block);
+    if (placed(block)) found.set(line, { text, element: block });
     keepNewest(found, lineLimit * 4);
     return false;
+  };
+
+  /** Whether `line` shows nowhere on the page, whose text is `now`, any more: not in `element`, nor elsewhere. */
+  const gone = (line: string, element: HTMLElement, now: string) => {
+    const same = element.isConnected && spaced(element.innerText) === line;
+    if (same && seen(element)) return false;
+    // A page's text holds the words of a transparent element, or one off the page, that no person sees.
+    const own = same && element.checkVisibility({ visibilityProperty: true }) ? 1 : 0;
+    return now.split(line).length - 1 <= own;
   };
 
   return {
@@ -197,10 +210,8 @@ export const watchPassingText = (
       if (found.size === 0) return [];
       const now = pageText();
       return [...found]
-        .filter(([line, element]) =>
-          element.isConnected ? !seen(element) || spaced(element.innerText) !== line : !now.includes(line),
-        )
-        .map(([line]) => line)
+        .filter(([line, { element }]) => gone(line, element, now))
+        .map(([, { text }]) => text)
         .slice(-lineLimit);
     },
   };

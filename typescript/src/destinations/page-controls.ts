@@ -28,7 +28,9 @@ export type PageControl = typeof PageControl.Type;
  * wrong, so only its words tell; it is in neither `alerts` nor `newAlerts`. `passedUnmarked` is
  * short text that showed and went so though nothing marks it as an alert, as `watchPassingText` finds
  * it: weaker still, since "Saved" or "Welcome back" show so too, and in none of the others. Newest
- * last, at most `passedUnmarkedLimit`, absent when there was none.
+ * last, at most `passedUnmarkedLimit`, absent when there was none. It comes as the page rendered it
+ * and nothing here screens what it says: it may hold a typed value, a one-time code or an account's
+ * name. So a host keeps it in memory only, and screens it before anything logs it or a model reads it.
  */
 export const PageControls = Schema.Struct({
   controls: Schema.Array(PageControl),
