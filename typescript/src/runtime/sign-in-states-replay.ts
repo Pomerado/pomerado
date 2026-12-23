@@ -1214,10 +1214,12 @@ const withoutPopup = <S extends { readonly popup?: unknown }>({ popup: _popup, .
  * the pop-up, as a host's check of a pop-up's steps in the main tab moves them, with that state
  * and its controls as they show there, on its own origin (`shownOn`); else none, the state's
  * refusal kept as `popup_missing`. Only once in a replay (`mainTab`), as the one rule looks
- * (`ownControls`). Never where a state would stay in a pop-up, such as one the pop-up reached on
- * another origin, which the main tab never shows in one; nor in a value-free replay, which a host
- * runs to tell whether the recorded steps themselves start where its runs start: a replay of the
- * recipe alone never moves them, so a check that found them only so passes steps it never finds.
+ * (`ownControls`). Never where a state any sign-in went on to from it would stay in a pop-up, such
+ * as one the pop-up reached on another origin, which a replay in the main tab never finds there;
+ * nor in a value-free replay, which ends as an unknown state where it stopped for the login's
+ * values before, a run's own check too: a host checks so whether the recorded steps themselves
+ * start where its runs start, and a replay of the recipe alone never moves them, so a check that
+ * found them only so passes steps it never finds.
  */
 const inMainTab = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1234,9 +1236,13 @@ const inMainTab = <E extends YieldableError, V extends string, L extends Autofil
         : other,
     );
     const moved = states[library.states.indexOf(state)] as StateEntry;
+    const reached = new Set([state.key]);
+    for (const key of reached)
+      for (const { from, to } of library.transitions) if (from === key) reached.add(to);
+    const stays = states.some(({ key, step }) => reached.has(key) && step.popup !== undefined);
     const { refused } = run;
     const inspection =
-      run.replay.valueFree || states.some((other) => other.step.popup !== undefined)
+      run.replay.valueFree || stays
         ? "popup_missing"
         : yield* shownOn(run, moved, resolved(run, moved.step));
     if (typeof inspection !== "string")
