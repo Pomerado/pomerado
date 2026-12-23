@@ -174,6 +174,8 @@ const outcomeWaitEvents = (candidates) => {
   let stopped = false;
   let failure;
   let navigatedAt = -Infinity;
+  let requestedAt = -Infinity;
+  let loadedAt = -Infinity;
   let dialog;
   let unnamedDialog;
   let dialogOpened;
@@ -217,7 +219,12 @@ const outcomeWaitEvents = (candidates) => {
       navigation = undefined;
     });
     on("request", (request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation = { request, at: Date.now() };
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      requestedAt = Date.now();
+      navigation = { request, at: requestedAt };
+    });
+    on("domcontentloaded", () => {
+      loadedAt = requestedAt;
     });
     on("requestfailed", (request) => {
       if (navigation?.request === request) navigation = undefined;
@@ -261,6 +268,8 @@ const outcomeWaitEvents = (candidates) => {
     hit: (name) => hits.get(name),
     seen: (kind) => seen[kind],
     navigatedSince: (at) => navigatedAt >= at,
+    // The main frame shows a new document, asked for at or after at: a route change gives none.
+    loadedSince: (at) => loadedAt >= at,
     // A navigation of the main frame that started at or after at is on its way: its old document
     // still shows.
     navigating: (at) => navigation !== undefined && navigation.at >= at,
@@ -392,8 +401,11 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   const { kind, name } = candidate;
   if (kind === "locator") {
     const { count, visible } = counts;
-    return key === undefined ? { count, visible }
-      : { count, visible, changed: visible === 0 ? 0 : await outcomeWaitChanged(candidate.locator, key) };
+    if (key === undefined) return { count, visible };
+    // With the reads before the action given up, all is new on a document loaded since, and nothing
+    // is known to be on the same one until its late note ran.
+    if (state?.gaveUp && (state.loaded || !state.noted)) return { count, visible, changed: state.loaded ? visible : 0 };
+    return { count, visible, changed: visible === 0 ? 0 : await outcomeWaitChanged(candidate.locator, key) };
   }
   if (kind === "gone") {
     const { count, visible } = counts;
@@ -452,12 +464,15 @@ const outcomeWaitEventRead = ({ kind, name }, events) => ({ kind, matched: event
 const outcomeWaitInvalidKey = (fields) => JSON.stringify(fields ?? []);
 // Whether an outcome counts at this look. A locator or invalid fields shown before the action, and
 // unchanged, count only once no longer stale; a gone element counts once it stayed gone stableMs.
+// With the reads before the action given up, what may be from before it never counts, however long
+// it stays, and all counts on a document loaded since.
 const outcomeWaitShows = (candidate, observation, state, stale, now) => {
   if (observation === undefined) return false;
+  if (state.gaveUp) stale = !state.loaded;
   if (candidate.kind === "locator") return observation.visible > 0 && !(stale && observation.changed === 0);
   if (candidate.kind === "invalid")
-    return observation.matched && !(stale &&
-      outcomeWaitInvalidKey(state.invalidFields.get(candidate.name)) === state.invalidBefore.get(candidate.name));
+    return observation.matched && !(stale && ((state.gaveUp && !state.noted) ||
+      outcomeWaitInvalidKey(state.invalidFields.get(candidate.name)) === state.invalidBefore.get(candidate.name)));
   if (candidate.kind === "gone")
     return observation.matched && now - state.goneSince.get(candidate.name) >= (candidate.stableMs ?? 300);
   return observation.matched;

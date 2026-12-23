@@ -1186,6 +1186,47 @@ it("sends back a site's no that a step after the owner's last answer found", asy
   expect(ran).toBe(2);
 });
 
+// A booking its own step confirmed goes back once, to publish: the site's later no never sends it
+// back to ask, which could say to submit again, and a question then is the minter's own.
+it("sends a site's no after a confirmed booking back once, never to ask", async () => {
+  const reviewed: (true | undefined)[] = [];
+  const calls = [
+    bookingStep("book"),
+    siteDeclined("first"),
+    call("request_input", goAhead),
+    siteDeclined("second"),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      askInput: () =>
+        Effect.succeed({ uncovered: { type: "confirm" as const, value: { confirmed: true } } }),
+      reviewQuestion: (_question, facts) =>
+        Effect.sync(() => {
+          if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
+          return { outcome: "allow_business" as const, rationale: "The owner decides." };
+        }),
+      reviewAndExecute: (input, beforeDispatch = () => Effect.void) =>
+        beforeDispatch(fixtureAllow(input.purpose)).pipe(
+          Effect.as({
+            executionId: "booking_1",
+            status: "completed" as const,
+            effect: "verified" as const,
+            confirmation: "message" as const,
+            resultRef: "booking_result",
+            observations: { page: "Booked." },
+          }),
+        ),
+    },
+    booking,
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_declined" } });
+  expect(f.requests).toHaveLength(calls.length);
+  expect(JSON.stringify(f.requests.at(-1)?.input)).toContain("result_verified");
+  expect(JSON.stringify(f.requests.at(-1)?.input)).not.toContain("owner_not_asked");
+  expect(reviewed).toEqual([undefined]);
+});
+
 // A no only for now, or one the host says no answer settles, has nothing to ask, and a host that already sent a report back to ask is
 // never followed by a second one, though its question's review still hears it was requested.
 it.each([
