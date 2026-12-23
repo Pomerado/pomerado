@@ -3,34 +3,48 @@ import { sameSite } from "../runtime/same-site.js";
 import type { AnsweredQuestion } from "./question.js";
 import type { PendingExecution } from "./review.js";
 
-/** Each http or https address written in `text`, in order. */
-const addressesIn = (text: string): readonly URL[] =>
-  [...text.matchAll(/https?:\/\/[^\s"'`<>()[\]{}]+/giu)].flatMap(([match]) => {
-    // Sentence punctuation after a URL is not part of it.
-    const url = URL.parse(match.replace(/[.,;:!?]+$/u, ""));
-    return url === null ? [] : [url];
+/**
+ * Each http or https address written in `text`, in order. It ends where the text around it starts:
+ * at a space, bold, a quote, bracket, dash or full-width punctuation, and at Chinese, Japanese or
+ * Korean text that follows an ASCII ending or a port directly, as a particle does. An
+ * internationalized name keeps its own letters. `asWritten` is whether the host reads as `URL`
+ * parsed it: false for one another alphabet spells, and for a name before an @.
+ */
+const addressesIn = (text: string) =>
+  [
+    ...text.matchAll(/https?:\/\/[^\s"'`<>*\p{Pi}\p{Pf}\p{Ps}\p{Pe}–—…、。，：；！？]+/giu),
+  ].flatMap(([match]) => {
+    const address = match
+      .replace(
+        /^(https?:\/\/[^/?#@]*(?:\.[a-z]{2,}|:\d+))[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}][^.@]*$/iu,
+        "$1",
+      )
+      // Sentence punctuation after a URL is not part of it.
+      .replace(/[.,;:!?]+$/u, "");
+    const url = URL.parse(address);
+    if (url === null) return [];
+    const host = /^https?:\/\/([^:/?#\\@]*)(?=[:/?#]|$)/iu.exec(address)?.[1]?.toLowerCase();
+    return [{ url, asWritten: host === url.hostname }];
   });
 
 /**
  * The http address of each confirm question the owner answered yes, when its prompt holds that one
- * origin and no other address, so the yes can't stand for a second place. A later no to a question
- * about the same origin takes the yes back. Whether the prompt also warned that others could read
- * what is sent is Guardian's to judge: a prompt may be in any language.
+ * origin, its host as written, and no other address, so the yes can't stand for a second place. A
+ * later no takes back the yes to each http address its prompt holds. Whether the prompt also warned
+ * that others could read what is sent is Guardian's to judge: a prompt may be in any language.
  */
 const confirmedHttpAddresses = (answered: readonly AnsweredQuestion[]): readonly URL[] => {
   const confirmed = new Map<string, URL>();
   for (const { question, answer } of answered) {
     if (typeof answer !== "object" || !("confirmed" in answer)) continue;
-    const [address, ...others] = addressesIn(question);
-    if (
-      address?.protocol !== "http:" ||
-      // A name before an @ reads as the host but isn't it.
-      address.username !== "" ||
-      others.some(({ origin }) => origin !== address.origin)
+    const addresses = addressesIn(question);
+    const [first] = addresses;
+    if (!answer.confirmed) for (const { url } of addresses) confirmed.delete(url.origin);
+    else if (
+      first?.url.protocol === "http:" &&
+      addresses.every(({ url, asWritten }) => asWritten && url.origin === first.url.origin)
     )
-      continue;
-    if (answer.confirmed) confirmed.set(address.origin, address);
-    else confirmed.delete(address.origin);
+      confirmed.set(first.url.origin, first.url);
   }
   return [...confirmed.values()];
 };
@@ -57,10 +71,9 @@ const confirmedHttpAddresses = (answered: readonly AnsweredQuestion[]): readonly
  * every caller computes the same list from the same pending review.
  */
 export const ownerNamedOrigins = (
-  pending: Pick<
-    PendingExecution,
-    "requestedIntent" | "answeredQuestions" | "allowedOrigins" | "mintContext"
-  >,
+  pending: Pick<PendingExecution, "requestedIntent" | "answeredQuestions" | "allowedOrigins"> & {
+    readonly mintContext?: Pick<NonNullable<PendingExecution["mintContext"]>, "session">;
+  },
 ): readonly string[] => {
   const { requestedIntent = "", answeredQuestions = [], allowedOrigins } = pending;
   const answered = answeredQuestions.flatMap(({ answer, other, note }): readonly string[] => [
@@ -81,8 +94,10 @@ export const ownerNamedOrigins = (
   };
   const named = new Set<string>();
   for (const url of [
-    ...addressesIn(requestedIntent),
-    ...answered.flatMap(addressesIn).filter(({ protocol }) => protocol === "https:"),
+    ...addressesIn(requestedIntent).map(({ url }) => url),
+    ...answered
+      .flatMap(addressesIn)
+      .flatMap(({ url }) => (url.protocol === "https:" ? [url] : [])),
     ...confirmedHttpAddresses(answeredQuestions),
   ])
     if (

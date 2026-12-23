@@ -1257,13 +1257,7 @@ it("names no http origin on the site's own domain in a signed-in session", () =>
       requestedIntent:
         "Check my orders on http://www.example.com, then use http://forms.example.net/new.",
       allowedOrigins: ["https://shop.example.com"],
-      mintContext: {
-        repeatableRead: true,
-        operationSources: [],
-        browser: "active",
-        session,
-        executions: [],
-      },
+      mintContext: { session },
     });
   expect(named("signed_in")).toStrictEqual(["http://forms.example.net"]);
   expect(named("signed_out")).toStrictEqual(["http://www.example.com", "http://forms.example.net"]);
@@ -1313,13 +1307,7 @@ const confirmedOrigins = (
       answer: { confirmed },
     })),
     allowedOrigins: ["https://www.example.com"],
-    mintContext: {
-      repeatableRead: true,
-      operationSources: [],
-      browser: "active",
-      session,
-      executions: [],
-    },
+    mintContext: { session },
   });
 
 it("names the one http origin of a confirm question the owner answered yes", () => {
@@ -1353,9 +1341,50 @@ it("names no http origin from a no, two addresses, a private host or a signed-in
     "http://localhost:9000",
     "http://intranet",
     "http://forms.example.net@other.example.org",
+    "http://:forms.example.net@other.example.org",
+    // The first letter is Cyrillic.
+    "http://аpple.example.net",
   ])
     expect(confirmedOrigins([[ask(address), true]]), address).toStrictEqual([]);
   const own = ask("http://www.example.com");
   expect(confirmedOrigins([[own, true]], "signed_in")).toStrictEqual([]);
   expect(confirmedOrigins([[own, true]])).toStrictEqual(["http://www.example.com"]);
+});
+
+it("ends a confirmed address where the text around it starts", () => {
+  for (const [question, origin] of [
+    ["http://forms.example.net:8080는 암호화되지 않습니다. 보낼까요?", httpForm],
+    ["http://forms.example.net:8080は暗号化されていません。送信しますか？", httpForm],
+    ["http://forms.example.net未加密。仍要发送吗？", "http://forms.example.net"],
+    ["“http://forms.example.net:8080” is not encrypted. Send anyway?", httpForm],
+    ["**http://forms.example.net:8080** is not encrypted. Send anyway?", httpForm],
+    ["http://forms.example.net:8080—not encrypted. Send anyway?", httpForm],
+  ] as const)
+    expect(confirmedOrigins([[question, true]]), question).toStrictEqual([origin]);
+  // An international name keeps its letters, and a yes names one only as the browser writes it.
+  const named = (requestedIntent: string) =>
+    ownerNamedOrigins({ requestedIntent, allowedOrigins: ["https://www.example.com"] });
+  expect(named("Use http://www.abc株式会社.jp/form")).toStrictEqual([
+    new URL("http://www.abc株式会社.jp").origin,
+  ]);
+  expect(confirmedOrigins([["Send to http://xn--mnchen-3ya.de anyway?", true]])).toStrictEqual([
+    "http://xn--mnchen-3ya.de",
+  ]);
+});
+
+it("takes a yes back on a later no that also holds another address", () => {
+  const no = `${warned} Or http://other.example.org?`;
+  expect(
+    confirmedOrigins([
+      [warned, true],
+      [no, false],
+    ]),
+  ).toStrictEqual([]);
+  expect(
+    confirmedOrigins([
+      [warned, true],
+      [no, false],
+      [warned, true],
+    ]),
+  ).toStrictEqual([httpForm]);
 });

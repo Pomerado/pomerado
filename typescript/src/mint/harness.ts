@@ -3132,8 +3132,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             reason: "output_removal_reason",
             instruction: `Removing ${unexplained.field} takes away a value the tool's callers receive, so it needs a reason, and nothing changed. If the site still shows the value, keep the field and fix the extraction instead. Otherwise add reason to that change: why the field must go, from what the site shows now and where you looked, which Guardian checks against the captures. Then call mint_update again.`,
           };
-        // An http address the owner named or said yes to is worked on from the build's own site. A
-        // host may take no http site, so a move or a new build there would end a build its owner
+        // An http address the owner named or said yes to is worked on from the build's own site
+        // where the host can't move it there: a new build only for that would end one its owner
         // already allowed.
         const siteOrigin = taskState.siteOrigin;
         const http = submitted.changes.find(
@@ -3142,11 +3142,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         if (
           siteOrigin !== undefined &&
           http?.setting === "site" &&
+          (dependencies.siteMoveUnsupported === true ||
+            (refusedUpdate?.reason === "change_unsupported" &&
+              refusedUpdate.changes.some(
+                (change) => change.setting === "site" && change.origin === http.origin,
+              ))) &&
           (submitted.recommend === "update" || settings.size === 1) &&
           ownerNamedOrigins({
             requestedIntent: request.intent,
             answeredQuestions: [...answeredQuestions.values()],
             allowedOrigins: [siteOrigin],
+            ...(signedIn() ? { mintContext: { session: "signed_in" } } : {}),
           }).includes(http.origin)
         )
           return {

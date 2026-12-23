@@ -748,7 +748,11 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
         answersForReview(candidate, answers, projection.text).pipe(
           Effect.tap((entries) =>
             Effect.sync(() => {
-              for (const entry of entries) answeredQuestions.set(entry.question, entry);
+              // Oldest first, so a repeated question's latest answer comes last.
+              for (const entry of entries) {
+                answeredQuestions.delete(entry.question);
+                answeredQuestions.set(entry.question, entry);
+              }
             }),
           ),
           Effect.asVoid,
