@@ -4,12 +4,13 @@ import type { AnsweredQuestion } from "./question.js";
 import type { PendingExecution } from "./review.js";
 
 /**
- * Text after a host that reads as more of it, as in `login.us–bank.com` or `a.net**:8080**`: a dot
- * before a letter or digit, a colon before a digit, or an @. An ideographic full stop before
- * Chinese, Japanese or Korean text ends a sentence instead.
+ * Text after a host that reads as more of it, as in `login.us–bank.com` or `a.net**:8080**`: an en
+ * dash joined to the host, which reads as a hyphen, a dot before a letter or digit, a colon before a
+ * digit, or an @. An ideographic full stop before Chinese, Japanese or Korean text ends a sentence
+ * instead.
  */
 const hostGoesOn =
-  /@|[.．｡][\p{L}\p{N}]|。(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}])[\p{L}\p{N}]|[:：]\p{N}/u;
+  /^–|@|[.．｡][\p{L}\p{N}]|。(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}])[\p{L}\p{N}]|[:：]\p{N}/u;
 
 /**
  * Each http or https address written in `text`, in order. It ends where the text around it starts:
