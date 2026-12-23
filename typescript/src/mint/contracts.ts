@@ -716,6 +716,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     readonly path?: string;
     /** The host-built definition field that needs correction, when one is known. */
     readonly section?: string;
+    /** For `session_token_literal`, each cookie or header whose token it holds, by name only. */
+    readonly tokens?: readonly string[];
     readonly replacements: number;
   };
   /** Screened by the trusted host; never a raw provider error. */

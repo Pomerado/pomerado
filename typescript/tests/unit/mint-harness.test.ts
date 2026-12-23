@@ -7591,3 +7591,42 @@ it("refuses an HTTP version reason on a write build before publication", async (
   expect(answers).toMatchObject([{ status: "not_published", reason: "http_version_on_write" }]);
   expect(published).toBe(0);
 });
+
+it("names the cookies and headers whose tokens a refused source holds, and how to read a cookie", async () => {
+  const answers: unknown[] = [];
+  let publications = 0;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        answers.push(JSON.parse(yield* turn.actions.finish(publication)));
+        yield* turn.actions.finish(publication);
+      }),
+    {
+      publish: () =>
+        Effect.suspend(() =>
+          publications++ === 0
+            ? Effect.fail(
+                new MintFailure({
+                  code: "PublicationUnavailable",
+                  reason: "session_token_literal",
+                  screening: {
+                    category: "authored_source",
+                    path: "src/tool-http.mjs",
+                    tokens: ["cookie XSRF-TOKEN", "header x-xsrf-token"],
+                    replacements: 0,
+                  },
+                }),
+              )
+            : Effect.succeed({ publicationRef: "published", diagnostics: [] }),
+        ),
+    },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(answers).toMatchObject([
+    { reason: "session_token_literal", tokens: ["cookie XSRF-TOKEN", "header x-xsrf-token"] },
+  ]);
+  const instruction = String(Reflect.get(Object(answers[0]), "instruction"));
+  expect(instruction).toContain("the value of cookie XSRF-TOKEN, header x-xsrf-token.");
+  expect(instruction).toContain('http.readStorage and area "cookie"');
+});
