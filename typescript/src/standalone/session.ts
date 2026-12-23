@@ -37,8 +37,10 @@ export const makeSession = (options: PomeradoOptions) =>
         Effect.tap((answers) =>
           Effect.sync(() => {
             for (const [id, answer] of Object.entries(answers)) {
+              const question = request.questions.find((candidate) => candidate.id === id);
+              if (answer.type === "text" && question?.type === "text" && question.textKind === "tax_id")
+                secrets.registerTaxId(answer.value);
               if (answer.type === "secret") {
-                const question = request.questions.find((candidate) => candidate.id === id);
                 registerSecretAnswer(
                   secrets,
                   question?.type === "secret" ? question.secretKind : undefined,

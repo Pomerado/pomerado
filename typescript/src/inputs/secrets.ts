@@ -31,11 +31,30 @@ const tokenPattern = (form: string) => {
 export const makeRunSecrets = () => {
   /** Each registered form, with the pattern source screening counts it by when it is short. */
   const values = new Map<string, RegExp | undefined>();
-  /** Registers each form a page or URL can show the value in (`shownForms`). */
-  const register = (value: string) => {
+  const addForms = (into: Map<string, RegExp | undefined>, value: string) => {
     for (const [shownForm, short] of shownForms(value))
-      if (!short) values.set(shownForm, undefined);
-      else if (!values.has(shownForm)) values.set(shownForm, tokenPattern(shownForm));
+      if (!short) into.set(shownForm, undefined);
+      else if (!into.has(shownForm)) into.set(shownForm, tokenPattern(shownForm));
+  };
+  /** Registers each form a page or URL can show the value in (`shownForms`). */
+  const register = (value: string) => addForms(values, value);
+  /** The `private_text` answers, which a later tax ID answer of the same text opens. */
+  const privateTexts = new Set<string>();
+  const registerPrivateText = (value: string) => {
+    if (values.has(value)) return;
+    privateTexts.add(value);
+    register(value);
+  };
+  /** Each form of the billing tax IDs, which published files refuse and nothing masks. */
+  const taxIds = new Map<string, RegExp | undefined>();
+  /**
+   * Registers a billing tax ID the caller gave as text. It stays readable, also where the caller
+   * first gave it as private text, and published files refuse it in either letter case.
+   */
+  const registerTaxId = (value: string) => {
+    if (privateTexts.delete(value)) for (const [shownForm] of shownForms(value)) values.delete(shownForm);
+    for (const written of new Set([value, value.toUpperCase(), value.toLowerCase()]))
+      addForms(taxIds, written);
   };
   /**
    * A payment card's own patterns, masked only in what a model or log sees (`redact`), never
@@ -73,14 +92,16 @@ export const makeRunSecrets = () => {
     const redacted = redact(text);
     return redacted.slice(0, redacted.length - splitPrefix(redacted));
   };
-  const assertAbsent = (text: string) =>
-    Effect.suspend(() =>
-      ordered().some(([secret, token]) =>
-        token === undefined ? text.includes(secret) : token.test(text),
-      )
-        ? Effect.fail(new Error("Source contains a caller-supplied secret"))
-        : Effect.void,
-    );
+  const absent = (text: string, forms: Iterable<readonly [string, RegExp | undefined]>) =>
+    [...forms].some(([secret, token]) =>
+      token === undefined ? text.includes(secret) : token.test(text),
+    )
+      ? Effect.fail(new Error("Source contains a caller-supplied secret"))
+      : Effect.void;
+  const assertAbsent = (text: string) => Effect.suspend(() => absent(text, values));
+  /** As `assertAbsent`, for a file that ships: it holds no billing tax ID either. */
+  const assertPublishable = (text: string) =>
+    Effect.suspend(() => absent(text, [...values, ...taxIds]));
   const json = (value: unknown) =>
     // error-reporting-allow: typed-recovery an observation getter may throw raw secrets, so only the finite serialization failure crosses this redaction boundary
     Effect.try({
@@ -105,14 +126,19 @@ export const makeRunSecrets = () => {
     });
   return {
     register,
+    registerPrivateText,
+    registerTaxId,
     registerCardPattern,
     registerCardToken,
     redact,
     redactCut,
     assertAbsent,
+    assertPublishable,
     json,
     clear: () => {
       values.clear();
+      privateTexts.clear();
+      taxIds.clear();
       cardPatterns.clear();
     },
   };
@@ -125,6 +151,7 @@ export type RunSecrets = ReturnType<typeof makeRunSecrets>;
  * in any grouping.
  */
 export const registerSecretAnswer = (secrets: RunSecrets, kind: string | undefined, value: string) => {
+  if (kind === "private_text") return secrets.registerPrivateText(value);
   if (!isCardSlot(kind)) return secrets.register(value);
   for (const form of cardValueForms(kind, value))
     if (form.length <= shortCardPart) secrets.registerCardToken(form);

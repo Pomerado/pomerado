@@ -208,6 +208,13 @@ reworded question still asks for it again. A placeholder that stands in for a re
 such as "[redacted value]", supplies nothing. A supplied value the site rejects, or two that
 conflict, can still need a question, one that names the actual problem.
 
+While you build, ask for a billing tax ID that an ordinary form field takes with a `text`
+question of `textKind: "tax_id"`, never a `secret` one: you read it, and the site may show it
+back. When you hold one only as a handle and a review denied it because the site shows it back,
+ask for it once more this way, saying why. The finished tool takes it as an input, and no
+published file holds it. A government identity number of a private person stays a `secret`, and
+so does a number you are unsure about.
+
 Work the request already covers proceeds without a question, such as finding the right field
 or choosing among alternatives the request already allows. A supplied value the site does not
 offer, whether the page does not list it or greys it out, is not such a question either, and

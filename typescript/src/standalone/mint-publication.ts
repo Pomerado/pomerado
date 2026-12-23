@@ -147,6 +147,23 @@ export const providerKeyRefusal = (file: string, text: string): MintFailure | un
   });
 };
 
+/** A shipped file that holds a value the caller gave, refused naming the file, never the value. */
+const suppliedValueRefusal = (
+  reason: "source_screening" | "schema_screening",
+  file: string,
+  section?: string,
+) =>
+  new MintFailure({
+    code: "PublicationUnavailable",
+    reason,
+    publicationBlock: {
+      file,
+      check: "registered_value",
+      valueSource: "explicit",
+      ...(section === undefined ? {} : { section }),
+    },
+  });
+
 /**
  * The build's verified sign-in, screened before it ships. The login URL, name, description and
  * site naming are refused every time one holds a sign-in value the build was given, naming the
@@ -261,15 +278,25 @@ export const mintPublication =
         const snapshot = new Map(yield* workspace.snapshot);
         const files = savedOperationFiles(snapshot, publication.entrypoint);
         const sources = [...files];
+        for (const section of ["name", "description"] as const)
+          yield* secrets
+            .assertPublishable(publication.metadata[section])
+            .pipe(
+              Effect.mapError(() =>
+                suppliedValueRefusal("schema_screening", "publication/definition.json", section),
+              ),
+            );
         for (const [path, text] of sources) {
-          yield* secrets.assertAbsent(text);
+          yield* secrets
+            .assertPublishable(text)
+            .pipe(Effect.mapError(() => suppliedValueRefusal("source_screening", path)));
           const refused = providerKeyRefusal(path, text);
           if (refused !== undefined) return yield* Effect.fail(refused);
         }
         const screened = yield* screenedSignIn(
           state.recorder.published(),
           publication.metadata,
-          secrets.assertAbsent,
+          secrets.assertPublishable,
           state.oneTimeLoginUrlsAsked,
         );
         const signIn =

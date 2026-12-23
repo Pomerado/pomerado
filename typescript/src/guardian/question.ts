@@ -168,6 +168,8 @@ interface ReviewedQuestion {
   readonly maxSelections?: number;
   readonly followUp?: { readonly prompt: string; readonly defaultText?: string };
   readonly secretKind?: SecretKind;
+  /** What a text question's answer is, when its asker says (`TextQuestion`). */
+  readonly textKind?: "tax_id";
   readonly fields?: "username_password" | "password";
   /** A text question's recommended answer, which the caller sees. */
   readonly recommended?: string;
@@ -311,9 +313,13 @@ export const questionForReview = <E>(
           case "credential":
             return { ...base, fields: question.fields };
           case "text":
-            return question.recommended === undefined
-              ? base
-              : { ...base, recommended: yield* screen(question.recommended) };
+            return {
+              ...base,
+              ...(question.textKind === undefined ? {} : { textKind: question.textKind }),
+              ...(question.recommended === undefined
+                ? {}
+                : { recommended: yield* screen(question.recommended) }),
+            };
           // Input names are the contract's identifiers, never caller text: nothing to screen.
           case "browser_handoff":
             return { ...base, show_inputs: question.show_inputs };
