@@ -1229,7 +1229,8 @@ export interface LiveTestHost {
    * the same source, in a batch where the site blocked or challenged no browser, before the minter
    * hears of it: such as one of the tool's saved test cases, which its live version passed. A pass
    * then keeps the failure in the record as flaky and `hostRetried`, which counts neither way; a
-   * second failure counts as any failure. Absent, no case runs again by itself, as before.
+   * second failure counts as any failure. It runs a case so at most once per version, case and
+   * source, and a later failure there counts. Absent, no case runs again by itself, as before.
    */
   readonly retriesFailure?: (testCase: { readonly input: object }) => boolean;
   /**
