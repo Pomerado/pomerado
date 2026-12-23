@@ -121,6 +121,43 @@ export interface RegisteredSecretMatcher<E> {
   >;
 }
 
+/** Where a login URL writes the site's own host, or undefined when it names another or a user. */
+const ownHostIn = (loginUrl: string, siteOrigin: string | undefined) => {
+  const url = URL.parse(loginUrl);
+  const site = siteOrigin === undefined ? null : URL.parse(siteOrigin);
+  if (url === null || site === null || site.hostname === "") return undefined;
+  if (url.hostname !== site.hostname || url.username !== "" || url.password !== "")
+    return undefined;
+  const written = /^(https?:\/\/)([^/?#\\@:]+)(?=[:/?#]|$)/iu.exec(loginUrl);
+  const [, scheme = "", host = ""] = written ?? [];
+  return host === "" ? undefined : { host, rest: loginUrl.slice(scheme.length + host.length) };
+};
+
+/**
+ * What a login URL holds, without a username that lies wholly inside the site's own host: that
+ * host is public and the same for every login, and no other login URL would leave it out. The
+ * username still counts when the rest of the URL holds one, or when only the host and the rest
+ * together do; every other credential counts wherever it is.
+ */
+const loginUrlMatches = <E>(
+  broker: RegisteredSecretMatcher<E>,
+  loginUrl: string,
+  siteOrigin: string | undefined,
+) =>
+  Effect.gen(function* () {
+    const matches = yield* broker.registeredSecretMatches(loginUrl);
+    const isUsername = (match: (typeof matches)[number]) =>
+      match.entity.toLowerCase() === "username" && match.sessionToken !== true;
+    const own = matches.some(isUsername) ? ownHostIn(loginUrl, siteOrigin) : undefined;
+    if (own === undefined) return matches;
+    const inHost = yield* broker.registeredSecretMatches(own.host);
+    // The rest is read on a stand-in host, so it is still screened as a URL.
+    const inRest = yield* broker.registeredSecretMatches(`https://_.invalid${own.rest}`);
+    return inHost.some(isUsername) && !inRest.some(isUsername)
+      ? matches.filter((match) => !isUsername(match))
+      : matches;
+  });
+
 /**
  * Secrets are kept out of a published tool only at publication. The login URL, name and
  * description are refused every time one holds a registered credential or a discovered session
@@ -128,6 +165,7 @@ export interface RegisteredSecretMatcher<E> {
  * it; nothing is redacted, rewritten or dropped, and nothing here ends the build. Capture and
  * review can register a value after the first check, so every later gate over these parts runs
  * this first: a registered credential there is always this refusal, never a definition block.
+ * With `siteOrigin`, a username that is part of that site's own host doesn't refuse the login URL.
  */
 export const refuseCredentialParts = <E>(
   broker: RegisteredSecretMatcher<E>,
@@ -136,6 +174,8 @@ export const refuseCredentialParts = <E>(
     readonly name: string;
     readonly description: string;
     readonly site: SiteNaming | undefined;
+    /** The origin of the site the tool is for. */
+    readonly siteOrigin?: string | null | undefined;
   },
 ): Effect.Effect<void, MintFailure> =>
   Effect.gen(function* () {
@@ -150,7 +190,11 @@ export const refuseCredentialParts = <E>(
       ({ part, text }) =>
         Effect.gen(function* () {
           if (text === undefined) return undefined;
-          const matched = yield* Effect.either(broker.registeredSecretMatches(text));
+          const matched = yield* Effect.either(
+            part === "loginUrl"
+              ? loginUrlMatches(broker, text, texts.siteOrigin ?? undefined)
+              : broker.registeredSecretMatches(text),
+          );
           // A part that cannot be screened is refused, its credential kind unnamed.
           if (matched._tag === "Left") return { part, credentialKinds: ["credential"] };
           const kinds = [
