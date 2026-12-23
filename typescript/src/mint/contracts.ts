@@ -393,6 +393,12 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
    */
   readonly namesStep?: true;
   /**
+   * Set by a host on a publication refusal it asks only once in an attempt, so the next
+   * `finish_build` gets past it. Core takes it as advice, as a one-time login URL: no
+   * `host_refused` report stands on it. Absent, core reads only its own list.
+   */
+  readonly askedOnce?: true;
+  /**
    * Set on a `write_path_unfinished` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnReadBack`, so the minter hears how a session whose page
    * already showed the request's end state publishes. Absent otherwise.
