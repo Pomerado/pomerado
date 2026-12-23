@@ -5354,3 +5354,37 @@ it("takes by its own controls a reworded page with no box after the password, th
   expect(await replay(site, library, { choices: { states: route } })).toMatchObject({ outcome: "signed_in" });
   expect(site.clicks).toEqual(["#log-in", "#continue", "#go", "#yes"]);
 });
+
+it("takes by its own controls a reworded page with no box another sign-in learned, though the login's own route holds another such page next", async () => {
+  const stay: Screen = { path: "/stay", boxes: [], buttons: ["#yes", "#no"], texts: ["stay signed in"], labels: ["~", "~ now"] };
+  const phone: Screen = { path: "/stay", boxes: [], buttons: ["#skip", "#add"], texts: ["add a phone number"], labels: ["~", "~ ~"] };
+  const stayState = { fingerprint: arrival(stay), step: stepAt("/stay", [], "#yes") };
+  const next: Readonly<Record<string, string>> = { "#continue": "password", "#go": "phone", "#skip": "home" };
+  // The login's route goes on to its own stay page; another sign-in learned a phone page there.
+  const library = libraryOf([typedEmail, typedPassword, stayState], [typedPassword, { fingerprint: arrival(phone), step: stepAt("/stay", [], "#skip") }]);
+  const route = [typedEmail, typedPassword, stayState].map(
+    (state) => library.states.find((known) => known.step.page === state.step.page && known.step.submit === state.step.submit)?.key ?? "",
+  );
+  const site = scriptedSite(
+    { start: emailScreen, password: passwordScreen, phone: { ...phone, texts: ["add a phone number to your account"] } },
+    (_at, clicked) => next[clicked],
+  );
+  expect(await replay(site, library, { choices: { states: route } })).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#go", "#skip"]);
+});
+
+it("takes by its methods' controls a method choice of its words that offers fewer methods, where another login's identifier led straight to a code", async () => {
+  const offered: Screen = { path: "/method", boxes: [], buttons: ["#text-me", "#call-me"], texts: ["~ it's you"], labels: ["~ me", "~ me"] };
+  const methods = [
+    { method: "sms" as const, selector: "#text-me" },
+    { method: "call" as const, selector: "#call-me" },
+  ];
+  const identifier = { fingerprint: arrival(emailScreen), step: stepAt("/sign-in", [email], "#continue") };
+  const verify = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  const library = libraryOf([identifier, verify], [identifier, { fingerprint: arrival(offered), step: stepAt("/method", [], "#text-me", { methods }) }, verify]);
+  const site = scriptedSite({ start: emailScreen, method: { ...offered, buttons: ["#text-me"], labels: ["~ me"] }, code: codeScreen }, (at, clicked) =>
+    at === "start" ? "method" : clicked === "#text-me" ? "code" : "home",
+  );
+  expect(await replay(site, library, { hostMethod: "sms" })).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#continue", "#text-me", "#verify"]);
+});
