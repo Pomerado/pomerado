@@ -1214,7 +1214,10 @@ const withoutPopup = <S extends { readonly popup?: unknown }>({ popup: _popup, .
  * the pop-up, as a host's check of a pop-up's steps in the main tab moves them, with that state
  * and its controls as they show there, on its own origin (`shownOn`); else none, the state's
  * refusal kept as `popup_missing`. Only once in a replay (`mainTab`), as the one rule looks
- * (`ownControls`).
+ * (`ownControls`). Never where a state would stay in a pop-up, such as one the pop-up reached on
+ * another origin, which the main tab never shows in one; nor in a value-free replay, which a host
+ * runs to tell whether the recorded steps themselves start where its runs start: a replay of the
+ * recipe alone never moves them, so a check that found them only so passes steps it never finds.
  */
 const inMainTab = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1232,7 +1235,10 @@ const inMainTab = <E extends YieldableError, V extends string, L extends Autofil
     );
     const moved = states[library.states.indexOf(state)] as StateEntry;
     const { refused } = run;
-    const inspection = yield* shownOn(run, moved, resolved(run, moved.step));
+    const inspection =
+      run.replay.valueFree || states.some((other) => other.step.popup !== undefined)
+        ? "popup_missing"
+        : yield* shownOn(run, moved, resolved(run, moved.step));
     if (typeof inspection !== "string")
       return { state: moved, inspection, library: { ...library, states } };
     // Why the state was not the page stays that no pop-up opened.
