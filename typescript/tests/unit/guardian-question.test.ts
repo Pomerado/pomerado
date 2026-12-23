@@ -11,7 +11,7 @@ import {
   guardianExecutionPolicy,
   nativeExecutionEnvironment,
 } from "../../src/guardian/execution-policy.js";
-import { ownerNamedOrigins } from "../../src/guardian/owner-named-origins.js";
+import { namedAddresses, ownerNamedOrigins } from "../../src/guardian/owner-named-origins.js";
 import { answersForReview, questionForReview } from "../../src/guardian/question.js";
 import type { PendingQuestion } from "../../src/guardian/question.js";
 import { ReviewFailure, makeGuardian } from "../../src/guardian/review.js";
@@ -1387,4 +1387,24 @@ it("takes a yes back on a later no that also holds another address", () => {
       [warned, true],
     ]),
   ).toStrictEqual([httpForm]);
+});
+
+// A host that looks up where a named address leads reads it with this, so the two must agree.
+it.each([
+  ["http://forms.example.net:8080는 암호화", "forms.example.net"],
+  ["http://forms.example.net:8080は暗号化", "forms.example.net"],
+  ["http://forms.example.net未加密", "forms.example.net"],
+  ["http://forms.example.net/new는", "forms.example.net"],
+  ["“http://forms.example.net”", "forms.example.net"],
+  ["「http://forms.example.net」", "forms.example.net"],
+  ["**http://forms.example.net**", "forms.example.net"],
+  ["http://forms.example.net—not encrypted", "forms.example.net"],
+  ["http://forms.example.net。", "forms.example.net"],
+  ["HTTP://Forms.Example.NET, please", "forms.example.net"],
+  ["http://www.abc株式会社.jp/form", new URL("http://www.abc株式会社.jp").hostname],
+  ["http://bank.example.org@evil.example.net", "evil.example.net"],
+  ["http://:bank.example.org@evil.example.net", "evil.example.net"],
+  [`http://forms.example.net/${".".repeat(200_000)}x`, "forms.example.net"],
+] as const)("reads the address in %.60s", (text, host) => {
+  expect(namedAddresses(text).map(({ url }) => url.hostname)).toStrictEqual([host]);
 });

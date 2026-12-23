@@ -8,19 +8,22 @@ import type { PendingExecution } from "./review.js";
  * at a space, bold, a quote, bracket, dash or full-width punctuation, and at Chinese, Japanese or
  * Korean text that follows an ASCII ending or a port directly, as a particle does. An
  * internationalized name keeps its own letters. `asWritten` is whether the host reads as `URL`
- * parsed it: false for one another alphabet spells, and for a name before an @.
+ * parsed it: false for one another alphabet spells, and for a name before an @. A host that checks
+ * where a named address leads reads it with this, so it checks each one `ownerNamedOrigins` counts.
  */
-const addressesIn = (text: string) =>
+export const namedAddresses = (
+  text: string,
+): readonly { readonly url: URL; readonly asWritten: boolean }[] =>
   [
     ...text.matchAll(/https?:\/\/[^\s"'`<>*\p{Pi}\p{Pf}\p{Ps}\p{Pe}–—…、。，：；！？]+/giu),
   ].flatMap(([match]) => {
     const address = match
       .replace(
-        /^(https?:\/\/[^/?#@]*(?:\.[a-z]{2,}|:\d+))[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}][^.@]*$/iu,
+        /^(https?:\/\/[^/?#@]{0,255}(?:\.[a-z]{2,}|:\d+))[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}][^.@]*$/iu,
         "$1",
       )
-      // Sentence punctuation after a URL is not part of it.
-      .replace(/[.,;:!?]+$/u, "");
+      // Sentence punctuation after a URL is not part of it. Tried once a run, so a long one is quick.
+      .replace(/(?<![.,;:!?])[.,;:!?]+$/u, "");
     const url = URL.parse(address);
     if (url === null) return [];
     const host = /^https?:\/\/([^:/?#\\@]*)(?=[:/?#]|$)/iu.exec(address)?.[1]?.toLowerCase();
@@ -37,7 +40,7 @@ const confirmedHttpAddresses = (answered: readonly AnsweredQuestion[]): readonly
   const confirmed = new Map<string, URL>();
   for (const { question, answer } of answered) {
     if (typeof answer !== "object" || !("confirmed" in answer)) continue;
-    const addresses = addressesIn(question);
+    const addresses = namedAddresses(question);
     const [first] = addresses;
     if (!answer.confirmed) for (const { url } of addresses) confirmed.delete(url.origin);
     else if (
@@ -94,9 +97,9 @@ export const ownerNamedOrigins = (
   };
   const named = new Set<string>();
   for (const url of [
-    ...addressesIn(requestedIntent).map(({ url }) => url),
+    ...namedAddresses(requestedIntent).map(({ url }) => url),
     ...answered
-      .flatMap(addressesIn)
+      .flatMap(namedAddresses)
       .flatMap(({ url }) => (url.protocol === "https:" ? [url] : [])),
     ...confirmedHttpAddresses(answeredQuestions),
   ])
