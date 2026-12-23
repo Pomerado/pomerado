@@ -974,9 +974,9 @@ const sameAddress = (a: string, b: string) => {
 /** Whether a page is at a recorded step's page, as a state told by its control is (`addresses`). */
 type At = (page: string, step: AutofillRecipeStep) => boolean;
 /**
- * The ways a page is at a state's recorded page, in the order a state told by its control is
- * looked for: the same host and path, as first; then as the recipe replay tells a recorded
- * screen's page (`matchesRecorded`), a segment recorded `*` (`anySegments`) taking any, a trailing
+ * The ways a page is at a state's recorded page, for one the one rule tells that types nothing
+ * (`ownControls`): the same host and path; or as the recipe replay tells a recorded screen's page
+ * (`matchesRecorded`), a segment recorded `*` (`anySegments`) taking any, a trailing
  * slash but the root's dropped from both, and a workspace step's path on the workspace origin this
  * replay knows, or while it knows none one that passes its gates.
  */
@@ -990,38 +990,41 @@ const addresses = <E extends YieldableError, V extends string, L extends Autofil
 const hashless = (url: string) => URL.parse(url)?.hash === "";
 
 /**
- * The one rule: where no known state has the page's whole look, the known state the page is by its
- * own controls, as the recipe replay finds a recorded screen. Its own boxes are the page's empty
- * boxes, paired by place (`sameBoxes`), a box the page shows filled counting as its own where its
- * step types it, so the page shows no other empty box it would leave unfilled; on its recorded
+ * The one rule: where no known state of the page's whole look shows, the known state the page is by
+ * its own controls, as the recipe replay finds a recorded screen. Its own boxes are the page's
+ * empty boxes, paired by place (`sameBoxes`), a box the page shows filled counting as its own where
+ * its step types it, so the page shows no other empty box it would leave unfilled; on its recorded
  * site, in a frame of the page its origin rule admits (`readsOn`) too, or for a pop-up's, once, in
  * the main tab (`inMainTab`); its own controls show, one match each on its recorded origin
- * (`controlsOf`); and its page, as the inspection read it, is its recorded page (`addresses`),
- * neither with a hash. Several are taken in the order this login takes states (`ranked`): where its
- * own route holds one that fits, only the route's, else first one the state just acted in led to,
- * then the most recently learned, the page's exact look only breaking a tie. Where a state a first
- * choice holds back fits (`firstChoice`), the page is that choice's, and only it may be taken. None
- * is a state `among` leaves out, nor one the login may not take (`forLogin`), nor one whose
- * question this replay answered (`askedBefore`), nor one with no control of its own, as an approval
- * or hand-off that waits, told by its look alone, nor a press with a lasting effect (`choice`).
- * Nothing goes out twice: one acted in that came back is never taken, but `returned` where none
- * other is the page (`returnedTo`), unless a sign-in learned it after the state just acted in
- * (`learnedNext`), and the state just acted in that did not come back still stands; nor one that
- * types again a password or identifier that went out (`typesSent`); a press alone only where its
- * press has the site send nothing the library knows of (`sendsOnPress`), never one that presses the
- * control of the state just acted in, and once anything may have gone out, none while a control
- * that state pressed, its submit or a method, still shows, as another state's selector may name
- * that same control; a method choice only before this replay picked a method, never right after a
- * method choice nor one acted in; an approval or hand-off only one the state just acted in led to
- * that this login takes (`ownApproval`); and after a press that may have had the site send a code
- * or link (`sent`), never one that takes no code whose own press may have it send another. With
- * `alone`, as for a look-alike learned after the state just acted in whose page stands
- * (`learnedNext`, which judges its press), one that types only where it allows typing, and a press
- * alone only where it allows pressing, `routed` only one the login's own route holds right after
- * that state (`routeNext`). Its refusals count for nothing, so a page no state is still ends as an
- * unknown state; why each state that fits was not taken is noted (`checks`). One taken on the page
- * with its filled boxes counted empty comes with that page (`observed`), so what its step types
- * there stands as typed (`standingFingerprint`).
+ * (`controlsOf`); and, for one that types nothing, which only its address tells from another, its
+ * page, as the inspection read it, is its recorded page (`addresses`), neither with a hash, but for
+ * a look-alike learned after the state just acted in (`alone`). Several are taken in the order this
+ * login takes states (`ranked`): where its own route holds one whose own boxes the page shows,
+ * though what follows keeps it from being taken, only the route's, else first one the state just
+ * acted in led to, then the most recently learned, the page's exact look only breaking a tie. Where
+ * a state a first choice holds back fits (`firstChoice`), the page is that choice's, and only it
+ * may be taken. None is a state `among` leaves out, nor one the login may not take (`forLogin`),
+ * nor one whose question this replay answered (`askedBefore`), nor one with no control of its own,
+ * as an approval or hand-off that waits, told by its look alone, nor a press with a lasting effect
+ * (`choice`). Nothing goes out twice: one acted in that came back, its controls shown at its page,
+ * is never taken, but `returned` where none other is the page (`returnedTo`), unless a sign-in
+ * learned it after the state just acted in (`learnedNext`), and the state just acted in that did
+ * not come back still stands; nor one that types again a password or identifier that went out
+ * (`typesSent`); a press alone only where its press has the site send nothing the library knows of
+ * (`sendsOnPress`), never one that presses the control of the state just acted in, and once
+ * anything may have gone out, no press alone nor method choice while a control that state pressed,
+ * its submit or a method, still shows, as another state's selector may name that same control; a
+ * method choice only before this replay picked a method, never right after a method choice nor one
+ * acted in; an approval or hand-off only one the state just acted in led to that this login takes
+ * (`ownApproval`); and after a press that may have had the site send a code or link (`sent`), never
+ * one that takes no code whose own press may have it send another. With `alone`, as for a
+ * look-alike learned after the state just acted in whose page stands (`learnedNext`, which judges
+ * its press), one that types only where it allows typing, and a press alone only where it allows
+ * pressing, `routed` only one the login's own route holds right after that state (`routeNext`). Its
+ * refusals count for nothing, so a page no state is still ends as an unknown state; why each state
+ * that fits was not taken is noted (`checks`). One taken on the page with its filled boxes counted
+ * empty comes with that page (`observed`), so what its step types there stands as typed
+ * (`standingFingerprint`).
  */
 const ownControls = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1060,14 +1063,20 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
       if (inPopup(run, state) || sameBoxes(own, fingerprint, true)) return fingerprint;
       return filled.length > 0 && typesFilled(state) && sameBoxes(own, emptied, true) ? emptied : undefined;
     };
+    const typesNothing = (state: StateEntry) => resolved(run, state.step).fields.length === 0;
     const pressesAlone = (state: StateEntry) =>
-      resolved(run, state.step).fields.length === 0 &&
-      state.step.methods === undefined &&
-      state.step.approval === undefined;
+      typesNothing(state) && state.step.methods === undefined && state.step.approval === undefined;
+    // A press alone or a method choice, either of which may press a control another state pressed.
+    const pressesOnly = (state: StateEntry) => typesNothing(state) && state.step.approval === undefined;
+    // The states whose own boxes the page shows, before what keeps any from being taken: where the
+    // login's own route holds one, no other login's of that look is taken in its place (`ranked`).
+    const onPage = run.input.library.states.filter((state) => {
+      const { step } = state;
+      const controls = !typesNothing(state) || step.submit !== undefined || step.methods !== undefined;
+      return controls && among(state) && forLogin(run, state) && boxesOn(state) !== undefined;
+    });
     const fits = (state: StateEntry) => {
       const { step } = state;
-      const controls = resolved(run, step).fields.length > 0 || step.submit !== undefined || step.methods !== undefined;
-      if (!controls || !among(state) || !forLogin(run, state)) return false;
       if (step.approval !== undefined) return ownApproval(run, next, state) && !run.visited.includes(state.key);
       if (step.methods !== undefined)
         return (
@@ -1085,7 +1094,7 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
         );
       return (alone?.typing ?? true) && !(sending && !takesCodeIn(run, state) && sendsOnPress(run, state));
     };
-    const fit = run.input.library.states.filter((state) => fits(state) && boxesOn(state) !== undefined);
+    const fit = onPage.filter(fits);
     // Where a state a first choice holds back fits, the page is that choice's: only it may be taken.
     const choices = fit.flatMap((state) => {
       const first = firstChoice(run, state, after, waited);
@@ -1094,28 +1103,24 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
     });
     const fitting = choices.length === 0 ? fit : fit.filter((state) => choices.includes(state));
     let pressedShows = false;
-    if (alone === undefined && after !== undefined && gone && fitting.some(pressesAlone))
+    if (alone === undefined && after !== undefined && gone && fitting.some(pressesOnly))
       for (const pressed of [after.step.submit, ...(after.step.methods ?? []).map((option) => option.selector)])
         if (pressed !== undefined && !("outcome" in (yield* run.input.hooks.inspect({ fields: [], submit: pressed }))))
           pressedShows = true;
     const learned = learnedNext(run, after);
     let returned: StateEntry | undefined;
-    for (const state of ranked(run, fitting, (other) => fitting.includes(other), next, fingerprint)) {
-      if (pressedShows && pressesAlone(state)) continue;
-      if (!learned.includes(state) && (yield* returnedTo(run, state))) {
-        returned ??= state;
-        run.checks.set(state.key, "returned");
-        continue;
-      }
-      // The state just acted in, where it did not come back, still stands: it is never taken again.
-      if (state === after || typesSent(run, state)) continue;
+    for (const state of ranked(run, fitting, (other) => onPage.includes(other), next, fingerprint)) {
+      if (pressedShows && pressesOnly(state)) continue;
       const shown = yield* controlsOf(run, state, fingerprint, inMain(state));
       if (shown === undefined || askedBefore(run, shown.inspection)) continue;
       const { inspection } = shown;
       const taken = shown.state;
-      // The live address as the inspection read it, whose hash a host's marker check may leave out.
+      // One that types nothing is told from another only by its address: the live address as the
+      // inspection read it, whose hash a host's marker check may leave out.
       const at =
         readsOn(fingerprint, state) ||
+        !typesNothing(state) ||
+        alone !== undefined ||
         (inspection.url !== undefined &&
           hashless(inspection.url) &&
           hashless(URL.parse(taken.step.page, inspection.page)?.href ?? "") &&
@@ -1124,6 +1129,13 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
         run.checks.set(state.key, "address");
         continue;
       }
+      if (!learned.includes(state) && (yield* returnedTo(run, state))) {
+        returned ??= state;
+        run.checks.set(state.key, "returned");
+        continue;
+      }
+      // The state just acted in, where it did not come back, still stands: it is never taken again.
+      if (state === after || typesSent(run, state)) continue;
       if ("library" in shown) {
         run.input = { ...run.input, library: shown.library };
         run.mainTab = true;
@@ -1400,8 +1412,8 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
       if (row !== undefined) return row;
     }
     // A page with the look of a state the login may take that a first choice holds back
-    // (`firstChoice`) is that choice's alone: at the step wait, where its control shows, and else
-    // a page no state is, never that state's or another's by its own controls.
+    // (`firstChoice`) is that choice's alone: at the step wait, where its control shows, and where
+    // it never showed a page no state is, never that state's or another's by its own controls.
     const choice = states
       .filter((state) => sameFingerprint(state, fingerprint) && forLogin(run, state))
       .map((state) => firstChoice(run, state, after, waited))
@@ -1409,9 +1421,8 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     if (choice !== undefined) {
       if (!waited) return refused;
       const shown = yield* shownOn(run, choice, resolved(run, choice.step));
-      return typeof shown === "string"
-        ? ownStateNotShown
-        : ({ state: choice, inspection: shown, by: "choice" } satisfies Shown);
+      if (typeof shown === "string") return shown === "not_found" ? ownStateNotShown : shown;
+      return { state: choice, inspection: shown, by: "choice" } satisfies Shown;
     }
     // Where the login's own route left other logins' states of the page's look out, none of its
     // own showing is a page it does not know, for a repair of its own to go on from, unless the
@@ -2008,7 +2019,10 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           // and at the step wait, as a whole look may still draw.
           const loose = capped || (at - held.since >= Math.max(quiet.quietMs, landingSettleMs) && ownRead !== text);
           if (loose) ownRead = text;
-          const shown = yield* matchState(run, shape, after, acted?.acted, loose, capped, acted?.sends === true, read);
+          // While the state just acted in stands, the page is that state, never another by its own
+          // controls but a look-alike learned after it (below).
+          const byRule = stood ? undefined : read;
+          const shown = yield* matchState(run, shape, after, acted?.acted, loose, capped, acted?.sends === true, byRule);
           refused = typeof shown === "object" ? undefined : shown;
           if (typeof shown === "object") {
             // A known state on a host this login may not type on ends it at once, as at a recipe

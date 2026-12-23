@@ -5255,3 +5255,65 @@ it("signs in at once on a page with a box no state knows where the marker's full
   expect(ended).toMatchObject({ outcome: "signed_in", loginProved: true });
   expect(endedAt - (at.get("#go") ?? 0)).toBeLessThan(2_000);
 });
+
+it("never takes by its own controls a method choice whose control the press just made still shows, so the site sends no second code", async () => {
+  // The page after the press that has a code sent rewords itself and keeps that control to send
+  // again; another sign-in's method choice, of another look, names that same control.
+  const sendPage: Screen = { path: "/send", boxes: [], buttons: ["#send"], texts: ["we will text you a code"], labels: ["~ ~"] };
+  const choosePage: Screen = { ...sendPage, buttons: ["#send", "#call"], texts: ["choose how to get your code"], labels: ["~ ~", "~ ~"] };
+  const resend: Screen = { ...sendPage, texts: ["code sent. did not get it?"] };
+  const send = { fingerprint: arrival(sendPage), step: stepAt("/send", [], "#send") };
+  const methods = [{ method: "sms", selector: "#send" }, { method: "call", selector: "#call" }] as const;
+  const choose = { fingerprint: arrival(choosePage), step: stepAt("/send", [], "#send", { methods }) };
+  const verify = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  const library = libraryOf([emailState, send, verify], [emailState, choose, verify]);
+  const route = library.states.filter((state) => state.step.methods === undefined).map((state) => state.key);
+  for (const choices of [{ states: route }, undefined]) {
+    let sends = 0;
+    const site = scriptedSite({ start: emailScreen, send: sendPage, resend }, (_at, clicked) =>
+      clicked === "#continue" ? "send" : clicked === "#send" ? (++sends, "resend") : undefined,
+    );
+    const ended = await replay(site, library, { hostMethod: "sms", ...(choices === undefined ? {} : { choices }) });
+    expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+    expect(site.clicks).toEqual(["#continue", "#send"]);
+    expect(sends).toBe(1);
+  }
+});
+
+it("never takes by its own controls another login's state of a look the login's own route holds, though its own may not be taken there", async () => {
+  // The login's own press, which may have a code sent, was renamed; another login's press of that
+  // look goes to a password.
+  const recorded: Screen = { path: "/next", boxes: [], buttons: ["#send-code", "#use-password"], texts: ["how do you want to sign in"], labels: ["~ ~", "~ ~"] };
+  const own = { fingerprint: arrival(recorded), step: stepAt("/next", [], "#send-code") };
+  const other = { fingerprint: arrival(recorded), step: stepAt("/next", [], "#use-password") };
+  const verify = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  const typed = { fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") };
+  const library = libraryOf([emailState, own, verify], [emailState, other, typed]);
+  const route = [emailState, own, verify].map(
+    (state) => library.states.find((known) => known.step.page === state.step.page && known.step.submit === state.step.submit)?.key ?? "",
+  );
+  const site = scriptedSite({ start: emailScreen, next: { ...recorded, buttons: ["#send-sms", "#use-password"] }, password: passwordScreen }, (_at, clicked) =>
+    clicked === "#continue" ? "next" : clicked === "#use-password" ? "password" : clicked === "#go" ? "home" : undefined,
+  );
+  expect(await replay(site, library, { choices: { states: route } })).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(site.clicks).toEqual(["#continue"]);
+  expect(site.fills).toEqual(["email"]);
+});
+
+it("asks for another code where the site refused one, though another sign-in's code state has the code box, and ends where it says the account is locked", async () => {
+  const sent = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  const called = { fingerprint: arrival(codeScreen, "we called you"), step: stepAt("/verify", [code], "#verify") };
+  const library = libraryOf([emailState, sent], [called]);
+  const refused: Screen = { ...codeScreen, texts: ["that code did not work"] };
+  for (const siteAnswer of [undefined, "locked" as const]) {
+    let verifies = 0;
+    const site = scriptedSite({ start: emailScreen, code: codeScreen, refused }, (_at, clicked) =>
+      clicked === "#continue" ? "code" : clicked === "#verify" ? (++verifies === 1 ? "refused" : "home") : undefined,
+    );
+    const ended = await replay(site, library, { stepWaitMs: 1_500, ...(siteAnswer === undefined ? {} : { siteAnswer }) });
+    if (siteAnswer === undefined) {
+      expect(ended).toMatchObject({ outcome: "signed_in" });
+      expect(ended.asked).toEqual(["code", "code"]);
+    } else expect(ended).toMatchObject({ outcome: "unclear", reason: "account_locked" });
+  }
+});
