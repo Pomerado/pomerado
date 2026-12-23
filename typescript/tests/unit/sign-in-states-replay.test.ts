@@ -5317,3 +5317,40 @@ it("asks for another code where the site refused one, though another sign-in's c
     } else expect(ended).toMatchObject({ outcome: "unclear", reason: "account_locked" });
   }
 });
+
+it("never takes by its own controls a method choice whose pick may have the site send again after a press that may have sent", async () => {
+  // The page after the press that has a link sent shows a resend control that another sign-in's
+  // method choice, of another look, names for its text.
+  const sendPage: Screen = { path: "/send", boxes: [], buttons: ["#send"], texts: ["we will email you a link"], labels: ["~ ~"] };
+  const choosePage: Screen = { ...sendPage, buttons: ["#resend", "#call"], texts: ["choose how to get your link"], labels: ["~ ~", "~ ~"] };
+  const sentPage: Screen = { ...sendPage, buttons: ["#resend"], texts: ["check your email"], labels: ["~"] };
+  const methods = [{ method: "sms", selector: "#resend" }, { method: "call", selector: "#call" }] as const;
+  const choose = { fingerprint: arrival(choosePage), step: stepAt("/send", [], "#resend", { methods }) };
+  const verify = { fingerprint: arrival(codeScreen), step: stepAt("/verify", [code], "#verify") };
+  const library = libraryOf([emailState, { fingerprint: arrival(sendPage), step: stepAt("/send", [], "#send") }, verify], [emailState, choose, verify]);
+  const route = library.states.filter((state) => state.step.methods === undefined).map((state) => state.key);
+  let sends = 0;
+  const site = scriptedSite({ start: emailScreen, send: sendPage, sent: sentPage }, (_at, clicked) =>
+    clicked === "#continue" ? "send" : clicked === "#send" || clicked === "#resend" ? (++sends, "sent") : undefined,
+  );
+  expect(await replay(site, library, { hostMethod: "sms", choices: { states: route } })).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
+  expect(site.clicks).toEqual(["#continue", "#send"]);
+  expect(sends).toBe(1);
+});
+
+it("takes by its own controls a reworded page with no box after the password, though the login's own route opens on a page with no box", async () => {
+  const stay: Screen = { path: "/stay", boxes: [], buttons: ["#yes", "#no"], texts: ["stay signed in"], labels: ["~", "~ now"] };
+  const stayState = { fingerprint: arrival(stay), step: stepAt("/stay", [], "#yes") };
+  const next: Readonly<Record<string, string>> = { "#log-in": "email", "#continue": "password", "#go": "stay", "#yes": "home" };
+  // The login's route opens on the storefront; a later sign-in learned the stay page after the password.
+  const library = libraryOf([storefrontState, typedEmail, typedPassword], [typedPassword, stayState]);
+  const route = [storefrontState, typedEmail, typedPassword].map(
+    (state) => library.states.find((known) => known.step.page === state.step.page && known.step.submit === state.step.submit)?.key ?? "",
+  );
+  const site = scriptedSite(
+    { start: storefront, email: emailScreen, password: passwordScreen, stay: { ...stay, texts: ["stay signed in on this browser"] } },
+    (_at, clicked) => next[clicked],
+  );
+  expect(await replay(site, library, { choices: { states: route } })).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["#log-in", "#continue", "#go", "#yes"]);
+});
