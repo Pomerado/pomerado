@@ -5072,6 +5072,65 @@ it("signs in through pop-up states in the main tab when no pop-up opens and thei
   }
 });
 
+// The main tab shows at `/sign-in` a pop-up's first screen recorded at `recordedAt`, while no pop-up
+// opens; other logins' sign-ins beside.
+const popupInMainTab = (
+  passwordOrigin: string,
+  recordedAt: string,
+  ...others: (readonly { readonly fingerprint: StateFingerprint; readonly step: AutofillRecipeStep }[])[]
+) => {
+  const library = libraryOf(
+    [
+      { fingerprint: { ...arrival(emailScreen), popup: true }, step: stepAt(recordedAt, [email], "#continue", { popup: { opener: "primary", origin } }) },
+      {
+        fingerprint: { ...arrival(passwordScreen), popup: true },
+        step: stepAt("/password", [password], "#go", { popup: { opener: "primary", origin: passwordOrigin } }),
+      },
+    ],
+    ...others,
+  );
+  const missing: AutofillRefusal = { outcome: "refused", reason: "popup_missing", target: "popup" };
+  const site = scriptedSite({ start: emailScreen, password: passwordScreen }, (_at, clicked) =>
+    clicked === "#continue" ? "password" : clicked === "#go" ? "home" : undefined,
+  );
+  const inPopup = (step: { readonly popup?: unknown }) => step.popup !== undefined;
+  const hooks: AutofillHooks<TestFailure> = {
+    ...site.hooks,
+    inspect: (step) => (inPopup(step) ? Effect.succeed(missing) : site.hooks.inspect(step)),
+    fill: (asked) => (inPopup(asked.step) ? Effect.succeed(missing) : site.hooks.fill(asked)),
+  };
+  return { library, site: { ...site, hooks }, fills: site.fills };
+};
+
+it("moves no pop-up state to the main tab in a value-free replay off the state's recorded page, typing nothing", async () => {
+  const { library, site, fills } = popupInMainTab(origin, "/popup/sign-in");
+  const events: Readonly<Record<string, unknown>>[] = [];
+  const ended = await replay(site, library, { valueFree: true, events });
+  expect(ended).toMatchObject({ outcome: "unsent", reason: "unknown_state", visited: [] });
+  expect(events).toContainEqual(
+    expect.objectContaining({ stage: "states_unmatched", checks: expect.arrayContaining([{ state: library.states[0]?.key, check: "popup_missing" }]) }),
+  );
+  expect(fills).toEqual([]);
+});
+
+it("moves no pop-up state to the main tab while one its sign-in goes on to would stay in a pop-up on another origin", async () => {
+  const other = "https://login.example.test";
+  const half = popupInMainTab(other, "/sign-in");
+  expect(await replay(half.site, half.library)).toMatchObject({ outcome: "unsent", reason: "unknown_state", visited: [] });
+  expect(half.fills).toEqual([]);
+  // Another login's pop-up on another origin, which this sign-in never goes on to, keeps nothing from moving.
+  const sso = { fingerprint: { ...arrival(combined), popup: true as const }, step: stepAt("/", [email, password], "#continue", { popup: { opener: "primary", origin: other } }) };
+  const whole = popupInMainTab(origin, "/sign-in", [sso]);
+  expect(await replay(whole.site, whole.library)).toMatchObject({ outcome: "signed_in" });
+  expect(whole.fills).toEqual(["email", "password"]);
+});
+
+it("moves pop-up states to the main tab in a value-free replay at the state's recorded page, stopping there for the login", async () => {
+  const { library, site, fills } = popupInMainTab(origin, "/sign-in");
+  expect(await replay(site, library, { valueFree: true })).toMatchObject({ outcome: "unsent", reason: "values_needed", visited: [library.states[0]?.key] });
+  expect(fills).toEqual([]);
+});
+
 // A known state's controls, a hand-off, a page drawn in phases and a value-free check get the waits
 // a recipe screen's wait gives them.
 
