@@ -141,6 +141,10 @@ describe("makeRunSecrets", () => {
     ["12.345.678/0001-95", "12345678000195"],
     ["12345678000195", "12.345.678%2F0001-95"],
     ["ES B12345678", "ESB12345678"],
+    ["ES B12345678", "B-12345678"],
+    ["ESB12345678", "B12345678"],
+    ["EIN 12-3456789", "id = 123456789;"],
+    ["12-3456789", "EIN: 123456789"],
     ["A&B-010101-XY1", "a&amp;b010101xy1"],
     ["12-345", "id = 12345;"],
   ])("keeps the billing tax ID %s out of a published file that writes %s", (typed, shown) => {
@@ -153,6 +157,11 @@ describe("makeRunSecrets", () => {
     const code = "const none = 0; if (1) return 'same'; // no, skip 2024 N/A";
     for (const answer of ["none", "no", "skip", "same", "N/A", "0", "1", "2024"])
       expect(publishable(withTaxId(answer), code)).toBe(true);
+    for (const answer of ["9".repeat(6_000), `1${"\u00f1".repeat(4_000)}`, `12345${" ".repeat(200)}67`])
+      expect(publishable(withTaxId(answer), answer)).toBe(true);
+    for (const answer of ["9".repeat(64), `1${"\u00f1".repeat(63)}`, `1${"&".repeat(100)}2345`])
+      expect(publishable(withTaxId(answer), answer)).toBe(false);
+    expect(publishable(withTaxId("ES12345"), "id = 12345;")).toBe(true);
     const short = withTaxId("12-345");
     for (const text of ["123456", "12.345", "x12345", "1.2345"])
       expect(publishable(short, text)).toBe(true);

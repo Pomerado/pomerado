@@ -10,9 +10,26 @@ const minimumLength = 5;
 const separableLength = 7;
 const lettersAndDigits = (value: string) => value.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
+/** Past either, an answer is no tax ID, and no pattern is built from it. */
+const maximumLength = 64;
+const maximumCharacters = 128;
+
 /** Whether an answer can be told from ordinary text: words such as `none` are no tax ID. */
-export const isTaxId = (answer: string) =>
-  /\p{Nd}/u.test(answer) && lettersAndDigits(answer) >= minimumLength;
+export const isTaxId = (answer: string) => {
+  if (answer.length > maximumCharacters || !/\p{Nd}/u.test(answer)) return false;
+  const length = lettersAndDigits(answer);
+  return length >= minimumLength && length <= maximumLength;
+};
+
+/**
+ * `value` without a word before it (`EIN 12-3456789`) or a two-letter country code
+ * (`ESB12345678`), which a site may leave off, where what is left is long enough to tell.
+ */
+const withoutPrefix = (value: string) =>
+  [/^\p{L}+[\s.:#]+/u, /^[A-Za-z]{2}[\s./_-]*/u].reduce((text, prefix) => {
+    const rest = text.replace(prefix, "");
+    return isTaxId(rest) && lettersAndDigits(rest) >= separableLength ? rest : text;
+  }, value);
 
 const separator = /[\s\u2010-\u2015\u2212./_+-]/u;
 const shownSeparator =
@@ -36,26 +53,44 @@ const spelled = (character: string) =>
         ...(character === "&" ? ["&amp;"] : []),
       ].join("|")})`;
 
-/**
- * Finds `value` in any letter case and with any separators or none. A digit at its edge never
- * matches inside a longer number.
- */
-export const taxIdPattern = (value: string): RegExp => {
-  const typed = Array.from(value.toWellFormed().trim());
-  const compact = typed.filter((character) => !separator.test(character));
+/** A pattern of `value`, whose digit at an edge never matches inside a longer number. */
+const patternOf = (value: string): RegExp => {
+  const typed = Array.from(value);
+  const bare = withoutPrefix(value);
+  const compact = Array.from(bare).filter((character) => !separator.test(character));
   const separable = lettersAndDigits(value) >= separableLength;
+  const between = `${shownSeparator}{0,3}`;
   const body = separable
-    ? compact.map(spelled).join(`${shownSeparator}{0,3}`)
+    ? compact.map(spelled).join(between)
     : [typed, compact].map((form) => form.map(spelled).join("")).join("|");
+  const prefix = value.slice(0, value.length - bare.length).match(/\p{L}/gu) ?? [];
   const adjoins = (edge: string | undefined) =>
     separable ? (/[0-9]/u.test(edge ?? "") ? "[0-9]" : undefined) : "[\\p{L}\\p{M}\\p{N}]";
   const before = adjoins(compact.at(0));
   const after = adjoins(compact.at(-1));
-  return new RegExp(
+  const starts = [
+    ...(prefix.length === 0 ? [] : [prefix.map((letter) => spelled(letter) + between).join("")]),
     // A percent escape's own digits are none of the number's.
-    `${before === undefined ? "" : `(?:(?<!${before})|(?<=%[0-9a-f]{2}))`}(?:${body})${
-      after === undefined ? "" : `(?!${after})`
-    }`,
+    ...(before === undefined ? [""] : [`(?<!${before})`, "(?<=%[0-9a-f]{2})"]),
+  ];
+  return new RegExp(
+    `(?:${starts.join("|")})(?:${body})${after === undefined ? "" : `(?!${after})`}`,
     "giu",
   );
+};
+
+const nothing = () => /(?!)/gu;
+/**
+ * Finds the tax ID `value` in any letter case, with any separators or none, and with or without
+ * what `withoutPrefix` drops. It never throws, since every live job's log lines are read with it and
+ * a pattern's error names its text: for a value that is no tax ID it finds nothing.
+ */
+export const taxIdPattern = (value: string): RegExp => {
+  if (!isTaxId(value)) return nothing();
+  try {
+    return patternOf(value.toWellFormed().trim());
+    // error-reporting-allow: parse-predicate the engine's error quotes the value, whose exact forms are matched without the pattern
+  } catch {
+    return nothing();
+  }
 };
