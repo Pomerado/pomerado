@@ -1097,6 +1097,40 @@ it("runs a failure the host retries once more, and a pass there counts neither w
   expect(retired[0]).not.toHaveProperty("clearedBy");
 });
 
+// The host runs a case once more only once per source: failing again there counts, and a pass on
+// the minter's own run after that is flaky as before.
+it("runs a failure the host retries once per source, then counts it as any other", async () => {
+  const { host, batches } = liveTestHost((batch) =>
+    batch === 0 || batch === 2 ? { "other-store": emptyList } : {},
+  );
+  let root = "";
+  const runs = [0, 1, 2].map((index) => call("live_tests", runAll, `run_${index}`));
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 0)
+        await writeWorkspace(root, {
+          "src/tool.ts": toolSource,
+          "test/cases.json": otherStore("result"),
+        });
+      return runs[index] ?? prose();
+    },
+    {
+      liveTests: { ...host, retriesFailure: () => true },
+      deadline: Deadline.after(30 * 60_000),
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await f.run();
+  expect(batches).toHaveLength(4);
+  const instructions = runs.map((_run, index) =>
+    String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
+  );
+  expect(instructions[0]).toMatch(/^Every case passes/);
+  expect(instructions[1]).toMatch(/^Fix the code/);
+  expect(instructions[2]).toContain("other-store failed on this same source");
+});
+
 const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
 const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
 

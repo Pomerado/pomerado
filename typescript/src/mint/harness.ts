@@ -6348,6 +6348,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * reruns never send it again until the case changes or a later batch Guardian allows runs it.
        */
       const deniedLiveTestCases = new Set<string>();
+      /** Each case the host ran again by itself (`retriesFailure`), by version, case and source. */
+      const hostRetriedCases = new Set<string>();
       const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
         `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
       /**
@@ -6455,7 +6457,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const runLiveTests = (
         request: LiveTestsRequest,
         rerun?: { readonly deadlineAt: number; readonly retry?: true },
-      ) =>
+      ): Effect.Effect<string, MintFailure> =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
           if (host === undefined) return yield* new MintFailure({ code: "Unavailable" });
@@ -6811,9 +6813,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 );
                 for (const dropped of ofVersion.slice(0, Math.max(0, ofVersion.length - maximumBatchCases)))
                   liveTestReplaced.splice(liveTestReplaced.indexOf(dropped), 1);
-              } else if (!siteBlocked && liveTestReplaced[kept]?.siteBlocked === true)
-                // The same failure, retired as siteBlocked, counts once the case also failed in a
-                // batch the site did not block, then passed again or changed: that retirement wins.
+              } else if (
+                !siteBlocked &&
+                rerun?.retry !== true &&
+                (liveTestReplaced[kept]?.siteBlocked === true ||
+                  liveTestReplaced[kept]?.hostRetried === true)
+              )
+                // The same failure, retired as siteBlocked or hostRetried, counts once the case
+                // also failed in a batch the site did not block, then passed again on a run that
+                // was not the host's retry, or changed: that retirement wins.
                 liveTestReplaced[kept] = retirement;
             }
             records.set(run.id, {
@@ -6880,6 +6888,28 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               correlation: dependencies.reportCorrelation ?? "process",
             },
           );
+          // A case of the minter's batch the host retries that failed here, on the source it ran,
+          // in a batch no site block touched, runs once more as the host's own before the minter
+          // hears of it, once per version, case and source: a pass there holds nothing, and a
+          // second failure counts.
+          const retried = judgedRuns.filter(
+            ({ testCase, judged }) =>
+              rerun === undefined &&
+              !blockedBatch &&
+              sourceDigest === digest &&
+              judged.verdict === "fail" &&
+              !hostRetriedCases.has(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`) &&
+              host.retriesFailure?.({ input: testCase.input }) === true,
+          );
+          for (const { testCase } of retried)
+            hostRetriedCases.add(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`);
+          if (retried.length > 0)
+            yield* Effect.ignore(
+              runLiveTests(
+                { ...request, cases: retried.map(({ testCase }) => testCase.id) },
+                { deadlineAt: Number.POSITIVE_INFINITY, retry: true },
+              ),
+            );
           return JSON.stringify({
             status: "ran",
             ...(result.reviewId === undefined ? {} : { reviewId: result.reviewId }),
@@ -9741,40 +9771,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           show: request.cases ?? [],
                         }),
                       );
-                    const answer = yield* runLiveTests(request);
-                    // Each case the host retries (`retriesFailure`) that failed in this batch, on
-                    // the source it ran, in a batch no site block touched, runs once more before
-                    // the minter hears of it: a pass there holds nothing, a second failure counts.
-                    const ran: unknown = JSON.parse(answer);
-                    const read = yield* readCasesFile;
-                    const ids = Either.isRight(read) ? read.right.cases.map(({ id }) => id) : [];
-                    const digest = yield* stepDigest(request.entrypoint);
-                    const retried = [...recordsFor(request.entrypoint).values()]
-                      .filter(
-                        (record) =>
-                          (request.cases ?? ids).includes(record.id) &&
-                          record.verdict === "fail" &&
-                          record.blockedBatch !== true &&
-                          record.sourceDigest === digest &&
-                          record.input !== undefined &&
-                          dependencies.liveTests?.retriesFailure?.({ input: record.input }) === true,
-                      )
-                      .map((record) => record.id);
-                    if (retried.length === 0 || Reflect.get(Object(ran), "status") !== "ran")
-                      return answer;
-                    yield* Effect.ignore(
-                      runLiveTests(
-                        { ...request, cases: retried },
-                        { deadlineAt: Number.POSITIVE_INFINITY, retry: true },
-                      ),
-                    );
-                    return JSON.stringify({
-                      ...Object(ran),
-                      ...(yield* liveTestPlanView(
-                        request.entrypoint,
-                        request.cases === null ? {} : { ran: request.cases },
-                      )),
-                    });
+                    return yield* runLiveTests(request);
                   }),
                 ),
             }),
