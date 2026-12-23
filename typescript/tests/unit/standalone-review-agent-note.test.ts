@@ -5,6 +5,7 @@ import type { ModelProvider, ModelRequest } from "@openai/agents";
 import { Effect } from "effect";
 import { afterEach, expect, it } from "vitest";
 import { localRuntimeAssets } from "../../src/execution/local-runtime-assets.js";
+import { ownerNamedOrigins } from "../../src/guardian/owner-named-origins.js";
 import { makeRunSecrets } from "../../src/inputs/secrets.js";
 import { requestContext } from "../../src/standalone/request-context.js";
 import type { StandaloneSession } from "../../src/standalone/session.js";
@@ -218,4 +219,66 @@ it("tells an execution review the session is signed in once a sign-in is verifie
   expect(reviews[0]?.trusted_authority.ownerNamedOrigins).toEqual(["http://www.example.com"]);
   expect(reviews[1]?.trusted_execution_context.session).toBe("signed_in");
   expect(reviews[1]?.trusted_authority).not.toHaveProperty("ownerNamedOrigins");
+});
+
+// The local host keeps one answer per prompt, so a prompt answered again has to move to the end, or
+// an older yes to another prompt reads as the later answer.
+it("reads the owner's latest answer about an http address, whichever prompt it answered", async () => {
+  const secrets = makeRunSecrets();
+  const session = {
+    options: { ask: () => Effect.die("unused"), guardianProvider: allowing().provider },
+    policy: "{{ tenant_policy_config }}",
+    secrets,
+    trustedSources: new Map(await Effect.runPromise(localRuntimeAssets)),
+    projection: {
+      text: (value: string) => Effect.sync(() => secrets.redact(value)),
+      json: (value: unknown) => Effect.succeed(value),
+      source: (_path: string, value: string) => Effect.succeed(value),
+    },
+    browser: { execute: () => Effect.void },
+  } as unknown as StandaloneSession;
+  const form = "http://forms.example.net:8080";
+  const [first, second] = [`${form} is not encrypted. Send anyway?`, `Send to ${form} unencrypted?`];
+  const namedAfter = (answers: readonly (readonly [prompt: string, confirmed: boolean])[]) =>
+    Effect.runPromise(
+      requestContext(session, {
+        intent: "Send my form",
+        url: "https://www.example.com/",
+        effect: "read",
+      }).pipe(
+        Effect.flatMap((context) =>
+          Effect.forEach(answers, ([prompt, confirmed]) =>
+            context.answered(
+              {
+                id: "7f3b8d0a-4c5e-4a91-9d2c-3e4f5a6b7c8d",
+                source: "agent",
+                questions: [{ id: "send", type: "confirm", prompt }],
+              },
+              { send: { type: "confirm", value: { confirmed } } },
+            ),
+          ).pipe(
+            Effect.map(() =>
+              ownerNamedOrigins({
+                answeredQuestions: context.answeredQuestions,
+                allowedOrigins: ["https://www.example.com"],
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  expect(
+    await namedAfter([
+      [first, false],
+      [second, true],
+      [first, false],
+    ]),
+  ).toEqual([]);
+  expect(
+    await namedAfter([
+      [first, true],
+      [second, false],
+      [first, true],
+    ]),
+  ).toEqual([form]);
 });

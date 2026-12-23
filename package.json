@@ -256,6 +256,11 @@
       "import": "./dist/typescript/src/guardian/openai.js",
       "default": "./dist/typescript/src/guardian/openai.js"
     },
+    "./core/guardian/owner-named-origins": {
+      "types": "./dist/typescript/src/guardian/owner-named-origins.d.ts",
+      "import": "./dist/typescript/src/guardian/owner-named-origins.js",
+      "default": "./dist/typescript/src/guardian/owner-named-origins.js"
+    },
     "./core/guardian/publication": {
       "types": "./dist/typescript/src/guardian/publication.d.ts",
       "import": "./dist/typescript/src/guardian/publication.js",
