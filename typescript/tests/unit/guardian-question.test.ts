@@ -1297,3 +1297,65 @@ it("names no local, private or internal-only http origin", () => {
   ])
     expect(named(address)).toStrictEqual([address]);
 });
+
+const httpForm = "http://forms.example.net:8080";
+const warned = `${httpForm} is not encrypted, so others could read what is sent to it. Send your details there anyway?`;
+/** The http origins a build that never named one gets from its answered confirm questions. */
+const confirmedOrigins = (
+  answers: readonly (readonly [question: string, confirmed: boolean])[],
+  session: "signed_in" | "signed_out" = "signed_out",
+) =>
+  ownerNamedOrigins({
+    requestedIntent: "Request my invoice.",
+    answeredQuestions: answers.map(([question, confirmed], index) => ({
+      id: `question_${index}`,
+      question,
+      answer: { confirmed },
+    })),
+    allowedOrigins: ["https://www.example.com"],
+    mintContext: {
+      repeatableRead: true,
+      operationSources: [],
+      browser: "active",
+      session,
+      executions: [],
+    },
+  });
+
+it("names the one http origin of a confirm question the owner answered yes", () => {
+  expect(confirmedOrigins([[warned, true]])).toStrictEqual([httpForm]);
+  // A page on it, named again, is the same origin; another port or scheme is another one.
+  expect(
+    confirmedOrigins([[`${warned} The form is at ${httpForm}/invoice/new.`, true]]),
+  ).toStrictEqual([httpForm]);
+  expect(
+    confirmedOrigins([["http://forms.example.net is not encrypted. Send anyway?", true]]),
+  ).toStrictEqual(["http://forms.example.net"]);
+});
+
+it("names no http origin from a no, two addresses, a private host or a signed-in site's own", () => {
+  const ask = (address: string) => warned.replace(httpForm, address);
+  expect(confirmedOrigins([[warned, false]])).toStrictEqual([]);
+  // A later no takes the yes back.
+  expect(
+    confirmedOrigins([
+      [warned, true],
+      [warned, false],
+    ]),
+  ).toStrictEqual([]);
+  for (const second of ["http://other.example.org", "http://forms.example.net", "https://a.example.org"])
+    expect(confirmedOrigins([[`${warned} Or ${second}?`, true]]), second).toStrictEqual([]);
+  // A yes to a question that names no address, or an https one, names nothing.
+  expect(confirmedOrigins([["Send your details there anyway?", true]])).toStrictEqual([]);
+  expect(confirmedOrigins([[ask("https://forms.example.net"), true]])).toStrictEqual([]);
+  for (const address of [
+    "http://10.0.0.5",
+    "http://localhost:9000",
+    "http://intranet",
+    "http://forms.example.net@other.example.org",
+  ])
+    expect(confirmedOrigins([[ask(address), true]]), address).toStrictEqual([]);
+  const own = ask("http://www.example.com");
+  expect(confirmedOrigins([[own, true]], "signed_in")).toStrictEqual([]);
+  expect(confirmedOrigins([[own, true]])).toStrictEqual(["http://www.example.com"]);
+});

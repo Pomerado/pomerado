@@ -979,6 +979,49 @@ it("refuses a site move when proposed on a host that can't move builds, and show
   expect(updates.applied).toEqual([]);
 });
 
+// The owner said yes to sending a form over http, and the minter took that for a change of site,
+// which the host refused, so the build ended asking for a new one the host would refuse too.
+it("keeps a build on its site when the owner said yes to an http address", async () => {
+  const form = "http://forms.example.net:8080";
+  const updates = updateHost(["allow", "allow"]);
+  const toForm = {
+    summary: "Send the form on its own address.",
+    changes: [{ setting: "site", origin: form }],
+    confirmedBy: ["unencrypted"],
+    recommend: "update",
+  };
+  const newBuild = {
+    ...toForm,
+    recommend: "new_mint",
+    suggestedRequest: "Build a tool that sends the form.",
+  };
+  const prompt = `${form} is not encrypted, so others could read what is sent to it. Send your details there anyway?`;
+  const run = async (confirmed: boolean) => {
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", { questions: [{ id: "unencrypted", type: "confirm", prompt }] }),
+          call("mint_update", toForm, "move"),
+          call("mint_update", newBuild, "new_build"),
+        ][index] ?? prose(),
+      { ...updates.overrides, askInput: answering([{ unencrypted: { confirmed } }]) },
+      { siteOrigin: site },
+    );
+    return { outcome: await f.run(), requests: f.requests };
+  };
+  const yes = await run(true);
+  for (const id of ["move", "new_build"])
+    expect(resultOf(yes.requests, id), id).toMatchObject({
+      status: "update_refused",
+      reason: "http_site_named",
+    });
+  expect(yes.outcome.blocked).toBeUndefined();
+  expect(updates.reviews).toEqual([]);
+  // A no names nothing, so the update is judged as any other.
+  await run(false);
+  expect(updates.reviews).not.toEqual([]);
+});
+
 // The host refused to switch a signed-in build to the login the owner chose, and Guardian, not
 // told, sent back the new build the minter recommended next as the same task.
 it("shows Guardian the host's refusal of an update when the minter recommends a new build", async () => {

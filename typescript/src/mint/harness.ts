@@ -76,6 +76,7 @@ import {
   questionNotNeededLabels,
   type QuestionFinding,
 } from "../guardian/question.js";
+import { ownerNamedOrigins } from "../guardian/owner-named-origins.js";
 import type { ReviewedLiveTestBatch } from "../guardian/review.js";
 import {
   cutToLimit,
@@ -3088,7 +3089,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         reviewer.tracked().some((write) => write.effect !== "not_sent");
       /**
        * Why the host refuses a task update before review, as its reason and the agent's next step,
-       * or undefined. A recommended new build is never refused here: it changes nothing.
+       * or undefined.
        */
       const taskUpdateRefusal = (
         submitted: TaskUpdateRequest,
@@ -3130,6 +3131,27 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           return {
             reason: "output_removal_reason",
             instruction: `Removing ${unexplained.field} takes away a value the tool's callers receive, so it needs a reason, and nothing changed. If the site still shows the value, keep the field and fix the extraction instead. Otherwise add reason to that change: why the field must go, from what the site shows now and where you looked, which Guardian checks against the captures. Then call mint_update again.`,
+          };
+        // An http address the owner named or said yes to is worked on from the build's own site. A
+        // host may take no http site, so a move or a new build there would end a build its owner
+        // already allowed.
+        const siteOrigin = taskState.siteOrigin;
+        const http = submitted.changes.find(
+          (change) => change.setting === "site" && change.origin.startsWith("http:"),
+        );
+        if (
+          siteOrigin !== undefined &&
+          http?.setting === "site" &&
+          (submitted.recommend === "update" || settings.size === 1) &&
+          ownerNamedOrigins({
+            requestedIntent: request.intent,
+            answeredQuestions: [...answeredQuestions.values()],
+            allowedOrigins: [siteOrigin],
+          }).includes(http.origin)
+        )
+          return {
+            reason: "http_site_named",
+            instruction: `The build's site stays ${siteOrigin}, and nothing changed. The owner's own words or yes name ${http.origin}, so work there from this build, with no site change and no new build. If they haven't said yes to a confirm question that names it as not encrypted, ask that before sending their details.`,
           };
         if (submitted.recommend === "new_mint") return undefined;
         const effects = new Set(
