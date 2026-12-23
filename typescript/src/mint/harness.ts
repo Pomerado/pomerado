@@ -630,6 +630,9 @@ const receiptRefusalInstruction = (write: boolean) =>
   write
     ? "This executionId names no act step that confirmed the write, so it proves nothing to publish. Call finish_build with the executionId of the act step that confirmed it. If none did yet, finish the write through purpose act steps, never repeating a step that may have saved, then call finish_build with the step that confirmed it."
     : "This executionId names no example that completed with a result the host kept, so it proves nothing to publish. Run an example on the current source that completes, then call finish_build with that new executionId.";
+/** What a write build does once its requested result is verified. */
+const verifiedResultNext =
+  "The requested result is verified on the site: never send it again. Prefer calling finish_build now on the existing evidence, naming the act step that confirmed it, with any save step no step reached in both commits and commitsUnproven. If part of the result, such as a file, is missing, ask the owner whether a tool without it is fine.";
 /**
  * The host's publication refusals whose instruction here names a step that fixes them within the
  * attempt and never says to end the build: an edit of the metadata or source, a fresh example, or
@@ -1962,6 +1965,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerAskOffered = false;
+      /**
+       * A report was already sent back because the requested result is verified (`result_verified`),
+       * so the next is taken. Kept in memory only, as `namedStepsOffered`.
+       */
+      let verifiedResultOffered = false;
       /**
        * A new build's report that stood only on a plain confirm's no was already sent back
        * (`owner_declined_step`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
@@ -4552,8 +4560,54 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               purpose: submitted.purpose,
               ...(action === undefined ? {} : { action }),
               status,
+              ...(dependencies.outcomeReview?.publishesRequestedResult === true &&
+              action === "read" &&
+              status === "completed" &&
+              evidence.confirmation === "readback" &&
+              evidence.writePathRemaining !== undefined
+                ? { readBack: true as const, writePathRemaining: evidence.writePathRemaining }
+                : {}),
             });
         });
+      /** The outcome review found every change the request asks for was made and read back. */
+      const readBackResult = (example?: number) =>
+        reviewer
+          .outcomes()
+          .some(
+            ({ write, assessment }) =>
+              assessment?.requestedResult === true &&
+              (example === undefined || (write.example ?? 0) === example),
+          );
+      /**
+       * Whether the requested result of a new write build is verified: a step confirmed it with the
+       * recorded write path entered, or the outcome review found it by a read-back, which this
+       * waits for.
+       */
+      const resultVerified = Effect.suspend(() =>
+        request.mode !== "mint" || buildEffect !== "write"
+          ? Effect.succeed(false)
+          : executions.some(
+                (entry) =>
+                  purposes.get(entry.executionId) === "act" &&
+                  entry.confirmation !== undefined &&
+                  entry.writePathRemaining === undefined,
+              )
+            ? Effect.succeed(true)
+            : Effect.map(reviewer.readBackReviewed, () => readBackResult()),
+      );
+      /**
+       * Why an act step may not run once every change the request asks for was made and read back,
+       * though commit steps of the path are left: it could make that result again. Asked before Guardian's review
+       * of the step, once the reviewer saw the latest read-back (`readBackReviewed`), and again
+       * inside the step's dispatch fence, for a finding that came during that review.
+       */
+      const verifiedResultRefusal = (submitted: ExecutionRequest) =>
+        submitted.purpose === "act" &&
+        !opensExample(submitted) &&
+        request.mode === "mint" &&
+        readBackResult(submitted.example ?? 0)
+          ? `${verifiedResultNext} Nothing was executed.`
+          : undefined;
       /**
        * Why a step can't run the example it names, if it can't: `example` names one of the
        * request's other example inputs, on a write's act step, where the host claims them. Each
@@ -4626,9 +4680,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * Why a step is refused as a repeat of a write: it runs an earlier write's entrypoint, or
        * the same source under another name, after that write may have reached the site, and the
        * outcome reviewer, caught up with no readback outstanding, has not assessed every such
-       * write `not_done`. This is the one place the minter waits for the reviewer, and an outage
-       * leaves the write unresolved, so it is not repeated. A host that keeps the step from
-       * sending the write's final step again may let it run at once (`repeatAllowed`).
+       * write `not_done`. The minter waits for the reviewer here, and where a read-back may show
+       * every change the request asks for was made (`readBackReviewed`), and an outage
+       * leaves the write unresolved, so it is not repeated. A host that keeps the step from sending
+       * the write's final step again may let it run at once (`repeatAllowed`).
        */
       const repeatedWriteRefusal = (
         submitted: Parameters<typeof dependencies.reviewAndExecute>[0],
@@ -4864,6 +4919,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         now: number,
         liveTestsRefusal: LiveTestsRefusal | undefined,
         intent: string | undefined,
+        verified: boolean,
       ):
         | {
             readonly reason: (typeof BuildBlocked.Type)["reason"];
@@ -4895,6 +4951,30 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             instruction,
           }),
         });
+        // Once the requested result is verified, the first report goes back once to submit the tool
+        // on what the build holds, naming any fix the latest host refusal names, and the next is
+        // taken: neither that refusal's step nor asking the owner sends it back again. A read-back
+        // no step left can repeat has nothing left to submit.
+        const latest = hostRefused ? standingHostRefusals.at(-1)?.refusal : undefined;
+        const refusedReason = latest?.source === "publication" ? latest.reason : undefined;
+        if (
+          verified &&
+          !verifiedResultOffered &&
+          refusedReason !== "read_back_unrepeatable" &&
+          reason !== "owner_ended" &&
+          reason !== "owner_declined"
+        ) {
+          verifiedResultOffered = true;
+          ownerAskOffered = true;
+          const told =
+            refusedReason === undefined ? undefined : namedStepInstructions.get(refusedReason);
+          if (refusedReason !== undefined) namedStepsOffered.add(refusedReason);
+          return refused(
+            "result_verified",
+            `The build has not ended. ${verifiedResultNext} If it still can't publish, report again.`,
+            told === undefined ? {} : { refusedReason, refusalInstruction: told },
+          );
+        }
         // A failed sign-in the agent can still get past waits for it, unless the owner declined
         // to sign in: then nothing is left to resolve, and refusing the ending would leave the
         // minter no way to stop. (Once sign-in is unavailable, the report ends the build with
@@ -7458,7 +7538,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               )
                 return yield* new MintFailure({ code: "AlreadyExecuted" });
               const repeated =
-                (yield* exampleRefusal(submitted)) ?? (yield* repeatedWriteRefusal(submitted));
+                (yield* exampleRefusal(submitted)) ??
+                (submitted.purpose === "act"
+                  ? yield* Effect.map(reviewer.readBackReviewed, () => verifiedResultRefusal(submitted))
+                  : undefined) ??
+                (yield* repeatedWriteRefusal(submitted));
               const preflighted =
                 repeated === undefined
                   ? yield* dependencies
@@ -7560,12 +7644,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 submitted.purpose === "act" ||
                 submitted.purpose === "residual";
               let crossedDispatchBoundary = false;
+              /** Why the dispatch fence stopped the step before anything was sent, if it did. */
+              let fenceRefusal: string | undefined;
               /** The allow the host's dispatch fence followed, with Guardian's action label. */
               let allowed: AllowedExecution | undefined;
               const evidence = yield* reviewedExecution(
                 agentNote === undefined ? submitted : { ...submitted, agentNote },
                 (fenced) =>
-                  Effect.sync(() => {
+                  Effect.suspend(() => {
+                    fenceRefusal = verifiedResultRefusal(submitted);
+                    if (fenceRefusal !== undefined)
+                      return Effect.fail(
+                        new MintFailure({
+                          code: "AlreadyExecuted",
+                          execution: {
+                            phase: "prepare",
+                            reason: "invalid_request",
+                            dispatch: "not_sent",
+                          },
+                        }),
+                      );
                     crossedDispatchBoundary = true;
                     allowed = fenced;
                     // Guardian allowed it and it is going out: the input counts from now on.
@@ -7573,8 +7671,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       signedInTestInputs.push(
                         ...uncountedTestInputs(signedInTestInputs, [signedInTestInput]),
                       );
+                    return Effect.void;
                   }),
               ).pipe(
+                Effect.catchIf(
+                  () => fenceRefusal !== undefined,
+                  () =>
+                    Effect.succeed<ExecutionEvidence>({
+                      executionId: randomUUID(),
+                      status: "unsupported",
+                      effect: "not_sent",
+                      observations: fenceRefusal ?? "",
+                    }),
+                ),
                 Effect.onExit((result) =>
                   Effect.suspend(() => {
                     // An act step Guardian allowed starts the run of refusals again; one it
@@ -7694,6 +7803,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   }),
                 ),
               );
+              // The fence's own refusal answers as the same one before review does.
+              if (fenceRefusal !== undefined) {
+                record(evidence, submitted.purpose);
+                return yield* visible(evidence, submitted.purpose);
+              }
               yield* observeExecution(submitted, evidence, allowed, evidence.status);
               if (evidence.status === "unsupported")
                 yield* recordHostRefusal("execute", evidence.status, evidence.observations);
@@ -8180,6 +8294,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 liveTests === undefined
                   ? minterCoverage
                   : `${minterCoverage}\n${liveTests.coverage}`;
+              // The host publishes a write whose path has steps left on the reviewer's finding.
+              if (write && evidence?.writePathRemaining !== undefined)
+                yield* reviewer.readBackReviewed;
               const publication = yield* dependencies
                 .publish(
                   {
@@ -9175,6 +9292,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       yield* Clock.currentTimeMillis,
                       liveTestsRefusal,
                       report.intent,
+                      yield* resultVerified,
                     );
                     // A report the host refused on its basis is a host fact, for the reviews of a
                     // later blocked report and of the build's last answer.
@@ -9946,9 +10064,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           : { recoveredWrites: recovered.outcomeWrites }),
       });
       dependencies.outcomeReview?.bindWrites?.(reviewer.outcomes);
-      /** The outcome reviewer's readback requests, beside the host's own notices. */
+      let verifiedResultTold = false;
+      /**
+       * The outcome reviewer's readback requests, and once its finding that the requested result is
+       * verified, beside the host's own notices.
+       */
       const drainNotices = () => {
+        const verified = !verifiedResultTold && request.mode === "mint" && readBackResult();
+        if (verified) verifiedResultTold = true;
         const notices = [
+          ...(verified ? [{ kind: "requested_result_verified", instruction: verifiedResultNext }] : []),
           ...(dependencies.drainHostNotices?.() ?? []),
           ...reviewer.observationRequests().map((observation) => ({
             kind: "outcome_review_observation",
