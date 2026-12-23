@@ -6284,6 +6284,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 .filter(
                   (record) =>
                     record.flaky === true &&
+                    record.hostRetried !== true &&
                     digest !== undefined &&
                     record.sourceDigest === digest &&
                     (!signedIn() || record.signedIn === true),
@@ -6347,6 +6348,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * reruns never send it again until the case changes or a later batch Guardian allows runs it.
        */
       const deniedLiveTestCases = new Set<string>();
+      /** Each case the host ran again by itself (`retriesFailure`), by version, case and source. */
+      const hostRetriedCases = new Set<string>();
       const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
         `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
       /**
@@ -6423,7 +6426,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * The cases in `file` with a failing result of `entrypoint`'s version on `digest`, its own
        * latest or a retired one, as `pendingFailureCases` matches them: the ones the host's reserve
        * leaves out until the source changes, since a pass on the source a case failed on excuses
-       * nothing. A siteBlocked failure counts neither way.
+       * nothing. A siteBlocked or hostRetried failure counts neither way.
        */
       const failedOnSourceCases = (file: LiveTestCasesFile, entrypoint: string, digest: string) => {
         const failedHere = new Set(
@@ -6432,6 +6435,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (record) =>
                 record.verdict === "fail" &&
                 record.siteBlocked !== true &&
+                record.hostRetried !== true &&
                 record.sourceDigest === digest,
             )
             .map((record) => record.caseDigest),
@@ -6447,12 +6451,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
        * the batch history Guardian reads keeps only the minter's batches, and a batch the host
        * stopped by its own deadline never marks the attempt out of time: a case that deadline
-       * stopped keeps its earlier result, stale or unrun, for a later rerun.
+       * stopped keeps its earlier result, stale or unrun, for a later rerun. `retry` marks the
+       * host's own run of the cases that just failed (`LiveTestHost.retriesFailure`).
        */
       const runLiveTests = (
         request: LiveTestsRequest,
-        rerun?: { readonly deadlineAt: number },
-      ) =>
+        rerun?: { readonly deadlineAt: number; readonly retry?: true },
+      ): Effect.Effect<string, MintFailure> =>
         Effect.gen(function* () {
           const host = dependencies.liveTests;
           if (host === undefined) return yield* new MintFailure({ code: "Unavailable" });
@@ -6798,6 +6803,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ...previous,
                 retired: true as const,
                 ...(flaky ? { flaky: true as const } : {}),
+                ...(flaky && rerun?.retry === true ? { hostRetried: true as const } : {}),
                 ...(siteBlocked ? { siteBlocked: true as const } : {}),
               };
               if (kept === -1) {
@@ -6807,9 +6813,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 );
                 for (const dropped of ofVersion.slice(0, Math.max(0, ofVersion.length - maximumBatchCases)))
                   liveTestReplaced.splice(liveTestReplaced.indexOf(dropped), 1);
-              } else if (!siteBlocked && liveTestReplaced[kept]?.siteBlocked === true)
-                // The same failure, retired as siteBlocked, counts once the case also failed in a
-                // batch the site did not block, then passed again or changed: that retirement wins.
+              } else if (
+                !siteBlocked &&
+                rerun?.retry !== true &&
+                (liveTestReplaced[kept]?.siteBlocked === true ||
+                  liveTestReplaced[kept]?.hostRetried === true)
+              )
+                // The same failure, retired as siteBlocked or hostRetried, counts once the case
+                // also failed in a batch the site did not block, then passed again on a run that
+                // was not the host's retry, or changed: that retirement wins.
                 liveTestReplaced[kept] = retirement;
             }
             records.set(run.id, {
@@ -6876,6 +6888,28 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               correlation: dependencies.reportCorrelation ?? "process",
             },
           );
+          // A case of the minter's batch the host retries that failed here, on the source it ran,
+          // in a batch no site block touched, runs once more as the host's own before the minter
+          // hears of it, once per version, case and source: a pass there holds nothing, and a
+          // second failure counts.
+          const retried = judgedRuns.filter(
+            ({ testCase, judged }) =>
+              rerun === undefined &&
+              !blockedBatch &&
+              sourceDigest === digest &&
+              judged.verdict === "fail" &&
+              !hostRetriedCases.has(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`) &&
+              host.retriesFailure?.({ input: testCase.input }) === true,
+          );
+          for (const { testCase } of retried)
+            hostRetriedCases.add(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`);
+          if (retried.length > 0)
+            yield* Effect.ignore(
+              runLiveTests(
+                { ...request, cases: retried.map(({ testCase }) => testCase.id) },
+                { deadlineAt: Number.POSITIVE_INFINITY, retry: true },
+              ),
+            );
           return JSON.stringify({
             status: "ran",
             ...(result.reviewId === undefined ? {} : { reviewId: result.reviewId }),
