@@ -3259,7 +3259,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           return {
             reason: "one_option_choice",
             instruction:
-              "Nothing was asked: a choice with one option decides nothing. Act on that option yourself, and ask any other questions again without it.",
+              "Nothing was asked: a choice with one option decides nothing. Drop it and act on that option yourself, unless only the owner can allow it: then add an option that declines it. Ask again whatever remains.",
           };
         return undefined;
       };
