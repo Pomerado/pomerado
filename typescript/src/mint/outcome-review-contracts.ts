@@ -47,9 +47,9 @@ export const OutcomeAssessment = Schema.Struct({
    */
   evidence: Schema.Array(evidenceReference).pipe(Schema.maxItems(20)),
   /**
-   * On a `done`: a later step that only read showed every change the request asks for, this write
-   * making the last, although the session never entered its recorded path's last commit step. The
-   * harness keeps it only when the assessment cites such a read-back that followed the write.
+   * On a `done`: every change the request asks for was made and read back by a later step that
+   * only read, this write making the last, although the session never entered its recorded path's
+   * last commit step. The harness keeps it only when the assessment cites such a read-back that followed the write.
    */
   requestedResult: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** When the reviewer submitted it, in epoch milliseconds. */
@@ -364,8 +364,9 @@ export interface OutcomeReviewHost {
     write: OutcomeWrite,
   ) => Effect.Effect<void, MintFailure>;
   /**
-   * Set by a host that publishes a write whose requested result the reviewer found by a read-back
-   * (`OutcomeAssessment.requestedResult`) with its path's unreached steps in `commitsUnproven`.
+   * Set by a host that publishes a write once the reviewer finds every change the request asks for
+   * was made and read back (`OutcomeAssessment.requestedResult`), with its path's unreached steps
+   * in `commitsUnproven`.
    * Absent, the harness tells the reviewer of no such read-back, so no assessment says so.
    */
   readonly publishesRequestedResult?: true;

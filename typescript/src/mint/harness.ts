@@ -4569,7 +4569,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 : {}),
             });
         });
-      /** The outcome review found a write made the requested result, by a later read-back. */
+      /** The outcome review found every change the request asks for was made and read back. */
       const readBackResult = (example?: number) =>
         reviewer
           .outcomes()
@@ -4596,8 +4596,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             : Effect.map(reviewer.readBackReviewed, () => readBackResult()),
       );
       /**
-       * Why an act step may not run once a read-back proved the requested result, though commit
-       * steps of the path are left: it could make that result again. Asked before Guardian's review
+       * Why an act step may not run once every change the request asks for was made and read back,
+       * though commit steps of the path are left: it could make that result again. Asked before Guardian's review
        * of the step, once the reviewer saw the latest read-back (`readBackReviewed`), and again
        * inside the step's dispatch fence, for a finding that came during that review.
        */
@@ -4680,10 +4680,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * Why a step is refused as a repeat of a write: it runs an earlier write's entrypoint, or
        * the same source under another name, after that write may have reached the site, and the
        * outcome reviewer, caught up with no readback outstanding, has not assessed every such
-       * write `not_done`. The minter waits for the reviewer here, and where a read-back may prove the
-       * requested result (`readBackReviewed`), and an outage
-       * leaves the write unresolved, so it is not repeated. A host that keeps the step from
-       * sending the write's final step again may let it run at once (`repeatAllowed`).
+       * write `not_done`. The minter waits for the reviewer here, and where a read-back may show
+       * every change the request asks for was made (`readBackReviewed`), and an outage
+       * leaves the write unresolved, so it is not repeated. A host that keeps the step from sending
+       * the write's final step again may let it run at once (`repeatAllowed`).
        */
       const repeatedWriteRefusal = (
         submitted: Parameters<typeof dependencies.reviewAndExecute>[0],

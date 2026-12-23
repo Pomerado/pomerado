@@ -270,7 +270,7 @@ export interface OutcomeReviewer {
   readonly write: (write: OutcomeWrite) => Effect.Effect<void>;
   /**
    * A later execution, which wakes the reviewer only while a write is unresolved, or on a read-back
-   * (`readBack`) that may prove a done write made the requested result.
+   * (`readBack`) that may show every change the request asks for was made.
    */
   readonly execution: (execution: {
     readonly executionId: string;
@@ -281,8 +281,9 @@ export interface OutcomeReviewer {
     readonly writePathRemaining?: readonly string[];
   }) => Effect.Effect<void>;
   /**
-   * Waits until the reviewer saw the latest read-back that may prove the requested result, or is
-   * in an outage or absent; at once when there was none. Nothing later holds it.
+   * Waits until the reviewer saw the latest read-back that may show every change the request asks
+   * for was made; at once when there was none, or while the reviewer is absent or in an outage,
+   * its retries included. Nothing later holds it.
    */
   readonly readBackReviewed: Effect.Effect<void>;
   /** A change to the remaining work, which wakes the reviewer only while a write is unresolved. */
@@ -323,8 +324,9 @@ export interface OutcomeReviewer {
  * turn at a time on its continuing conversation. Events that arrive during a turn are coalesced
  * into the next. A failed turn is retried after a wait, without limit, and never invents an
  * outcome. The minter waits for it only to repeat a write (`settle`) and, on a host that publishes
- * the requested result, once a read-back may prove it (`readBackReviewed`): an unresolved write is reported `may_have_applied`. Without a host, writes are
- * tracked and never assessed.
+ * the requested result, once a read-back may show every change the request asks for was made
+ * (`readBackReviewed`): an unresolved write is reported `may_have_applied`. Without a
+ * host, writes are tracked and never assessed.
  */
 export const makeOutcomeReviewer = (options: {
   readonly host: OutcomeReviewHost | undefined;
@@ -406,7 +408,7 @@ export const makeOutcomeReviewer = (options: {
           request.executionId === executionId &&
           (assessments.get(executionId)?.version ?? 0) <= request.assessedVersion,
       );
-    /** The done writes no read-back proved to have made the requested result. */
+    /** The done writes not found, by a read-back, to complete every change the request asks for. */
     const unprovenDone = () =>
       [...writes.values()].filter((write) => {
         const assessment = assessments.get(write.executionId);
@@ -701,7 +703,7 @@ export const makeOutcomeReviewer = (options: {
         )?.seq;
         return target === undefined || fiber === undefined
           ? Effect.void
-          : until((current) => current.cursor >= target || (!current.running && current.outage));
+          : until((current) => current.cursor >= target || current.outage);
       }),
       taskUpdated: (change) =>
         Effect.suspend(() =>

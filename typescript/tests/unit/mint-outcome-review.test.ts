@@ -13,6 +13,7 @@ import type {
   OutcomeAssessment,
   OutcomeReviewHost,
   OutcomeReviewSnapshot,
+  OutcomeReviewerModelOptions,
 } from "../../src/mint/outcome-review-contracts.js";
 import type { MintAgentSnapshot, MintRecoveryFactory } from "../../src/mint/recovery-contracts.js";
 import type { MintHarnessSnapshot } from "../../src/mint/contracts.js";
@@ -116,11 +117,15 @@ const scriptedReviewer = (
 };
 
 /** The outcome review a host supplies, recording what it saves and journals. */
-const reviewHost = (provider: ModelProvider, retryDelays?: OutcomeReviewHost["retryDelays"]) => {
+const reviewHost = (
+  provider: ModelProvider,
+  retryDelays?: OutcomeReviewHost["retryDelays"],
+  turnTimeout: OutcomeReviewerModelOptions["turnTimeout"] = "10 seconds",
+) => {
   const recorded: OutcomeAssessment[] = [];
   const saved: OutcomeReviewSnapshot[] = [];
   const host: OutcomeReviewHost = {
-    model: makeOpenAIOutcomeReviewer({ modelProvider: provider, turnTimeout: "10 seconds" }),
+    model: makeOpenAIOutcomeReviewer({ modelProvider: provider, turnTimeout }),
     save: (snapshot) =>
       Effect.sync(() => {
         saved.push(snapshot);
@@ -1525,6 +1530,7 @@ const earlyResult = async (
     readonly beforeTurn?: (heard: string, index: number) => Promise<void>;
     readonly bookStatus?: "completed" | "failed";
     readonly retryDelays?: OutcomeReviewHost["retryDelays"];
+    readonly turnTimeout?: OutcomeReviewerModelOptions["turnTimeout"];
     /** Runs while Guardian reviews a step, before its dispatch fence. */
     readonly reviewing?: (
       entrypoint: string,
@@ -1557,7 +1563,7 @@ const earlyResult = async (
       ),
     );
   });
-  const review = reviewHost(reviewer.provider, options.retryDelays);
+  const review = reviewHost(reviewer.provider, options.retryDelays, options.turnTimeout);
   const published: string[] = [];
   const dispatch = allowedStep(
     (entrypoint) =>
@@ -1575,6 +1581,8 @@ const earlyResult = async (
             resultRef: "confirm_result",
             observations: {},
           };
+        if (entrypoint.startsWith("src/look"))
+          return { executionId: entrypoint, status: "completed", effect: "not_sent", ...left };
         return {
           executionId: "read_1",
           status: "completed",
@@ -1584,7 +1592,7 @@ const earlyResult = async (
           ...left,
         };
       }),
-    (entrypoint) => (entrypoint === "src/read.ts" ? "read" : "write"),
+    (entrypoint) => (/read|look/u.test(entrypoint) ? "read" : "write"),
   );
   const f = await fixture(
     (_request, index) => minterTurns[index] ?? respond(message("Stopping.")),
@@ -1761,14 +1769,46 @@ it.each(["read_1", "confirm_1"])(
   },
 );
 
-it.each([
-  { again: null, kept: true },
-  { again: false, kept: false },
-])("keeps a verified result on a later done answering $again: $kept", async ({ again, kept }) => {
-  const { review } = await earlyResult(bookThenRead, { again });
+it("keeps a verified result on a later done that answers null", async () => {
+  const { review } = await earlyResult(bookThenRead, { again: null });
 
-  expect(review.recorded.at(-1)).toMatchObject({ outcome: "done" });
-  expect(review.recorded.at(-1)?.requestedResult === true).toBe(kept);
+  const kept = review.recorded.filter(({ requestedResult }) => requestedResult === true);
+  // Both answers of the turn that saw the read-back are recorded, and the second keeps the first's.
+  expect(kept.map(({ version }) => version)).toEqual([3, 4]);
+});
+
+// A guard, not a changed behavior: an explicit false always dropped the finding.
+it("withdraws a verified result on a later done that answers false", async () => {
+  const { review } = await earlyResult(bookThenRead, { again: false });
+
+  expect(review.recorded.map(({ requestedResult }) => requestedResult === true)).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ]);
+});
+
+// The reviewer hangs on the read-back: the first step waits out its turn, and no later step waits
+// on the retries, which hang too.
+it("holds only the first act step on a reviewer that hangs", async () => {
+  const at = new Map<string, number>();
+  const looks = ["src/look-1.ts", "src/look-2.ts", "src/look-3.ts"];
+  await earlyResult(
+    [...bookThenRead, ...looks.map((entrypoint) => minter("execute", step(entrypoint), entrypoint))],
+    {
+      retryDelays: ["1 millis"],
+      turnTimeout: "1 second",
+      beforeTurn: async (turn) => {
+        if (turn.includes("read_1")) await new Promise(() => {});
+      },
+      reviewing: async (entrypoint) => void at.set(entrypoint, performance.now()),
+    },
+  );
+
+  const [first = 0, , third = Number.POSITIVE_INFINITY] = looks.map((name) => at.get(name));
+  expect(first - (at.get("src/read.ts") ?? 0)).toBeGreaterThan(900);
+  expect(third - first).toBeLessThan(900);
 });
 
 it("sends a report back once after the write's own step confirmed it", async () => {
