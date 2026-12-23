@@ -223,6 +223,8 @@ export interface PendingQuestion {
    * confirms it, so the review can tell a question the host needs from one trusted intent settles.
    */
   readonly hostConfirmation?: HostConfirmation;
+  /** Host fact: the host sent this build's blocked report back to ask its owner. */
+  readonly hostRequested?: true;
 }
 
 /** A confirm question that asks the owner to confirm the step execution review `reviewId` held. */
@@ -266,6 +268,7 @@ export const questionForReview = <E>(
     readonly confirms?: readonly ConfirmedStepQuestion[];
     readonly finding?: QuestionFinding;
     readonly hostConfirmation?: HostConfirmation;
+    readonly hostRequested?: true;
   },
   screen: (text: string) => Effect.Effect<string, E>,
 ): Effect.Effect<PendingQuestion, E> =>
@@ -357,6 +360,7 @@ export const questionForReview = <E>(
       ...(facts.hostConfirmation === undefined
         ? {}
         : { hostConfirmation: facts.hostConfirmation }),
+      ...(facts.hostRequested === true ? { hostRequested: true as const } : {}),
     };
   });
 

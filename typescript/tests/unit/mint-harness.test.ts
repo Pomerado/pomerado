@@ -1054,7 +1054,11 @@ const declinedAfterUnconfirmedSignIn = async (
           ),
         );
       }),
-    { agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void } },
+    {
+      agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
+      // The owner was already asked, so no report goes back for that.
+      hostSentBackToAsk: () => true,
+    },
   );
   await takeover.run();
   return replies;

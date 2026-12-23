@@ -641,6 +641,39 @@ it("gives the question review the publication finding a question is about, and r
   expect(reworded.decision).toMatchObject({ outcome: "reword", label: "other" });
 });
 
+// A question the host sent the build back to ask was turned away as unneeded, because the review
+// never heard who asked for it.
+it("gives the question review the host's record that it asked for the question", async () => {
+  const requests = scripted([
+    [message({ outcome: "allow_business", rationale: "Only the owner can settle it." })],
+  ]);
+  const candidate = await Effect.runPromise(
+    questionForReview(
+      {
+        questions: [
+          {
+            id: "go_on",
+            type: "confirm",
+            prompt: "The clinic can't show coverage before booking. Book the visit anyway?",
+          },
+        ],
+      },
+      { credentialsAvailable: false, hostRequested: true },
+      (text) => Effect.succeed(text),
+    ),
+  );
+  await Effect.runPromise(
+    makeGuardian(makeOpenAIReviewer("{{ tenant_policy_config }}", false, native)).reviewQuestion(
+      pending,
+      candidate,
+      unreadable,
+    ),
+  );
+  expect(JSON.parse(userText(requests[0]))).toMatchObject({
+    question_review: { hostRequested: true },
+  });
+});
+
 // A confirm question for a site change the request already named was reworded as already
 // authorized, because the review never heard that the host itself refused the change until the
 // caller confirms it.

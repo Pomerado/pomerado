@@ -293,7 +293,8 @@ whose answers come back to you while this attempt continues, when:
    business input do not name or clearly imply: never guess it or take the site's preselected
    default, ask before clicking it;
 5. a supplied value is incompatible with what the site offers: ask to revise it or stop, as
-   the key rules say;
+   the key rules say; or the page marks a field as required and nothing supplies its value: ask
+   for the value, never recommending it be left blank;
 6. how the tool should use an input that tailors the answer is genuinely ambiguous, such as
    whether a postal code sets the store or only finds nearby ones: ask the design question
    `input_use_<input>` (.agents/core/SKILL.md, "Inputs that tailor the answer"); an input whose
@@ -683,7 +684,8 @@ existing authorization and review check. An absent field does not promise availa
 When the site still offers the requested action but seems to require something the request rules
 out, prefer asking the caller with `request_input` over ending the build, unless the request also
 rules out asking. Prefer asking the same way before reporting that a site has no guest checkout
-when that rests on a notice or on a label you did not find.
+when that rests on a notice or on a label you did not find, and whether to go ahead or stop when
+the site can't show or meet a condition in the request before the step it guards.
 
 Some tasks cannot be built as asked however well you work. End those with `report_blocked`,
 never with final text, which the host treats as unfinished work:
@@ -707,7 +709,7 @@ never with final text, which the host treats as unfinished work:
   a store that is closed or a menu offered only as a preorder. When the site offers an
   alternative that works now, such as a preorder or a later time, you can use it, asking the
   caller first when it changes what they asked for. Otherwise set `temporary`, and `availableAt`
-  when the site says when it takes the request again.
+  when the site says when it takes the request again or how long to wait.
 - `site_unavailable`: the site is temporarily down for the failing input: its own pages show a
   maintenance or outage page, or fail with a 5xx answer from its own service, while the tool's
   code and the caller's input are unchanged. A 5xx answer only to the request your tool made is
