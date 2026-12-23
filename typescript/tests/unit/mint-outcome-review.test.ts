@@ -1497,3 +1497,187 @@ it("tracks a write across a takeover when the reviewer's save failed", async () 
     }),
   ]);
 });
+
+const bookingPath = {
+  steps: [
+    { commit: "save-details", does: "Saves the guest's details" },
+    { commit: "confirm-booking", does: "Confirms the table" },
+  ],
+  ends: "The confirmed booking",
+};
+
+/**
+ * A booking the site confirmed while its script still waited for the last step: the write's step
+ * fails, a read step reads the booking back, and `confirm-booking` was never entered. The reviewer
+ * answers `requestedResult` as given on every assessment.
+ */
+const earlyResult = async (
+  minterTurns: readonly ModelResponse[],
+  options: {
+    readonly requestedResult?: boolean;
+    readonly host?: boolean;
+    readonly readBack?: boolean;
+  } = {},
+) => {
+  const { requestedResult = true, host = true, readBack = true } = options;
+  const ran: string[] = [];
+  const reviewer = scriptedReviewer((request, index) => {
+    const items = Array.isArray(request.input) ? request.input : [];
+    const last = items.at(-1);
+    if (last === undefined || !("role" in last) || last.role !== "user")
+      return respond(message("Assessed."));
+    return respond(
+      functionCall(
+        "submit_assessment",
+        {
+          executionId: "book_1",
+          outcome: "done",
+          explanation: "The site shows the booking.",
+          evidence: ["execution:book_1"],
+          requestedResult,
+        },
+        `assess_${index}`,
+      ),
+    );
+  });
+  const review = reviewHost(reviewer.provider);
+  const published: string[] = [];
+  const f = await fixture(
+    (_request, index) => minterTurns[index] ?? respond(message("Stopping.")),
+    {
+      reviewAndExecute: allowedStep(
+        (entrypoint) =>
+          Effect.sync(() => {
+            ran.push(entrypoint);
+            const left = { writePathRemaining: ["confirm-booking"], observations: {} };
+            return entrypoint === "src/book.ts"
+              ? { executionId: "book_1", status: "failed", effect: "possible", ...left }
+              : {
+                  executionId: "read_1",
+                  status: "completed",
+                  effect: "verified",
+                  ...(readBack ? { confirmation: "readback" as const } : {}),
+                  resultRef: "read_result",
+                  ...left,
+                };
+          }),
+        (entrypoint) => (entrypoint === "src/read.ts" ? "read" : "write"),
+      ),
+      publish: (submitted) =>
+        Effect.suspend(() => {
+          published.push(submitted.executionId);
+          return Effect.fail(
+            new MintFailure({ code: "PublicationUnavailable", reason: "write_path_unfinished" }),
+          );
+        }),
+      outcomeReview: { ...review.host, ...(host ? { publishesRequestedResult: true } : {}) },
+    },
+    { effect: "write" },
+  );
+  const outcome = await f.run();
+  return { outcome, ran, review, reviewer, published, requests: f.requests };
+};
+const bookThenRead = [
+  minter("execute", { ...step("src/book.ts"), writePath: bookingPath }, "book"),
+  minter("execute", step("src/read.ts"), "read"),
+];
+const confirmAgain = minter("execute", step("src/confirm.ts"), "confirm");
+const giveUp = (id: string) =>
+  minter(
+    "report_blocked",
+    {
+      reason: "site_lacks_capability",
+      explanation: "The site never showed its last screen.",
+    },
+    id,
+  );
+const heard = (requests: readonly ModelRequest[]) => JSON.stringify(requests.at(-1)?.input);
+
+it("refuses a later act step once a read-back proved the requested result", async () => {
+  const { ran, review, requests } = await earlyResult([...bookThenRead, confirmAgain]);
+
+  expect(review.recorded.at(-1)).toMatchObject({ outcome: "done", requestedResult: true });
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+  expect(heard(requests)).toContain("never send it again");
+});
+
+it("sends the first report after a verified result back once, by one rule", async () => {
+  const { outcome, ran, requests } = await earlyResult([
+    ...bookThenRead,
+    giveUp("first"),
+    giveUp("second"),
+  ]);
+
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "site_lacks_capability" },
+  });
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+  expect(heard(requests)).toContain("result_verified");
+  expect(heard(requests)).not.toContain("owner_not_asked");
+});
+
+it("sends a report back once whether or not a host refusal stands", async () => {
+  const { requests } = await earlyResult([
+    ...bookThenRead,
+    minter("finish_build", publication("read_1")),
+    giveUp("first"),
+    giveUp("second"),
+  ]);
+
+  expect(requests).toHaveLength(5);
+  expect(heard(requests)).toContain("result_verified");
+});
+
+it("lets publication see the reviewer's finding before the host decides", async () => {
+  const { published, review } = await earlyResult([
+    ...bookThenRead,
+    minter("finish_build", publication("read_1")),
+  ]);
+
+  expect(published).toEqual(["read_1"]);
+  expect(review.recorded.at(-1)).toMatchObject({ requestedResult: true });
+});
+
+it.each([
+  { name: "the reviewer finds only an earlier save", options: { requestedResult: false } },
+  { name: "no step read the result back", options: { readBack: false } },
+  { name: "the host doesn't publish on the finding", options: { host: false } },
+])("keeps the session open when $name", async ({ options }) => {
+  const { ran, review, requests } = await earlyResult([...bookThenRead, confirmAgain], options);
+
+  expect(review.recorded.length).toBeGreaterThan(0);
+  expect(review.recorded.every(({ requestedResult }) => requestedResult === undefined)).toBe(true);
+  expect(ran).toEqual(["src/book.ts", "src/read.ts", "src/confirm.ts"]);
+  expect(heard(requests)).not.toContain("requested_result_verified");
+});
+
+it("sends a report back once after the write's own step confirmed it", async () => {
+  const review = reviewHost(scriptedReviewer(() => respond(message("Assessed."))).provider);
+  const turns = [
+    minter("execute", step("src/submit-form.ts"), "submit"),
+    giveUp("first"),
+    giveUp("second"),
+  ];
+  const f = await fixture(
+    (_request, index) => turns[index] ?? respond(message("Stopping.")),
+    {
+      reviewAndExecute: allowedStep(() =>
+        Effect.succeed({
+          executionId: "submit_1",
+          status: "completed",
+          effect: "verified",
+          confirmation: "message",
+          resultRef: "form_result",
+          observations: { page: "Form received." },
+        }),
+      ),
+      outcomeReview: review.host,
+    },
+    { effect: "write" },
+  );
+
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_lacks_capability" } });
+  expect(f.requests).toHaveLength(turns.length);
+  expect(heard(f.requests)).toContain("result_verified");
+});

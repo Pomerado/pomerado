@@ -46,6 +46,12 @@ export const OutcomeAssessment = Schema.Struct({
    * `source:<path>`, `capture:<path>`, `publication:<n>`, `task`).
    */
   evidence: Schema.Array(evidenceReference).pipe(Schema.maxItems(20)),
+  /**
+   * On a `done`: a later step that only read showed the final change the request asks for, made by
+   * this write, although the session never entered its recorded path's last commit step. The
+   * harness keeps it only when such a read-back followed the write.
+   */
+  requestedResult: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** When the reviewer submitted it, in epoch milliseconds. */
   assessedAt: Schema.NonNegativeInt,
 });
@@ -106,6 +112,11 @@ export const OutcomeReviewEvent = Schema.Union(
     purpose: Schema.String,
     action: Schema.optionalWith(GuardianAction, { exact: true }),
     status: WriteExecutionStatus,
+    /**
+     * A step Guardian labelled a read completed and recorded a read-back while the recorded write
+     * path still had commit steps left.
+     */
+    readBack: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   }),
   Schema.Struct({
     seq: Schema.Int.pipe(Schema.positive()),
@@ -251,6 +262,7 @@ export const SubmitAssessmentInput = Schema.Struct({
   outcome: OutcomeAssessmentValue,
   explanation: OutcomeAssessment.fields.explanation,
   evidence: OutcomeAssessment.fields.evidence,
+  requestedResult: Schema.optionalWith(Schema.Boolean, { exact: true }),
 });
 export type SubmitAssessmentInput = typeof SubmitAssessmentInput.Type;
 /** Asks the minter for a readback that would settle one tracked write. */
@@ -348,6 +360,12 @@ export interface OutcomeReviewHost {
     assessment: OutcomeAssessment,
     write: OutcomeWrite,
   ) => Effect.Effect<void, MintFailure>;
+  /**
+   * Set by a host that publishes a write whose requested result the reviewer found by a read-back
+   * (`OutcomeAssessment.requestedResult`) with its path's unreached steps in `commitsUnproven`.
+   * Absent, the harness tells the reviewer of no such read-back, so no assessment says so.
+   */
+  readonly publishesRequestedResult?: true;
   /** Wraps the harness's evidence, for a host that holds records of its own. */
   readonly evidence?: (base: OutcomeEvidence) => OutcomeEvidence;
   /**

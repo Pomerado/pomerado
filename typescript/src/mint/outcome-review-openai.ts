@@ -32,6 +32,7 @@ Assess with submit_assessment, one write at a time, citing the history offsets (
 - done: evidence shows the intended change happened, such as the site's confirmation, a readback that shows the saved change, or the write's commit request: in the step that clicked the final commit control, a request to the site's own origin on the route the session's commit used, listed in that step's stateChangingRequests with a 2xx or 3xx status, and no error after it in its readable response or on the page. A 200 from an endpoint that reports errors in its body, such as GraphQL or a batch call, counts only when the step's result shows that body held none. A 200 whose body reports an error, as GraphQL can, does not count as done, and is not_done only when it meets the not_done bar below. A 202, or a 2xx whose body says the work is queued, counts too. A later stage the site can still refuse, such as sending what an earlier request saved, needs its own request.
 - not_done: evidence shows the change did not happen, such as the site rejecting the submission before any change, or a readback that covers the change's account, scope and time and shows it absent. The site's rejection can be its commit response: a response, read whole, that names the site's reason for refusing, such as an expired quote, a changed price or sold out, and returns no record, in the step's result or a capture. A 5xx, a timeout, a conflict or duplicate answer, or an error inside a returned record is not that proof. A loading failure, a sign-in failure or an incomplete search never shows absence.
 - unknown: the evidence cannot tell, such as a response lost after submission with no readback, or a commit step with no commit request recorded, which a websocket or GET commit can explain.
+With done, requestedResult is true only when a later step that changed nothing read back the final change the request asks for, made by this write and matching the request's own details, even if a file or another output is still missing. It is false for a save on the way to that change, and when the record read could be an older or another one. Assess a write listed in doneWrites again only to answer true.
 The minter's own claims and the code's commit marks and confirmations are evidence, not proof; explain a disagreement. Assess what the write was meant to do when it ran, not what the task became later.
 
 When only a fresh readback could settle a write, ask for it with request_observation and end the turn; the minter runs it through its normal reviewed execution, and its result reaches you in a later turn. End each turn with a short final message once you have done what the evidence allows.`;
@@ -144,8 +145,9 @@ const reviewerTools = (tools: OutcomeReviewTools, signal: () => AbortSignal) => 
           outcome: { type: "string", enum: ["done", "not_done", "unknown"] },
           explanation: { type: "string" },
           evidence: { type: "array", items: { type: "string" } },
+          requestedResult: { type: "boolean" },
         },
-        required: ["executionId", "outcome", "explanation", "evidence"],
+        required: ["executionId", "outcome", "explanation", "evidence", "requestedResult"],
       },
       tools.submitAssessment,
     ),

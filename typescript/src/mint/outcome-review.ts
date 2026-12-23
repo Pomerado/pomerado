@@ -268,20 +268,29 @@ interface Status {
 export interface OutcomeReviewer {
   /** Tracks a write-labelled execution that returned, failed or lost its result, and wakes. */
   readonly write: (write: OutcomeWrite) => Effect.Effect<void>;
-  /** A later execution, which wakes the reviewer only while a write is unresolved. */
+  /**
+   * A later execution, which wakes the reviewer only while a write is unresolved, or on a read-back
+   * (`readBack`) that may prove a done write made the requested result.
+   */
   readonly execution: (execution: {
     readonly executionId: string;
     readonly purpose: string;
     readonly action?: GuardianAction;
     readonly status: WriteExecutionStatus;
+    readonly readBack?: true;
   }) => Effect.Effect<void>;
+  /**
+   * Waits, as `settle` does, for the reviewer to see a read-back that may prove the requested
+   * result; at once when there was none.
+   */
+  readonly readBackReviewed: Effect.Effect<void>;
   /** A change to the remaining work, which wakes the reviewer only while a write is unresolved. */
   readonly taskUpdated: (change: string) => Effect.Effect<void>;
   /** finish_build ran: with a write unresolved, the attempt's end gives one final turn. */
   readonly finishing: Effect.Effect<void>;
   /**
    * The newest assessments of `executionIds` once the reviewer has seen every event so far, or
-   * at once while it is in an outage or absent. Only repeating a write waits on this.
+   * at once while it is in an outage or absent. Repeating a write waits on this.
    */
   readonly settle: (executionIds: readonly string[]) => Effect.Effect<{
     readonly assessments: readonly (OutcomeAssessment | undefined)[];
@@ -312,8 +321,8 @@ export interface OutcomeReviewer {
  * The outcome reviewer's schedule for one mint: tracked writes, the events that wake it and one
  * turn at a time on its continuing conversation. Events that arrive during a turn are coalesced
  * into the next. A failed turn is retried after a wait, without limit, and never invents an
- * outcome. The minter never waits for it except to repeat a write (`settle`), and publication
- * never does: an unresolved write is reported `may_have_applied`. Without a host, writes are
+ * outcome. The minter waits for it only to repeat a write (`settle`) and, on a host that publishes
+ * the requested result, once a read-back may prove it (`readBackReviewed`): an unresolved write is reported `may_have_applied`. Without a host, writes are
  * tracked and never assessed.
  */
 export const makeOutcomeReviewer = (options: {
@@ -396,6 +405,21 @@ export const makeOutcomeReviewer = (options: {
           request.executionId === executionId &&
           (assessments.get(executionId)?.version ?? 0) <= request.assessedVersion,
       );
+    /** The done writes no read-back proved to have made the requested result. */
+    const unprovenDone = () =>
+      [...writes.values()].filter((write) => {
+        const assessment = assessments.get(write.executionId);
+        return assessment?.outcome === "done" && assessment.requestedResult !== true;
+      });
+    /** Whether a read-back (`readBack`) followed the write's latest event. */
+    const readBackAfter = (executionId: string) => {
+      const at = events.findLastIndex(
+        (event) => event.kind === "write" && event.write.executionId === executionId,
+      );
+      return events
+        .slice(at + 1)
+        .some((event) => event.kind === "execution" && event.readBack === true);
+    };
     const notify = (event: OutcomeReviewEventInput) =>
       Effect.gen(function* () {
         // Each event kind's fields are its own; the sequence number is the host's.
@@ -500,8 +524,14 @@ export const makeOutcomeReviewer = (options: {
               return invalid(
                 "executionId names no write this build tracks; list the writes in the turn's message",
               );
+            const { requestedResult, ...assessed } = request.right;
             const assessment: OutcomeAssessment = {
-              ...request.right,
+              ...assessed,
+              ...(requestedResult === true &&
+              assessed.outcome === "done" &&
+              readBackAfter(write.executionId)
+                ? { requestedResult: true as const }
+                : {}),
               version: (assessments.get(write.executionId)?.version ?? 0) + 1,
               assessedAt: yield* Clock.currentTimeMillis,
             };
@@ -549,6 +579,10 @@ export const makeOutcomeReviewer = (options: {
               ? {}
               : { assessment: assessments.get(write.executionId) }),
           })),
+          ...(batch.some((event) => event.kind === "execution" && event.readBack === true) &&
+          unprovenDone().length > 0
+            ? { doneWrites: unprovenDone() }
+            : {}),
           final,
           instruction: final ? `${reviewerInstruction} ${finalInstruction}` : reviewerInstruction,
         },
@@ -620,6 +654,11 @@ export const makeOutcomeReviewer = (options: {
         }
       });
     const fiber = host === undefined ? undefined : yield* Effect.forkScoped(worker(host.model));
+    /** Waits until the reviewer saw every event through `target`, or is in an outage or absent. */
+    const caughtUp = (target: number) =>
+      fiber === undefined
+        ? Effect.void
+        : until((current) => !current.running && (current.cursor >= target || current.outage));
     const outcomes = () =>
       [...writes.values()].map((write) =>
         writeOutcomeOf(write, assessments.get(write.executionId)),
@@ -633,8 +672,15 @@ export const makeOutcomeReviewer = (options: {
         }),
       execution: (execution) =>
         Effect.suspend(() =>
-          unresolved().length === 0 ? Effect.void : notify({ kind: "execution", ...execution }),
+          unresolved().length === 0 && !(execution.readBack === true && unprovenDone().length > 0)
+            ? Effect.void
+            : notify({ kind: "execution", ...execution }),
         ),
+      readBackReviewed: Effect.suspend(() =>
+        events.some((event) => event.kind === "execution" && event.readBack === true)
+          ? caughtUp(lastSeq())
+          : Effect.void,
+      ),
       taskUpdated: (change) =>
         Effect.suspend(() =>
           unresolved().length === 0 ? Effect.void : notify({ kind: "task_updated", change }),
@@ -647,10 +693,7 @@ export const makeOutcomeReviewer = (options: {
       settle: (executionIds) =>
         Effect.gen(function* () {
           const target = lastSeq();
-          if (fiber !== undefined)
-            yield* until(
-              (current) => !current.running && (current.cursor >= target || current.outage),
-            );
+          yield* caughtUp(target);
           const current = yield* SubscriptionRef.get(status);
           return {
             assessments: executionIds.map((id) => assessments.get(id)),
