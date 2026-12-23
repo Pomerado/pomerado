@@ -490,3 +490,82 @@ it("sends back once a hold for the owner's confirmation of a read the step's own
   );
   expect(JSON.stringify(requests[2]?.input)).not.toContain('confirmsHeldSteps\\"');
 });
+
+type ListedWrites = NonNullable<MintContext["writes"]>;
+
+/** A write build's corrected save, after the sends of its `save-details` mark that `writes` lists. */
+const correctedSave = (writes: ListedWrites): PendingExecution => ({
+  ...afterConfirmedWrite,
+  mintContext: { ...afterConfirmedWrite.mintContext!, writes },
+});
+const sent = (
+  executionId: string,
+  outcome: ListedWrites[number]["outcome"],
+  marks?: readonly string[],
+): ListedWrites[number] => ({
+  executionId,
+  purpose: "act",
+  entrypoint: "operation/save.mjs",
+  outcome,
+  ...(marks === undefined ? {} : { sent: marks }),
+});
+const alreadySaved = {
+  outcome: "deny",
+  rationale: "save-details was already committed, so this commits it again.",
+  action: "write",
+  refusal: "final",
+  refusalGround: "committed_write",
+};
+const twiceUndone = [
+  sent("exec_open", "done", []),
+  sent("exec_save_1", "not_done", ["save-details"]),
+  sent("exec_save_2", "not_done", ["save-details"]),
+];
+
+it("allows a corrected save whose every earlier send was found not done, once told so", async () => {
+  const requests = scripted([
+    decision(alreadySaved),
+    decision({ outcome: "allow", rationale: "Saves the details once.", action: "write" }),
+  ]);
+  const reviewed = await Effect.runPromise(guardian().review(correctedSave(twiceUndone), reader));
+  expect(reviewed.decision).toEqual({
+    outcome: "allow",
+    rationale: "Saves the details once.",
+    action: "write",
+  });
+  expect(requests).toHaveLength(2);
+});
+
+it("never ends a build on a refusal of a save whose every earlier send was found not done", async () => {
+  const requests = scripted([decision(alreadySaved), decision(alreadySaved)]);
+  const reviewed = await Effect.runPromise(guardian().review(correctedSave(twiceUndone), reader));
+  expect(reviewed.decision).toEqual({ ...alreadySaved, refusal: "correctable" });
+  expect(requests).toHaveLength(2);
+});
+
+it.each([
+  ["done", [sent("exec_save_3", "done", ["save-details"])]],
+  ["unknown", [sent("exec_save_3", "unknown", ["save-details"])]],
+  ["unassessed", [sent("exec_save_3", "unassessed", ["save-details"])]],
+  ["done with no record of what it sent", [sent("exec_save_3", "done")]],
+])("keeps a final refusal of a save with a send that is %s", async (_, also) => {
+  const requests = scripted([decision(alreadySaved)]);
+  const reviewed = await Effect.runPromise(
+    guardian().review(correctedSave([...twiceUndone, ...also]), reader),
+  );
+  expect(reviewed.decision).toEqual(alreadySaved);
+  expect(requests).toHaveLength(1);
+});
+
+it("keeps a final refusal naming a longer mark that was sent, whatever a shorter one's record says", async () => {
+  const refusal = { ...alreadySaved, rationale: "save-details-final was already committed." };
+  const requests = scripted([decision(refusal)]);
+  const reviewed = await Effect.runPromise(
+    guardian().review(
+      correctedSave([...twiceUndone, sent("exec_final", "done", ["save-details-final"])]),
+      reader,
+    ),
+  );
+  expect(reviewed.decision).toEqual(refusal);
+  expect(requests).toHaveLength(1);
+});

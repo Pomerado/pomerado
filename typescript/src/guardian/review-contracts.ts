@@ -71,7 +71,8 @@ export type GuardianRefusal = typeof GuardianRefusal.Type;
  * `owner_confirmation`, that the step needs the owner's confirmation, which the agent asks for
  * with a confirm question that names this review. A refusal whose ground the host's record
  * contradicts, retry permission when trusted_execution_context.repeatableRead is true, a
- * committed write for a step the review labels a read, missing write authority for a step the
+ * committed write for a step the review labels a read or whose every listed send
+ * trusted_execution_context.writes finds `not_done`, missing write authority for a step the
  * host gives write authority, or missing confirmation for the very step the owner confirmed
  * (`trusted_authority.ownerConfirmedStep`), is sent back once in the same review and is never
  * final. An older reviewer never names `write_authority` or `owner_confirmation`, so its refusals

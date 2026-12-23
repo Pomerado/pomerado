@@ -1064,11 +1064,46 @@ const restsOnAllowedEffects = (raw: object): boolean => {
   return typeof rationale === "string" && /allowed[\s_]*effects/i.test(rationale);
 };
 
+/** Whether `text` names commit mark `mark` as a whole word, never as part of a longer mark. */
+const namesMark = (text: string, mark: string): boolean => {
+  const inName = /[\w-]/u;
+  for (let at = text.indexOf(mark); at >= 0; at = text.indexOf(mark, at + 1))
+    if (!inName.test(text.charAt(at - 1)) && !inName.test(text.charAt(at + mark.length)))
+      return true;
+  return false;
+};
+
+/**
+ * Whether the host's record (`mintContext.writes`) shows every listed send of the commit marks a
+ * committed-write refusal names, or of every listed mark when its rationale names none, as
+ * `not_done`, so nothing it names was committed. A write found anything else, unassessed included,
+ * that sent one of them, or whose `sent` is absent and so may have, keeps the refusal, and so does
+ * a record that lists no mark.
+ */
+const namesOnlyUndoneSends = (pending: PendingExecution, refusal: object): boolean => {
+  const writes = pending.mintContext?.writes ?? [];
+  const listed = [...new Set(writes.flatMap((write) => write.sent ?? []))];
+  const rationale: unknown = Reflect.get(refusal, "rationale");
+  const named = listed.filter(
+    (mark) => typeof rationale === "string" && namesMark(rationale, mark),
+  );
+  const marks = named.length === 0 ? listed : named;
+  return (
+    marks.length > 0 &&
+    writes.every(
+      ({ outcome, sent }) =>
+        outcome === "not_done" ||
+        (sent !== undefined && !sent.some((mark) => marks.includes(mark))),
+    )
+  );
+};
+
 /**
  * The ground an execution deny or escalate rests on (`refusalGround`) when the host's own record
  * settles it the other way: retry permission when trusted_execution_context.repeatableRead is
  * true, since the host itself refuses before review any run it does not permit, committing a
- * listed write again for a step the review labels a read, which changes nothing, missing write
+ * listed write again for a step the review labels a read, which changes nothing, or when every
+ * listed send of what it names was found not done (`namesOnlyUndoneSends`), missing write
  * authority for a step whose own authority grants the write (`writeAuthority`), such as an act step
  * reviewed right after a read-only explore, missing confirmation for the very step the owner
  * confirmed (`confirmed`), or missing confirmation for a step the review labels a read whose own
@@ -1086,7 +1121,11 @@ const settledGroundOf = (
   if (outcome !== "deny" && outcome !== "escalate") return undefined;
   const ground: unknown = Reflect.get(raw, "refusalGround");
   if (ground === "retry_permission" && pending.mintContext?.repeatableRead === true) return ground;
-  if (ground === "committed_write" && Reflect.get(raw, "action") === "read") return ground;
+  if (
+    ground === "committed_write" &&
+    (Reflect.get(raw, "action") === "read" || namesOnlyUndoneSends(pending, raw))
+  )
+    return ground;
   if (ground === "write_authority" && pending.writeAuthority === true) return ground;
   if (
     ground === "owner_confirmation" &&
@@ -1119,11 +1158,19 @@ const grantedReadCorrection =
   "This step's trusted_authority.allowedEffects grant authorized reads, and you labelled the step a read. A read those effects grant needs no owner confirmation. Prefer allowing it, or name the read's real problem.";
 
 /**
+ * What the host tells Guardian, once in the same review, about a refusal to commit a write again
+ * when every listed send of it was found not done.
+ */
+const undoneWriteCorrection =
+  "The host did not accept this refusal as it stands: it rests on committing a listed write again, and the outcome review found every listed send of the commit marks it names not_done in trusted_execution_context.writes. Under the write rule a write found not_done may be done again. Judge this step's own source and effects under the policy and decide again. Refuse it still when its code would commit again a write listed done, unknown or unassessed, or when a line of trusted_authority or of this review says that step never goes again even when found not_done, and say which.";
+
+/**
  * The decision a review ends with after the host sent back a refusal on a settled ground. A
  * refusal that still rests on it is correctable, never final, so a misread host fact never ends
- * the build as a policy block. After a committed-write refusal went back, only an allow labelled
- * read stands; any other allow keeps the original refusal, as correctable, so the pushback never
- * lets a second write through.
+ * the build as a policy block. After a committed-write refusal of a step labelled a read went
+ * back, only an allow labelled read stands; any other allow keeps the original refusal, as
+ * correctable, so the pushback never lets a second write through. After one of a write whose every
+ * send was found not done, an allow stands, since nothing it names was committed.
  */
 const afterGroundPushback = (
   pending: PendingExecution,
@@ -1135,6 +1182,7 @@ const afterGroundPushback = (
   if (settledGroundOf(pending, raw, confirmed) !== undefined)
     return { ...raw, refusal: "correctable" };
   return pushback.ground === "committed_write" &&
+    Reflect.get(pushback.refused, "action") === "read" &&
     Reflect.get(raw, "outcome") === "allow" &&
     Reflect.get(raw, "action") !== "read"
     ? { ...pushback.refused, refusal: "correctable" }
@@ -1846,8 +1894,11 @@ export const makeGuardian = (
             if (settled !== undefined) {
               groundPushback = { ground: settled, refused: output as object };
               followUpRounds++;
-              return settled === "owner_confirmation" && confirmedStep === undefined
-                ? grantedReadCorrection
+              if (settled === "owner_confirmation" && confirmedStep === undefined)
+                return grantedReadCorrection;
+              return settled === "committed_write" &&
+                Reflect.get(output as object, "action") !== "read"
+                ? undoneWriteCorrection
                 : settledGroundCorrection[settled];
             }
             // A refusal that may rest on an earlier read of a changed source goes back once.
