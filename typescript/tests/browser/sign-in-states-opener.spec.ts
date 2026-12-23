@@ -404,7 +404,7 @@ test("a choice of account the page draws late is waited for and made, a login it
   // A login the page never shows the choice to, though its Continue shows, and one it keeps the
   // choice disabled for: nothing is pressed or sent, as the recipe replay stops at its first screen.
   for (const [chosen, disabled, reason] of [
-    [true, false, "not_found"],
+    [true, false, "unknown_state"],
     [false, true, "submit_stayed_disabled"],
   ] as const) {
     Object.assign(shown, { chosen, late: false, disabled });
@@ -495,16 +495,12 @@ test("a method choice on the page of a choice of account the page never shows is
       step: { page: `${site}/login/password`, fields: [{ selector: "#password", slot: "password" }], submit: "#sign-in" },
     },
   ]);
-  // The page offers the methods as recorded, so it has the method choice's look and ends with the
-  // choice's refusal, then fewer, so it is that method choice only by its methods' controls and
-  // ends as a page no state is.
-  for (const [fewer, reason] of [
-    [false, "not_found"],
-    [true, "unknown_state"],
-  ] as const) {
+  // The page offers the methods as recorded, so it has the method choice's look, then fewer, so it
+  // is that method choice only by its methods' controls: either way it ends as a page no state is.
+  for (const fewer of [false, true]) {
     Object.assign(shown, { fewer });
     posted.length = 0;
-    expect(await signIn(page, library)).toMatchObject({ outcome: "unsent", reason });
+    expect(await signIn(page, library)).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(posted).toEqual([]);
     expect(new URL(page.url()).pathname).toBe("/login");
   }
@@ -559,13 +555,10 @@ test("another login's method choice of the look of a login's own that a choice o
     }),
   ).library;
   const route = own.states.map((state) => state.key);
-  for (const [fewer, reason] of [
-    [false, "not_found"],
-    [true, "unknown_state"],
-  ] as const) {
+  for (const fewer of [false, true]) {
     Object.assign(shown, { fewer });
     posted.length = 0;
-    expect(await signIn(page, library, { states: route })).toMatchObject({ outcome: "unsent", reason });
+    expect(await signIn(page, library, { states: route })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(posted).toEqual([]);
     expect(new URL(page.url()).pathname).toBe("/login");
   }
@@ -629,10 +622,10 @@ const learnedLater = async (
     appendSignInStates(recorded, { from: route[0], states: [later, { fingerprint: secret, step: passwordStep }], signedIn: marker }),
   ).library;
   expect(learned.states).toHaveLength(4);
-  return { route, library: learned, later: learned.states.at(-1)?.key };
+  return { route, library: learned };
 };
 
-test("a login whose route holds a state whose box the site renamed signs in by the look-alike learned after it", async ({ page }) => {
+test("a login whose route holds a state whose box the site renamed stops for a repair of its own, never taking the look-alike learned after it", async ({ page }) => {
   const box = { id: "username" };
   const sent = await serve(page, () => form(box.id));
   const identifier = await scanAt(page, "/login/identifier");
@@ -640,7 +633,7 @@ test("a login whose route holds a state whose box the site renamed signs in by t
   // same look, after the one this login's route holds.
   box.id = "login-name";
   const renamed = await scanAt(page, "/login/identifier");
-  const { route, library, later } = await learnedLater(
+  const { route, library } = await learnedLater(
     page,
     { fingerprint: identifier, step: identifierStep("#username") },
     { fingerprint: renamed, step: identifierStep("#login-name") },
@@ -648,10 +641,11 @@ test("a login whose route holds a state whose box the site renamed signs in by t
 
   sent.length = 0;
   await page.context().clearCookies();
+  // The login's own state no longer shows: it stops there, typing into no other login's state.
   const ended = await signIn(page, library, { states: route });
-  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
-  expect(ended.visited).toEqual([route[0], later, route[2]]);
-  expect(sent).toEqual(["/login/identifier", "/login/password"]);
+  expect(ended).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
+  expect(ended.visited).toEqual([route[0]]);
+  expect(sent).toEqual([]);
 });
 
 test("a login whose route holds one of two forms on a page takes no other login's form drawn in its place", async ({ page }) => {

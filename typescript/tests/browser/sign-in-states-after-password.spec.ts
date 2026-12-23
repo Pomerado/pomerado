@@ -792,9 +792,9 @@ test("a page after the password whose question the site reworded is taken by its
   expect(posts).toEqual([`/login username=${username}&password=${password}`, "/trust remember=no"]);
 });
 
-test("a reworded page after the password that no sign-in learned after the login state stays unknown", async ({ page }) => {
+test("a reworded page after the password is taken by its control though no sign-in learned it after the login state", async ({ page }) => {
   const { posts, apart } = await reworded(page);
   const { ended } = await replay(page, apart, {});
-  expect(ended).toMatchObject({ outcome: "unclear", reason: "unknown_state" });
-  expect(posts).toEqual([`/login username=${username}&password=${password}`]);
+  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+  expect(posts).toEqual([`/login username=${username}&password=${password}`, "/trust remember=no"]);
 });
