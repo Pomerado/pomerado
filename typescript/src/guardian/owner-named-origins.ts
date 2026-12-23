@@ -4,11 +4,20 @@ import type { AnsweredQuestion } from "./question.js";
 import type { PendingExecution } from "./review.js";
 
 /**
+ * Text after a host that reads as more of it, as in `login.us–bank.com` or `a.net**:8080**`: a dot
+ * before a letter or digit, a colon before a digit, or an @. An ideographic full stop before
+ * Chinese, Japanese or Korean text ends a sentence instead.
+ */
+const hostGoesOn =
+  /@|[.．｡][\p{L}\p{N}]|。(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}])[\p{L}\p{N}]|[:：]\p{N}/u;
+
+/**
  * Each http or https address written in `text`, in order. It ends where the text around it starts:
  * at a space, bold, a quote, bracket, dash or full-width punctuation, and at Chinese, Japanese or
  * Korean text that follows an ASCII ending or a port directly, as a particle does. An
  * internationalized name keeps its own letters. `asWritten` is whether the host reads as `URL`
- * parsed it: false for one another alphabet spells, and for a name before an @. A host that checks
+ * parsed it: false for one another alphabet spells, for a name before an @, and where the text
+ * joined to the host reads as more of it (`hostGoesOn`). A host that checks
  * where a named address leads reads it with this, so it checks each one `ownerNamedOrigins` counts.
  */
 export const namedAddresses = (
@@ -16,7 +25,7 @@ export const namedAddresses = (
 ): readonly { readonly url: URL; readonly asWritten: boolean }[] =>
   [
     ...text.matchAll(/https?:\/\/[^\s"'`<>*\p{Pi}\p{Pf}\p{Ps}\p{Pe}–—…、。，：；！？]+/giu),
-  ].flatMap(([match]) => {
+  ].flatMap(({ 0: match, index }) => {
     const address = match
       .replace(
         /^(https?:\/\/[^/?#@]{0,255}(?:\.[a-z]{2,}|:\d+))[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}][^.@]*$/iu,
@@ -27,7 +36,11 @@ export const namedAddresses = (
     const url = URL.parse(address);
     if (url === null) return [];
     const host = /^https?:\/\/([^:/?#\\@]*)(?=[:/?#]|$)/iu.exec(address)?.[1]?.toLowerCase();
-    return [{ url, asWritten: host === url.hostname }];
+    // The text joined to a bare host, up to a space or slash, when the address ended there.
+    const joined = /^https?:\/\/[^/?#]*$/iu.test(address)
+      ? (/^[^\s/]*/u.exec(text.slice(index + address.length))?.[0] ?? "")
+      : "";
+    return [{ url, asWritten: host === url.hostname && !hostGoesOn.test(joined) }];
   });
 
 /**

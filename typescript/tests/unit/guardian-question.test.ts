@@ -1408,3 +1408,37 @@ it.each([
 ] as const)("reads the address in %.60s", (text, host) => {
   expect(namedAddresses(text).map(({ url }) => url.hostname)).toStrictEqual([host]);
 });
+
+it.each([
+  "http://login.us–bank.com",
+  "http://login.us—bank.com",
+  "http://login.us*bank.com",
+  "http://login.us…bank.com",
+  "http://login.us’bank.com",
+  "http://login.us：bank.com",
+  "http://login.us。bank.com",
+  "http://login.us、bank.com",
+  "http://login.us'bank.com",
+  "http://login.us(bank).com",
+  "http://login.us–банк.рф",
+  "http://login.us*@bank.com",
+  "http://www.kb.co국민은행。com",
+  "http://www.kb.co국민은행．com",
+  "http://www.kb.co국민은행｡com",
+  "http://www.kb.co국민은행.com",
+  "http://login.us：8080",
+  "http://login.us**:8080**",
+])("names nothing from a yes to %s, whose host goes on past where it is cut", (address) => {
+  expect(confirmedOrigins([[`${address} is not encrypted. Send anyway?`, true]])).toStrictEqual([]);
+});
+
+it.each([
+  ["**http://a.example.net**", "http://a.example.net"],
+  ["[http://a.example.net](http://a.example.net)", "http://a.example.net"],
+  ["[http://a.example.net:8080](http://a.example.net:8080)", "http://a.example.net:8080"],
+  ["http://a.example.net:8080は", "http://a.example.net:8080"],
+  ["http://a.example.net。次", "http://a.example.net"],
+  ["http://a.example.net/form–new.html", "http://a.example.net"],
+])("still names the host a yes to %s holds", (text, origin) => {
+  expect(confirmedOrigins([[text, true]])).toStrictEqual([origin]);
+});
