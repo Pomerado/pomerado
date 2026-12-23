@@ -5,6 +5,7 @@ import {
   isCardSlot,
   shortCardPart,
 } from "../destinations/payment-frames.js";
+import { isTaxId, taxIdPattern } from "../privacy/tax-id.js";
 import { shownForms } from "../privacy/value-forms.js";
 
 /**
@@ -38,24 +39,30 @@ export const makeRunSecrets = () => {
   };
   /** Registers each form a page or URL can show the value in (`shownForms`). */
   const register = (value: string) => addForms(values, value);
-  /** The `private_text` answers, which a later tax ID answer of the same text opens. */
-  const privateTexts = new Set<string>();
-  const registerPrivateText = (value: string) => {
-    if (values.has(value)) return;
-    privateTexts.add(value);
-    register(value);
-  };
-  /** Each form of the billing tax IDs, which published files refuse and nothing masks. */
-  const taxIds = new Map<string, RegExp | undefined>();
   /**
-   * Registers a billing tax ID the caller gave as text. It stays readable, also where the caller
-   * first gave it as private text, and published files refuse it in either letter case.
+   * The `private_text` answers with their forms, apart from every other secret: the caller giving
+   * the same text as a billing tax ID opens one, whichever comes first, and a password, code or
+   * card part of that text stays masked.
    */
-  const registerTaxId = (value: string) => {
-    if (privateTexts.delete(value)) for (const [shownForm] of shownForms(value)) values.delete(shownForm);
-    for (const written of new Set([value, value.toUpperCase(), value.toLowerCase()]))
-      addForms(taxIds, written);
+  const privateTexts = new Map<string, Map<string, RegExp | undefined>>();
+  /** The billing tax IDs the caller gave as text, which published files refuse and nothing masks. */
+  const taxIds = new Map<string, Map<string, RegExp | undefined>>();
+  const formsOf = (value: string) => {
+    const forms = new Map<string, RegExp | undefined>();
+    addForms(forms, value);
+    return forms;
   };
+  const registerPrivateText = (value: string) => {
+    if (!taxIds.has(value)) privateTexts.set(value, formsOf(value));
+  };
+  /** An answer that is no tax ID, such as `none`, is not registered. */
+  const registerTaxId = (value: string) => {
+    if (!isTaxId(value)) return;
+    privateTexts.delete(value);
+    taxIds.set(value, formsOf(value));
+  };
+  /** Every form a model never sees. */
+  const masked = () => [...values, ...[...privateTexts.values()].flatMap((forms) => [...forms])];
   /**
    * A payment card's own patterns, masked only in what a model or log sees (`redact`), never
    * checked in source: a card number's digits in any grouping, and a short card part (a security
@@ -74,7 +81,7 @@ export const makeRunSecrets = () => {
       registerCardPattern(new RegExp(`(?<![0-9])${escaped}(?![0-9])`, "gu"));
     }
   };
-  const ordered = () => [...values].sort(([left], [right]) => right.length - left.length);
+  const ordered = () => masked().sort(([left], [right]) => right.length - left.length);
   const redact = (text: string) =>
     [...cardPatterns.values()].reduce(
       (result, pattern) => result.replace(pattern, "[private]"),
@@ -98,10 +105,18 @@ export const makeRunSecrets = () => {
     )
       ? Effect.fail(new Error("Source contains a caller-supplied secret"))
       : Effect.void;
-  const assertAbsent = (text: string) => Effect.suspend(() => absent(text, values));
+  const assertAbsent = (text: string) => Effect.suspend(() => absent(text, masked()));
   /** As `assertAbsent`, for a file that ships: it holds no billing tax ID either. */
   const assertPublishable = (text: string) =>
-    Effect.suspend(() => absent(text, [...values, ...taxIds]));
+    Effect.suspend(() =>
+      absent(text, [
+        ...masked(),
+        ...[...taxIds].flatMap(([value, forms]) => [
+          ...forms,
+          [value, taxIdPattern(value)] as const,
+        ]),
+      ]),
+    );
   const json = (value: unknown) =>
     // error-reporting-allow: typed-recovery an observation getter may throw raw secrets, so only the finite serialization failure crosses this redaction boundary
     Effect.try({

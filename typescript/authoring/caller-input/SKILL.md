@@ -210,10 +210,11 @@ conflict, can still need a question, one that names the actual problem.
 
 While you build, ask for a billing tax ID that an ordinary form field takes with a `text`
 question of `textKind: "tax_id"`, never a `secret` one: you read it, and the site may show it
-back. When you hold one only as a handle and a review denied it because the site shows it back,
-ask for it once more this way, saying why. The finished tool takes it as an input, and no
-published file holds it. A government identity number of a private person stays a `secret`, and
-so does a number you are unsure about.
+back. Its prompt says the answer will be readable. When you hold one only as a handle and a
+review denied it because the site shows it back, ask for it once more this way, saying why. The
+finished tool takes it as an input, and no published file holds it. A government identity number
+of a private person stays a `secret`, and so does the number of a field that may take one, or one
+you are unsure about.
 
 Work the request already covers proceeds without a question, such as finding the right field
 or choosing among alternatives the request already allows. A supplied value the site does not

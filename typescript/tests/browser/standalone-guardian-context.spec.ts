@@ -414,7 +414,7 @@ test("a tax ID held privately is asked once more as text, stays readable and is 
         () =>
           patch({
             "src/tool.mjs": headingOperation,
-            "src/heading.mjs": `// ${taxId.toLowerCase()}\nexport const heading = (value) => String(value).trim();`,
+            "src/heading.mjs": `// zxy-240101-ab1\nexport const heading = (value) => String(value).trim();`,
             "explore/look.mjs": probe("return await page.locator('h1').textContent();"),
           }),
         () => [ask({ id: "held", type: "secret", secretKind: "private_text" }, "held")],
@@ -431,12 +431,12 @@ test("a tax ID held privately is asked once more as text, stays readable and is 
             operation: {
               type: "update_file",
               path: "src/heading.mjs",
-              diff: `@@\n-// ${taxId.toLowerCase()}\n+// Trims a heading.\n`,
+              diff: `@@\n-// zxy-240101-ab1\n+// Trims a heading.\n`,
             },
           },
         ],
         () => [call("execute", execution("example", "src/tool.mjs"), "example_2")],
-        finish("example_2", "in_description", `Read the heading for ${taxId}`),
+        finish("example_2", "in_description", "Read the heading for ZXY 240101 AB1"),
         finish("example_2", "clean"),
       ],
     });
@@ -456,7 +456,7 @@ test("a tax ID held privately is asked once more as text, stays readable and is 
       section: "description",
     });
     expect(built.build, JSON.stringify(built)).toBe("published");
-    expect(JSON.stringify(built.artifact)).not.toMatch(new RegExp(taxId, "iu"));
+    expect(JSON.stringify(built.artifact)).not.toMatch(/240101/u);
     // Guardian is told what the text is.
     const [, asked] = guardian.reviews.filter((review) => review.kind === "question");
     expect(asked?.input["question_review"]).toMatchObject({
