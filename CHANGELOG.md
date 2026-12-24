@@ -430,7 +430,7 @@
   - Migrate a host that reads a refusal's `available` as text, or `errors.InvalidInput`'s own, by taking a true/false or number choice too, so it neither drops the choice nor turns it back into text.
 ### Other changes
 
-- A live test batch no longer runs a case whose latest result passed on the same case and the same source, with no failure on them: the reply lists it in `carried`, with a `carriedNote` that says it was carried, code unchanged, and only the other cases run. A batch whose every case is carried runs nothing and replies `ran`. The workspace guidance says such a case needs no rerun. A host's own reruns before publication review, which run only stale and unrun cases, are unchanged.
+- A live test batch no longer runs a case whose latest result, judged in the same attempt with the tool's schemas, passed on the same case and the same source, with no failure on them: the reply lists it in `carried`, with a `carriedNote` that says it was carried, code unchanged, and only the other cases run. A batch whose every case is carried runs nothing and replies `ran`. A result restored after a takeover, or an HTTP pass that relied on the browser version, runs again. The workspace guidance says such a case needs no rerun. A host's own reruns before publication review, which run only stale and unrun cases, are unchanged.
 
 - `request_input` refuses a request with a choice of one option before review, with `question_refused` and the new reason `one_option_choice`, and asks nothing: the minter acts on that option itself, or adds an option that says no to it when only the owner can allow it.
 

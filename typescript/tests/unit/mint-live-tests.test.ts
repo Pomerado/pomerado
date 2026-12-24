@@ -2782,8 +2782,8 @@ it("counts a signed-in read's test inputs across live_tests and execute", async 
   ]);
 });
 
-// A takeover keeps a signed-in read's count: an input that ran before it runs again for free, and a
-// batch that would take it past four distinct inputs stays refused.
+// A takeover keeps a signed-in read's count: an input that ran before it runs again without adding
+// to it, and a batch that would take it past four distinct inputs stays refused.
 it("keeps a signed-in read's counted inputs across a takeover", async () => {
   const { host, batches } = liveTestHost({});
   const checkpoints: { agent: MintAgentSnapshot; harness: MintHarnessSnapshot }[] = [];
@@ -2798,6 +2798,7 @@ it("keeps a signed-in read's counted inputs across a takeover", async () => {
         call("execute", signInStep, "sign_in"),
         call("execute", example, "example"),
         call("live_tests", { ...runAll, cases: ["every-filter", "other-sort"] }, "run"),
+        call("live_tests", { ...runAll, cases: ["every-filter"] }, "carry"),
       ][index] ?? prose(),
   );
   const first = await fixture(() => prose(), {
@@ -2837,12 +2838,15 @@ it("keeps a signed-in read's counted inputs across a takeover", async () => {
   }, read);
   await writeWorkspace((second.workspace as unknown as { root: string }).root, files);
   await second.run().catch(() => undefined);
+  // In the attempt that ran it, a case that passed on the same source comes back carried.
+  expect(resultOf(before.requests[4], "carry")).toMatchObject({ carried: ["every-filter"] });
   expect(statuses(resultOf(after.requests[1], "again"))).toEqual({ "every-filter": "pass" });
   expect(resultOf(after.requests[2], "third")).toMatchObject({ status: "limit" });
-  // The case that passed on the same source comes back carried after the takeover too.
-  expect(resultOf(after.requests[1], "again")).toMatchObject({ carried: ["every-filter"] });
+  // A takeover holds no outputs from the case that passed before it, so the case runs again.
+  expect(resultOf(after.requests[1], "again")).not.toHaveProperty("carried");
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
     ["every-filter", "other-sort"],
+    ["every-filter"],
   ]);
 });
 

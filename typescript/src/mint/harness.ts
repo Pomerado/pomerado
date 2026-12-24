@@ -6196,6 +6196,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         string,
         { readonly sourceDigest: string; readonly fill: FieldFill }
       >();
+      /**
+       * The records this attempt's own batches judged with the tool's schemas, whose outputs and
+       * fields it holds: one a takeover restored lacks them, so its case runs once more before it
+       * is ever carried.
+       */
+      const judgedHere = new WeakSet<LiveTestRecord>();
       const fillsOnSource = (entrypoint: string, sourceDigest: string | undefined, except?: string) =>
         [...liveTestFills]
           .filter(
@@ -6697,25 +6703,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               });
             }
           }
-          // A case whose latest result on this source and case passed, with no failure on them,
-          // would test nothing new, so it comes back carried, code unchanged, and only the others
-          // run.
+          // A case whose latest result this attempt judged passed on this source and case, with no
+          // failure on them, would test nothing new, so it comes back carried, code unchanged, and
+          // only the others run. A BrowserNeeded pass rests on the Playwright version's, which
+          // this source doesn't hold, so it runs again.
           const carried = named
-            .filter(
-              (testCase) =>
-                caseStatus(
-                  testCase,
-                  countedRecord(request.entrypoint, testCase.id),
-                  digest,
-                  file.resultsList,
-                ) === "pass" &&
+            .filter((testCase) => {
+              const record = countedRecord(request.entrypoint, testCase.id);
+              return (
+                record !== undefined &&
+                judgedHere.has(record) &&
+                record.got !== "BrowserNeeded" &&
+                caseStatus(testCase, record, digest, file.resultsList) === "pass" &&
                 !replacedOn(request.entrypoint).some(
-                  (record) =>
-                    record.id === testCase.id &&
-                    record.caseDigest === caseDigest(testCase) &&
-                    record.sourceDigest === digest,
-                ),
-            )
+                  (retired) =>
+                    retired.id === testCase.id &&
+                    retired.caseDigest === caseDigest(testCase) &&
+                    retired.sourceDigest === digest,
+                )
+              );
+            })
             .map((testCase) => testCase.id);
           const selected = named.filter((testCase) => !carried.includes(testCase.id));
           const carriedView =
@@ -6980,7 +6987,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 // was not the host's retry, or changed: that retirement wins.
                 liveTestReplaced[kept] = retirement;
             }
-            records.set(run.id, {
+            const judgedRecord: LiveTestRecord = {
               id: run.id,
               entrypoint: request.entrypoint,
               caseDigest: digestOfCase,
@@ -7013,7 +7020,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               !(sameRun && previous.verdict === "fail" && previous.blockedBatch !== true)
                 ? { blockedBatch: true as const }
                 : {}),
-            });
+            };
+            if (!("problem" in shape)) judgedHere.add(judgedRecord);
+            records.set(run.id, judgedRecord);
           }
           batchesJudged += 1;
           if (rerun === undefined) {
