@@ -1983,8 +1983,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let verifiedResultOffered = false;
       /**
-       * A new build's report that stood only on a plain confirm's no was already sent back
-       * (`owner_declined_step`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
+       * A new build's report that stood only on a plain confirm's no (`owner_declined_step`), or a
+       * report that stood only on a declined login (`login_declined`), was already sent back, so
+       * the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerDeclineOffered = false;
       /**
@@ -2165,6 +2166,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         )
           ? executions.length
           : undefined;
+      /**
+       * How many executions the build had when the owner declined a login, until their next kept
+       * answer: a report on that decline alone goes back (`login_declined`) only while it still
+       * equals the count. Kept in memory only, so a takeover's report on it ends the build.
+       */
+      let loginDeclinedAt: number | undefined;
       /** The build gave up signing in; see `MintHarnessSnapshot.signInAbandoned`. */
       let signInAbandoned = recovered?.signInAbandoned === true;
       let destinationEvidenceRefusals = recovered?.destinationEvidenceRefusals ?? 0;
@@ -2542,6 +2549,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   !answer.confirmed
                 )
                   consentWithheldAt = executions.length;
+                loginDeclinedAt = undefined;
               }),
             ),
           ),
@@ -3274,7 +3282,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       };
       /**
        * Why a request is refused before anyone reviews it, if it is: the effect question is one
-       * read-or-write choice, and the capability question is the host's own text question.
+       * read-or-write choice, the capability question is the host's own text question, and a
+       * choice with one option decides nothing.
        */
       const requestShapeRefusal = (
         submitted: AgentInputRequest,
@@ -3298,6 +3307,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             reason: "capability_question_shape",
             instruction:
               "Ask exactly the host's capability question as one text question with that prompt.",
+          };
+        if (
+          submitted.questions.some(
+            (question) => question.type === "choice" && question.options.length < 2,
+          )
+        )
+          return {
+            reason: "one_option_choice",
+            instruction:
+              "Nothing was asked: a choice with one option decides nothing. Drop it and act on that option yourself, unless only the owner can allow it: then add an option that says no to it. Ask again whatever remains.",
           };
         return undefined;
       };
@@ -5133,6 +5152,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
+        // A new build's first report that would end as `owner_declined` on a declined login alone,
+        // with no question handed back, and nothing run and no answer kept since that decline
+        // (`loginDeclinedAt`), goes back once with the decline's own instruction, so the minter
+        // first builds the part the site shows signed out; the next is taken.
+        const loginDeclineBack =
+          request.mode === "mint" &&
+          !ownerDeclineOffered &&
+          !unanswered &&
+          !declined(undefined) &&
+          loginDeclinedAt === executions.length &&
+          !executions.some((entry) => entry.ownerDeclined !== undefined)
+            ? loginDeclined
+            : undefined;
+        const signedOutFirst = (decline: LoginDecline) => {
+          ownerDeclineOffered = true;
+          return refused("login_declined", loginDeclinedInstruction(decline));
+        };
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
           return keptGoing(reason);
         if (reason === "owner_declined" && !ownerRefused && declined("narrowsRequest"))
@@ -5144,6 +5180,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           );
         if (reason === "owner_declined" && declineGoesBack) return declinedStep();
         if (reason === "owner_declined" && declineProofGoesBack) return declineProof();
+        if (reason === "owner_declined" && loginDeclineBack !== undefined)
+          return signedOutFirst(loginDeclineBack);
         if (reason === "question_unanswered" && !unanswered)
           return refused(
             "no_question_unanswered",
@@ -5329,6 +5367,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // While Guardian's denial of the last publication stands, the report is about that denial.
           if (declineGoesBack && publicationDenial === undefined) return declinedStep();
           if (declineProofGoesBack) return declineProof();
+          if (loginDeclineBack !== undefined && publicationDenial === undefined)
+            return signedOutFirst(loginDeclineBack);
           if (ownerRefused) return { reason: "owner_declined" };
           if (unanswered) return { reason: "question_unanswered" };
           if (stopDeclined && publicationDenial !== undefined) return keptGoing("owner_declined");
@@ -7898,7 +7938,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (error) =>
                   Effect.gen(function* () {
                     const decline = error.loginDeclined ?? "public_only";
-                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
+                    if (loginDeclined === undefined) {
+                      consentWithheldAt = executions.length;
+                      loginDeclinedAt = executions.length;
+                    }
                     loginDeclined = decline;
                     unresolvedSignIn = undefined;
                     yield* diagnose({
@@ -9037,7 +9080,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   if (login === "supplied" || login === "held") loginHeld = true;
                   if (login === "no_account" || login === "public_only") {
                     // The owner's earlier decline, heard again, withholds nothing new.
-                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
+                    if (loginDeclined === undefined) {
+                      consentWithheldAt = executions.length;
+                      loginDeclinedAt = executions.length;
+                    }
                     loginDeclined = login;
                     // An earlier failed sign-in is no longer the minter's to resolve, so its
                     // guidance never contradicts the owner's answer.
