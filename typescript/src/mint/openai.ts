@@ -55,7 +55,19 @@ import type {
   SandboxSession,
   SkillDescriptor,
 } from "@openai/agents/sandbox";
-import { Cause, Clock, Effect, Either, Exit, JSONSchema, Option, Runtime, Schema } from "effect";
+import {
+  Cause,
+  Clock,
+  Effect,
+  Either,
+  Exit,
+  JSONSchema,
+  Option,
+  Random,
+  Runtime,
+  Schema,
+} from "effect";
+import { batchRetryAfterMs } from "../runtime/batch-read.js";
 import { Deadline } from "../runtime/deadline.js";
 import { signInRootCode } from "./sign-in-failure.js";
 import {
@@ -252,7 +264,7 @@ const transientModelFailure = (error: unknown): boolean => {
  * recovery keeps stays current, so a retry sends the same request from the same state.
  */
 export interface ModelCallRetry {
-  /** Waits between attempts; the last one repeats. */
+  /** Waits between attempts, unless a 429 names its own (`suggestedWaitMs`); the last repeats. */
   readonly delaysMs: readonly [number, ...number[]];
   /** A call keeps retrying only this long after its first failure. */
   readonly budgetMs: number;
@@ -263,6 +275,20 @@ const modelCallRetry: ModelCallRetry = {
   delaysMs: [2_000, 5_000, 15_000, 30_000, 60_000],
   budgetMs: 10 * 60_000,
   reserveMs: 60_000,
+};
+
+/**
+ * The wait a provider's 429 names in its `retry-after-ms` or `Retry-After` header, as the SDK's
+ * error carries them; undefined when it names none, or none still to come.
+ */
+const suggestedWaitMs = (error: Error, nowMs: number): number | undefined => {
+  const headers: unknown = Reflect.get(error, "headers");
+  if (Reflect.get(error, "status") !== 429 || !(headers instanceof Headers)) return undefined;
+  const exact = headers.get("retry-after-ms")?.trim() ?? "";
+  const waitMs = /^\d+(\.\d+)?$/.test(exact)
+    ? Number(exact)
+    : batchRetryAfterMs(headers.get("retry-after"), nowMs);
+  return waitMs === undefined || waitMs <= 0 ? undefined : waitMs;
 };
 
 /** What a model call threw, kept as thrown when it is an Error, as the SDK sees it. */
@@ -1714,6 +1740,8 @@ const openAIMinter = (
                     const respond = Effect.gen(function* () {
                       const call = modelCalls;
                       let firstFailureAt: number | undefined;
+                      /** The waits so far that followed the provider's own suggestion. */
+                      let suggestedWaits = 0;
                       for (let retries = 0; ; retries++) {
                         const outcome = yield* Effect.either(
                           Effect.tryPromise({
@@ -1765,15 +1793,37 @@ const openAIMinter = (
                         }
                         const now = yield* Clock.currentTimeMillis;
                         firstFailureAt ??= now;
-                        const waitMs =
+                        const stepMs =
                           retry.delaysMs[Math.min(retries, retry.delaysMs.length - 1)] ??
                           retry.delaysMs[0];
+                        const roomMs = Math.floor(
+                          Math.min(
+                            firstFailureAt + retry.budgetMs - now,
+                            deadline.remainingMs() - retry.reserveMs,
+                          ),
+                        );
+                        const suggested = suggestedWaitMs(error, now);
+                        let waitMs = stepMs;
+                        // A 429's own wait replaces the step, spread so that calls refused together
+                        // don't return together. While refusals keep coming, a floor doubles up to
+                        // the step, so short waits never become a flood of requests. A wait that
+                        // doesn't fit in the time left is no use, and the step stands.
+                        if (suggested !== undefined && suggested <= roomMs) {
+                          const spreadMs = (yield* Random.next) * Math.max(250, suggested / 4);
+                          waitMs = Math.max(
+                            Math.ceil(suggested + spreadMs),
+                            Math.min(stepMs, 250 * (2 ** suggestedWaits - 1)),
+                          );
+                          suggestedWaits++;
+                        }
+                        // Other waits than the steps end elsewhere in the budget, so the last one is
+                        // cut to fit: the call keeps trying at least as long as on the steps alone.
+                        if (suggestedWaits > 0 && roomMs > 0) waitMs = Math.min(waitMs, roomMs);
                         if (
                           !transientModelFailure(error) ||
                           runtimeRecordUnavailable(diagnostics) ||
                           signal.aborted ||
-                          now - firstFailureAt + waitMs > retry.budgetMs ||
-                          deadline.remainingMs() < waitMs + retry.reserveMs
+                          waitMs > roomMs
                         )
                           return yield* Effect.fail(error);
                         yield* turn.reportTrace?.({
