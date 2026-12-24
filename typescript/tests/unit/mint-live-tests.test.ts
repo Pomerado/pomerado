@@ -1134,6 +1134,44 @@ it("runs a failure the host retries once per source, then counts it as any other
 const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
 const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
 
+// A case that passed on the same case and source, with no failure there, tests nothing new when
+// run again: a batch naming it brings it back carried, code unchanged, and runs only the others,
+// until the code changes.
+it("carries a case that passed on the same case and source, and runs it again once the code changes", async () => {
+  const { host, batches } = liveTestHost((batch) => (batch === 0 ? { "also-1": emptyList } : {}));
+  let root = "";
+  const runs = [0, 1, 2].map((index) => call("live_tests", runAll, `run_${index}`));
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 0)
+        await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": withOthers });
+      if (index === 2)
+        await writeWorkspace(root, {
+          "src/tool.ts": "export default { name: 'search_catalog', waits: true };\n",
+        });
+      return runs[index] ?? prose();
+    },
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await f.run();
+  const all = ["other-store", "also-1", "also-2", "also-3"];
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
+    all,
+    ["also-1"],
+    all,
+  ]);
+  expect(resultOf(f.requests[2], "run_1")).toMatchObject({
+    status: "ran",
+    carried: ["other-store", "also-2", "also-3"],
+  });
+  expect(statuses(resultOf(f.requests[2], "run_1"))).toEqual(
+    Object.fromEntries(all.map((id) => [id, "pass"])),
+  );
+  expect(resultOf(f.requests[3], "run_2")).not.toHaveProperty("carried");
+});
+
 // A failure in a batch where the site blocked or challenged a browser shows the site refusing the
 // browser, not a race, so a pass when run again unchanged retires it counting neither way.
 it.each(["site_block", "challenge"] as const)(
@@ -2801,9 +2839,10 @@ it("keeps a signed-in read's counted inputs across a takeover", async () => {
   await second.run().catch(() => undefined);
   expect(statuses(resultOf(after.requests[1], "again"))).toEqual({ "every-filter": "pass" });
   expect(resultOf(after.requests[2], "third")).toMatchObject({ status: "limit" });
+  // The case that passed on the same source comes back carried after the takeover too.
+  expect(resultOf(after.requests[1], "again")).toMatchObject({ carried: ["every-filter"] });
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
     ["every-filter", "other-sort"],
-    ["every-filter"],
   ]);
 });
 
@@ -5182,7 +5221,8 @@ it("never holds a published Playwright version back on an HTTP version's failing
 // sent again after a later finish_build got past that refusal is a new refusal, which a
 // host_refused report stands on.
 it("counts a host refusal of a resent submission after a live test batch since as a new refusal", async () => {
-  const { file, outcomes } = scoredBatch({ pass: 7, fail: 0 });
+  // An inconclusive case runs again; the passing ones come back carried.
+  const { file, outcomes } = scoredBatch({ pass: 6, fail: 0, inconclusive: 1 });
   const { host, batches } = liveTestHost(outcomes);
   const refusals = [
     new MintFailure({ code: "PublicationUnavailable", reason: "autofill_recipe_not_verified" }),
