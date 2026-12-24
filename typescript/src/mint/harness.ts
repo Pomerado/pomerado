@@ -1971,8 +1971,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let verifiedResultOffered = false;
       /**
-       * A new build's report that stood only on a plain confirm's no was already sent back
-       * (`owner_declined_step`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
+       * A new build's report that stood only on a plain confirm's no (`owner_declined_step`), or a
+       * report that stood only on a declined login (`login_declined`), was already sent back, so
+       * the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerDeclineOffered = false;
       /**
@@ -5127,6 +5128,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
+        // A build's first report that would end as `owner_declined` on a declined login alone,
+        // with nothing run, no question handed back and no answer kept since that decline
+        // (`consentWithheldAt`), goes back once with the decline's own instruction, so the minter
+        // first builds the part the site shows signed out; the next is taken.
+        const loginDeclineBack =
+          !ownerDeclineOffered &&
+          !ownerAnsweredLast &&
+          !unanswered &&
+          !declined(undefined) &&
+          consentWithheldAt === executions.length &&
+          !executions.some((entry) => entry.ownerDeclined !== undefined)
+            ? loginDeclined
+            : undefined;
+        const signedOutFirst = (decline: LoginDecline) => {
+          ownerDeclineOffered = true;
+          return refused("login_declined", loginDeclinedInstruction(decline));
+        };
         if (reason === "owner_declined" && !ownerRefused && stopDeclined)
           return keptGoing(reason);
         if (reason === "owner_declined" && !ownerRefused && declined("narrowsRequest"))
@@ -5138,6 +5156,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           );
         if (reason === "owner_declined" && declineGoesBack) return declinedStep();
         if (reason === "owner_declined" && declineProofGoesBack) return declineProof();
+        if (reason === "owner_declined" && loginDeclineBack !== undefined)
+          return signedOutFirst(loginDeclineBack);
         if (reason === "question_unanswered" && !unanswered)
           return refused(
             "no_question_unanswered",
@@ -5313,6 +5333,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // While Guardian's denial of the last publication stands, the report is about that denial.
           if (declineGoesBack && publicationDenial === undefined) return declinedStep();
           if (declineProofGoesBack) return declineProof();
+          if (loginDeclineBack !== undefined && publicationDenial === undefined)
+            return signedOutFirst(loginDeclineBack);
           if (ownerRefused) return { reason: "owner_declined" };
           if (unanswered) return { reason: "question_unanswered" };
           if (stopDeclined && publicationDenial !== undefined) return keptGoing("owner_declined");

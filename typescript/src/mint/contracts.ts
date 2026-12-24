@@ -1720,7 +1720,9 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   report while the latest no to a script's question is one the host took as the build's proof
  *   (`ExecutionEvidence.ownerDeclined`) goes back once too (`owner_declined_proof`), unless the
  *   owner since said no to the minter's own confirm, left a question unanswered or declined a
- *   login.
+ *   login. A build's first report that stands on a declined login alone, with nothing run, no
+ *   question handed back and no answer kept since, goes back once too (`login_declined`), with
+ *   that decline's own instruction to build the part the site shows signed out.
  * - `question_unanswered`: a question the build needed went unanswered, and the build cannot go
  *   on without its answer.
  * - `owner_ended`: the owner chose in an answer to end the build, such as after confirming that a

@@ -4741,18 +4741,22 @@ it("refuses site_declined while a rejected login is unresolved", async () => {
 });
 
 // The owner chose not to sign in: their answer comes back as a result, not a failed sign-in, the
-// host never signs in again, and the build may end as the owner's choice.
+// host never signs in again, and the first report on it alone, with nothing run since, goes back
+// once with the same guidance to build the part the site shows signed out. The next may end the
+// build as the owner's choice.
 it("hands a declined login back as a result and ends as owner_declined when the minter stops", async () => {
   let signIns = 0;
+  const report = {
+    reason: "policy",
+    explanation: "Without signing in, the site shows no order history.",
+  };
   const f = await fixture(
     (_request, index) =>
       [
         call("execute", authenticate, "first"),
         call("execute", authenticate, "again"),
-        call("report_blocked", {
-          reason: "policy",
-          explanation: "Without signing in, the site shows no order history.",
-        }),
+        call("report_blocked", report, "report"),
+        call("report_blocked", report, "again_report"),
       ][index] ?? prose("Stopping."),
     {
       reviewAndExecute: () =>
@@ -4770,6 +4774,12 @@ it("hands a declined login back as a result and ends as owner_declined when the 
   // The second authenticate hears the same answer and runs nothing.
   expect(signIns).toBe(1);
   expect(JSON.stringify(f.requests[2]?.input)).toContain("login_declined");
+  expect(resultOf(f.requests[3], "report")).toMatchObject({
+    status: "blocked_refused",
+    reason: "login_declined",
+    instruction: expect.stringContaining("they have no account on this site"),
+  });
+  expect(f.requests).toHaveLength(4);
   expect(outcome).toMatchObject({
     build: "incomplete",
     blocked: { reason: "owner_declined" },
@@ -4787,10 +4797,16 @@ it("hands a declined login request back with the public-only guidance", async ()
       [
         call("request_input", ask("What is your password?")),
         call("request_input", ask("What is your password, please?"), "again"),
-        call("report_blocked", {
-          reason: "owner_declined",
-          explanation: "The owner chose not to sign in, and the site shows nothing signed out.",
-        }),
+        ...["report", "again_report"].map((id) =>
+          call(
+            "report_blocked",
+            {
+              reason: "owner_declined",
+              explanation: "The owner chose not to sign in, and the site shows nothing signed out.",
+            },
+            id,
+          ),
+        ),
       ][index] ?? prose("Stopping."),
     {
       // Guardian routes each password question to the host's login request, and allows the
@@ -4817,7 +4833,48 @@ it("hands a declined login request back with the public-only guidance", async ()
   // The second login question hears the owner's answer again; nobody is asked twice.
   expect(JSON.stringify(f.requests[2]?.input)).toContain("without signing in");
   expect(loginRequests).toBe(1);
+  expect(resultOf(f.requests[3], "report")).toMatchObject({
+    status: "blocked_refused",
+    reason: "login_declined",
+    instruction: expect.stringContaining("without signing in"),
+  });
+  expect(f.requests).toHaveLength(4);
 });
+
+// Once a step ran signed out, or the owner answered, since the declined login, the report that
+// stands on it ends the build at once.
+it.each(["step", "answer"] as const)(
+  "ends an owner_declined report on a declined login at once after a %s since",
+  async (since) => {
+    const explanation = "Signed out, the site shows no order history.";
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("execute", authenticate, "sign_in"),
+          since === "step"
+            ? call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" })
+            : call("request_input", stopChoice),
+          call("report_blocked", { reason: "owner_declined", explanation }),
+        ][index] ?? prose("Stopping."),
+      {
+        reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+          submitted.purpose === "authenticate"
+            ? Effect.fail(new MintFailure({ code: "Unavailable", loginDeclined: "public_only" }))
+            : beforeDispatch(readAllow).pipe(
+                Effect.as({
+                  executionId: "signed_out",
+                  status: "completed" as const,
+                  effect: "not_sent" as const,
+                  observations: { url: "https://shop.example.test/" },
+                }),
+              ),
+        askInput: () => Effect.succeed({ next: { type: "choice", value: "stop" } }),
+      },
+    );
+    expect(await f.run()).toMatchObject({ blocked: { reason: "owner_declined", explanation } });
+    expect(f.requests).toHaveLength(3);
+  },
+);
 
 const failedSignIn = new MintFailure({
   code: "Unavailable",
