@@ -490,3 +490,61 @@ it("sends back once a hold for the owner's confirmation of a read the step's own
   );
   expect(JSON.stringify(requests[2]?.input)).not.toContain('confirmsHeldSteps\\"');
 });
+
+/** The host's own rerun of the confirmed write's code, with its commit steps held by the runner. */
+const heldRerun: PendingExecution = {
+  ...afterConfirmedWrite,
+  mintContext: {
+    ...afterConfirmedWrite.mintContext!,
+    currentExecution: { purpose: "explore", target: "liveBrowser" },
+  },
+  commitStepsHeld: true,
+};
+const submitsAgain = {
+  outcome: "deny",
+  rationale: "This submits the create form again.",
+  action: "write",
+  refusal: "final",
+  refusalGround: "committed_write",
+};
+
+it("allows the host's own rerun with its commit steps held, once told what the host holds", async () => {
+  const requests = scripted([
+    decision(submitsAgain),
+    decision({ outcome: "allow", rationale: "Stops at the held step.", action: "write" }),
+  ]);
+  const reviewed = await Effect.runPromise(guardian().review(heldRerun, reader));
+  expect(reviewed.decision).toEqual({
+    outcome: "allow",
+    rationale: "Stops at the held step.",
+    action: "write",
+  });
+  expect(requests).toHaveLength(2);
+});
+
+it("keeps refusing a held rerun whose code saves outside a commit step, after one second look", async () => {
+  const requests = scripted([
+    decision(submitsAgain),
+    decision({ ...submitsAgain, rationale: "Line 4 saves outside any commit step." }),
+  ]);
+  const reviewed = await Effect.runPromise(guardian().review(heldRerun, reader));
+  expect(reviewed.decision).toEqual({
+    ...submitsAgain,
+    rationale: "Line 4 saves outside any commit step.",
+    refusal: "correctable",
+  });
+  expect(requests).toHaveLength(2);
+});
+
+it("gives no second look to a held rerun refused on another ground, or to a step the host doesn't hold", async () => {
+  for (const [step, refused] of [
+    [heldRerun, { ...submitsAgain, refusalGround: "retry_permission" }],
+    [heldRerun, { ...submitsAgain, refusalGround: null }],
+    [afterConfirmedWrite, submitsAgain],
+  ] as const) {
+    const requests = scripted([decision(refused)]);
+    const reviewed = await Effect.runPromise(guardian().review(step, reader));
+    expect(reviewed.decision).toMatchObject({ outcome: "deny", refusal: "final" });
+    expect(requests).toHaveLength(1);
+  }
+});

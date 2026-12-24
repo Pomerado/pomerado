@@ -447,6 +447,15 @@ export interface PendingExecution {
    */
   readonly writeAuthority?: boolean;
   /**
+   * Execution reviews only: this is the host's own rerun of a write's code, and its runner refuses
+   * each commit step that may send a save, before anything is sent, then fails every later browser
+   * call and request the script makes. A refusal on the ground `committed_write` then goes back once
+   * in the same review, and the second decision stands. The host sets it only while its runner does
+   * both, never for a step the agent wrote. It can't hold a save outside a declared commit step, so
+   * the review still judges those. Absent, such a refusal stands as before.
+   */
+  readonly commitStepsHeld?: true;
+  /**
    * Execution reviews only: the most a card-fill step that names slots may pay, when the host that
    * fills the caller's payment method has one. Absent, the review checks no limit.
    */
@@ -1068,8 +1077,9 @@ const restsOnAllowedEffects = (raw: object): boolean => {
  * The ground an execution deny or escalate rests on (`refusalGround`) when the host's own record
  * settles it the other way: retry permission when trusted_execution_context.repeatableRead is
  * true, since the host itself refuses before review any run it does not permit, committing a
- * listed write again for a step the review labels a read, which changes nothing, missing write
- * authority for a step whose own authority grants the write (`writeAuthority`), such as an act step
+ * listed write again for a step the review labels a read, which changes nothing, or in a run whose
+ * commit steps the host holds (`commitStepsHeld`), missing write authority for a step whose own
+ * authority grants the write (`writeAuthority`), such as an act step
  * reviewed right after a read-only explore, missing confirmation for the very step the owner
  * confirmed (`confirmed`), or missing confirmation for a step the review labels a read whose own
  * allowed effects are the host's read grant (`explorationAllowedEffect`), whose refusal rests on
@@ -1086,7 +1096,11 @@ const settledGroundOf = (
   if (outcome !== "deny" && outcome !== "escalate") return undefined;
   const ground: unknown = Reflect.get(raw, "refusalGround");
   if (ground === "retry_permission" && pending.mintContext?.repeatableRead === true) return ground;
-  if (ground === "committed_write" && Reflect.get(raw, "action") === "read") return ground;
+  if (
+    ground === "committed_write" &&
+    (pending.commitStepsHeld === true || Reflect.get(raw, "action") === "read")
+  )
+    return ground;
   if (ground === "write_authority" && pending.writeAuthority === true) return ground;
   if (
     ground === "owner_confirmation" &&
@@ -1112,6 +1126,13 @@ const settledGroundCorrection: Record<GuardianRefusalGround, string> = {
 };
 
 /**
+ * What the host tells Guardian, once in the same review, about a committed-write refusal of its own
+ * rerun with the commit steps held (`commitStepsHeld`).
+ */
+const heldCommitCorrection =
+  "The host did not accept this refusal as given: it rests on committing a listed write again, yet this is the host's own rerun of that code, and its runner refuses each commit step that may send a save, before anything is sent, and fails every browser call and request the script makes after that. So the saves behind those commit steps commit nothing again, and a run that ends early because the change is already made is fine. Keep the refusal, and name the line, if the code could save anything before the first refused commit step or outside every commit step it declares: the host does not hold those. Otherwise decide again under the policy's other rules, without the earlier write as a ground.";
+
+/**
  * What the host tells Guardian, once in the same review, about a refusal that holds for the
  * owner's confirmation a read the step's own allowed effects grant.
  */
@@ -1123,7 +1144,8 @@ const grantedReadCorrection =
  * refusal that still rests on it is correctable, never final, so a misread host fact never ends
  * the build as a policy block. After a committed-write refusal went back, only an allow labelled
  * read stands; any other allow keeps the original refusal, as correctable, so the pushback never
- * lets a second write through.
+ * lets a second write through. In a run whose commit steps the host holds, the runner is what keeps
+ * a second write out, so an allow stands with either label.
  */
 const afterGroundPushback = (
   pending: PendingExecution,
@@ -1135,6 +1157,7 @@ const afterGroundPushback = (
   if (settledGroundOf(pending, raw, confirmed) !== undefined)
     return { ...raw, refusal: "correctable" };
   return pushback.ground === "committed_write" &&
+    pending.commitStepsHeld !== true &&
     Reflect.get(raw, "outcome") === "allow" &&
     Reflect.get(raw, "action") !== "read"
     ? { ...pushback.refused, refusal: "correctable" }
@@ -1848,7 +1871,9 @@ export const makeGuardian = (
               followUpRounds++;
               return settled === "owner_confirmation" && confirmedStep === undefined
                 ? grantedReadCorrection
-                : settledGroundCorrection[settled];
+                : settled === "committed_write" && pending.commitStepsHeld === true
+                  ? heldCommitCorrection
+                  : settledGroundCorrection[settled];
             }
             // A refusal that may rest on an earlier read of a changed source goes back once.
             if (!changedAsked && refusedUnread(output)) {
