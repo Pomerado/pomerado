@@ -1,6 +1,7 @@
-import { Either } from "effect";
+import { Effect, Either } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  type LiveTestOutcome,
   caseDigest,
   cursorPairOf,
   decodeCasesFile,
@@ -11,6 +12,7 @@ import {
   liveTestsEvidenceProblem,
   pendingFailureCases,
   primaryListOf,
+  runLiveTestCase,
   signedInTestInputRefusal,
   testInputKey,
   uncountedTestInputs,
@@ -263,6 +265,34 @@ describe("judgeCase", () => {
     // A list of 20 or more, and a field the schema doesn't declare, are left to the host.
     expect(verdict("bedrooms", Array.from({ length: 20 }, (_, index) => `${index + 1} Beds`))).toBe("pass");
     expect(verdict("rooms", ["1 Bed"])).toBe("pass");
+  });
+
+  // A caller who picks a refusal's choice sends it back: a tool that refuses it then, or throws,
+  // breaks that caller's run.
+  it("runs a refusal's closest choice again, and fails a case whose tool refuses it or throws", () => {
+    const refused = { status: "invalid_input" as const, field: "city", available: ["Paris", "Lyon"] };
+    const ran = (again: LiveTestOutcome, picks = true) =>
+      Effect.runSync(
+        runLiveTestCase(
+          { id: "case", input: { city: "Pari" }, ...(picks ? { picks: true as const } : {}) },
+          (input) => Effect.succeed(input["city"] === "Pari" ? refused : again),
+          (input, refusal) =>
+            Effect.succeed({ choice: "Paris", input: { ...input, [refusal.field]: "Paris" } }),
+        ),
+      );
+    const completed = { status: "completed" as const, output: { results: [] } };
+    expect(ran(completed).picked).toEqual({ choice: "Paris", outcome: completed });
+    const verdict = (again: LiveTestOutcome, picks = true, browserPassed = false) =>
+      judgeCase({ expect: "invalid_input" }, ran(again, picks), undefined, browserPassed).verdict;
+    expect(verdict(completed)).toBe("pass");
+    expect(verdict(refused)).toBe("fail");
+    expect(verdict({ status: "failed", errorClass: "TypeError", frame: "src/tool.mjs:9" })).toBe("fail");
+    // Another field refused, a run that tested nothing, and a case that doesn't pick, as before.
+    expect(verdict({ ...refused, field: "date" })).toBe("pass");
+    expect(verdict({ status: "inconclusive", reason: "challenge" })).toBe("pass");
+    expect(verdict(refused, false)).toBe("pass");
+    // The HTTP version hands a case the Playwright version passed to the browser.
+    expect(verdict({ status: "failed", errorClass: "BrowserNeeded" }, true, true)).toBe("pass");
   });
 
   it("judges a next-page case on page 2, and never fails it for a challenge", () => {
