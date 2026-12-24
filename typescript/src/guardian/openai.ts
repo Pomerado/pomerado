@@ -558,7 +558,7 @@ const sourceResultOf = (path: string, text: string): unknown => {
  */
 const readSourceDefinition = {
   name: "read_source",
-  description: `Read a screened chunk of available source or capture evidence without executing it. Follow nextOffset if hasMore; do not compute offsets ahead, since a read past the end returns an empty chunk. With match, a word or phrase, it returns instead only the slices of the whole file around each case-insensitive occurrence, each with its byte offset: query a capture or other large file for what a question needs rather than reading it whole. Pass match null for a plain read. To read up to ${sourceReadMaxFiles} files in one call, set path, offset and match to null and list each file with its own offset and match in paths; each file's result comes back in order, a file that cannot be read with its own error, and once the results reach ${sourceReadMaxTotal} characters the remaining files come back not_read for another call.`,
+  description: `Read a screened chunk of available source or capture evidence without executing it. Follow nextOffset if hasMore; do not compute offsets ahead, since a read past the end returns an empty chunk. With match, a word or phrase, it returns instead only the slices of the file from offset on around each case-insensitive occurrence, each with its byte offset, with nextOffset and hasMore as for a chunk: query a capture or other large file for what a question needs rather than reading it whole. Pass match null for a plain read. To read up to ${sourceReadMaxFiles} files in one call, set path, offset and match to null and list each file with its own offset and match in paths; each file's result comes back in order, a file that cannot be read with its own error, and once the results reach ${sourceReadMaxTotal} characters the remaining files come back not_read for another call.`,
   parameters: {
     type: "object" as const,
     properties: {
@@ -707,7 +707,7 @@ const reviewerWithPolicy = (
               file.match === undefined || file.match === null || file.match.trim() === ""
                 ? turn.readSource(file.path, file.offset)
                 : (turn.uncountedReads ?? identity)(
-                    sourceMatches(turn.readSource, file.path, file.match),
+                    sourceMatches(turn.readSource, file.path, file.match, file.offset),
                   ),
               { signal: reviewSignal },
             );
