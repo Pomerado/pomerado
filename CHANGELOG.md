@@ -1990,7 +1990,7 @@
 
 ### Fixes
 
-- A script's purchase confirm reads character references in each line of its `order`, such as an item's name, as the characters `sameText` reads them as, before it shortens a long line. The caller reads `L'eau & crème`, not `L&#39;eau &amp; cr&egrave;me`, and a cut never lands inside a reference. A line with none is sent exactly as before.
+- A script's purchase confirm reads character references in each line of its `order`, such as an item's name, as the characters `sameText` reads them as, before it shortens a long line. The caller reads `L'eau & crème`, not `L&#39;eau &amp; cr&egrave;me`, and a cut never lands inside a reference it reads. A line with none it reads is sent exactly as before.
 
 - A run's sign-in replayed from a library of states now goes on, after a method's pick whose page stayed, through a press alone a sign-in learned after that pick on that page, such as a repair's press of the page's own button, once: at the step wait, or once the page settled where the login's own route holds that press right after the pick. Before, it never took such a press where it may have the site send a code, so a run after the repair stopped there again as `state_repeated`. A press that may send a code never goes on a page that shows a code box. At worst the site sends one more code, and the code read after the question is the newest.
 
