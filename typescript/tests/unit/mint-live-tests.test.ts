@@ -176,12 +176,18 @@ const liveTestHost = (
   {
     signedInBatches = true,
     schemasNow = () => schemas,
-  }: { readonly signedInBatches?: boolean; readonly schemasNow?: () => ToolSchemas } = {},
+    carriesPassedCases = false,
+  }: {
+    readonly signedInBatches?: boolean;
+    readonly schemasNow?: () => ToolSchemas;
+    readonly carriesPassedCases?: boolean;
+  } = {},
 ) => {
   const batches: LiveTestBatch[] = [];
   const host: LiveTestHost = {
     maxWorkers: 3,
     ...(signedInBatches ? { signedInBatches: true as const } : {}),
+    ...(carriesPassedCases ? { carriesPassedCases: true as const } : {}),
     schemas: () => Effect.sync(schemasNow),
     run: (batch) =>
       Effect.sync(() => {
@@ -1134,11 +1140,15 @@ it("runs a failure the host retries once per source, then counts it as any other
 const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
 const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
 
-// A case that passed on the same case and source, with no failure there, tests nothing new when
-// run again: a batch naming it brings it back carried, code unchanged, and runs only the others,
+// On a host that carries passed cases, one that passed on the same case and source, with no failure
+// there, tests nothing new when run again: a batch naming it brings it back carried, code unchanged, and runs only the others,
 // until the code changes.
 it("carries a case that passed on the same case and source, and runs it again once the code changes", async () => {
-  const { host, batches } = liveTestHost((batch) => (batch === 0 ? { "also-1": emptyList } : {}));
+  const { host, batches } = liveTestHost(
+    (batch) => (batch === 0 ? { "also-1": emptyList } : {}),
+    undefined,
+    { carriesPassedCases: true },
+  );
   let root = "";
   const runs = [0, 1, 2].map((index) => call("live_tests", runAll, `run_${index}`));
   const f = await fixture(
@@ -1170,6 +1180,23 @@ it("carries a case that passed on the same case and source, and runs it again on
     Object.fromEntries(all.map((id) => [id, "pass"])),
   );
   expect(resultOf(f.requests[3], "run_2")).not.toHaveProperty("carried");
+});
+
+// Without the flag the host sees every batch whole, passed cases included.
+it("runs a passed case again on unchanged code on a host that doesn't carry passed cases", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [call("live_tests", runAll, "first"), call("live_tests", runAll, "again")][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": withOthers });
+  await f.run();
+  const all = ["other-store", "also-1", "also-2", "also-3"];
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([all, all]);
+  expect(resultOf(f.requests[2], "again")).not.toHaveProperty("carried");
 });
 
 // A failure in a batch where the site blocked or challenged a browser shows the site refusing the
@@ -2785,7 +2812,7 @@ it("counts a signed-in read's test inputs across live_tests and execute", async 
 // A takeover keeps a signed-in read's count: an input that ran before it runs again without adding
 // to it, and a batch that would take it past four distinct inputs stays refused.
 it("keeps a signed-in read's counted inputs across a takeover", async () => {
-  const { host, batches } = liveTestHost({});
+  const { host, batches } = liveTestHost({}, undefined, { carriesPassedCases: true });
   const checkpoints: { agent: MintAgentSnapshot; harness: MintHarnessSnapshot }[] = [];
   const files = {
     "src/tool.ts": toolSource,
@@ -5225,8 +5252,7 @@ it("never holds a published Playwright version back on an HTTP version's failing
 // sent again after a later finish_build got past that refusal is a new refusal, which a
 // host_refused report stands on.
 it("counts a host refusal of a resent submission after a live test batch since as a new refusal", async () => {
-  // An inconclusive case runs again; the passing ones come back carried.
-  const { file, outcomes } = scoredBatch({ pass: 6, fail: 0, inconclusive: 1 });
+  const { file, outcomes } = scoredBatch({ pass: 7, fail: 0 });
   const { host, batches } = liveTestHost(outcomes);
   const refusals = [
     new MintFailure({ code: "PublicationUnavailable", reason: "autofill_recipe_not_verified" }),
