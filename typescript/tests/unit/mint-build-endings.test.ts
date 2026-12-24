@@ -376,7 +376,7 @@ it("ends a build the site declined for the example's own facts as site_declined"
   const f = await fixture(
     (_request, index) =>
       [
-        call("report_blocked", { reason: "site_declined", explanation }, "unasked"),
+        call("request_input", ask("Which applicant should the example use?")),
         call("report_blocked", { reason: "site_declined", explanation }),
       ][index] ?? prose("Stopping."),
   );
@@ -560,18 +560,14 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
   "keeps building after Guardian finds the evidence contradicts a %s report",
   async (reason) => {
     const reviews: string[] = [];
-    // A site gap or decline from a build that asked nothing goes back once to ask, before review.
-    const asks = reason === "site_unavailable" ? 0 : 1;
     const f = await fixture(
       (_request, index) =>
         [
-          ...(asks === 1
-            ? [call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "unasked")]
-            : []),
           call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "first"),
           call("report_blocked", { reason, explanation: "I couldn't finish the tool." }, "second"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewQuestion: (candidate) =>
           Effect.sync(() => {
             reviews.push(JSON.stringify(candidate));
@@ -582,11 +578,11 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
       },
     );
     const outcome = await f.run();
-    const first = lastResult(f.requests[1 + asks]);
+    const first = lastResult(f.requests[1]);
     expect(first).toContain("report_contradicted");
     expect(first).toContain("populated list entries");
     // A report sent again before the build ran anything new stands on the same evidence.
-    expect(lastResult(f.requests[2 + asks])).toContain("report_contradicted");
+    expect(lastResult(f.requests[2])).toContain("report_contradicted");
     // Only the first report was reviewed; the build then ended on its own final text.
     expect(reviews.filter((review) => review.includes("couldn't finish"))).toEqual([]);
     expect(outcome).not.toHaveProperty("blocked");
@@ -727,20 +723,12 @@ it("ends a build its caller's own request stops as caller_input, citing the fiel
   const f = await fixture(
     (_request, index) =>
       [
+        call("request_input", ask("Which delivery date is right?")),
         call("report_blocked", {
           reason: "caller_input",
           explanation: conflictExplanation,
           intent: "The field delivery_date differs from the excerpt cited as its source.",
         }),
-        call(
-          "report_blocked",
-          {
-            reason: "caller_input",
-            explanation: conflictExplanation,
-            intent: "The field delivery_date differs from the excerpt cited as its source.",
-          },
-          "again",
-        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -766,6 +754,7 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
           },
           "uncited",
         ),
+        call("request_input", ask("Which delivery date is right?")),
         call(
           "report_blocked",
           {
@@ -775,16 +764,6 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
               "The request says that if the record's facts contradict their cited source, stop before creating anything.",
           },
           "quoted",
-        ),
-        call(
-          "report_blocked",
-          {
-            reason: "caller_input",
-            explanation: conflictExplanation,
-            intent:
-              "The request says that if the record's facts contradict their cited source, stop before creating anything.",
-          },
-          "quoted_again",
         ),
       ][index] ?? prose("Stopping."),
     {},
@@ -824,16 +803,12 @@ it("still ends a site gap as site_lacks_capability", async () => {
   const f = await fixture(
     (_request, index) =>
       [
+        call("request_input", ask("Which product should the order hold?")),
         call("report_blocked", {
           reason: "site_lacks_capability",
           explanation,
           intent: "The catalogue lists no product for it.",
         }),
-        call(
-          "report_blocked",
-          { reason: "site_lacks_capability", explanation, intent: "The catalogue lists no product for it." },
-          "again",
-        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -847,12 +822,12 @@ it("still ends a site gap as site_lacks_capability", async () => {
 
 // A stop our own rule made is no site gap: while Guardian's final refusal of a step, the read-only
 // rule's included, or a host check's refusal of one stands, the first site_lacks_capability report
-// goes back once, the next goes back once to ask the owner, and the one after stands. A step
-// Guardian denied never ran, so one more goes back first (`step_denied`).
+// goes back once, and the next stands. A step Guardian denied never ran, so one more goes back
+// first (`step_denied`).
 it.each([
   {
     by: "the read-only rule",
-    reports: 4,
+    reports: 3,
     overrides: {
       reviewAndExecute: () =>
         Effect.fail(
@@ -865,7 +840,7 @@ it.each([
   },
   {
     by: "a host check",
-    reports: 3,
+    reports: 2,
     overrides: {
       preflight: () =>
         Effect.succeed({
@@ -890,9 +865,8 @@ it.each([
         report("first"),
         report("second"),
         report("third"),
-        report("fourth"),
       ][index] ?? prose("Stopping."),
-    overrides,
+    { ...overrides, hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -924,11 +898,9 @@ it.each([false, true])(
             { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
             "next",
           ),
-          ...(allowedSince
-            ? [call("report_blocked", { reason: "site_lacks_capability", explanation }, "again")]
-            : []),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
           reviews++ === 0
             ? Effect.fail(
@@ -960,8 +932,9 @@ it.each([false, true])(
   },
 );
 
-// A build that asked its owner nothing has its first site gap sent back once, and the next report
-// ends it. A build that asked, or that the site blocked, ends at once.
+// A build that asked its owner nothing has each site gap sent back until it tried to ask: a second
+// report alone goes back too, and one after a question its review blocked ends the build. A build
+// that asked, or that the site blocked, ends at once.
 it.each([
   { effect: "write", asked: false, blocked: "none", refused: true },
   { effect: "write", asked: true, blocked: "none", refused: false },
@@ -969,7 +942,7 @@ it.each([
   { effect: "read", asked: false, blocked: "challenge", refused: false },
   { effect: "read", asked: false, blocked: "site", refused: false },
 ] as const)(
-  "refuses a $effect build's first site gap once only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
+  "refuses a $effect build's site gap until it tried to ask only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
   async ({ effect, asked, blocked, refused }) => {
     const explanation = "The offer adds items the request rules out.";
     const report = (id: string) =>
@@ -982,16 +955,23 @@ it.each([
         },
         id,
       );
+    const question = call("request_input", ask("Which offer should the tool pick?"));
     const calls = [
-      ...(asked ? [call("request_input", ask("Which offer should the tool pick?"))] : []),
-      report("first"),
-      report("second"),
+      ...(asked ? [question] : []),
+      ...(refused ? [report("first"), report("second"), question] : []),
+      report("last"),
     ];
     const f = await fixture(
       (_request, index) => calls[index] ?? prose("Stopping."),
       {
         hostChallengeRefused: () => blocked === "challenge",
         hostSiteBlocked: () => blocked === "site",
+        reviewQuestion: (_question, facts) =>
+          Effect.succeed(
+            asked || facts?.blockedOutcome === true
+              ? { outcome: "allow_business" as const, rationale: "Plain." }
+              : { outcome: "reword" as const, label: "unsafe" as const, rationale: "Unsafe." },
+          ),
         ...(asked
           ? { askInput: () => Effect.succeed({ report: { type: "text", value: "The first." } }) }
           : {}),
@@ -1002,10 +982,10 @@ it.each([
       build: "incomplete",
       blocked: { reason: "site_lacks_capability", explanation },
     });
-    expect(f.requests).toHaveLength(calls.length - (refused ? 0 : 1));
-    expect(f.requests.some((request) => lastResult(request).includes("owner_not_asked"))).toBe(
-      refused,
-    );
+    expect(f.requests).toHaveLength(calls.length);
+    expect(
+      f.requests.filter((request) => lastResult(request).includes("owner_not_asked")),
+    ).toHaveLength(refused ? 2 : 0);
   },
 );
 
@@ -4488,8 +4468,7 @@ it("keeps a policy block that also stands on a publication refusal no correction
 it("keeps site_declined once a later sign-in confirmed after Guardian refused one", async () => {
   const f = await signInThenDecline(
     [refusedSignIn("final"), submittedScreen, signInCheck("authenticated")],
-    {},
-    [declinedExample, declinedExample],
+    { hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     blocked: { reason: "site_declined" },
@@ -4522,10 +4501,10 @@ it.each([
   },
   { name: "a step stopped past its fence before sending", steps: [{ afterFence: sentNothingPastFence }] },
 ])("keeps site_declined after $name", async ({ steps }) => {
-  const f = await signInThenDecline(steps, { signInSessionLoss: () => "session_not_kept" }, [
-    declinedExample,
-    declinedExample,
-  ]);
+  const f = await signInThenDecline(steps, {
+    signInSessionLoss: () => "session_not_kept",
+    hostNothingToAsk: () => true,
+  });
   expect(await f.run()).toMatchObject({
     blocked: { reason: "site_declined" },
     stopReason: "site_declined",
@@ -5163,9 +5142,9 @@ it.each([
           call("execute", authenticate),
           call("abandon_sign_in", { intent: "The account page cannot be signed in." }),
           call("report_blocked", lacksPublicPart),
-          call("report_blocked", lacksPublicPart, "again"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: () => Effect.fail(failedSignIn),
         abandonSignIn: () =>
           Effect.sync(() => {
@@ -5409,9 +5388,9 @@ it.each(["tool", "update"] as const)(
             "login",
           ),
           call("report_blocked", lacksPublicPart),
-          call("report_blocked", lacksPublicPart, "report_again"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: () =>
           Effect.suspend(() => {
             signIns++;

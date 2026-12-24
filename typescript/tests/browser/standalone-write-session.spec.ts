@@ -505,11 +505,24 @@ test("a path no single session can reach is denied before the first save, and th
       intent: "Save the applicant and get the underwriter-approved quote",
       input: { applicant: "Avery" },
       guardian,
+      answer: () => ({ wait: "Stop here." }),
       turns: [
         () => patch({ "src/draft.mjs": saveDraftStep }),
         () => [call("execute", act("src/draft.mjs", undefined, waits), "draft")],
         () => [call("report_blocked", unreachable, "blocked")],
-        // A write build that asked its owner nothing is sent back once; no question helps here.
+        // A write build that asked its owner nothing is sent back to ask first.
+        () => [
+          call("request_input", {
+            intent: "Ask before ending on a quote that waits for an underwriter",
+            questions: [
+              {
+                id: "wait",
+                type: "text",
+                prompt: "The quote waits for an underwriter's approval. What should the build do?",
+              },
+            ],
+          }),
+        ],
         () => [call("report_blocked", unreachable, "blocked_again")],
       ],
     });

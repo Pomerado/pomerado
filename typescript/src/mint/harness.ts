@@ -1970,11 +1970,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let ownRuleDenial: { readonly executions: number } | undefined;
       /**
        * A build's report that asked its owner nothing was already sent back to ask
-       * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
+       * (`owner_not_asked`), so no later stop starts another. Kept in memory only, as
+       * `namedStepsOffered`.
        */
       let ownerAskOffered = false;
       /** The question review allowed a question since a report went back to ask. */
       let ownerAskReached = false;
+      /**
+       * That question can't reach the owner, so the next report is taken: its review or the host
+       * turned it away (`final`). One its review only wants in other words (`reworded`) is still
+       * to ask, once.
+       */
+      let ownerAskTurnedAway: "reworded" | "final" | undefined;
       /**
        * A report went back to ask the owner: the harness's (`owner_not_asked`, never a
        * `result_verified`, which only spends `ownerAskOffered`) or the host's own.
@@ -5263,10 +5270,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           );
         }
         // A new build that asked its owner nothing (no answer, no question left unanswered, no
-        // no) has its first site gap, lasting site decline or caller stop sent back once to ask,
-        // and the next is taken. A site gap or decline after a step that ran since the owner's
-        // latest answer may be one that answer never settled, so it goes back too. A question
-        // Guardian turned away reached nobody. A sign-in that never confirmed keeps its
+        // no) has its first site gap, lasting site decline or caller stop sent back to ask. A site
+        // gap or decline after a step that ran since the owner's latest answer may be one that
+        // answer never settled, so it goes back too. Once a report went back, the harness's or the
+        // host's own, so does each later one until a question passed its review or was turned away,
+        // as one is when the request rules out asking. A sign-in that never confirmed keeps its
         // own ending: the site never judged the task. So does a stop the host says no answer
         // settles (`hostNothingToAsk`), one whose requested result is verified, whose instruction
         // never says to submit again, and one at the site's block, which no answer gets past: a
@@ -5280,10 +5288,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           !signInUnconfirmed &&
           !signInRefusalOnly &&
           !verified &&
-          !ownerAskOffered &&
-          !ownerAskSent() &&
-          (answeredQuestions.size === 0 ||
-            (reason !== "caller_input" && executions.length > ownerAnsweredAt)) &&
+          (ownerAskSent()
+            ? dependencies.askInput !== undefined &&
+              !ownerAskReached &&
+              ownerAskTurnedAway !== "final"
+            : !ownerAskOffered &&
+              (answeredQuestions.size === 0 ||
+                (reason !== "caller_input" && executions.length > ownerAnsweredAt))) &&
           !unanswered &&
           !ownerRefused &&
           !testBrowserBlocked &&
@@ -5296,7 +5307,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           ownerAskRequested = true;
           return refused(
             "owner_not_asked",
-            "The build has not ended: its owner may settle what stops it. Prefer one request_input question now, even if a review found an earlier one unneeded. When the site can't show or meet a condition in the request, say what it shows and ask whether to go ahead or stop. When the site refused a form because a field it names is missing, and the evidence shows nothing was created, ask for that value, then submit once more. When the request's limits rule out only part of the task, offer to build the part the site allows. If a step may have changed the site, say so in the question, and never send again a write that may have gone through. Record an answer that changes the request with mint_update before going on. If the request rules out asking, a question can't help or the owner chose to stop, call report_blocked again.",
+            "The build has not ended: its owner may settle what stops it. Prefer one request_input question now, even if a review found an earlier one unneeded. When the site can't show or meet a condition in the request, say what it shows and ask whether to go ahead or stop. When the site refused a form because a field it names is missing, and the evidence shows nothing was created, ask for that value, then submit once more. When the request's limits rule out only part of the task, offer to build the part the site allows. If a step may have changed the site, say so in the question, and never send again a write that may have gone through. Record an answer that changes the request with mint_update before going on. Send the question even when the request seems to rule out asking: its review decides that before the owner sees it. report_blocked is taken once the owner answered or didn't reply, or the review turned the question away.",
           );
         }
         if (reason === "host_refused" && !hostRefusing && hostRefusalPassed && hostRefusalRepeated)
@@ -9043,7 +9054,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               if (
                 dependencies.answeredFile === undefined &&
                 submitted.questions.some((question) => question.type === "file")
-              )
+              ) {
+                ownerAskTurnedAway = "final";
                 return JSON.stringify({
                   status: "question_refused",
                   reason: "file_question_unavailable",
@@ -9051,6 +9063,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   instruction:
                     "This host takes no file answers, so nothing was asked. When the task needs the file, end with report_blocked, naming the file the owner should attach when they build again.",
                 });
+              }
               if (!dependencies.askInput)
                 return yield* new MintFailure({
                   code: "Unavailable",
@@ -9089,7 +9102,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     ownerAskReached = true;
                     ownerAskIds = ids;
                   } else ownerAskIds = ownerAskIds.filter((id) => !ids.includes(id));
-                }
+                } else if (hostRequested)
+                  ownerAskTurnedAway =
+                    ownerAskTurnedAway === undefined &&
+                    (review.label === "unclear" || review.label === "misdescribed")
+                      ? "reworded"
+                      : "final";
                 reviewId = review.reviewId;
                 reviewedNoConsent =
                   review.outcome === "allow_business" &&

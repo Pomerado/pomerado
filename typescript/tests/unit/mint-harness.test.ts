@@ -1056,8 +1056,8 @@ const declinedAfterUnconfirmedSignIn = async (
       }),
     {
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
-      // The owner was already asked, so no report goes back for that.
-      hostSentBackToAsk: () => true,
+      // No report goes back to ask the owner.
+      hostNothingToAsk: () => true,
     },
   );
   await takeover.run();
@@ -1126,13 +1126,13 @@ it("ends blocked after a takeover during a blocked explanation's review outage",
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "review_unavailable",
           retryable: true,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       agentRecovery: {
         bindHarness: (bound) =>
@@ -1153,10 +1153,10 @@ it("ends blocked after a takeover during a blocked explanation's review outage",
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         replies.push(JSON.parse(yield* reportBlocked(blockedReport)));
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         Effect.succeed({ outcome: "allow_business" as const, rationale: "Plain." }),
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
@@ -1195,13 +1195,13 @@ it("lets report_blocked end blocked once a review outage outlasts its budget", a
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: false,
         });
       }).pipe(Effect.withClock(time.clock)),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
     },
@@ -1219,13 +1219,13 @@ it("lets report_blocked end blocked when its review is over the model's input li
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: false,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         Effect.suspend(() => {
           reviews++;
@@ -1246,7 +1246,6 @@ it("refuses report_blocked again once a different review hits an outage", async 
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "review_unavailable",
         });
@@ -1259,6 +1258,7 @@ it("refuses report_blocked again once a different review hits an outage", async 
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       reviewAndExecute: () =>
         Effect.fail(
@@ -2317,13 +2317,13 @@ it("lets report_blocked through after a refused-outcome review, which starts no 
         yield* turn.actions.requestInput(textQuestion("Which account type?"));
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: true,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         reviews++ === 0
           ? invalidOutcome()
@@ -2339,7 +2339,6 @@ it("sends a blocked explanation whose outcome Guardian refused back once, then e
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked_explanation_rejected",
         });
@@ -2348,7 +2347,7 @@ it("sends a blocked explanation whose outcome Guardian refused back once, then e
           explanationShown: false,
         });
       }),
-    { reviewQuestion: invalidOutcome },
+    { hostNothingToAsk: () => true, reviewQuestion: invalidOutcome },
   );
   const outcome = await f.run();
   expect(outcome.blocked).toEqual({ reason: "site_lacks_capability" });
