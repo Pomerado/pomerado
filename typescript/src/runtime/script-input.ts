@@ -150,6 +150,11 @@ const ScriptOrder = Schema.Struct({
   noFinalTotal: Schema.optional(Schema.Boolean),
   selected: Schema.optional(Schema.Array(NameLine)),
   unticked: Schema.optional(Schema.Array(NameLine)),
+  /**
+   * An existing order shown for context, such as one a cancel, return or change acts on, which
+   * buys nothing. A host that publishes the tool reads it from the script's text; it is never sent.
+   */
+  existing: Schema.optional(Schema.Boolean),
 });
 export type ScriptOrder = typeof ScriptOrder.Encoded;
 
@@ -711,7 +716,16 @@ export const makeScriptInput = (
           ...line,
           name: oneLine(line.name),
         });
-        const { fees, delivery, noFinalTotal, selected, unticked, ...facts } = decoded.right;
+        // `existing` is never sent, so the order keeps its shape for any host.
+        const {
+          fees,
+          delivery,
+          noFinalTotal,
+          selected,
+          unticked,
+          existing: _readFromText,
+          ...facts
+        } = decoded.right;
         // Each shipment's method, date and city and state is its own line.
         const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
           (given) => ({

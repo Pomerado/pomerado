@@ -374,6 +374,10 @@ describe("a script's purchase confirm", () => {
     if (request?.order === undefined) throw new Error("the order was not asked");
     expect(Object.keys(request.order)).toEqual(["currency", "items", "total"]);
     expect(asked({ ...request.order, noFinalTotal: false }).request?.order).toEqual(request.order);
+    // An existing order shown for context is told to the host that publishes the tool, not sent.
+    expect(asked({ ...request.order, existing: true }).request).toEqual(
+      expect.objectContaining({ order: request.order, notice: request.notice }),
+    );
     expect(request.notice).toBe('Order: 3 × "Synthetic shake" at 4.99 USD each. Total: 14.97 USD.');
   });
 
