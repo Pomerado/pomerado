@@ -125,7 +125,12 @@ import type {
   UnansweredQuestion,
   WeakenedOutput,
 } from "./contracts.js";
-import { pickedOption, type LoginDecline, type ValidAnswers } from "../runtime/input-request.js";
+import {
+  isOptional,
+  pickedOption,
+  type LoginDecline,
+  type ValidAnswers,
+} from "../runtime/input-request.js";
 import {
   bufferedHistoryArchive,
   makeOutcomeReviewer,
@@ -3295,23 +3300,24 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       ): { readonly reason: string; readonly instruction: string } | undefined => {
         const [only] = submitted.questions;
         const readOrWrite = isReadOrWriteChoice(submitted);
-        if (effectQuestion && !readOrWrite)
+        if (effectQuestion && (!readOrWrite || (only !== undefined && isOptional(only))))
           return {
             reason: "effect_question_shape",
             instruction:
-              "Ask exactly one choice question whose options have the ids read and write, with no other option and no notice.",
+              "Ask exactly one choice question, not optional, whose options have the ids read and write, with no other option and no notice.",
           };
         if (
           !effectQuestion &&
           dependencies.capabilityQuestion !== undefined &&
           (submitted.questions.length !== 1 ||
             only?.type !== "text" ||
-            only.prompt !== dependencies.capabilityQuestion)
+            only.prompt !== dependencies.capabilityQuestion ||
+            only.optional === true)
         )
           return {
             reason: "capability_question_shape",
             instruction:
-              "Ask exactly the host's capability question as one text question with that prompt.",
+              "Ask exactly the host's capability question as one text question with that prompt, not optional.",
           };
         if (
           submitted.questions.some(

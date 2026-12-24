@@ -3506,6 +3506,7 @@ it("enforces capability clarification through the existing input tool before exe
               ...textQuestion("More?", "more").questions,
             ],
           },
+          { questions: [{ ...textQuestion(question).questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
@@ -3591,6 +3592,7 @@ it("asks only one read-or-write effect question, refusing every other shape and 
           choice(["read"]),
           { ...choice(), notice: "Pick one." },
           { questions: [...choice().questions, ...textQuestion("Why?").questions] },
+          { questions: [{ ...choice().questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
