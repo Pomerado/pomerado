@@ -72,3 +72,18 @@ it("reports the owner closing the input at a question as their own cancel, still
     code: "NoResponse",
   });
 });
+
+it("skips an optional question the owner leaves empty with Enter", async () => {
+  const input = new PassThrough();
+  Object.defineProperty(process, "stdin", { value: input, configurable: true });
+  vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  const asked = Effect.runPromise(
+    makeTerminalAsker()({
+      id: randomUUID(),
+      source: "agent",
+      questions: [{ id: "postal_code", type: "text", prompt: "Postal code?", optional: true }],
+    }),
+  );
+  input.end("\n");
+  expect(await asked).toEqual({});
+});

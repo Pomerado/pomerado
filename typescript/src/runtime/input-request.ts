@@ -95,18 +95,29 @@ const ProposedOptions = Schema.Array(ProposedOption).pipe(
 );
 
 const base = { id: QuestionId, prompt: Prompt };
+/** A question its asker lets the caller skip: an answer may leave it out (`validateAnswer`). */
+const skippable = {
+  optional: Schema.optional(
+    Schema.Boolean.annotations({ description: "true when the caller may skip this question." }),
+  ),
+};
+/** Whether the caller may skip the question, leaving it out of their answer. */
+export const isOptional = (question: Question) =>
+  "optional" in question && question.optional === true;
 /**
  * The answer its asker recommends: the caller sees it, and an asker that goes on without an
  * answer takes it. It is never the caller's answer, so it consents to nothing.
  */
 const choiceFields = {
   ...base,
+  ...skippable,
   type: Schema.Literal("choice"),
   options: Options,
   recommended: Schema.optional(OptionId),
 };
 const multiChoiceFields = {
   ...base,
+  ...skippable,
   type: Schema.Literal("multi_choice"),
   options: Options,
   minSelections: Schema.Int.pipe(Schema.between(0, maximumOptions)),
@@ -235,6 +246,7 @@ export const ProposedMultiChoiceQuestion = ProposedMultiChoiceFields.pipe(
 );
 export const TextQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("text"),
   maxLength: Schema.optional(Length),
   /** The text its asker recommends (see `choiceFields`). */
@@ -253,6 +265,7 @@ export const TextQuestion = Schema.Struct({
 });
 export const ConfirmQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("confirm"),
   /** A native prompt dialog's text, sent only when the caller confirms. */
   followUp: Schema.optional(
@@ -274,6 +287,7 @@ export const ConfirmQuestion = Schema.Struct({
  */
 export const SecretQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("secret"),
   secretKind: Schema.Literal(
     "one_time_code",
@@ -374,7 +388,7 @@ export const BrowserHandoffQuestion = Schema.Struct({
  * A file the person attaches, which only a build asks for, on a host that takes file answers. The
  * answer is a reference the host resolves, such as an upload's id; the host keeps the bytes.
  */
-export const FileQuestion = Schema.Struct({ ...base, type: Schema.Literal("file") });
+export const FileQuestion = Schema.Struct({ ...base, ...skippable, type: Schema.Literal("file") });
 
 export const Question = Schema.Union(
   ChoiceQuestion,
@@ -877,7 +891,10 @@ const validateOne = (
   }
 };
 
-/** The one validator of an answer against its request: every question, nothing else. */
+/**
+ * The one validator of an answer against its request: every question but those the caller skipped
+ * (`isOptional`), nothing else.
+ */
 export const validateAnswer = (
   request: InputRequest,
   answers: unknown,
@@ -892,8 +909,10 @@ export const validateAnswer = (
     return Either.left(new InvalidAnswer({ questionId: unexpected, reason: "unexpected_answer" }));
   const valid: Record<string, ValidAnswer> = {};
   for (const question of request.questions) {
-    if (!Object.hasOwn(given, question.id))
+    if (!Object.hasOwn(given, question.id)) {
+      if (isOptional(question)) continue;
       return Either.left(new InvalidAnswer({ questionId: question.id, reason: "missing_answer" }));
+    }
     const checked = validateOne(question, given[question.id]);
     if (Either.isLeft(checked)) return Either.left(checked.left);
     valid[question.id] = checked.right;
@@ -998,7 +1017,10 @@ export interface AskBounds {
 
 export class InputSuperseded extends Data.TaggedError("InputSuperseded")<{}> {}
 
-/** The one way a job asks its caller. It resolves with every question answered, or fails. */
+/**
+ * The one way a job asks its caller. It resolves with every question answered but those the caller
+ * skipped, or fails.
+ */
 export type InputAsker = ((
   request: InputRequest,
   bounds?: AskBounds,

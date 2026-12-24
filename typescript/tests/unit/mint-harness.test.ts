@@ -2632,7 +2632,7 @@ it("diagnoses a refused-outcome update review as InvalidOutcome and sends it bac
   ]);
 });
 
-it("keeps two answered requests in one attempt and publishes with both answers", async () => {
+it("keeps two answered requests in one attempt, naming an optional question skipped", async () => {
   const asked: unknown[] = [];
   const responses: unknown[] = [];
   const f = await fixture(
@@ -2663,6 +2663,7 @@ it("keeps two answered requests in one attempt and publishes with both answers",
               questions: [
                 { id: "region", type: "text", prompt: "Which region?" },
                 { id: "archived", type: "confirm", prompt: "Include archived rows?" },
+                { id: "label", type: "text", prompt: "A label for the export?", optional: true },
               ],
             }),
           ),
@@ -2687,7 +2688,11 @@ it("keeps two answered requests in one attempt and publishes with both answers",
   const outcome = await f.run();
   expect(responses).toMatchObject([
     { status: "answered", answers: { format: "csv" } },
-    { status: "answered", answers: { region: "eu-west", archived: { confirmed: true } } },
+    {
+      status: "answered",
+      answers: { region: "eu-west", archived: { confirmed: true } },
+      skipped: ["label"],
+    },
   ]);
   expect(asked).toHaveLength(2);
   expect(asked[1]).toMatchObject({ notice: "Two more details." });
@@ -3501,6 +3506,7 @@ it("enforces capability clarification through the existing input tool before exe
               ...textQuestion("More?", "more").questions,
             ],
           },
+          { questions: [{ ...textQuestion(question).questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
@@ -3586,6 +3592,7 @@ it("asks only one read-or-write effect question, refusing every other shape and 
           choice(["read"]),
           { ...choice(), notice: "Pick one." },
           { questions: [...choice().questions, ...textQuestion("Why?").questions] },
+          { questions: [{ ...choice().questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
