@@ -717,8 +717,9 @@ const choicesFault = (
 
 /**
  * What fails a case whose refusal's closest choice ran again (`LiveTestCaseRun.picked`): the tool
- * refused `field` again or threw, except a handover to the browser on a case the Playwright version
- * passed. Undefined when it did neither, as when the run completed or tested nothing.
+ * refused `field` again, declared it did not apply an input, or threw, except a handover to the
+ * browser on a case the Playwright version passed. Undefined when it did none of these, as when the
+ * run completed or tested nothing.
  */
 const pickFault = (
   picked: LiveTestCaseRun["picked"],
@@ -728,14 +729,15 @@ const pickFault = (
   if (picked === undefined) return undefined;
   const { choice, outcome } = picked;
   const ran = `The host ran the case again with ${field} set to its closest choice, ${JSON.stringify(choice)}, as a caller who picks it would, and the tool`;
+  const refusedToo =
+    `${ran} refused it too. Take each listed choice when a caller sends it back as-is.`;
   if (outcome.status === "invalid_input" && outcome.field === field)
-    return {
-      message: outcome.message,
-      detail: `${ran} refused it too. Take each listed choice when a caller sends it back as-is.`,
-    };
+    return { message: outcome.message, detail: refusedToo };
   if (outcome.status !== "failed" || (outcome.errorClass === "BrowserNeeded" && browserPassed))
     return undefined;
   const { errorClass, frame, message } = outcome;
+  if (declaredRefusals.has(errorClass))
+    return { got: errorClass, errorClass, message, detail: refusedToo };
   return {
     got: errorClass,
     errorClass,
@@ -840,8 +842,9 @@ export const judgeCase = (
         const picked = pickFault(run.picked, outcome.field, browserPassed);
         if (picked !== undefined) {
           const { message, ...rest } = picked;
+          const { message: _refusal, ...kept } = base;
           return {
-            ...base,
+            ...kept,
             ...rest,
             ...(message === undefined ? {} : { message: message.slice(0, 600) }),
             verdict: "fail",

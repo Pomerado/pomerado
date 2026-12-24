@@ -270,7 +270,12 @@ describe("judgeCase", () => {
   // A caller who picks a refusal's choice sends it back: a tool that refuses it then, or throws,
   // breaks that caller's run.
   it("runs a refusal's closest choice again, and fails a case whose tool refuses it or throws", () => {
-    const refused = { status: "invalid_input" as const, field: "city", available: ["Paris", "Lyon"] };
+    const refused = {
+      status: "invalid_input" as const,
+      message: "No city Pari.",
+      field: "city",
+      available: ["Paris", "Lyon"],
+    };
     const ran = (again: LiveTestOutcome, picks = true, first: LiveTestOutcome = refused) =>
       Effect.runSync(
         runLiveTestCase(
@@ -295,10 +300,21 @@ describe("judgeCase", () => {
       judged(again, picks, browserPassed).verdict;
     expect(verdict(completed)).toBe("pass");
     expect(verdict(refused)).toBe("fail");
-    expect(judged({ status: "failed", errorClass: "TypeError", frame: "src/tool.mjs:9" })).toMatchObject({
+    const threw = judged({ status: "failed", errorClass: "TypeError", frame: "src/tool.mjs:9" });
+    expect(threw).toMatchObject({ verdict: "fail", got: "TypeError", frame: "src/tool.mjs:9" });
+    // The first refusal's message is not the throw's.
+    expect(threw.message).toBeUndefined();
+    // A refusal the tool declares, as not applying the choice, is the choice refused too.
+    const notApplied = {
+      status: "failed" as const,
+      errorClass: "InputNotApplied",
+      message: "Not set.",
+    };
+    expect(judged(notApplied)).toMatchObject({
       verdict: "fail",
-      got: "TypeError",
-      frame: "src/tool.mjs:9",
+      got: "InputNotApplied",
+      message: "Not set.",
+      detail: expect.stringContaining("refused it too"),
     });
     // Another field refused, a run that tested nothing, and a case that doesn't pick, as before.
     expect(verdict({ ...refused, field: "date" })).toBe("pass");

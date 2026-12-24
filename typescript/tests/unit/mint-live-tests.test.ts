@@ -4317,6 +4317,40 @@ it("holds a signed-in read to the bar on the cases it ran signed in", async () =
   });
 });
 
+// A signed-in read runs no input past its few, so no case it runs, a refusal it expects included,
+// runs a refusal's closest choice again.
+it("marks no case of a signed-in read to run a refusal's closest choice again", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  const refusal = {
+    id: "no-sort",
+    purpose: "A sort the site lacks.",
+    input: { query: "lamp", sort: "rating" },
+    expect: "invalid_input",
+  };
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ ...combined, cases: [...combined.cases, refusal] }),
+  });
+  await f.run();
+  expect(batches[0]?.signedIn).toBe(true);
+  expect(batches[0]?.cases.map((testCase) => [testCase.id, testCase.picks])).toEqual([
+    ["every-filter", undefined],
+    ["other-sort", undefined],
+    ["no-sort", undefined],
+  ]);
+});
+
 // Only the version finish_build publishes is held to the bar. An HTTP version beside a published
 // Playwright version is judged by the publication review from its own results, as before, so its
 // failures never keep the Playwright version from review.
