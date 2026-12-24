@@ -2154,6 +2154,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         )
           ? executions.length
           : undefined;
+      /**
+       * How many executions the build had when the owner declined a login, until their next kept
+       * answer: a report on that decline alone goes back (`login_declined`) only while it still
+       * equals the count. Kept in memory only, so a takeover's report on it ends the build.
+       */
+      let loginDeclinedAt: number | undefined;
       /** The build gave up signing in; see `MintHarnessSnapshot.signInAbandoned`. */
       let signInAbandoned = recovered?.signInAbandoned === true;
       let destinationEvidenceRefusals = recovered?.destinationEvidenceRefusals ?? 0;
@@ -2530,6 +2536,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   !answer.confirmed
                 )
                   consentWithheldAt = executions.length;
+                loginDeclinedAt = undefined;
               }),
             ),
           ),
@@ -5128,16 +5135,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           cardFieldsRefused;
         const liveTestsSpent = liveTestsRefusal !== undefined && !liveTestsRefusal.reserveOpen;
         const hostRefusing = hostCheckRefusing || liveTestsSpent;
-        // A build's first report that would end as `owner_declined` on a declined login alone,
-        // with nothing run, no question handed back and no answer kept since that decline
-        // (`consentWithheldAt`), goes back once with the decline's own instruction, so the minter
+        // A new build's first report that would end as `owner_declined` on a declined login alone,
+        // with no question handed back, and nothing run and no answer kept since that decline
+        // (`loginDeclinedAt`), goes back once with the decline's own instruction, so the minter
         // first builds the part the site shows signed out; the next is taken.
         const loginDeclineBack =
+          request.mode === "mint" &&
           !ownerDeclineOffered &&
-          !ownerAnsweredLast &&
           !unanswered &&
           !declined(undefined) &&
-          consentWithheldAt === executions.length &&
+          loginDeclinedAt === executions.length &&
           !executions.some((entry) => entry.ownerDeclined !== undefined)
             ? loginDeclined
             : undefined;
@@ -7904,7 +7911,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (error) =>
                   Effect.gen(function* () {
                     const decline = error.loginDeclined ?? "public_only";
-                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
+                    if (loginDeclined === undefined) {
+                      consentWithheldAt = executions.length;
+                      loginDeclinedAt = executions.length;
+                    }
                     loginDeclined = decline;
                     unresolvedSignIn = undefined;
                     yield* diagnose({
@@ -9034,7 +9044,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   if (login === "supplied" || login === "held") loginHeld = true;
                   if (login === "no_account" || login === "public_only") {
                     // The owner's earlier decline, heard again, withholds nothing new.
-                    if (loginDeclined === undefined) consentWithheldAt = executions.length;
+                    if (loginDeclined === undefined) {
+                      consentWithheldAt = executions.length;
+                      loginDeclinedAt = executions.length;
+                    }
                     loginDeclined = login;
                     // An earlier failed sign-in is no longer the minter's to resolve, so its
                     // guidance never contradicts the owner's answer.

@@ -4842,18 +4842,22 @@ it("hands a declined login request back with the public-only guidance", async ()
 });
 
 // Once a step ran signed out, or the owner answered, since the declined login, the report that
-// stands on it ends the build at once.
-it.each(["step", "answer"] as const)(
-  "ends an owner_declined report on a declined login at once after a %s since",
-  async (since) => {
+// stands on it ends the build at once, even after a later read of the source.
+it.each([{ since: ["step"] }, { since: ["answer"] }, { since: ["answer", "read"] }] as const)(
+  "ends an owner_declined report on a declined login at once after $since since",
+  async ({ since }) => {
     const explanation = "Signed out, the site shows no order history.";
     const f = await fixture(
       (_request, index) =>
         [
           call("execute", authenticate, "sign_in"),
-          since === "step"
-            ? call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" })
-            : call("request_input", stopChoice),
+          ...since.map((step) =>
+            step === "step"
+              ? call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" })
+              : step === "answer"
+                ? call("request_input", stopChoice)
+                : call("read_source", { path: "src/tool.ts", offset: null, limit: null }),
+          ),
           call("report_blocked", { reason: "owner_declined", explanation }),
         ][index] ?? prose("Stopping."),
       {
@@ -4872,7 +4876,7 @@ it.each(["step", "answer"] as const)(
       },
     );
     expect(await f.run()).toMatchObject({ blocked: { reason: "owner_declined", explanation } });
-    expect(f.requests).toHaveLength(3);
+    expect(f.requests).toHaveLength(since.length + 2);
   },
 );
 
