@@ -6510,7 +6510,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         });
       /**
        * The batch's end: ten minutes at most, and two minutes before the attempt's deadline;
-       * `attemptBound` when the attempt's end, not the cap, set it.
+       * `attemptBound` when the attempt's end, not the cap, set it. `attemptEndAt` is that end
+       * alone, two minutes before the attempt's deadline.
        */
       const liveTestDeadline = Effect.map(Clock.currentTimeMillis, (now) => {
         const remaining = dependencies.deadline?.remainingMs() ?? Number.POSITIVE_INFINITY;
@@ -6518,6 +6519,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         return {
           deadlineAt: now + Math.min(10 * 60_000, attemptLeft),
           attemptBound: attemptLeft <= 10 * 60_000,
+          attemptEndAt: now + attemptLeft,
         };
       });
       /**
@@ -6710,6 +6712,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // A host rerun ended by its own deadline, not the attempt's, leaves time for others.
           const attemptBound =
             batchDeadline.attemptBound && deadlineAt === batchDeadline.deadlineAt;
+          // A host that runs the batch's cases one at a time may end it as late as the attempt's
+          // end, or a host rerun's own (`LiveTestBatch.latestDeadlineAt`).
+          const latestDeadlineAt =
+            rerun === undefined
+              ? batchDeadline.attemptEndAt
+              : Math.min(batchDeadline.attemptEndAt, rerun.deadlineAt);
           // A batch with less time left than one case may take could only end every case
           // inconclusive, so it runs nothing. A host's reserve past its batch cap still runs the
           // cases a failure is pending on, so the review sees them on the source it judges.
@@ -6815,6 +6823,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             })),
             workers,
             deadlineAt,
+            ...(latestDeadlineAt > deadlineAt && Number.isFinite(latestDeadlineAt)
+              ? { latestDeadlineAt }
+              : {}),
             ...(caseMs === undefined ? {} : { caseTimeoutMs: caseMs }),
           }).pipe(
             // The host's gate refused the batch, such as a cap on live runs.
@@ -6860,6 +6871,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 selected.map((testCase) => testCase.input),
               ),
             );
+          // A batch its host ran one case at a time past `deadlineAt`, toward the attempt's end,
+          // spent the attempt's time when no case can start before that end any more.
+          const endedAt = yield* Clock.currentTimeMillis;
+          const attemptSpent =
+            attemptBound ||
+            (latestDeadlineAt === batchDeadline.attemptEndAt &&
+              endedAt > deadlineAt &&
+              endedAt + ranWithMs > latestDeadlineAt);
           // The source the batch ran: a change while it ran leaves its results stale.
           const after = yield* stepDigest(request.entrypoint);
           const sourceDigest = after === digest ? digest : "changed_while_running";
@@ -6917,7 +6936,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             // Passes count as `passed`, since a host may mask a value named `pass` as a password.
             const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
             verdicts[counted] = (verdicts[counted] ?? 0) + 1;
-            if (attemptBound && judged.verdict === "inconclusive" && judged.got === "deadline")
+            if (attemptSpent && judged.verdict === "inconclusive" && judged.got === "deadline")
               liveTestsOutOfTime = true;
             if (keepsRecord) continue;
             const screened =

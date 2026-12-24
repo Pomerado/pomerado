@@ -1311,6 +1311,16 @@ export interface LiveTestBatch {
   /** When the batch must end, in epoch milliseconds. */
   readonly deadlineAt: number;
   /**
+   * The latest a host that runs this batch's cases one at a time, whatever `workers` says, may end
+   * it, in epoch milliseconds: two minutes before the attempt's deadline, or a host rerun's own end
+   * when that comes first. Such a host may end the batch past `deadlineAt`, at most as long after
+   * its Guardian review allowed the batch as its cases may take one after another, each at its
+   * limit, so neither the review nor an earlier case takes a later case's time, and never past
+   * this. Every other host ends the batch by `deadlineAt`. Absent when it is no later than
+   * `deadlineAt`, or the attempt has no deadline.
+   */
+  readonly latestDeadlineAt?: number;
+  /**
    * How long each case of this batch may run, in milliseconds, when the minter asked for longer
    * than the host's `caseTimeoutMs`: at most its `maxCaseTimeoutMs`, and only while that much is
    * left before `deadlineAt`. Absent, the host's own `caseTimeoutMs`. A host still runs no case past its own
