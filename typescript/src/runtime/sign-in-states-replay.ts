@@ -79,7 +79,8 @@ import {
   valuesNeeded,
 } from "./autofill-replay-steps.js";
 import { admitScreen, noteExactSent } from "./autofill-replay-workspace.js";
-import { codeRowFields, isCodeRowByPlace } from "./autofill-unrecorded-code.js";
+import { confirmPickedMethod } from "./autofill-replay-method-confirm.js";
+import { codeRowFields, isCodeRowByPlace, unrecordedCodeStep } from "./autofill-unrecorded-code.js";
 import { isExtraSecret, isIdentifier, provesLogin, screenSubmit, submittedLoginProof } from "./autofill-state.js";
 import { type AutofillLogin, guessRefused } from "./autofill-values.js";
 import { workspaceHost } from "./workspace-origin.js";
@@ -1950,6 +1951,8 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
     let answerRead = false;
     let cantTellRead: string | undefined;
     let waitedOut = false;
+    // Whether a method's pick got the press that confirms it (`confirmPickedMethod`).
+    let confirmed = false;
     // The last look a state was looked for by its own controls (`ownControls`).
     let ownRead: string | undefined;
     // Whether the marker's full check ran on a page that settled.
@@ -2208,6 +2211,21 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           if (capped) {
             if (!again && back !== undefined) return stopped(run, returnedReason(run, back));
             if (!again) break;
+            // A method's pick whose page stayed may wait for the page's own button that sends it,
+            // pressed once, with no box of the code state it leads to, nor any code box, showing
+            // (`confirmPickedMethod`); the page then gets the step wait again.
+            if (!confirmed && state.step.methods !== undefined) {
+              confirmed = true;
+              const next = nextKeys(run, state);
+              const code = run.input.library.states.find((other) => next.has(other.key) && takesCodeIn(run, other));
+              const awaited = code === undefined ? unrecordedCodeStep : resolved(run, code.step);
+              if (yield* confirmPickedMethod(run.as, replay, awaited)) {
+                start = yield* now;
+                held = undefined;
+                yield* pause(run);
+                continue;
+              }
+            }
             // A press on a code page is never made again, as it may have the site send once more.
             return acted.press === undefined || showsCode(state.fingerprint)
               ? stopped(run, returnedReason(run, state))

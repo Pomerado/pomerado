@@ -145,6 +145,7 @@ import { sourceDigest as exactTextDigest } from "./step-checks.js";
 import { writePathNotice } from "./write-session.js";
 import {
   caseDigest,
+  caseStatus,
   caseView,
   cursorPairOf,
   decodeCasesFile,
@@ -6222,6 +6223,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         string,
         { readonly sourceDigest: string; readonly fill: FieldFill }
       >();
+      /**
+       * The records this attempt's own batches judged with the tool's schemas, whose outputs and
+       * fields it holds: one a takeover restored lacks them, so its case runs once more before it
+       * is ever carried.
+       */
+      const judgedHere = new WeakSet<LiveTestRecord>();
       const fillsOnSource = (entrypoint: string, sourceDigest: string | undefined, except?: string) =>
         [...liveTestFills]
           .filter(
@@ -6627,16 +6634,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               cases: unknown,
               instruction: `Name only case ids ${liveTestCasesPath} lists, or pass cases null to run them all. Nothing was executed.`,
             });
-          const selected =
+          const named =
             request.cases === null
               ? file.cases
               : file.cases.filter((testCase) => request.cases?.includes(testCase.id));
-          if (selected.length === 0 || selected.length > maximumBatchCases)
+          if (named.length === 0 || named.length > maximumBatchCases)
             return JSON.stringify({
               kind: "host_live_tests",
               status: "batch_size",
               instruction:
-                selected.length === 0
+                named.length === 0
                   ? `${liveTestCasesPath} has no cases to run. Design them there first, as the testing skill says. Nothing was executed.`
                   : `A batch runs at most ${maximumBatchCases} cases; name the ones to run in cases. Nothing was executed.`,
             });
@@ -6645,7 +6652,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const overLimit = signedInBatch
             ? signedInTestInputRefusal(
                 signedInTestInputs,
-                selected.map((testCase) => testCase.input),
+                named.map((testCase) => testCase.input),
               )
             : undefined;
           if (overLimit !== undefined)
@@ -6658,7 +6665,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             });
           const shape = yield* liveTestShape(request.entrypoint, file.resultsList);
           const cursor = "cursor" in shape ? shape.cursor : undefined;
-          if (selected.some((testCase) => testCase.next_page === true) && cursor === undefined)
+          if (named.some((testCase) => testCase.next_page === true) && cursor === undefined)
             return JSON.stringify({
               kind: "host_live_tests",
               status: "no_cursor",
@@ -6695,7 +6702,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               request.entrypoint,
               digest,
             );
-            if (!selected.every((testCase) => reserved.includes(testCase.id))) {
+            if (!named.every((testCase) => reserved.includes(testCase.id))) {
               // With time left past the batch's ten minutes, the host's own batch cap stopped it.
               const stopped = attemptBound
                 ? "Too little of this attempt is left to run a batch"
@@ -6723,6 +6730,42 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               });
             }
           }
+          // A case whose latest result this attempt judged passed on this source and case, with no
+          // failure on them, would test nothing new, so it comes back carried, code unchanged, and
+          // only the others run. A BrowserNeeded pass rests on the Playwright version's, which
+          // this source doesn't hold, so it runs again.
+          const carried = named
+            .filter((testCase) => {
+              const record = countedRecord(request.entrypoint, testCase.id);
+              return (
+                record !== undefined &&
+                judgedHere.has(record) &&
+                record.got !== "BrowserNeeded" &&
+                caseStatus(testCase, record, digest, file.resultsList) === "pass" &&
+                !replacedOn(request.entrypoint).some(
+                  (retired) =>
+                    retired.id === testCase.id &&
+                    retired.caseDigest === caseDigest(testCase) &&
+                    retired.sourceDigest === digest,
+                )
+              );
+            })
+            .map((testCase) => testCase.id);
+          const selected = named.filter((testCase) => !carried.includes(testCase.id));
+          const carriedView =
+            carried.length === 0
+              ? {}
+              : {
+                  carried,
+                  carriedNote:
+                    "Carried, code unchanged: these cases passed on this same case and source, so they did not run again.",
+                };
+          if (selected.length === 0)
+            return JSON.stringify({
+              status: "ran",
+              ...carriedView,
+              ...(yield* liveTestPlanView(request.entrypoint, { ran: carried })),
+            });
           const caseMs = yield* batchCaseMs(host, deadlineAt, request.caseSeconds);
           // Read before the batch runs, which may move the host's limits.
           const ranWithMs = caseMs ?? ownCaseMs(host);
@@ -6971,7 +7014,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 // was not the host's retry, or changed: that retirement wins.
                 liveTestReplaced[kept] = retirement;
             }
-            records.set(run.id, {
+            const judgedRecord: LiveTestRecord = {
               id: run.id,
               entrypoint: request.entrypoint,
               caseDigest: digestOfCase,
@@ -7004,7 +7047,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               !(sameRun && previous.verdict === "fail" && previous.blockedBatch !== true)
                 ? { blockedBatch: true as const }
                 : {}),
-            });
+            };
+            if (!("problem" in shape)) judgedHere.add(judgedRecord);
+            records.set(run.id, judgedRecord);
           }
           batchesJudged += 1;
           if (rerun === undefined) {
@@ -7074,8 +7119,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     "The source changed while the batch ran, so these results describe other code. Run the cases again.",
                 }),
             ...("problem" in shape ? { schemaProblem: shape.problem } : {}),
+            ...carriedView,
             ...(yield* liveTestPlanView(request.entrypoint, {
-              ran: selected.map((testCase) => testCase.id),
+              ran: named.map((testCase) => testCase.id),
             })),
           });
         });
