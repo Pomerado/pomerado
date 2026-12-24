@@ -575,7 +575,8 @@ then: wire it, ask the owner with `request_input` when the request reads two way
 unsure how to solve it, or before leaving out a part the site offers (`AGENTS.md`, "Try hard,
 then ask", item 8), or state in the description why the tool lacks it, only for a part the site
 does not offer, one the owner chose to leave out or, when no answer came, one that is hard and
-optional to the request (`AGENTS.md`, "Solve before you narrow"). When the site never shows a
+optional to the request (`AGENTS.md`, "Solve before you narrow"). Heavily prefer the site's own
+source over an outside service or a copy of a page widget. When the site never shows a
 value the request needs, a field to return or a filter or option to apply, ask the owner with
 `request_input` as soon as you find it missing, before you build, whether to build without it or
 stop. When they need it, end with `report_blocked` reason `site_lacks_capability` (`AGENTS.md`,
