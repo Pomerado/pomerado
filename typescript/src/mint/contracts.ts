@@ -393,6 +393,12 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
    */
   readonly namesStep?: true;
   /**
+   * Set by a host on a publication refusal it asks only once in an attempt, so the next
+   * `finish_build` gets past it. Core takes it as advice, as a one-time login URL: no
+   * `host_refused` report stands on it. Absent, core reads only its own list.
+   */
+  readonly askedOnce?: true;
+  /**
    * Set on a `write_path_unfinished` or `commit_marks_unentered` refusal when the host passed
    * `checkWriteSession` its `publishOnReadBack`, so the minter hears how a session whose page
    * already showed the request's end state publishes. Absent otherwise.
@@ -1218,6 +1224,15 @@ export interface LiveTestHost {
    * failing cases, as before this field existed.
    */
   readonly holdReviewOnFailingCases?: true;
+  /**
+   * Whether the harness runs a case once more by itself when it failed in the minter's batch, on
+   * the same source, in a batch where the site blocked or challenged no browser, before the minter
+   * hears of it: such as one of the tool's saved test cases, which its live version passed. A pass
+   * then keeps the failure in the record as flaky and `hostRetried`, which counts neither way; a
+   * second failure counts as any failure. It runs a case so at most once per version, case and
+   * source, and a later failure there counts. Absent, no case runs again by itself, as before.
+   */
+  readonly retriesFailure?: (testCase: { readonly input: object }) => boolean;
   /**
    * The version of a read the host's runs try first, given the entrypoint `finish_build`
    * publishes, when that is not the published entrypoint's own: `http` for a host whose runs try

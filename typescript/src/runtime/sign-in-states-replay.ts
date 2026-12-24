@@ -1214,7 +1214,12 @@ const withoutPopup = <S extends { readonly popup?: unknown }>({ popup: _popup, .
  * the pop-up, as a host's check of a pop-up's steps in the main tab moves them, with that state
  * and its controls as they show there, on its own origin (`shownOn`); else none, the state's
  * refusal kept as `popup_missing`. Only once in a replay (`mainTab`), as the one rule looks
- * (`ownControls`).
+ * (`ownControls`). Never where a state any sign-in went on to from it would stay in a pop-up, such
+ * as one the pop-up reached on another origin, which a replay in the main tab never finds there.
+ * A value-free replay, as a host's check that the recorded steps start where its runs start, moves
+ * them only where the page is at that state's recorded page (`addresses`), as the last marker check
+ * and the inspection read its live address, neither with a hash; elsewhere it keeps them in the
+ * pop-up, so its check finds them missing, as a replay of the recipe alone, which never moves them.
  */
 const inMainTab = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1231,8 +1236,24 @@ const inMainTab = <E extends YieldableError, V extends string, L extends Autofil
         : other,
     );
     const moved = states[library.states.indexOf(state)] as StateEntry;
+    const reached = new Set([state.key]);
+    for (const key of reached)
+      for (const { from, to } of library.transitions) if (from === key) reached.add(to);
+    const stays = states.some(({ key, step }) => reached.has(key) && step.popup !== undefined);
     const { refused } = run;
-    const inspection = yield* shownOn(run, moved, resolved(run, moved.step));
+    const { valueFree } = run.replay;
+    const at = (url: string | undefined, page: string | undefined) =>
+      url !== undefined &&
+      page !== undefined &&
+      hashless(url) &&
+      hashless(URL.parse(moved.step.page, page)?.href ?? "") &&
+      addresses(run).some((here) => here(page, moved.step));
+    const seen =
+      stays || (valueFree && !at(run.page, run.page))
+        ? "popup_missing"
+        : yield* shownOn(run, moved, resolved(run, moved.step));
+    const inspection =
+      typeof seen !== "string" && valueFree && !at(seen.url, seen.page) ? "popup_missing" : seen;
     if (typeof inspection !== "string")
       return { state: moved, inspection, library: { ...library, states } };
     // Why the state was not the page stays that no pop-up opened.

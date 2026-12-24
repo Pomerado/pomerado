@@ -21,7 +21,15 @@ import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
 import { hostOnSiteSource } from "../runtime/same-site.js";
 import { submissionGuardCode } from "./autofill-submission-guard.js";
 import { holdsFocusCode } from "./field-focus-code.js";
-import { pageAlertsLimit, pageControlsCode, passedAlertsLimit } from "./page-controls.js";
+import {
+  alertSelector,
+  pageAlertsLimit,
+  pageControlsCode,
+  passedAlertsLimit,
+  seenByPerson,
+  styledAsNotice,
+} from "./page-controls.js";
+import { passedUnmarkedLimit, passedUnmarkedTextLimit, watchPassingText } from "./passing-text.js";
 
 /**
  * Page code: where each code field sits among its screen's one-character boxes, as
@@ -433,7 +441,8 @@ ${phoneFieldsCode(phoneReads)}return {
  *   (`submitVia`), or clicks the submit by script when a consent platform's banner alone caught the
  *   click (`clickBehindConsent`), waits for the page to settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
  *   before the click (`newAlerts`) and which showed only while the page settled
- *   (`passedAlerts`) when it read them, and, for a submit key, whether a request
+ *   (`passedAlerts`, and `passedUnmarked` for text nothing marks as an alert) when it read them, and,
+ *   for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
  *   disabled or inert submit it never clicks: it says so and does nothing, and the host calls
  *   again while the page may still enable it.
@@ -584,6 +593,26 @@ const alertsBeforeMs = 500;
 const alertsEveryMs = 250;
 /** How many of those texts the call keeps: the reported ones, and as many that may still show. */
 const shownMeanwhileLimit = pageAlertsLimit + passedAlertsLimit;
+/**
+ * How long the call waits for a watch of unmarked text to start before it clicks, after that read. A
+ * page whose own thread is busy with the start may take the click later still.
+ */
+const passingBeforeMs = 250;
+/** How long that host's submit call waits for the text that passed unmarked, once all else is read. */
+const passedUnmarkedMs = 500;
+
+/**
+ * Page code: starts a watch of passing text (`watchPassingText`) in the frame of `submit`, or in one
+ * the submit isn't in when null, that stops itself `lifeMs` from now if the call ends without it.
+ */
+const watchPassingTextCode = (lifeMs: number) => `(submit) => (${String(watchPassingText)})(submit, {
+  alerts: ${JSON.stringify(alertSelector)},
+  seen: ${String(seenByPerson)},
+  notice: ${String(styledAsNotice)},
+  textLimit: ${passedUnmarkedTextLimit},
+  lineLimit: ${passedUnmarkedLimit},
+  lifeMs: ${lifeMs},
+})`;
 
 /**
  * Page code: when any control differs from the one the host last judged (the submit's `editable`
@@ -1442,6 +1471,32 @@ const alertsBefore = ${
 ])`
       : "null"
   };
+// Short text nothing marks as an alert, in the main frame and the submit's own: for the same hosts,
+// and started only once that read is done, which a slow page would otherwise lose. A watch that
+// starts too late names nothing and is ended as it starts.
+let passingTexts = [];
+const endWatches = (watches) =>
+  Promise.all(watches.map((watch) => watch.evaluate((text) => text.end()).catch(() => []).finally(() => watch.dispose().catch(() => undefined))));
+// Ends the watches and returns the text that passed, waiting only so long for a frame that is slow.
+const endPassing = async () => {
+  const watches = passingTexts;
+  passingTexts = [];
+  if (watches.length === 0) return [];
+  const ended = await Promise.race([endWatches(watches), new Promise((resolve) => setTimeout(() => resolve([]), ${passedUnmarkedMs}))]);
+  return ended.flat();
+};
+${
+    call.alertsBefore === true
+      ? `if (alertsBefore !== null) {
+  const starting = Promise.all([...new Set([primary.mainFrame(), submitFrame])].map((frame) =>
+    frame.evaluateHandle(${watchPassingTextCode(3 * call.settleMs + 30_000)}, frame === submitFrame ? submitHandle : null).catch(() => null)))
+    .then((watches) => watches.filter((watch) => watch !== null));
+  const started = await Promise.race([starting, new Promise((resolve) => setTimeout(() => resolve(null), ${passingBeforeMs}))]);
+  if (started === null) void starting.then(endWatches);
+  else passingTexts = started;
+}`
+      : ""
+  }
 // The alert text the page did not show before the click and showed while the host waited for it to
 // settle, since a message may be gone again by then: read beside that wait, which it never
 // lengthens, and only for a host that counts and whose read before the click finished. Newest
@@ -1457,6 +1512,12 @@ const watchAlerts = async () => {
       if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
     if (shownMeanwhile.length > ${shownMeanwhileLimit}) shownMeanwhile.splice(0, shownMeanwhile.length - ${shownMeanwhileLimit});
     await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
+  }
+};
+const watchPassing = async () => {
+  while (settling && passingTexts.length > 0) {
+    await Promise.all(passingTexts.map((watch) => watch.evaluate((text) => text.look()).catch(() => undefined)));
+    if (settling) await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
   }
 };
 const nextNavigation = () =>
@@ -1496,10 +1557,12 @@ const noteSent = (request) => {
       requestSent = true;
   } catch {}
 };
-// An answer the call returns before the page settled, once it stopped noting navigations.
-const unwatched = (answer) => {
+// An answer the call returns before the page settled, once it stopped noting navigations and
+// watching the page's text.
+const unwatched = async (answer) => {
   primary.off("request", noteHop);
   primary.off("request", noteSent);
+  await endPassing();
   return answer;
 };
 primary.on("request", noteRequest);
@@ -1620,7 +1683,10 @@ const lateCommit = !late
       .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
       .then(() => true, () => false);
 let submission = await refusedSubmission();
-if (submission === null) void watchAlerts();
+if (submission === null) {
+  void watchAlerts();
+  void watchPassing();
+}
 const moved = submission === null && ((await navigated) || (await lateCommit));
 settling = false;
 if (moved)
@@ -1628,7 +1694,10 @@ if (moved)
 primary.off("request", noteHop);
 primary.off("request", noteSent);
 submission ??= await refusedSubmission();
-if (submission !== null) return { submission, url: primary.url() };
+if (submission !== null) {
+  await endPassing();
+  return { submission, url: primary.url() };
+}
 const settled = await documentStart();
 const settledTitle = await primary.title().catch(() => undefined);
 // What the page shows once the submit settled, never a value, for the minter's next step.
@@ -1642,6 +1711,11 @@ const newAlerts =
 // beside it.
 const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
 const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
+// Kept in each document itself, so one that left names none, and neither does any beside a new main
+// document. A frame that answers late names none either, and words an alert still shows aren't gone.
+const words = (text) => text.replace(/\\s+/g, " ").trim();
+const unmarked = (await endPassing()).filter((text) => controls !== null && !controls.alerts.some((alert) => words(alert).includes(words(text))));
+const passedUnmarked = unmarked.length > 0 && (await documentStart()) === clickedIn ? unmarked.slice(-${passedUnmarkedLimit}) : [];
 return {
   submit: "clicked",
   ...(via === null ? {} : { via }),
@@ -1660,6 +1734,7 @@ return {
           ...controls,
           ...(newAlerts === null ? {} : { newAlerts }),
           ...(passedAlerts.length === 0 ? {} : { passedAlerts }),
+          ...(passedUnmarked.length === 0 ? {} : { passedUnmarked }),
         },
       }),
 };`;

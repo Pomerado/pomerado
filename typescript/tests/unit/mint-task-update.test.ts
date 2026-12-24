@@ -979,6 +979,103 @@ it("refuses a site move when proposed on a host that can't move builds, and show
   expect(updates.applied).toEqual([]);
 });
 
+// The owner said yes to sending a form over http, and the minter took that for a change of site,
+// which the host refused, so the build ended asking for a new one the host would refuse too.
+const httpBuild = async (
+  form: string,
+  overrides: Partial<MintDependencies>,
+  options: {
+    readonly confirmed?: boolean;
+    readonly signIn?: true;
+    readonly refuse?: true;
+    readonly siteOrigin?: string;
+  } = {},
+) => {
+  const updates = updateHost(
+    ["allow", "allow"],
+    options.refuse === undefined
+      ? undefined
+      : () =>
+          Effect.succeed({
+            outcome: "refused" as const,
+            reason: "change_unsupported",
+            notice: "This host can't move the build there.",
+          }),
+  );
+  const toForm = {
+    summary: "Send the form on its own address.",
+    changes: [{ setting: "site", origin: form }],
+    confirmedBy: ["unencrypted"],
+    recommend: "update",
+  };
+  const suggestedRequest = "Build a tool that sends the form.";
+  const prompt = `${form} is not encrypted, so others could read what is sent to it. Send your details there anyway?`;
+  const turns = [
+    ...(options.signIn === undefined
+      ? []
+      : [call("execute", { ...example, purpose: "authenticate", target: "liveBrowser" }, "in")]),
+    call("request_input", { questions: [{ id: "unencrypted", type: "confirm", prompt }] }),
+    call("mint_update", toForm, "move"),
+    call("mint_update", { ...toForm, recommend: "new_mint", suggestedRequest }, "new_build"),
+  ];
+  const f = await fixture(
+    (_request, index) => turns[index] ?? prose(),
+    {
+      ...updates.overrides,
+      ...overrides,
+      askInput: answering([{ unencrypted: { confirmed: options.confirmed ?? true } }]),
+    },
+    { siteOrigin: options.siteOrigin ?? site },
+  );
+  const outcome = await f.run();
+  return { outcome, updates, answer: (id: string) => resultOf(f.requests, id) };
+};
+const httpForm = "http://forms.example.net:8080";
+const cannotMove = { siteMoveUnsupported: true as const };
+
+it("keeps a build on its site for an http address the owner said yes to, once the host can't move it", async () => {
+  const kept = { status: "update_refused", reason: "http_site_named" };
+  const known = await httpBuild(httpForm, cannotMove);
+  expect(known.answer("move")).toMatchObject(kept);
+  expect(known.answer("new_build")).toMatchObject(kept);
+  expect(known.outcome.blocked).toBeUndefined();
+  expect(known.updates.reviews).toEqual([]);
+  // A host that says so only by refusing the move itself.
+  const refused = await httpBuild(httpForm, {}, { refuse: true });
+  expect(refused.answer("move")).toMatchObject({ reason: "change_unsupported" });
+  expect(refused.answer("new_build")).toMatchObject(kept);
+  expect(refused.outcome.blocked).toBeUndefined();
+});
+
+it("leaves a move to an http address to a host that can make it, a no and a signed-in site's own", async () => {
+  const moved = await httpBuild(httpForm, {});
+  expect(moved.answer("move")).toMatchObject({ status: "updated" });
+  const declined = await httpBuild(httpForm, cannotMove, { confirmed: false });
+  expect(declined.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+  // The site's own http address is worked on signed out only: a session's cookies could go there.
+  const signingIn: MintDependencies["reviewAndExecute"] = (_input, beforeDispatch) =>
+    (beforeDispatch?.(readAllow) ?? Effect.void).pipe(
+      Effect.as({
+        executionId: "signed_in",
+        status: "completed" as const,
+        effect: "verified" as const,
+        authentication: { state: "authenticated" as const, effect: "verified" as const },
+        observations: {},
+      }),
+    );
+  const ownSite = { siteOrigin: "https://www.example.com" };
+  const own = "http://www.example.com";
+  const signedOut = await httpBuild(own, cannotMove, ownSite);
+  expect(signedOut.answer("move")).toMatchObject({ reason: "http_site_named" });
+  const signedIn = await httpBuild(
+    own,
+    { ...cannotMove, reviewAndExecute: signingIn },
+    { ...ownSite, signIn: true },
+  );
+  expect(signedIn.answer("in")).toBeDefined();
+  expect(signedIn.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+});
+
 // The host refused to switch a signed-in build to the login the owner chose, and Guardian, not
 // told, sent back the new build the minter recommended next as the same task.
 it("shows Guardian the host's refusal of an update when the minter recommends a new build", async () => {

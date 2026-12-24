@@ -239,6 +239,16 @@ export const TextQuestion = Schema.Struct({
   maxLength: Schema.optional(Length),
   /** The text its asker recommends (see `choiceFields`). */
   recommended: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(maximumAnswerLength))),
+  /**
+   * What the text is, where a host treats it as it treats a username: a billing tax ID, which the
+   * model and the site read as typed and a host keeps out of published files and saved records. A
+   * number that also identifies a private person to a government is a `secret` question instead.
+   */
+  textKind: Schema.optional(
+    Schema.Literal("tax_id").annotations({
+      description: "Set tax_id when the answer is a billing tax ID.",
+    }),
+  ),
   ...signInField,
 });
 export const ConfirmQuestion = Schema.Struct({
