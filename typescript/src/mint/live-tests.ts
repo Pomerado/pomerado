@@ -735,10 +735,16 @@ const pickFault = (
     };
   if (outcome.status !== "failed" || (outcome.errorClass === "BrowserNeeded" && browserPassed))
     return undefined;
-  const at = outcome.frame === undefined ? "" : ` at ${outcome.frame}`;
+  const { errorClass, frame, message } = outcome;
   return {
-    message: outcome.message,
-    detail: `${ran} threw ${outcome.errorClass}${at}. Fix the code at that line.`,
+    got: errorClass,
+    errorClass,
+    message,
+    ...(frame === undefined ? {} : { frame }),
+    detail:
+      frame === undefined
+        ? `${ran} threw ${errorClass}. Fix the code.`
+        : `${ran} threw ${errorClass} at ${frame}. Fix the code at that line.`,
   };
 };
 
@@ -832,13 +838,15 @@ export const judgeCase = (
         const fault = choicesFault(inputSchema, outcome.field, outcome.available);
         if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
         const picked = pickFault(run.picked, outcome.field, browserPassed);
-        if (picked !== undefined)
+        if (picked !== undefined) {
+          const { message, ...rest } = picked;
           return {
             ...base,
-            ...(picked.message === undefined ? {} : { message: picked.message.slice(0, 600) }),
+            ...rest,
+            ...(message === undefined ? {} : { message: message.slice(0, 600) }),
             verdict: "fail",
-            detail: picked.detail,
           };
+        }
         return {
           ...base,
           verdict: "pass",

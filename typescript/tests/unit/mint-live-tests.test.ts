@@ -319,6 +319,8 @@ it("runs the cases a read designed as one batch and hands publication the host's
     inputField: "cursor",
     outputField: "next_cursor",
   });
+  // A case that expects results or none fails on a refusal, so it runs no closest choice.
+  expect(batches[0]?.cases.some((testCase) => testCase.picks !== undefined)).toBe(false);
 
   // The agent sees every result, a failure with the line that threw.
   const ran = resultOf(f.requests[3], "run");
@@ -954,6 +956,7 @@ const batchesThenPublish = async (
   expect(batches).toHaveLength(edits.length);
   return {
     ...(published.seen[0]?.liveTests as { retired: Record<string, unknown>[] }),
+    batches,
     coverage: published.seen[0]?.coverage ?? "",
     instructions: runs.map((_run, index) =>
       String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
@@ -1517,6 +1520,8 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
     expect.objectContaining({ id: "store-refused", lastVerdict: "fail", excusedBy: "store-not-listed" }),
   ]);
   expect(stillCounting(record)).toBe(0);
+  // A case that expects a refusal runs its closest choice once more on a host that picks.
+  expect(record.batches.map((batch) => batch.cases[0]?.picks)).toEqual([true, true]);
 });
 
 // A tool that read a directory's categories only to its first page refused a value from later in
