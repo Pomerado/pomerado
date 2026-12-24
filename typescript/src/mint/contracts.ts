@@ -3246,6 +3246,13 @@ export interface MintDependencies {
        * host leaves it out.
        */
       readonly hostConfirmation?: HostConfirmation;
+      /**
+       * The agent's own question only: the host or the harness sent this build's blocked report
+       * back to ask its owner (`owner_not_asked`, `hostSentBackToAsk`), and no question since
+       * passed review. A host that forwards it to `questionForReview` keeps the review from turning
+       * the question away as unneeded; an older host leaves it out.
+       */
+      readonly hostRequested?: true;
     },
   ) => Effect.Effect<QuestionDecision & { readonly reviewId?: string }, MintFailure>;
   /**
@@ -3574,11 +3581,23 @@ export interface MintDependencies {
    * Whether the host saw the site block this build in this attempt, on evidence it records itself,
    * such as the site's own block page, a wait the site asks for longer than the host waits, or an
    * edge's refusal of a sign-in: a stop no answer from the owner gets past. The harness reads it
-   * before a new build's site gap or caller stop goes back to ask the owner (`owner_not_asked`),
+   * before a new build's report goes back to ask the owner (`owner_not_asked`),
    * which it then skips, and as it builds the decision ledger the review of a blocked explanation
    * reads, which then carries `siteBlocked`. Absent, the harness knows only its own records.
    */
   readonly hostSiteBlocked?: () => boolean;
+  /**
+   * Whether the host itself already sent a blocked report of this build back to ask its owner. The
+   * harness then sends none back as `owner_not_asked`, and tells the review of the question that
+   * follows that the host requested it (`hostRequested`). Absent, the harness knows only its own.
+   */
+  readonly hostSentBackToAsk?: () => boolean;
+  /**
+   * Whether the host's own record shows a stop no answer from the owner settles, such as a payment
+   * that stopped or a site that never judged the example. The harness then sends no report back as
+   * `owner_not_asked`. Absent, the harness knows only its own records.
+   */
+  readonly hostNothingToAsk?: () => boolean;
   /**
    * Whether the host refused the sign-in's latest `signedIn` although the page showed the
    * signed-in marker, because no screen of that sign-in submitted the login's identifier with a

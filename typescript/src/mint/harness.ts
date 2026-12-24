@@ -1537,6 +1537,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * is never kept.
        */
       let ownerAnsweredLast = false;
+      /** How many executions the build had at the owner's latest kept answer. */
+      let ownerAnsweredAt = executions.length;
       /**
        * The marks of answered questions that asked whether to end the build (`endsBuild`) or
        * proposed doing less than the request asks (`narrowsRequest`), by id, and the mark of the
@@ -1966,6 +1968,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * (`owner_not_asked`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownerAskOffered = false;
+      /** The question review allowed a question since a report went back to ask. */
+      let ownerAskReached = false;
+      /**
+       * A report went back to ask the owner: the harness's (`owner_not_asked`, never a
+       * `result_verified`, which only spends `ownerAskOffered`) or the host's own.
+       */
+      let ownerAskRequested = false;
+      const ownerAskSent = () => ownerAskRequested || dependencies.hostSentBackToAsk?.() === true;
+      /** The ids of that question, whose plain no answers whether the build goes on. */
+      let ownerAskIds: readonly string[] = [];
       /**
        * A report was already sent back because the requested result is verified (`result_verified`),
        * so the next is taken. Kept in memory only, as `namedStepsOffered`.
@@ -2529,6 +2541,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 if (mark === undefined) markedQuestions.delete(question.id);
                 else markedQuestions.set(question.id, mark);
                 ownerAnsweredLast = true;
+                ownerAnsweredAt = executions.length;
                 const { answer } = entry;
                 if (
                   mark === undefined &&
@@ -4939,6 +4952,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         now: number,
         liveTestsRefusal: LiveTestsRefusal | undefined,
         intent: string | undefined,
+        temporary: boolean,
         verified: boolean,
       ):
         | {
@@ -5050,9 +5064,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // on it is refused, so the minter's stop ends with that denial. A no to a proposal to do
         // less than the request asks keeps the request as asked, never `owner_declined` either, nor
         // `owner_ended` when it is the owner's latest answer.
-        const declined = (mark: ConfirmMark | undefined) =>
+        const declined = (mark: ConfirmMark | undefined, ids?: readonly string[]) =>
           [...answeredQuestions].some(
             ([id, { answer }]) =>
+              ids?.includes(id) !== false &&
               markedQuestions.get(id) === mark &&
               typeof answer === "object" &&
               "confirmed" in answer &&
@@ -5065,11 +5080,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // A new build's first report that stands only on a no to the minter's own plain confirm
         // goes back once to finish without that step or ask for an alternative, and the next is
         // taken. A declined login and a no to a script's question keep their endings, and so does
-        // a no while a sign-in never confirmed, which may be to signing in itself.
+        // a no while a sign-in never confirmed, which may be to signing in itself, or one to the
+        // question a report went back to ask.
         const declineGoesBack =
           ownerRefused &&
           !declinedElsewhere &&
           !ownerDeclineOffered &&
+          !declined(undefined, ownerAskIds) &&
           !signInUnconfirmed &&
           request.mode === "mint";
         const declinedStep = () => {
@@ -5236,30 +5253,40 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           );
         }
         // A new build that asked its owner nothing (no answer, no question left unanswered, no
-        // no) has its first site gap or caller stop sent back once to ask, and the next is taken.
-        // A question Guardian turned away reached nobody. A sign-in that never confirmed keeps its
-        // own ending: the site never judged the task. So does a stop at the site's block, which no
-        // answer gets past: a block or challenge on a live test's browser, a challenge the host
-        // could not get past, a block the host saw, or the latest step failing at a bot check or
-        // rate limit.
+        // no) has its first site gap, lasting site decline or caller stop sent back once to ask,
+        // and the next is taken. A site gap or decline after a step that ran since the owner's
+        // latest answer may be one that answer never settled, so it goes back too. A question
+        // Guardian turned away reached nobody. A sign-in that never confirmed keeps its
+        // own ending: the site never judged the task. So does a stop the host says no answer
+        // settles (`hostNothingToAsk`), one whose requested result is verified, whose instruction
+        // never says to submit again, and one at the site's block, which no answer gets past: a
+        // block or challenge on a live test's browser, a challenge the host could not get past, a
+        // block the host saw, or the latest step failing at a bot check or rate limit.
         if (
-          (reason === "site_lacks_capability" || reason === "caller_input") &&
+          (reason === "site_lacks_capability" ||
+            reason === "caller_input" ||
+            (reason === "site_declined" && !temporary)) &&
           request.mode === "mint" &&
           !signInUnconfirmed &&
           !signInRefusalOnly &&
+          !verified &&
           !ownerAskOffered &&
-          answeredQuestions.size === 0 &&
+          !ownerAskSent() &&
+          (answeredQuestions.size === 0 ||
+            (reason !== "caller_input" && executions.length > ownerAnsweredAt)) &&
           !unanswered &&
           !ownerRefused &&
           !testBrowserBlocked &&
+          dependencies.hostNothingToAsk?.() !== true &&
           dependencies.hostChallengeRefused?.() !== true &&
           dependencies.hostSiteBlocked?.() !== true &&
           executions.at(-1)?.siteAccess === undefined
         ) {
           ownerAskOffered = true;
+          ownerAskRequested = true;
           return refused(
             "owner_not_asked",
-            "This build asked its owner nothing, so the build has not ended. When a condition in the request is what stops it, prefer one confirm question to the owner that says what the site shows and how it differs from the request. When the request's limits rule out only part of the task, prefer one question offering to build the part the site allows. If the request rules out asking, or a question can't help, call report_blocked again.",
+            "The build has not ended: its owner may settle what stops it. Prefer one request_input question now, even if a review found an earlier one unneeded. When the site can't show or meet a condition in the request, say what it shows and ask whether to go ahead or stop. When the site refused a form because a field it names is missing, and the evidence shows nothing was created, ask for that value, then submit once more. When the request's limits rule out only part of the task, offer to build the part the site allows. If a step may have changed the site, say so in the question, and never send again a write that may have gone through. Record an answer that changes the request with mint_update before going on. If the request rules out asking, a question can't help or the owner chose to stop, call report_blocked again.",
           );
         }
         if (reason === "host_refused" && !hostRefusing && hostRefusalPassed && hostRefusalRepeated)
@@ -9027,6 +9054,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     code: "ReviewUnavailable",
                     reviewFailure: "Unavailable",
                   });
+                const hostRequested = ownerAskSent() && !ownerAskReached;
                 const review = yield* dependencies.reviewQuestion(submitted, {
                   requestId,
                   ...(yield* publicationRefusals),
@@ -9034,8 +9062,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...(confirms.length === 0 ? {} : { confirms }),
                   ...(finding === undefined ? {} : { finding }),
                   ...(hostConfirmation === undefined ? {} : { hostConfirmation }),
+                  ...(hostRequested ? { hostRequested: true as const } : {}),
                 });
                 yield* reviewCompleted;
+                if (review.outcome === "allow_business") {
+                  const ids = submitted.questions.map(({ id }) => id);
+                  if (hostRequested) {
+                    ownerAskReached = true;
+                    ownerAskIds = ids;
+                  } else ownerAskIds = ownerAskIds.filter((id) => !ids.includes(id));
+                }
                 reviewId = review.reviewId;
                 reviewedNoConsent =
                   review.outcome === "allow_business" &&
@@ -9384,6 +9420,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       yield* Clock.currentTimeMillis,
                       liveTestsRefusal,
                       report.intent,
+                      temporary,
                       yield* resultVerified,
                     );
                     // A report the host refused on its basis is a host fact, for the reviews of a

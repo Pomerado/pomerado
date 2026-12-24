@@ -138,6 +138,9 @@ export const guardianReviewInput = (
             ...(turn.pending.questionCandidate.hostConfirmation === undefined
               ? {}
               : { hostConfirmation: turn.pending.questionCandidate.hostConfirmation }),
+            ...(turn.pending.questionCandidate.hostRequested === true
+              ? { hostRequested: true }
+              : {}),
             // The confirm questions that ask the owner to confirm a step a review held.
             ...(turn.sources?.heldStepQuestions === undefined
               ? {}
