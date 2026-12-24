@@ -346,11 +346,17 @@ export interface LiveTestBatchCase {
   readonly input: Input;
   /** Present when the case also runs the next page. */
   readonly nextPage?: CursorPair;
+  /**
+   * Present when a refusal of its input that lists choices runs again with the closest one, as a
+   * caller who picks it would (`runLiveTestCase`): a signed-out read's case that expects a refusal.
+   */
+  readonly picks?: true;
 }
 
 /**
  * What Guardian's review of a batch reads in `submitted_call.input`: each case's id and input,
- * and, for a case that also runs its next page, the input field the host sets to page 1's cursor.
+ * for a case that also runs its next page, the input field the host sets to page 1's cursor, and
+ * `picks` for a case that may run once more with a refusal's closest choice.
  */
 export const batchReviewInput = (cases: readonly LiveTestBatchCase[]) => ({
   cases: cases.map((testCase) => ({
@@ -359,6 +365,7 @@ export const batchReviewInput = (cases: readonly LiveTestBatchCase[]) => ({
     ...(testCase.nextPage === undefined
       ? {}
       : { next_page: { cursorInput: testCase.nextPage.inputField } }),
+    ...(testCase.picks === true ? { picks: true } : {}),
   })),
 });
 
@@ -461,6 +468,8 @@ export interface LiveTestCaseRun {
   readonly outcome: LiveTestOutcome;
   /** The next page's run, for a `next_page` case whose page 1 completed. */
   readonly followUp?: LiveTestOutcome;
+  /** The run again with the refused input set to its closest choice, for a case that `picks`. */
+  readonly picked?: { readonly choice: RefusalValue; readonly outcome: LiveTestOutcome };
   readonly durationMs: number;
   /** Which of the batch's browsers ran it: 0 is the build's own. */
   readonly lane?: number;
@@ -468,14 +477,32 @@ export interface LiveTestCaseRun {
   readonly start?: LiveTestStart;
 }
 
-/** Runs one case and, for a `next_page` case, its next page, through a host's `run`. */
+/**
+ * Runs one case and, for a `next_page` case, its next page, through a host's `run`. For a case
+ * that `picks` and whose input the tool refused listing choices, `pick` gives the choice the host's
+ * own question would list first and the input with it, which runs once more; undefined, as when
+ * the run could no longer end by the batch's deadline, runs nothing more.
+ */
 export const runLiveTestCase = <E, R>(
   testCase: LiveTestBatchCase,
   run: (input: Input) => Effect.Effect<LiveTestOutcome, E, R>,
+  pick?: (
+    input: Input,
+    refusal: { readonly field: string; readonly available: readonly RefusalValue[] },
+  ) => Effect.Effect<{ readonly choice: RefusalValue; readonly input: Input } | undefined, E, R>,
 ): Effect.Effect<LiveTestCaseRun, E, R> =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     const outcome = yield* run(testCase.input);
+    let picked: LiveTestCaseRun["picked"];
+    if (testCase.picks === true && pick !== undefined && outcome.status === "invalid_input") {
+      const { field, available = [] } = outcome;
+      const next =
+        field === undefined || available.length === 0
+          ? undefined
+          : yield* pick(testCase.input, { field, available });
+      if (next !== undefined) picked = { choice: next.choice, outcome: yield* run(next.input) };
+    }
     const { nextPage } = testCase;
     let followUp: LiveTestOutcome | undefined;
     if (nextPage !== undefined && outcome.status === "completed") {
@@ -490,6 +517,7 @@ export const runLiveTestCase = <E, R>(
       id: testCase.id,
       outcome,
       ...(followUp === undefined ? {} : { followUp }),
+      ...(picked === undefined ? {} : { picked }),
       durationMs: ended - started,
     };
   });
@@ -690,12 +718,48 @@ const choicesFault = (
 };
 
 /**
+ * What fails a case whose refusal's closest choice ran again (`LiveTestCaseRun.picked`): the tool
+ * refused `field` again, declared it did not apply an input, or threw, except a handover to the
+ * browser on a case the Playwright version passed. Undefined when it did none of these, as when the
+ * run completed or tested nothing.
+ */
+const pickFault = (
+  picked: LiveTestCaseRun["picked"],
+  field: string | undefined,
+  browserPassed: boolean,
+) => {
+  if (picked === undefined) return undefined;
+  const { choice, outcome } = picked;
+  const ran = `The host ran the case again with ${field} set to its closest choice, ${JSON.stringify(choice)}, as a caller who picks it would, and the tool`;
+  const refusedToo =
+    `${ran} refused it too. Take each listed choice when a caller sends it back as-is.`;
+  if (outcome.status === "invalid_input" && outcome.field === field)
+    return { message: outcome.message, detail: refusedToo };
+  if (outcome.status !== "failed" || (outcome.errorClass === "BrowserNeeded" && browserPassed))
+    return undefined;
+  const { errorClass, frame, message } = outcome;
+  if (declaredRefusals.has(errorClass))
+    return { got: errorClass, errorClass, message, detail: refusedToo };
+  return {
+    got: errorClass,
+    errorClass,
+    message,
+    ...(frame === undefined ? {} : { frame }),
+    detail:
+      frame === undefined
+        ? `${ran} threw ${errorClass}. Fix the code.`
+        : `${ran} threw ${errorClass} at ${frame}. Fix the code at that line.`,
+  };
+};
+
+/**
  * A case's verdict from its runs and what it expected. `list` is where a list read's results sit
  * (`primaryListOf`); undefined judges a details read by its values. `browserPassed`: the run is
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
  * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
- * failed when its choices are wrong whatever its caller sent (`choicesFault`).
+ * failed when its choices are wrong whatever its caller sent (`choicesFault`), or when its closest
+ * choice, run again, was refused or threw (`pickFault`).
  */
 export const judgeCase = (
   testCase: Pick<LiveTestCase, "expect">,
@@ -777,6 +841,17 @@ export const judgeCase = (
           };
         const fault = choicesFault(inputSchema, outcome.field, outcome.available);
         if (fault !== undefined) return { ...base, verdict: "fail", detail: `${page}${fault}` };
+        const picked = pickFault(run.picked, outcome.field, browserPassed);
+        if (picked !== undefined) {
+          const { message, ...rest } = picked;
+          const { message: _refusal, ...kept } = base;
+          return {
+            ...kept,
+            ...rest,
+            ...(message === undefined ? {} : { message: message.slice(0, 600) }),
+            verdict: "fail",
+          };
+        }
         return {
           ...base,
           verdict: "pass",
