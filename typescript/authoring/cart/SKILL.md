@@ -298,8 +298,8 @@ shows none, and compares it before the order's commit mark, and
 returns the refusal its output schema declares, `reason: "over_price_limit"`, giving the total
 and the limit, before its first commit mark, or after only setting steps (`write.settings`),
 rather than throwing it (the caller-input and writes skills). The context's `spendingCap`, when
-set, is such a limit: refuse so as soon as the items the page shows total more in its currency,
-giving that subtotal. Run each refusal of the
+set, is such a limit: refuse so as soon as the items the page shows total more than its `amount`
+in its `currency`, giving that subtotal. Run each refusal of the
 caller's own input as soon as the page shows what it needs, before any check of the page's
 state that fails the run. Check only the
 options the tool sets or the caller asked for, never every checked box, and never fail or refuse
