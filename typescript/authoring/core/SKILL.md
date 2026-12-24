@@ -522,7 +522,9 @@ exception: it is optional unless the task can't run without it (below).
   caller may want it, in a separate `*_label` field (`status_label` `"Partially Paid"`);
   booleans named as statements (`refundable`, not `is_refundable_flag`); lists named in the
   plural; and the unit in the field name or its description (`duration_minutes`). Convert
-  between these and the site's own formats in code. The output check flags a date or timestamp
+  between these and the site's own formats in code. Convert a page number to the unit or scale
+  its field names, such as 23 minutes to 0 days, and never copy it across units.
+  The output check flags a date or timestamp
   not in the form its field declares, a value in another notation than its description names,
   a currency that is not an ISO 4217 code and a clock time in a record that names no
   `time_zone`, alone or within the text of a field about a time, such as "Arrives 8:11-8:26 PM"
