@@ -22,6 +22,7 @@ import {
   type Question,
   type ValidAnswer,
 } from "./input-request.js";
+import { readReferences } from "./text.js";
 
 /**
  * A script asks its caller through the one input request (source `script`). It declares each
@@ -139,8 +140,9 @@ const ScriptDelivery = Schema.Struct({
 /**
  * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
  * delivery's method, date and city and state, and a preselected or unticked option's label, reach
- * the caller on one line, and a long one shortened (`cutTo`); of more labels than an order lists,
- * the first are kept. An order that ships in several gives a list of deliveries, one per shipment.
+ * the caller on one line, its character references read (`readReferences`), and a long one
+ * shortened (`cutTo`); of more labels than an order lists, the first are kept. An order that ships
+ * in several gives a list of deliveries, one per shipment.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
@@ -711,7 +713,9 @@ export const makeScriptInput = (
           const { path, rule } = brokenRule(decoded.left.issue);
           return yield* invalidOptions([id], `${pathText(["order", ...path])} ${rule}`);
         }
-        const oneLine = (text: string) => cutTo(text.replace(/\s+/gu, " ").trim(), longestItemName);
+        // Character references read first, so a cut never splits one.
+        const oneLine = (text: string) =>
+          cutTo(readReferences(text).replace(/\s+/gu, " ").trim(), longestItemName);
         const named = <Line extends { readonly name: string }>(line: Line) => ({
           ...line,
           name: oneLine(line.name),
