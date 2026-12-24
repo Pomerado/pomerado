@@ -431,7 +431,9 @@ already asked for, or to solve a CAPTCHA.
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse
-   to publish one asked another way. When a card pays for or holds the order, `order` also
+   to publish one asked another way.
+   A confirm's `order` that shows an existing order for context, as a cancel, return or change
+   does, ends with `existing: true`. When a card pays for or holds the order, `order` also
    names where that card comes from as `card`: `"site_saved"`, a card saved on the caller's
    account on the site, or `"host_filled"`, the one `fillCard` fills. The host words that
    card for the caller, so the prompt names no card and states only the site's terms the
