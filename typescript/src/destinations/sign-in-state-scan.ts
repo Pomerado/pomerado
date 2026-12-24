@@ -82,9 +82,9 @@ const normalized = (text: string, limit: number, logins: readonly string[]) =>
  * are; or as many boxes the page's script holds to one character each, side by side on one line;
  * or such a row whose first box alone takes typing, the page switching each later one on in turn.
  * Each is read so only where the rule before it read each of its boxes alike, as code boxes, or as
- * identifier boxes taking one kind, counted as they were, or read some as code boxes and the rest
- * as boxes taking one kind; a code box read where the rule before read other boxes says what they
- * took (`takes`), so a look read before compares with it (`sameFingerprint`).
+ * identifier boxes taking one kind, counted as they were, or read its first box alone as a code
+ * box and the rest as boxes taking one kind; a code box read where the rule before read other boxes
+ * says what they took (`takes`), so a look read before compares with it (`sameFingerprint`).
  *
  * A picture code box, a site's own picture CAPTCHA on a sign-in form, which a gate fills and no
  * step ever names, reads as the rule before read it with role `captcha`, so a look that shows it
@@ -217,8 +217,8 @@ const scanFrame = `({ deep, dismissed }) => {
     if (members.length >= 4 && members.length <= 12) found.push(codeRow(members));
   const inRows = new Set([...rows.values()].filter((members) => members.length >= 4 && members.length <= 12).flat());
   const left = boxes.filter((element) => !inRows.has(element));
-  // A code's row by the rule a fill reads its boxes by, of boxes the rule before read alike, or
-  // some as code boxes.
+  // A code's row by the rule a fill reads its boxes by, of boxes the rule before read alike, or its
+  // first box alone as a code box.
   const oneLine = (members) => {
     const first = members[0].getBoundingClientRect();
     return members.every((box) => {
@@ -233,9 +233,11 @@ const scanFrame = `({ deep, dismissed }) => {
     const members = (row?.boxes ?? []).filter((box) => left.includes(box) && !grouped.has(box));
     if (members.length < 4 || members.length > 12 || (row.limit === "script" && !oneLine(members))) continue;
     const kinds = new Set(members.map((box) => kindOf(box) ?? "none"));
-    // Boxes read apart, some as code boxes, as in a row whose first box alone is marked.
-    const rest = members.filter((box) => kindOf(box) !== "code");
-    const kind = kinds.size === 1 ? [...kinds][0] : kinds.has("code") ? "mixed" : undefined;
+    // A row whose first box alone reads as a code box, as one whose first box alone is marked.
+    const later = members.slice(1);
+    const codeFirst = kindOf(members[0]) === "code" && later.every((box) => kindOf(box) !== "code");
+    const kind = kinds.size === 1 ? [...kinds][0] : codeFirst ? "first" : undefined;
+    const rest = kind === "first" ? later : members;
     const rowKinds = ["code", "identifier", "none"];
     if (kind === undefined || ![...kinds].every((each) => rowKinds.includes(each)) ||
       (kind !== "code" && new Set(rest.map(takesOf)).size !== 1) ||

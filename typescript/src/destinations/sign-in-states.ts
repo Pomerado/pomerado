@@ -36,7 +36,7 @@ const Label = Schema.String.pipe(Schema.maxLength(200));
  * its role (`role`, as `textbox` or `spinbutton`) and its label's shape (`label`), so two code
  * screens whose boxes differ in either are two looks; an identifier box also what it takes
  * (`takes`), so an email box and a phone box are two looks. A look read before boxes had them has
- * none of them. A code row that says what it takes is one of identifier boxes, or of code boxes and
+ * none of them. A code row that says what it takes is one of identifier boxes, or a code box and
  * such boxes, which a look read before held one by one, as boxes taking that (`paired`). A code
  * box with role `checkbox` is a code picked from named checkboxes, on a page with no box that takes
  * typing.
