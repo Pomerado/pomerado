@@ -387,6 +387,28 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
       const { id: _id, ...withoutId } = item;
       return [withoutId];
     });
+  /** The current review's own request, which holds its trusted authority and kind policy. */
+  let reviewRequest: AgentInputItem | undefined;
+  /**
+   * `items`, which start at a compaction, with the current review's request again after the
+   * compaction item and any configuration update after it, when the compaction took it out of
+   * view: the review is decided on its own authority, never on a compacted copy of it. Never
+   * twice, and never a request over half the session's threshold, which would compact again.
+   */
+  const withReviewRequest = (items: AgentInputItem[]) => {
+    const request = reviewRequest;
+    const [first, second] = items;
+    if (
+      request === undefined ||
+      first?.type !== "compaction" ||
+      estimatedTokens([request]) > guardianCompactionTokens / 2
+    )
+      return items;
+    const requestKey = key([request]);
+    if (items.some((item) => key([item]) === requestKey)) return items;
+    const at = second !== undefined && configurationUpdateEffort(second) !== undefined ? 2 : 1;
+    return [...items.slice(0, at), request, ...items.slice(at)];
+  };
   /** Keeps the conversation's latest response, which the next request compares with. */
   const setLatestResponse = (id: string | undefined) => {
     const { latestResponseId: _previous, ...rest } = current;
@@ -425,10 +447,11 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
       (second === undefined || configurationUpdateEffort(second) === undefined)
     )
       kept = [first, configurationUpdate(providerCompacted.effort), ...kept.slice(1)];
+    kept = withReviewRequest(kept);
     for (const window of windows)
       if (kept.length >= window.length && key(kept.slice(0, window.length)) === window.key) {
         cut(window.length);
-        kept = [...window.items, ...kept];
+        kept = withReviewRequest([...window.items, ...kept]);
       }
     toLatestCompaction();
     return { kept, dropped };
@@ -520,7 +543,7 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
       windows = [...windows, { length: prefix, key: key(input.slice(0, prefix)), items }];
       compactions++;
       return {
-        sent: { ...sent, input: [...items, ...input.slice(prefix)] },
+        sent: { ...sent, input: withReviewRequest([...items, ...input.slice(prefix)]) },
         usage: outcome.right.usage,
       };
     });
@@ -716,7 +739,9 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
           if (last !== undefined && configurationUpdateEffort(last) !== undefined) items.pop();
           items.push(configurationUpdate(effort));
         }
-        items.push({ role: "user", type: "message", content: request });
+        const item: AgentInputItem = { role: "user", type: "message", content: request };
+        if (!continuing) reviewRequest = item;
+        items.push(item);
         yield* save(items, true);
         return items;
       }),

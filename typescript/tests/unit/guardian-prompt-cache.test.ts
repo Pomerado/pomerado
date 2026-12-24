@@ -589,8 +589,6 @@ it("keeps the provider's compaction for a session at another effort when its own
         output: [providerCompaction, readEntrypoint("read_after_compaction")],
         usage: { input_tokens: 252_000, output_tokens: 1, total_tokens: 1 },
       };
-    // The compaction took the review's request out of view, so the decision is scripted here.
-    if (calls === 4) return { output: [executionDecision] };
     return {
       usage: { input_tokens: calls === 1 ? 236_000 : 30_000, output_tokens: 1, total_tokens: 1 },
     };
@@ -625,13 +623,14 @@ it("keeps the provider's compaction for a session at another effort when its own
   ]);
   expect(itemsOf(crossing).some((item) => item.type === "configuration_update")).toBe(false);
   expect(crossing?.["reasoning"]).toMatchObject({ effort: "low" });
-  // After the provider's compaction the effort goes on as an update after its item, and the
-  // request's own effort is the default again.
+  // After the provider's compaction the effort goes on as an update after its item, then the
+  // review's own request, and the request's own effort is the default again.
   expect(itemsOf(continued).map((item) => item.role ?? item.type)).toEqual([
     "developer",
     "developer",
     "compaction",
     "configuration_update",
+    "user",
     "function_call",
     "function_call_output",
   ]);
@@ -729,6 +728,64 @@ it("continues from the session's own compaction after the provider compacted ear
     "function_call",
     "function_call_output",
   ]);
+});
+
+it("keeps a review's own request, with its trusted authority, in view after a compaction inside it", async () => {
+  const sessionCompaction = {
+    type: "compaction",
+    id: "cmp_session",
+    encrypted_content: "opaque-session-compacted-context",
+  };
+  let calls = 0;
+  const bodies = wire((body) => {
+    calls++;
+    if (itemsOf(body).at(-1)?.type === "compaction_trigger") return { output: [sessionCompaction] };
+    const usage = (input_tokens: number) => ({ input_tokens, output_tokens: 1, total_tokens: 1 });
+    // The provider compacts the publication review's first call, then the review reads on until
+    // its next call would cross the session's threshold; the next review is compacted too.
+    if (calls === 1)
+      return { output: [providerCompaction, readEntrypoint("first")], usage: usage(30_000) };
+    if (calls === 2) return { output: [readEntrypoint("second")], usage: usage(239_990) };
+    if (calls === 5)
+      return {
+        output: [{ ...providerCompaction, id: "cmp_next" }, readEntrypoint("third")],
+        usage: usage(30_000),
+      };
+    return { usage: usage(30_000) };
+  });
+  const guardian = makeGuardian(reviewer(), undefined, {});
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* guardian.review(publication, readCurrent);
+      yield* guardian.review(pending, readCurrent);
+    }),
+  );
+
+  expect(bodies).toHaveLength(6);
+  const [first, provider, compacting, session, next, nextCompacted] = bodies;
+  const requests = (body: Body | undefined) =>
+    conversationOf(body).filter((item) => item.role === "user");
+  const [own] = requests(first);
+  expect(String(own?.content)).toContain("trusted_authority");
+  expect(itemsOf(compacting).at(-1)?.type).toBe("compaction_trigger");
+  // Right after each compaction inside the review comes its own request again, once.
+  for (const [body, id] of [
+    [provider, "cmp_provider"],
+    [session, "cmp_session"],
+  ] as const) {
+    expect(conversationOf(body).map((item) => item.role ?? item.type)).toEqual([
+      "compaction",
+      "user",
+      "function_call",
+      "function_call_output",
+    ]);
+    expect(conversationOf(body)[0]).toMatchObject({ id });
+    expect(requests(body)).toEqual([own]);
+  }
+  // A compaction inside the next review keeps that review's request, never the earlier one's.
+  const nextOwn = requests(next).at(-1);
+  expect(nextOwn).not.toEqual(own);
+  expect(requests(nextCompacted)).toEqual([nextOwn]);
 });
 
 it("reports cache writes by lifetime in the review's usage", async () => {
