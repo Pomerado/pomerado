@@ -1245,6 +1245,17 @@ export interface LiveTestHost {
    */
   readonly firstTriedVersion?: (entrypoint: string) => Effect.Effect<LiveTestVersion | undefined>;
   /**
+   * The harness runs no case again whose latest result, judged in this attempt, passed on the same
+   * case and source with no failure on them: the reply lists it in `carried`. Before a host sets
+   * this, it must handle batches it no longer sees whole. A batch whose every case is carried
+   * never reaches `run`, so nothing the host does or counts per batch happens for it, such as a
+   * cap on batches or a stop when no new case passes. A partly carried batch reaches `run` with
+   * only its other cases and no word of the carried ones, so a host that treats a batch of every
+   * case differently, such as by adding checks of its own, sees a partial one. Absent, every named
+   * case runs, as before this field existed.
+   */
+  readonly carriesPassedCases?: true;
+  /**
    * The host guides a maintenance mint's tests itself: a repair's or a change's first passing
    * example carries no build test plan (`testPlan`). Its live tests still run. Absent,
    * maintenance gets the test plan as a build does, as before this field existed.

@@ -6730,14 +6730,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               });
             }
           }
-          // A case whose latest result this attempt judged passed on this source and case, with no
-          // failure on them, would test nothing new, so it comes back carried, code unchanged, and
-          // only the others run. A BrowserNeeded pass rests on the Playwright version's, which
-          // this source doesn't hold, so it runs again.
+          // On a host that carries passed cases (`carriesPassedCases`), a case whose latest result
+          // this attempt judged passed on this source and case, with no failure on them, would test
+          // nothing new, so it comes back carried, code unchanged, and only the others run. A
+          // BrowserNeeded pass rests on the Playwright version's, which this source doesn't hold,
+          // so it runs again.
           const carried = named
             .filter((testCase) => {
               const record = countedRecord(request.entrypoint, testCase.id);
               return (
+                host.carriesPassedCases === true &&
                 record !== undefined &&
                 judgedHere.has(record) &&
                 record.got !== "BrowserNeeded" &&
@@ -6758,7 +6760,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               : {
                   carried,
                   carriedNote:
-                    "Carried, code unchanged: these cases passed on this same case and source, so they did not run again.",
+                    "Carried, code unchanged: these cases passed on this same case and source, so they did not run again and need no rerun.",
                 };
           if (selected.length === 0)
             return JSON.stringify({
