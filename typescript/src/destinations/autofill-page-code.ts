@@ -283,8 +283,8 @@ for (const [index, field] of fields.entries())
  * of a typing kind, a select or a text area), is required (`required` or `aria-required="true"`),
  * is seen, takes input and holds nothing. At most twenty, never a value: each named by the first of
  * its label, ARIA label, placeholder, autocomplete and name whose words hold no run of four digits
- * and no address, with its `autocomplete` and `type`, lower case and trimmed, and a selector for it
- * alone in its document, by its id, else by its tag and name, else null. A check that fails names
+ * and no address, with its `autocomplete`, lower case and trimmed, and a selector for it alone in
+ * its document, by an id or name of at most 100 characters, else null. A check that fails names
  * none, so the fill goes on as without it.
  */
 const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
@@ -329,8 +329,8 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
     const selectorOf = (control) => {
       const id = control.getAttribute("id");
       const name = control.getAttribute("name");
-      return (id ? alone("#" + CSS.escape(id)) : null) ??
-        (name ? alone(control.tagName.toLowerCase() + '[name="' + CSS.escape(name) + '"]') : null);
+      return (id && id.length <= 100 ? alone("#" + CSS.escape(id)) : null) ??
+        (name && name.length <= 100 ? alone(control.tagName.toLowerCase() + '[name="' + CSS.escape(name) + '"]') : null);
     };
     const left = [];
     for (const control of controls) {
@@ -350,7 +350,6 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
           [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
           control.tagName.toLowerCase(),
         autocomplete: attribute(control, "autocomplete"),
-        type: attribute(control, "type"),
         selector: selectorOf(control),
       });
     }

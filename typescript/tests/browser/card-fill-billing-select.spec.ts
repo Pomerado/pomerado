@@ -345,7 +345,7 @@ document.querySelector("#zip").addEventListener("input", () => setTimeout(() => 
 });
 
 // With the check on, core fills each required box of the card form the step names none of whose
-// autocomplete or type names a billing detail the payer's details hold, and leaves a payment
+// autocomplete names a billing detail the payer's details hold, and leaves a payment
 // processor's own email and phone boxes, its save-my-info offer such as Stripe Link's, empty and
 // uncounted.
 test("fills the payer's details into the card form's other required boxes, never a processor's sign-up offer", async ({
@@ -370,18 +370,24 @@ test("fills the payer's details into the card form's other required boxes, never
   expect(await frame.locator("#offer-phone").inputValue()).toBe("");
 });
 
-// On the site's own card form a phone box is the site's, so the payer's phone goes in, and with
-// none in the payer's details the box is named.
-test("fills a required phone box on the site's own card form, and names it when the payer has none", async ({
+// On the site's own card form a phone box is the site's, so the payer's phone goes in. A box whose
+// autocomplete names a card part is never taken for a phone, whatever its type.
+test("fills a required phone box on the site's own card form, never a card part's box", async ({
   page,
 }) => {
-  await ownPage(page, `<label for="phone">Phone</label><input id="phone" type="tel" required>`);
-  expect((await fillBilling(page, [], {}, true)).outcome).toMatchObject({
+  const phone = `<label for="phone">Phone</label><input id="phone" autocomplete="tel" required>`;
+  await ownPage(
+    page,
+    `${phone}<label for="code">Security code</label><input id="code" type="tel" autocomplete="cc-csc" required>`,
+  );
+  const payer = { billing_phone: "4155550123" };
+  expect((await fillBilling(page, [], payer, true)).outcome).toMatchObject({
     status: "refused",
-    stop: { reason: "fields_unfillable", fields: ["Phone"] },
+    stop: { reason: "fields_unfillable", fields: ["Security code"] },
   });
-  const { outcome } = await fillBilling(page, [], { billing_phone: "4155550123" }, true);
-  expect(outcome.status).toBe("filled");
+  expect(await page.locator("#code").inputValue()).toBe("");
+  await ownPage(page, phone);
+  expect((await fillBilling(page, [], payer, true)).outcome.status).toBe("filled");
   expect((await page.locator("#phone").inputValue()).replace(/\D/gu, "")).toBe("4155550123");
 });
 

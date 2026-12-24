@@ -661,7 +661,7 @@ describe("a card-fill step the host fills from a payment method", () => {
   // host can let its build end on it; the page code reads which are left only then.
   it("refuses a card form that requires fields the step names none of, before review, naming them", async () => {
     const { filledBy, fillVia } = hostFill();
-    const box = (words: string) => ({ words, autocomplete: null, type: null, selector: null });
+    const box = (words: string) => ({ words, autocomplete: null, selector: null });
     const inspected = (answer: object) => ({
       ...answer,
       requiredLeft: [box("Company name"), box("Tax ID")],

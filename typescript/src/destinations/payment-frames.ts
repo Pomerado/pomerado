@@ -66,19 +66,15 @@ const autocompleteSlots = new Map<string, BillingSlot>([
 ]);
 
 /**
- * The billing detail a card form's box takes, by its `autocomplete` field name, else an email or
- * telephone `type`; none for a shipping box or any other.
+ * The billing detail a card form's box takes, by the field name its `autocomplete` ends with; none
+ * for a shipping box or any other.
  */
-export const billingSlotOf = (box: {
-  readonly autocomplete: string | null;
-  readonly type: string | null;
-}): BillingSlot | undefined => {
-  const tokens = (box.autocomplete ?? "").toLowerCase().split(/\s+/u);
-  if (tokens.includes("shipping")) return undefined;
-  const named = tokens.map((token) => autocompleteSlots.get(token)).find(Boolean);
-  const type = box.type?.toLowerCase();
-  if (named !== undefined) return named;
-  return type === "tel" ? "billing_phone" : type === "email" ? "billing_email" : undefined;
+export const billingSlotOf = (box: { readonly autocomplete: string | null }) => {
+  const tokens = (box.autocomplete ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
+  const field = tokens.filter((token) => token !== "webauthn").at(-1);
+  return tokens.includes("shipping") || field === undefined
+    ? undefined
+    : autocompleteSlots.get(field);
 };
 
 /**

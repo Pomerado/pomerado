@@ -470,12 +470,11 @@ export const LocatedError = Schema.Struct({
 });
 /**
  * A control a card form requires that the step names none of (`requiredLeft`): the words that label
- * it, its `autocomplete` and `type`, and a selector for it alone in its document, else null.
+ * it, its `autocomplete`, and a selector for it alone in its document, else null.
  */
 const RequiredBox = Schema.Struct({
   words: Schema.String,
   autocomplete: Schema.NullOr(Schema.String),
-  type: Schema.NullOr(Schema.String),
   selector: Schema.NullOr(Schema.String),
 });
 export type RequiredBox = typeof RequiredBox.Type;

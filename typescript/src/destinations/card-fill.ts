@@ -335,10 +335,10 @@ export const runCardFill = <E>(input: {
    * (`inspectAutofillStep`'s `requiredLeftOf`). A field in no form is read in its whole frame when
    * that is a frame of its own, as a payment frame is. There, the processor's own email and phone
    * boxes are its save-my-info offer, such as Stripe Link's, which core leaves empty and never
-   * counts. With `fillVia`, core fills each other one whose autocomplete or type names a billing
-   * detail `billing` holds (`billingSlotOf`), once per slot, as if the step named it, and refuses
-   * the step as `fields_unfillable` for any left, naming each by the words that label it. For a
-   * host whose builds can end on it; unset, no such check.
+   * counts. With `fillVia`, core fills each other one whose autocomplete names a billing detail
+   * `billing` holds (`billingSlotOf`), once per slot, as if the step named it, and refuses the step
+   * as `fields_unfillable` for any left, naming each by the words that label it. For a host whose
+   * builds can end on it; unset, no such check.
    */
   readonly unfillableCheck?: boolean | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
@@ -457,11 +457,22 @@ export const runCardFill = <E>(input: {
     };
     const left = boxes.filter((box) => !isAdded(box)).map(({ words }) => words);
     if (left.length > 0) return unfillable(left);
-    // The boxes core fills join the step, found again under the same checks before its review.
+    // The boxes core fills join the step, found again under the same checks before its review:
+    // one refused there is a box core can't fill.
     const step = added.length === 0 ? asked : { ...asked, fields: [...asked.fields, ...added] };
     const inspected =
       added.length === 0 ? formRead : yield* inspectAutofillStep({ ...checks, step });
-    if ("outcome" in inspected) return unfillable(boxes.filter(isAdded).map(({ words }) => words));
+    if ("outcome" in inspected) {
+      const at = typeof inspected.target === "number" ? inspected.target : -1;
+      const refusedBox = added[at - asked.fields.length];
+      return refusedBox === undefined
+        ? inspectionRefused(inspected, origins, input.checkoutOrigins)
+        : unfillable(
+            boxes
+              .filter(({ selector }) => selector === refusedBox.selector)
+              .map(({ words }) => words),
+          );
+    }
     fields.push(...added);
     const { total, savedCard } = input.step;
     yield* input.review({
