@@ -7,6 +7,7 @@ import {
 import { Usage } from "@openai/agents";
 import type { AgentInputItem, ModelRequest, ModelResponse } from "@openai/agents";
 import { Clock, Effect } from "effect";
+import { APIError } from "openai";
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { MintFailure } from "../../src/mint/contracts.js";
@@ -2182,6 +2183,132 @@ it("retries a model call whose response stream was reset mid-flight, from the st
   expect(f.requests).toHaveLength(3);
   expect(JSON.stringify(f.requests[1]?.input)).toBe(JSON.stringify(f.requests[0]?.input));
   expect(f.counts()).toEqual({ executed: 1, published: 1, asked: 0 });
+});
+
+/** The provider's 429 as the SDK throws it, with the response's own headers. */
+const refused = (headers: Readonly<Record<string, string>>, code = "rate_limit_exceeded") =>
+  APIError.generate(429, { error: { message: "Synthetic", code } }, undefined, new Headers(headers));
+
+const retryStart = Date.UTC(2030, 0, 1);
+/**
+ * Runs a build whose model call fails with each of `failures` in turn, the last one repeating when
+ * `forever`, on a clock that jumps over each retry's wait. Returns those waits.
+ */
+const retryWaits = async (
+  failures: readonly (() => Error)[],
+  { forever = false, remainingMs = 60 * 60_000 } = {},
+) => {
+  const base = Clock.make();
+  let now = retryStart;
+  let due: number | undefined;
+  const waits: number[] = [];
+  const clock: Clock.Clock = {
+    [Clock.ClockTypeId]: Clock.ClockTypeId,
+    unsafeCurrentTimeMillis: () => now,
+    unsafeCurrentTimeNanos: () => BigInt(now) * 1_000_000n,
+    currentTimeMillis: Effect.sync(() => now),
+    currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+    sleep: (duration) =>
+      Effect.suspend(() => {
+        if (due === undefined) return base.sleep(duration);
+        now += due;
+        due = undefined;
+        return Effect.void;
+      }),
+  };
+  const f = await fixture(
+    (_request, index) => {
+      const failure = failures[forever ? Math.min(index, failures.length - 1) : index];
+      if (failure !== undefined) throw failure();
+      return (
+        [call("execute", execution), call("finish_build", publication)][index - failures.length] ??
+        prose()
+      );
+    },
+    {
+      deadline: Deadline.after(remainingMs, () => now),
+      diagnostics: {
+        emit: (_name, details) =>
+          Effect.sync(() => {
+            const { phase, waitMs } = details as { phase?: string; waitMs?: number };
+            if (phase !== "model_retry" || waitMs === undefined) return;
+            waits.push(waitMs);
+            due = waitMs;
+          }),
+        retainModelTranscript: () => Effect.void,
+        retainScreenedSource: () => Effect.void,
+      },
+    },
+  );
+  const outcome = await f.run(undefined, clock);
+  return { outcome, waits, requests: f.requests.length, triedMs: now - retryStart };
+};
+const ladder = [2_000, 5_000, 15_000, 30_000, 60_000];
+
+it.each([
+  ["milliseconds", { "retry-after-ms": "130", "retry-after": "1" }, 130, 380],
+  ["seconds", { "retry-after": "20" }, 20_000, 25_000],
+  ["a date", { "retry-after": new Date(retryStart + 40_000).toUTCString() }, 40_000, 50_000],
+])("waits as long as a 429 suggests in %s, plus a small spread", async (_, headers, least, most) => {
+  const { outcome, waits } = await retryWaits([() => refused(headers)]);
+  expect(outcome).toMatchObject({ build: "published" });
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThanOrEqual(least);
+  expect(waits[0]).toBeLessThanOrEqual(most);
+});
+
+it.each([
+  ["no suggestion", () => refused({})],
+  ["one it can't read", () => refused({ "retry-after-ms": "soon", "retry-after": "soon" })],
+  ["one already past", () => refused({ "retry-after-ms": "-5", "retry-after": "0" })],
+  ["one longer than the time left", () => refused({ "retry-after": "86400" })],
+  [
+    "another status",
+    () => APIError.generate(503, {}, undefined, new Headers({ "retry-after-ms": "130" })),
+  ],
+])("keeps its own waits for a failure with %s", async (_, failure) => {
+  const { outcome, waits, triedMs } = await retryWaits([failure], { forever: true });
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits).toEqual([...ladder, ...Array<number>(8).fill(60_000)]);
+  expect(triedMs).toBe(592_000);
+});
+
+it("backs off to its own waits while tiny suggestions keep failing, for no less time", async () => {
+  const { outcome, waits, requests, triedMs } = await retryWaits(
+    [() => refused({ "retry-after-ms": "1" })],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits[0]).toBeLessThanOrEqual(251);
+  expect(waits.slice(2, 9)).toEqual([750, 1_750, 3_750, 7_750, 15_750, 31_750, 60_000]);
+  expect(triedMs).toBe(600_000);
+  expect(requests).toBeLessThan(20);
+});
+
+it("keeps trying to the end of its budget when a long suggestion no longer fits", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "400" })], {
+    forever: true,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(400_000);
+  expect(triedMs).toBe(600_000);
+});
+
+it("leaves the attempt's reserve alone when it cuts a suggested wait to fit", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "8" })], {
+    forever: true,
+    remainingMs: 70_000,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(8_000);
+  expect(triedMs).toBe(10_000);
+});
+
+it("does not retry a spent quota, whatever wait it suggests", async () => {
+  const { outcome, requests } = await retryWaits(
+    [() => refused({ "retry-after-ms": "130" }, "insufficient_quota")],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete" });
+  expect(requests).toBe(1);
 });
 
 it("does not retry a refused request", async () => {
