@@ -279,6 +279,29 @@ describe("a script's purchase confirm", () => {
     return { result, request: sent[0] };
   };
 
+  // A name read from a page's markup or embedded data can still spell characters as references.
+  it("reads character references in each line as their characters before it shortens one", () => {
+    const long = `${"x".repeat(190)}cr&egrave;me`;
+    const { result, request } = asked({
+      currency: "EUR",
+      items: [
+        { name: "L&#39;eau &amp; Cr&Egrave;ME br&ucirc;l&eacute;e", quantity: 1, price: "4.76" },
+        { name: long, quantity: 1, price: "1.00" },
+      ],
+      fees: [{ name: "Fran&ccedil;ais &oelig;uf fee", amount: "0.50" }],
+      total: "6.26",
+    });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(request.order?.items.map((item) => item.name)).toEqual([
+      "L'eau & CrÈME brûlée",
+      `${"x".repeat(190)}crème`,
+    ]);
+    expect(request.order?.fees?.[0]?.name).toBe("Français œuf fee");
+    expect(request.notice).toContain(`1 × "L'eau & CrÈME brûlée" at 4.76 EUR each`);
+    expect(asksAsDeclared(request, declared)).toBe(true);
+  });
+
   it("puts each fee's name on one line and shortens a long one, as it does an item's", () => {
     const { result, request } = asked({
       currency: "USD",

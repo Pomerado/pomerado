@@ -252,6 +252,10 @@ exception: it is optional unless the task can't run without it (below).
   set, the address, the payment and the final confirm with the items and total it showed. Compare
   a value with the caller's input only where the page shows it in full; a summary that shows only
   part of it is unknown, not a mismatch.
+  Tax, fees or shipping can make an item's price differ between a purchase's pages, so never match
+  its items across pages by price or refuse it only because their prices differ: the items, their
+  options and quantities still have to match the request, and the caller's limit still caps its
+  total.
   Don't require the page's text to match exactly: sites add to, shorten and reword their labels.
   A repair's first move on a check that stopped a run where
   the task went right is to loosen it, or remove it when it guards neither the caller's request nor
