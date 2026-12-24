@@ -410,6 +410,11 @@ test("code boxes told by the rule a fill reads a row by read as code boxes, and 
     client: '<input type="text" name="username"><input type="text" name="clientCode">',
     // Boxes the page switches on in turn, each once the one before it holds a digit.
     switched: `<div>${digit}${'<input inputmode="numeric" maxlength="1" disabled>'.repeat(5)}</div>`,
+    // Six PIN boxes for phone digits, each in its own wrapper, the first alone marked.
+    pin: six((at) => {
+      const marked = at === 0 ? ' autocomplete="one-time-code"' : "";
+      return `<div><div><input id="pin${at}" type="tel" maxlength="1"${marked}></div></div>`;
+    }),
   };
   const read: Record<string, readonly StateBox[]> = {};
   for (const [name, boxes] of Object.entries(pages))
@@ -425,6 +430,7 @@ test("code boxes told by the rule a fill reads a row by read as code boxes, and 
       { frame: site, kind: "identifier", takes: "other" },
     ],
     switched: [{ ...row, takes: "other" }],
+    pin: [{ ...row, takes: "phone" }],
   });
   // A look read before, with each box one by one, matches each page's look now; a page with one box
   // that takes a name never matches a row.
@@ -437,6 +443,11 @@ test("code boxes told by the rule a fill reads a row by read as code boxes, and 
   }
   expect(sameFingerprint(before(Array.from({ length: 6 }, () => ({ frame: site, kind: "code" as const }))), now("marked"))).toBe(true);
   expect(sameFingerprint(before([{ frame: site, kind: "code", role: "textbox" }]), now("separated"))).toBe(false);
+  // The PIN row matches a look that read its marked box as a code box and the rest as phone boxes.
+  const phone = { frame: site, kind: "identifier" as const, takes: "phone" as const };
+  const marked = { frame: site, kind: "code" as const, role: "textbox" };
+  const split = [marked, ...Array.from({ length: 5 }, () => phone)];
+  expect(sameFingerprint(before(split), now("pin"))).toBe(true);
   // A look read before held a switched row's first box alone: it matches where its step types as
   // many codes as the row has boxes, as a minter records such a row, or one code a fill spreads
   // across the row, and only there.
