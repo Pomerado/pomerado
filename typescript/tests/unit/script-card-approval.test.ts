@@ -56,7 +56,10 @@ const run = async (
   deadline = Deadline.after(60_000, () => 0),
   script: typeof approvingThenFilling = approving(request),
   cardFill?: (request: ScriptCardFillRequest) => Promise<{ outcome: "filled"; fields: [] }>,
-  host: { readonly noPaymentMethod?: boolean } = {},
+  host: {
+    readonly noPaymentMethod?: boolean;
+    readonly spendingCap?: { readonly amount: string; readonly currency: string };
+  } = {},
 ) => {
   const journal = await Effect.runPromise(makeEffectJournal);
   return Effect.runPromiseExit(
@@ -152,6 +155,20 @@ describe("a script's approveCard", () => {
     const none = { noPaymentMethod: true };
     expect(await run({}, undefined, undefined, reading, undefined, none)).toEqual(Exit.succeed(true));
     expect(await run({}, undefined, undefined, reading)).toEqual(Exit.succeed(false));
+  });
+
+  it("gives the script its run's spending cap read-only: amount and currency alone", async () => {
+    const reading = defineOperation(
+      { input: Schema.Struct({}), output: Schema.Unknown },
+      async ({ spendingCap }) => ({ spendingCap, frozen: Object.isFrozen(spendingCap) }),
+    );
+    const host = { spendingCap: { amount: "50.00", currency: "EUR", minor: 5_000 } };
+    expect(await run({}, undefined, undefined, reading, undefined, host)).toEqual(
+      Exit.succeed({ spendingCap: { amount: "50.00", currency: "EUR" }, frozen: true }),
+    );
+    expect(await run({}, undefined, undefined, reading)).toEqual(
+      Exit.succeed({ spendingCap: undefined, frozen: true }),
+    );
   });
 
   it.each([
