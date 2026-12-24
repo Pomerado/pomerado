@@ -49,6 +49,34 @@ export const billingSlots: readonly BillingSlot[] = [
 export const isBillingSlot = (slot: string | undefined): slot is BillingSlot =>
   slot !== undefined && (billingSlots as readonly string[]).includes(slot);
 
+const autocompleteSlots = new Map<string, BillingSlot>([
+  ["postal-code", "billing_postal_code"],
+  ["cc-name", "cardholder_name"],
+  ["cc-given-name", "cardholder_given_name"],
+  ["cc-family-name", "cardholder_family_name"],
+  ["address-line1", "billing_address_line1"],
+  ["address-line2", "billing_address_line2"],
+  ["address-level2", "billing_city"],
+  ["address-level1", "billing_region"],
+  ["country", "billing_country"],
+  ["country-name", "billing_country_name"],
+  ["email", "billing_email"],
+  ["tel", "billing_phone"],
+  ["tel-national", "billing_phone"],
+]);
+
+/**
+ * The billing detail a card form's box takes, by the field name its `autocomplete` ends with; none
+ * for a shipping box or any other.
+ */
+export const billingSlotOf = (box: { readonly autocomplete: string | null }) => {
+  const tokens = (box.autocomplete ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
+  const field = tokens.filter((token) => token !== "webauthn").at(-1);
+  return tokens.includes("shipping") || field === undefined
+    ? undefined
+    : autocompleteSlots.get(field);
+};
+
 /**
  * The parts of a payment card a checkout asks for, and the payer's billing details beside them.
  * The card's number, whole expiry and security code and the billing postal code are each a secret

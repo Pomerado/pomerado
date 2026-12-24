@@ -468,6 +468,16 @@ export const LocatedError = Schema.Struct({
   /** A submit that lists no option the step names: where it was found. */
   located: Schema.optional(FoundIn),
 });
+/**
+ * A control a card form requires that the step names none of (`requiredLeft`): the words that label
+ * it, its `autocomplete`, and a selector for it alone in its document, else null.
+ */
+const RequiredBox = Schema.Struct({
+  words: Schema.String,
+  autocomplete: Schema.NullOr(Schema.String),
+  selector: Schema.NullOr(Schema.String),
+});
+export type RequiredBox = typeof RequiredBox.Type;
 const Located = Schema.Union(
   LocatedError,
   Schema.Struct({
@@ -487,7 +497,7 @@ const Located = Schema.Union(
     /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
     hostFillUnsupported: Schema.optional(Schema.Number),
     /** With `requiredLeftOf`: the required controls of its field's form the step names none of. */
-    requiredLeft: Schema.optional(Schema.Array(Schema.String)),
+    requiredLeft: Schema.optional(Schema.Array(RequiredBox)),
     url: Schema.String,
     /** When the primary page's document began loading (`performance.timeOrigin`). */
     document: Schema.optional(Schema.Number),
@@ -598,11 +608,11 @@ export interface AutofillInspection {
    */
   readonly sameDestinationMatches?: number | undefined;
   /**
-   * With `requiredLeftOf`: the words that label each control field `requiredLeftOf`'s form
-   * requires that the step names none of, showing, taking input and empty, at most five; absent
-   * when there is none. Never a value.
+   * With `requiredLeftOf`: each control field `requiredLeftOf`'s form requires that the step names
+   * none of, showing, taking input and empty, at most twenty (`RequiredBox`); absent when there is
+   * none. Never a value.
    */
-  readonly requiredLeft?: readonly string[] | undefined;
+  readonly requiredLeft?: readonly RequiredBox[] | undefined;
   readonly screen: {
     /**
      * The origin of the frame the host found the step's controls in, its submit's or, when it

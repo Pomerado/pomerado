@@ -275,22 +275,23 @@ for (const [index, field] of fields.entries())
 `;
 
 /**
- * Page code: `requiredLeft`, the words that label each control a card form requires that the step
- * names none of, for a host that refuses a card form it can't fill whole (`runCardFill`'s
- * `unfillableCheck`). The card form is the form field `at` belongs to (`ownFormCode`), else, for a
- * field in no form, its whole document when that is a frame of its own, as a payment frame is; a
- * field in no form on the tab's top document has none. A control counts when it takes text (an
- * input of a typing kind, a select or a text area), is required (`required` or
- * `aria-required="true"`), is seen, takes input and holds nothing. At most five, never a value,
- * each named by the first of its label, ARIA label, placeholder, autocomplete and name whose words
- * hold no run of four digits and no address. A check that fails names none, so the fill goes on as
- * without it.
+ * Page code: `requiredLeft`, each control a card form requires that the step names none of, for a
+ * host that refuses a card form it can't fill whole (`runCardFill`'s `unfillableCheck`). The card
+ * form is the form field `at` belongs to (`ownFormCode`), else, for a field in no form, its whole
+ * document when that is a frame of its own, as a payment frame is; a field in no form on the tab's
+ * top document has none. Every control is read once, and one counts when it takes text (an input
+ * of a typing kind, a select or a text area), is required (`required` or `aria-required="true"`),
+ * is seen, takes input and holds nothing. At most twenty, never a value: each named by the first of
+ * its label, ARIA label, placeholder, autocomplete and name whose words hold no run of four digits
+ * and no address, with its `autocomplete`, lower case and trimmed, and a selector for it alone in
+ * its document, by an id or name of at most 100 characters, else null. A check that fails names
+ * none, so the fill goes on as without it.
  */
 const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
   const anchor = foundFields[${at}];
   if (anchor === undefined || !anchor.handle) return [];
   const named = foundFields.filter((found) => found.frame === anchor.frame && found.handle).map((found) => found.handle);
-  const words = await anchor.locator.evaluate((element, named) => {
+  const boxes = await anchor.locator.evaluate((element, named) => {
     const ownForm = ${ownFormCode};
     const form = ownForm(element);
     const controls =
@@ -323,9 +324,16 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
     // A label is page text: words holding a run of four digits, as a card's last four, or an
     // address are never named.
     const nameable = (word) => typeof word === "string" && word.trim() !== "" && !/\\d{4}|@/.test(word);
+    const attribute = (control, name) => control.getAttribute(name)?.trim().toLowerCase().slice(0, 64) ?? null;
+    const alone = (selector) => document.querySelectorAll(selector).length === 1 ? selector : null;
+    const selectorOf = (control) => {
+      const id = control.getAttribute("id");
+      const name = control.getAttribute("name");
+      return (id && id.length <= 100 ? alone("#" + CSS.escape(id)) : null) ??
+        (name && name.length <= 100 ? alone(control.tagName.toLowerCase() + '[name="' + CSS.escape(name) + '"]') : null);
+    };
     const left = [];
     for (const control of controls) {
-      if (left.length === 5) break;
       if (named.includes(control)) continue;
       const takesText =
         control instanceof HTMLInputElement
@@ -337,14 +345,17 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
       // Only whether it holds a value leaves the page, never the value.
       if (control.value !== "") continue;
       const naming = controlNaming(control);
-      left.push(
-        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
+      left.push({
+        words:
+          [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
           control.tagName.toLowerCase(),
-      );
+        autocomplete: attribute(control, "autocomplete"),
+        selector: selectorOf(control),
+      });
     }
-    return left;
+    return left.slice(0, 20);
   }, named, { timeout: ${elementReadMs} }).catch(() => []);
-  return words.map((word) => clip(word) ?? "(unlabelled field)");
+  return boxes.map((box) => ({ ...box, words: clip(box.words) ?? "(unlabelled field)" }));
 })();
 `;
 
