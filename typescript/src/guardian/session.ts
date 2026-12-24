@@ -401,10 +401,11 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
     if (
       request === undefined ||
       first?.type !== "compaction" ||
-      estimatedTokens([request]) > guardianCompactionTokens / 2 ||
-      items.some((item) => key([item]) === key([request]))
+      estimatedTokens([request]) > guardianCompactionTokens / 2
     )
       return items;
+    const requestKey = key([request]);
+    if (items.some((item) => key([item]) === requestKey)) return items;
     const at = second !== undefined && configurationUpdateEffort(second) !== undefined ? 2 : 1;
     return [...items.slice(0, at), request, ...items.slice(at)];
   };
