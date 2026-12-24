@@ -374,6 +374,99 @@ test("Guardian reads the page the build last observed, with private values redac
   }
 });
 
+// A form that looks a billing tax ID up as it is typed shows it back, which a private handle may
+// never do. The build asks for it once more as a tax ID, reads it as typed, and can't publish it.
+test("a tax ID held privately is asked once more as text, stays readable and is never published", async () => {
+  test.setTimeout(90_000);
+  const taxId = "ZXY240101AB1";
+  const site = await startSite((_request, response) =>
+    html(response, `<title>Billing</title><h1>Billing for ${taxId}</h1>`),
+  );
+  const guardian = recordingGuardian({ readPage: true });
+  const ask = (question: Record<string, unknown>, id: string) =>
+    call(
+      "request_input",
+      { intent: "Ask for the billing tax ID", questions: [{ prompt: "Which tax ID?", ...question }] },
+      id,
+    );
+  const finish =
+    (example: string, id: string, description = "Read the heading"): Turn =>
+    (request) => [
+      call(
+        "finish_build",
+        {
+          intent: "Return the fixture integration",
+          entrypoint: "src/tool.mjs",
+          executionId: executionIdOf(request, example),
+          metadata: { name: "read_fixture", description },
+          coverage: "One live example",
+        },
+        id,
+      ),
+    ];
+  try {
+    const { built, last } = await mint({
+      effect: "read",
+      url: site.url,
+      guardian,
+      answer: ({ questions }) => Object.fromEntries(questions.map(({ id }) => [id, taxId])),
+      turns: [
+        () =>
+          patch({
+            "src/tool.mjs": headingOperation,
+            "src/heading.mjs": `// zxy-240101-ab1\nexport const heading = (value) => String(value).trim();`,
+            "explore/look.mjs": probe("return await page.locator('h1').textContent();"),
+          }),
+        () => [ask({ id: "held", type: "secret", secretKind: "private_text" }, "held")],
+        () => [call("execute", execution("explore", "explore/look.mjs"), "masked")],
+        () => [ask({ id: "tax_id", type: "text", textKind: "tax_id" }, "open")],
+        () => [call("execute", execution("example", "src/tool.mjs"), "example_1")],
+        finish("example_1", "in_source"),
+        () =>
+[
+          {
+            type: "apply_patch_call",
+            callId: "without_tax_id",
+            status: "completed",
+            operation: {
+              type: "update_file",
+              path: "src/heading.mjs",
+              diff: `@@\n-// zxy-240101-ab1\n+// Trims a heading.\n`,
+            },
+          },
+        ],
+        () => [call("execute", execution("example", "src/tool.mjs"), "example_2")],
+        finish("example_2", "in_description", "Read the heading for ZXY 240101 AB1"),
+        finish("example_2", "clean"),
+      ],
+    });
+    expect(toolResult(last, "held")).toMatchObject({ answers: { held: "{{secret.s1}}" } });
+    expect(JSON.stringify(toolResult(last, "masked"))).not.toContain(taxId);
+    expect(toolResult(last, "open")).toMatchObject({ answers: { tax_id: taxId } });
+    expect(JSON.stringify(toolResult(last, "example_1"))).toContain(taxId);
+    expect(toolResult(last, "in_source")).toMatchObject({
+      status: "not_published",
+      reason: "source_screening",
+      file: "src/heading.mjs",
+      fixRequired: true,
+    });
+    expect(toolResult(last, "in_description")).toMatchObject({
+      status: "not_published",
+      reason: "schema_screening",
+      section: "description",
+    });
+    expect(built.build, JSON.stringify(built)).toBe("published");
+    expect(JSON.stringify(built.artifact)).not.toMatch(/240101/u);
+    // Guardian is told what the text is.
+    const [, asked] = guardian.reviews.filter((review) => review.kind === "question");
+    expect(asked?.input["question_review"]).toMatchObject({
+      request: { questions: [{ id: "tax_id", type: "text", textKind: "tax_id" }] },
+    });
+  } finally {
+    await site.close();
+  }
+});
+
 test("a question a running step asks shows Guardian that step running", async () => {
   test.setTimeout(90_000);
   const site = await startSite((_request, response) =>
