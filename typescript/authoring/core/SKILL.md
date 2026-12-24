@@ -1135,7 +1135,7 @@ first look, so prefer passing the step whenever the wait follows one, typing inc
 `waitForOutcome` returns the name of the answer that showed.
 An answer may also be `{ invalid: form }` (a field the site marked invalid), `{ gone: locator }`
 (a form or dialog that closed), `{ url }` (a navigation or route change), `{ response }`,
-`{ dialog }` (a native dialog, left open as `result.dialog`: keep it on `globalThis.dialog` and
+`{ dialog }` (a native dialog, left open as `result.dialog`: keep it on `page.heldDialog` and
 return its type and message for `decideDialog`, as `references/native-dialog.ts` does), `{ popup }`, `{ announced: text }` (a toast or
 alert a live region announced, even one gone before a look) or `{ check: fn }`.
 `waitForOutcomeResult` returns the winner with its `evidence`, such as the invalid fields' labels
@@ -1452,10 +1452,10 @@ with `request_input` before reporting a blocked or unknown state whose cause can
 established. Completing a
 challenge does not prove login.
 
-For a native dialog, the call that raises it keeps it on `globalThis.dialog` from a
+For a native dialog, the call that raises it keeps it on `page.heldDialog` from a
 `page.once("dialog")` listener and returns its type, message and URL without awaiting the
 click. Pass that to `decideDialog` with a stable step name, and apply the host's choice in
-the next call with `globalThis.dialog.accept(promptText)` or `globalThis.dialog.dismiss()`,
+the next call with `page.heldDialog.accept(promptText)` or `page.heldDialog.dismiss()`,
 as in `references/native-dialog.ts`. The page can't be read while the dialog is open: accept or
 dismiss it first, then read the page. Never pre-dismiss the dialog or retry the action.
 

@@ -164,14 +164,14 @@ export interface KernelOperationContext<
    * returns what it showed, without awaiting the action that raised it:
    *
    *     const shown = new Promise((resolve) => page.once("dialog", (dialog) => {
-   *       globalThis.dialog = dialog;
+   *       page.heldDialog = dialog;
    *       resolve({ type: dialog.type(), message: dialog.message(), url: page.url() });
    *     }));
    *     void page.click("#delete").catch(() => {});
    *     return await shown;
    *
    * The script passes that with its step name, and the next call applies the choice with
-   * `await globalThis.dialog.accept(promptText)` or `await globalThis.dialog.dismiss()`.
+   * `await page.heldDialog.accept(promptText)` or `await page.heldDialog.dismiss()`.
    */
   readonly decideDialog: (report: DialogReport) => Promise<DialogChoice>;
   /**

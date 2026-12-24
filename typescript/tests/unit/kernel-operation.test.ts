@@ -507,7 +507,7 @@ describe("host pauses across calls", () => {
           url: "https://billing.example.com/invoices/42",
         };
       }
-      if (code.includes("globalThis.dialog.accept()") && site.dialog === "open") {
+      if (code.includes("page.heldDialog.accept()") && site.dialog === "open") {
         site.dialog = "accepted";
         return { deleted: true };
       }
@@ -552,7 +552,7 @@ describe("host pauses across calls", () => {
         }),
       )(
         await call(`const shown = new Promise((resolve) => page.once("dialog", (dialog) => {
-  globalThis.dialog = dialog;
+  page.heldDialog = dialog;
   resolve({ type: dialog.type(), message: dialog.message(), url: page.url() });
 }));
 void page.click("#delete").catch(() => {});
@@ -561,7 +561,7 @@ return await shown;`),
       const decision = await decideDialog({ step: "delete-invoice", ...shown });
       if (decision.choice !== "accept") return { deleted: false, remainingMs: remainingMs() };
       const done = Schema.decodeUnknownSync(Schema.Struct({ deleted: Schema.Boolean }))(
-        await call("await globalThis.dialog.accept(); return { deleted: true };"),
+        await call("await page.heldDialog.accept(); return { deleted: true };"),
       );
       return { ...done, remainingMs: remainingMs() };
     },
