@@ -15,8 +15,10 @@ import { billingOptionPick } from "./billing-options.js";
 import {
   type BillingSlot,
   type CardSlot,
+  billingSlotOf,
   isBillingSlot,
   isCardSlot,
+  onPaymentFrameOrigin,
   paymentFrameOrigins as listedOrigins,
 } from "./payment-frames.js";
 import type { InputRequest, ValidAnswers } from "../runtime/input-request.js";
@@ -100,8 +102,8 @@ export type CardFillOutcome =
       /**
        * Why it stopped on what the host can't fill, not on the step: the payer's details hold no
        * text for a billing slot the step names (`payer_detail_missing`), before any page call; or,
-       * with `unfillableCheck`, the card form requires fields the step names none of
-       * (`fields_unfillable`), before its review.
+       * with `unfillableCheck`, the card form requires fields neither the step nor the payer's
+       * details fill (`fields_unfillable`), before its review.
        */
       readonly stop?: CardFillStop | undefined;
     }
@@ -116,8 +118,8 @@ export type CardFillOutcome =
 /**
  * Why a card fill stopped, typing nothing, on what the host can't fill rather than on the step: a
  * billing detail the payer's details have none of (`payer_detail_missing`, its slot), or required
- * fields of the card form no slot of the step covers (`fields_unfillable`, the words that label
- * each, never a value).
+ * fields of the card form neither the step nor the payer's details fill (`fields_unfillable`, the
+ * words that label each, never a value).
  */
 export type CardFillStop =
   | { readonly reason: "payer_detail_missing"; readonly slot: BillingSlot }
@@ -328,11 +330,15 @@ export const runCardFill = <E>(input: {
   readonly billingPostalCode?: string | undefined;
   /**
    * Refuse a card form the step can't fill whole: once the step passed its checks, and before its
-   * review, a step whose card number field's form (else, its first field's) requires a control the
-   * step names none of, one that shows, takes input and holds nothing, is refused as
-   * `fields_unfillable`, naming each by the words that label it (`inspectAutofillStep`'s
-   * `requiredLeftOf`). A field in no form is read in its whole frame when that is a frame of its
-   * own, as a payment frame is. For a host whose builds can end on it; unset, no such check.
+   * review, core reads once every control its card number field's form (else, its first field's)
+   * requires that the step names none of, one that shows, takes input and holds nothing
+   * (`inspectAutofillStep`'s `requiredLeftOf`). A field in no form is read in its whole frame when
+   * that is a frame of its own, as a payment frame is. There, the processor's own email and phone
+   * boxes are its save-my-info offer, such as Stripe Link's, which core leaves empty and never
+   * counts. With `fillVia`, core fills each other one whose autocomplete or type names a billing
+   * detail `billing` holds (`billingSlotOf`), once per slot, as if the step named it, and refuses
+   * the step as `fields_unfillable` for any left, naming each by the words that label it. For a
+   * host whose builds can end on it; unset, no such check.
    */
   readonly unfillableCheck?: boolean | undefined;
 }): Effect.Effect<CardFillOutcome, E> =>
@@ -386,11 +392,11 @@ export const runCardFill = <E>(input: {
       fields.push({ selector: field.selector, slot, handle: field.handle });
     }
     const popup = input.step.popup;
-    const step: AutofillStep<CardSlot> = {
+    const asked: AutofillStep<CardSlot> = {
       ...(popup === undefined ? {} : { popup }),
       fields: fields.map(({ selector, slot }) => ({ selector, slot })),
     };
-    const crossing = unsupportedSelector(step);
+    const crossing = unsupportedSelector(asked);
     if (typeof crossing === "number")
       return refusedWith(
         `The host typed nothing: field ${crossing + 1}'s selector reaches into another frame. Give each field's own selector; the host finds the frame that holds it.`,
@@ -400,8 +406,7 @@ export const runCardFill = <E>(input: {
         ? input.handles.cardValues?.(fields.flatMap((field) => field.handle ?? []))
         : [];
     if (values === undefined) return notCardAnswer(fields[0]?.handle ?? "");
-    const inspected = yield* inspectAutofillStep({
-      step,
+    const checks = {
       page: input.page,
       siteOrigin: input.siteOrigin,
       authenticationOrigins: [],
@@ -412,14 +417,36 @@ export const runCardFill = <E>(input: {
       // checks that field again before it types the code.
       postalCodeAfterCard: fillVia !== undefined,
       hostCardFill: fillVia !== undefined,
-      ...(input.unfillableCheck === true
-        ? { requiredLeftOf: Math.max(0, fields.findIndex(({ slot }) => slot === "card_number")) }
-        : {}),
+    };
+    const anchor = Math.max(0, fields.findIndex(({ slot }) => slot === "card_number"));
+    const formRead = yield* inspectAutofillStep({
+      ...checks,
+      step: asked,
+      ...(input.unfillableCheck === true ? { requiredLeftOf: anchor } : {}),
     });
-    if ("outcome" in inspected)
-      return inspectionRefused(inspected, origins, input.checkoutOrigins);
-    const left = input.unfillableCheck === true ? (inspected.requiredLeft ?? []) : [];
-    if (left.length > 0) {
+    if ("outcome" in formRead) return inspectionRefused(formRead, origins, input.checkoutOrigins);
+    // A payment processor's own email and phone boxes in its frame are its save-my-info offer, such
+    // as Stripe Link's: left empty and never counted. Core fills each other box the payer's details
+    // cover, once per slot the step names none of, from a host's fill of a payment method.
+    const offer = onPaymentFrameOrigin(formRead.targets.fields[anchor]?.ownerUrl ?? "", origins);
+    const boxes = (formRead.requiredLeft ?? []).flatMap((box) => {
+      const slot = billingSlotOf(box);
+      const offered = offer && (slot === "billing_email" || slot === "billing_phone");
+      return offered ? [] : [{ ...box, slot }];
+    });
+    const added = boxes.flatMap((box, index) =>
+      fillVia !== undefined &&
+      box.slot !== undefined &&
+      box.selector !== null &&
+      (detail(box.slot)?.trim() ?? "") !== "" &&
+      !fields.some(({ slot }) => slot === box.slot) &&
+      boxes.findIndex(({ slot }) => slot === box.slot) === index
+        ? [{ selector: box.selector, slot: box.slot }]
+        : [],
+    );
+    const isAdded = (box: (typeof boxes)[number]) =>
+      added.some(({ selector, slot }) => selector === box.selector && slot === box.slot);
+    const unfillable = (left: readonly string[]): CardFillOutcome => {
       const stop = { reason: "fields_unfillable", fields: left } as const;
       const message = `The host can't fill this checkout's required fields: ${left.join(", ")}. No card was typed. Name in the step any a card or billing slot covers, and fill any your tool's own input covers before fillCard; otherwise prefer ending with report_blocked host_refused, naming those fields, over asking the caller for them.`;
       return {
@@ -427,7 +454,15 @@ export const runCardFill = <E>(input: {
         observations: JSON.stringify({ cardFill: "refused", ...stop, message }),
         stop,
       };
-    }
+    };
+    const left = boxes.filter((box) => !isAdded(box)).map(({ words }) => words);
+    if (left.length > 0) return unfillable(left);
+    // The boxes core fills join the step, found again under the same checks before its review.
+    const step = added.length === 0 ? asked : { ...asked, fields: [...asked.fields, ...added] };
+    const inspected =
+      added.length === 0 ? formRead : yield* inspectAutofillStep({ ...checks, step });
+    if ("outcome" in inspected) return unfillable(boxes.filter(isAdded).map(({ words }) => words));
+    fields.push(...added);
     const { total, savedCard } = input.step;
     yield* input.review({
       step: {

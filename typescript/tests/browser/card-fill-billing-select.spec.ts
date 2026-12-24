@@ -81,6 +81,7 @@ const fillBilling = async (
   page: Page,
   billingFields: readonly { readonly selector: string; readonly slot: BillingSlot }[],
   billing: { readonly [Slot in BillingSlot]?: string },
+  unfillableCheck?: true,
 ) => {
   const host = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
@@ -109,6 +110,7 @@ const fillBilling = async (
           typed: true,
         }),
       billing,
+      ...(unfillableCheck === undefined ? {} : { unfillableCheck }),
     }),
   );
   return { outcome, observed: JSON.parse(outcome.observations) as Record<string, unknown>, calls: host.calls };
@@ -340,6 +342,47 @@ document.querySelector("#zip").addEventListener("input", () => setTimeout(() => 
   });
   expect(await page.locator("#zip").inputValue()).toBe("10001");
   expect(await page.locator("#state").inputValue()).toBe("TX");
+});
+
+// With the check on, core fills each required box of the card form the step names none of whose
+// autocomplete or type names a billing detail the payer's details hold, and leaves a payment
+// processor's own email and phone boxes, its save-my-info offer such as Stripe Link's, empty and
+// uncounted.
+test("fills the payer's details into the card form's other required boxes, never a processor's sign-up offer", async ({
+  page,
+}) => {
+  const frame = await framed(
+    page,
+    `<label for="zip">ZIP code</label><input id="zip" name="postalCode" autocomplete="billing postal-code" aria-required="true">
+<label for="offer-email">Email</label><input id="offer-email" autocomplete="billing email" aria-required="true">
+<label for="offer-phone">Mobile number</label><input id="offer-phone" autocomplete="billing tel" aria-required="true">`,
+  );
+  const payer = {
+    billing_postal_code: "94110",
+    billing_email: "pat@example.test",
+    billing_phone: "4155550123",
+  };
+  const { outcome, observed } = await fillBilling(page, [], payer, true);
+  expect(outcome.status).toBe("filled");
+  expect(observed["fields"]).toContainEqual({ slot: "billing_postal_code", status: "filled" });
+  expect(await frame.locator("#zip").inputValue()).toBe("94110");
+  expect(await frame.locator("#offer-email").inputValue()).toBe("");
+  expect(await frame.locator("#offer-phone").inputValue()).toBe("");
+});
+
+// On the site's own card form a phone box is the site's, so the payer's phone goes in, and with
+// none in the payer's details the box is named.
+test("fills a required phone box on the site's own card form, and names it when the payer has none", async ({
+  page,
+}) => {
+  await ownPage(page, `<label for="phone">Phone</label><input id="phone" type="tel" required>`);
+  expect((await fillBilling(page, [], {}, true)).outcome).toMatchObject({
+    status: "refused",
+    stop: { reason: "fields_unfillable", fields: ["Phone"] },
+  });
+  const { outcome } = await fillBilling(page, [], { billing_phone: "4155550123" }, true);
+  expect(outcome.status).toBe("filled");
+  expect((await page.locator("#phone").inputValue()).replace(/\D/gu, "")).toBe("4155550123");
 });
 
 test("chooses a billing postal code from a select of codes", async ({ page }) => {
