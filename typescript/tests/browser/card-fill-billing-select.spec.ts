@@ -375,10 +375,9 @@ test("fills the payer's details into the card form's other required boxes, never
 test("fills a required phone box on the site's own card form, never a card part's box", async ({
   page,
 }) => {
-  const phone = `<label for="phone">Phone</label><input id="phone" autocomplete="tel" required>`;
   await ownPage(
     page,
-    `${phone}<label for="code">Security code</label><input id="code" type="tel" autocomplete="cc-csc" required>`,
+    `<label for="code">Security code</label><input id="code" type="tel" autocomplete="cc-csc" required>`,
   );
   const payer = { billing_phone: "4155550123" };
   expect((await fillBilling(page, [], payer, true)).outcome).toMatchObject({
@@ -386,7 +385,7 @@ test("fills a required phone box on the site's own card form, never a card part'
     stop: { reason: "fields_unfillable", fields: ["Security code"] },
   });
   expect(await page.locator("#code").inputValue()).toBe("");
-  await ownPage(page, phone);
+  await ownPage(page, `<label for="phone">Phone</label><input id="phone" autocomplete="tel" required>`);
   expect((await fillBilling(page, [], payer, true)).outcome.status).toBe("filled");
   expect((await page.locator("#phone").inputValue()).replace(/\D/gu, "")).toBe("4155550123");
 });
