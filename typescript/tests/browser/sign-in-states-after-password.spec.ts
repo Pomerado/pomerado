@@ -798,3 +798,26 @@ test("a reworded page after the password is taken by its control though no sign-
   expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
   expect(posts).toEqual([`/login username=${username}&password=${password}`, "/trust remember=no"]);
 });
+
+test("a method page whose picked option sends nothing gets its one send button pressed once, and the code goes", async ({ page }) => {
+  const options =
+    '<form method="post" action="/options"><p>Where should we send your code?</p><label><input type="radio" name="via" value="email">Email</label><label><input type="radio" name="via" value="sms">Text</label><button id="send">Send code</button></form>';
+  const posts = await serve(
+    page,
+    { "/login": loginPage, "/options": options, "/verify": verify, "/home": '<p id="account">Your account</p>' },
+    { "/login": "/options", "/options": "/verify", "/verify": "/home" },
+  );
+  const text = 'role=radio[name="Text"]';
+  const library = await recorded(page, [
+    login,
+    { page: `${site}/options`, fields: [], submit: text, methods: [{ method: "email", selector: 'role=radio[name="Email"]' }, { method: "sms", selector: text }] },
+    { page: `${site}/verify`, fields: [{ selector: "#code", slot: "code" }], submit: "#verify" },
+  ]);
+  await page.goto("about:blank");
+  posts.length = 0;
+  const { ended } = await replay(page, library, { code: "246810" }, () => ({
+    method: (methods) => Effect.succeed(methods.find((option) => option.method === "sms")),
+  }));
+  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+  expect(posts).toEqual([`/login username=${username}&password=${password}`, "/options via=sms", "/verify code=246810"]);
+});
