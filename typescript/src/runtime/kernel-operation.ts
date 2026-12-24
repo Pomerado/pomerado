@@ -128,6 +128,12 @@ export type ScriptAskOne<Questions extends ScriptQuestionDeclarations> = <
   question?: AskSpecOf<Questions[Id]>,
 ) => Promise<ScriptAnswerOf<Questions[Id]>>;
 
+/** A spending cap: a decimal amount and its currency code. */
+interface SpendingCap {
+  readonly amount: string;
+  readonly currency: string;
+}
+
 export interface KernelOperationContext<
   Input,
   Questions extends ScriptQuestionDeclarations = ScriptQuestionDeclarations,
@@ -246,6 +252,11 @@ export interface KernelOperationContext<
    * caller what to send. False on any other run, and on a host that fills no payment method.
    */
   readonly noPaymentMethod: boolean;
+  /**
+   * The most the run may spend, as its caller set it, on a host that holds a paying run's purchase
+   * to it; undefined otherwise. Read-only.
+   */
+  readonly spendingCap: SpendingCap | undefined;
   /**
    * One runtime-written call that waits up to 30 s for Kernel's solver to clear a bot challenge,
    * polling `ready`, a code body that returns true once the page is usable. It throws
@@ -517,6 +528,8 @@ interface ScriptBrowser {
    * `cardFill` then stop the run: the script reads it as `noPaymentMethod`, before a site's hold.
    */
   readonly noPaymentMethod?: boolean;
+  /** Set by a host that holds a paying run's purchase to a cap: the script's `spendingCap`. */
+  readonly spendingCap?: SpendingCap;
   /** Hosted HTTP authoring diagnostics; native browser scripts use the portable errors. */
   readonly scriptError?: (error: unknown, dispatch: Dispatch) => OperationFailure;
   /** The host's file service for this run, bound only when the host moves files. */
@@ -1027,6 +1040,13 @@ const makeKernelOperationContext = <Input>(
     fillCard: scriptFillCard(options),
     approveCard: scriptApproveCard(options),
     noPaymentMethod: options.noPaymentMethod === true,
+    spendingCap:
+      options.spendingCap === undefined
+        ? undefined
+        : Object.freeze({
+            amount: options.spendingCap.amount,
+            currency: options.spendingCap.currency,
+          }),
     files: scriptFiles(options),
     waitPastChallenge: async ({ ready }) => {
       // The SDK accepts only a whole-millisecond request timeout.
