@@ -2599,18 +2599,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // A card answer never goes into source, so the source handle rule is only for the rest.
           const handles = secretIds.some((id) => !cardQuestion(id));
           const file = Object.values(answers).some((answer) => answer.type === "file");
+          // Optional questions the caller left out (`isOptional`), which the agent goes on without.
+          const skipped = submitted.questions.flatMap(({ id }) =>
+            Object.hasOwn(answers, id) ? [] : [id],
+          );
+          const answered = {
+            status: "answered",
+            answers: visibleAnswers,
+            ...(skipped.length === 0 ? {} : { skipped }),
+          };
           const withdrawn = reported
             ? "The caller answered the question you reported unanswered, so the build has not ended. "
             : "";
           if (askAgain !== undefined)
-            return JSON.stringify({
-              status: "answered",
-              answers: visibleAnswers,
-              instruction: `${withdrawn}${askAgain}`,
-            });
+            return JSON.stringify({ ...answered, instruction: `${withdrawn}${askAgain}` });
           return JSON.stringify({
-            status: "answered",
-            answers: visibleAnswers,
+            ...answered,
             instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
           });
         });
