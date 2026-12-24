@@ -3629,6 +3629,31 @@ it("asks only one read-or-write effect question, refusing every other shape and 
   expect(f.seen).toEqual([]);
 });
 
+// A choice with one option decides nothing, so it is refused before anyone reviews or answers it.
+it("refuses a choice with one option before review", async () => {
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        expect(
+          JSON.parse(
+            yield* turn.actions.requestInput({
+              questions: [
+                {
+                  id: "center",
+                  type: "choice",
+                  prompt: "How should the tool use the location?",
+                  options: [{ id: "center", label: "As the search center" }],
+                },
+              ],
+            }),
+          ),
+        ).toMatchObject({ status: "question_refused", reason: "one_option_choice" });
+      }),
+    { reviewQuestion: () => Effect.die("A refused question is never reviewed") },
+  );
+  await f.run();
+});
+
 it("refuses an effect question turn that also carries a capability question", async () => {
   const f = await fixture(() => Effect.die("The model must not start"), {
     capabilityQuestion: "What result do you need?",
