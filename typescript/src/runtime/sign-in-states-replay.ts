@@ -880,8 +880,11 @@ const typesSent = <E extends YieldableError, V extends string, L extends Autofil
  * acted in come back. Never one that would type again a password or identifier that went out
  * (`typesSent`), nor one that may have the site send something again: a press alone that may send
  * a code or link (`sendsOnPress`), a method choice or an approval; and none after an approval,
- * whose page stays while the owner answers. Without `throughChoice`, a press alone is judged
- * through no method choice it leads to (`sendsOnPress`), as that choice's own pick has the site send.
+ * whose page stays while the owner answers. After a method's pick on a page with no code box, a
+ * press alone counts though it may send, as that page may wait for it: at worst the site sends
+ * one more code, and the code read after the question is the newest. Without `throughChoice`, a
+ * press alone is judged through no method choice it leads to (`sendsOnPress`), as that choice's
+ * own pick has the site send.
  */
 const learnedNext = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -889,6 +892,7 @@ const learnedNext = <E extends YieldableError, V extends string, L extends Autof
   throughChoice = true,
 ) => {
   if (after?.step.approval !== undefined) return [];
+  const picked = after?.step.methods !== undefined && !showsCode(after.fingerprint);
   const next = new Set(
     run.input.library.transitions.filter((t) => t.from === after?.key).map((t) => t.to),
   );
@@ -899,7 +903,7 @@ const learnedNext = <E extends YieldableError, V extends string, L extends Autof
       !typesSent(run, state) &&
       state.step.approval === undefined &&
       state.step.methods === undefined &&
-      (resolved(run, state.step).fields.length > 0 || !sendsOnPress(run, state, false, throughChoice)),
+      (resolved(run, state.step).fields.length > 0 || picked || !sendsOnPress(run, state, false, throughChoice)),
   );
 };
 
@@ -1896,8 +1900,8 @@ const endsEarly = <E extends YieldableError, V extends string, L extends Autofil
  * went, held still `quietMs`, and `landingSettleMs` at least, with every box empty and no code
  * marker, is a look-alike learned after it that types something, or, after no code, one the
  * login's own route holds next that presses another control alone in place of the press made
- * once more, or after any state that typed nothing and picked no method, such as a press that may
- * lead to a code or link, which never goes once more (`routeNext`), once the page is it by its
+ * once more, or after any state that typed nothing, such as a method's pick or a press that may
+ * lead to a code or link, neither of which goes once more (`routeNext`), once the page is it by its
  * own controls (`ownControls`) and the host's challenge look found none there, for any host, the
  * page settling again after a look that cleared one; at the step wait, a new text no known
  * state has is an unknown state, else a press alone learned after it is taken so (`ownControls`),
@@ -2149,7 +2153,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           // In place, a state in a pop-up stands on the page that opened it, which tells nothing:
           // once its own controls went from the pop-up, a state it led to there that shows goes on.
           // A look-alike a sign-in learned to come after it, by its own controls (`ownControls`).
-          const learned = learnedNext(run, state, state.step.methods !== undefined);
+          const learned = learnedNext(run, state, false);
           const page = shape;
           const sent = acted.sends === true;
           const alike = (allowed: { readonly typing: boolean; readonly pressing: boolean | "routed" }) =>
@@ -2170,15 +2174,12 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           // look, so a challenge drawn late shows first, as a recipe's button-only screen holds
           // `landingSettleMs` before the wait passes on to it. One that presses alone is pressed
           // so only where the login's own route holds it next, else at the step wait, and never
-          // after a code or a method's pick. So is one after any other state that typed nothing and
-          // picked no method, such as a press alone that may lead to a code or link, which never
-          // goes once more: a repair that went on from it, where its page stayed, learned that
-          // look-alike there.
+          // after a code. So is one after any other state that typed nothing, such as a method's
+          // pick or a press alone that may lead to a code or link, neither of which goes once more:
+          // a repair that went on from it, where its page stayed, learned that look-alike there.
           const settledHere = at - held.since >= Math.max(quiet.quietMs, landingSettleMs);
           const codeWent = takesCodeIn(run, state) && replay.sent.maySent.has("code");
-          const pressedAlone =
-            acted.press !== undefined ||
-            (resolved(run, state.step).fields.length === 0 && state.step.methods === undefined);
+          const pressedAlone = acted.press !== undefined || resolved(run, state.step).fields.length === 0;
           if (
             again &&
             (settledHere || capped) &&

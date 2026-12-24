@@ -821,3 +821,28 @@ test("a method page whose picked option sends nothing gets its one send button p
   expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
   expect(posts).toEqual([`/login username=${username}&password=${password}`, "/options via=sms", "/verify code=246810"]);
 });
+
+test("a method page whose pick stays goes on through the press a sign-in learned after it there, once", async ({ page }) => {
+  // The go-on button sits in no form and is named otherwise than it reads, so no named press finds it.
+  const options =
+    '<form id="pick" method="post" action="/options"><p>Where should we send your code?</p><label><input type="radio" name="via" value="email">Email</label><label><input type="radio" name="via" value="sms">Text</label></form><button type="button" aria-label="Log in" onclick="document.getElementById(\'pick\').submit()">Continue</button>';
+  const posts = await serve(
+    page,
+    { "/login": loginPage, "/options": options, "/verify": verify, "/home": '<p id="account">Your account</p>' },
+    { "/login": "/options", "/options": "/verify", "/verify": "/home" },
+  );
+  const email = 'role=radio[name="Email"]';
+  const library = await recorded(page, [
+    login,
+    { page: `${site}/options`, fields: [], submit: email, methods: [{ method: "email", selector: email }, { method: "sms", selector: 'role=radio[name="Text"]' }] },
+    { page: `${site}/options`, fields: [], submit: 'role=button[name="Log in"]' },
+    { page: `${site}/verify`, fields: [{ selector: "#code", slot: "code" }], submit: "#verify" },
+  ]);
+  await page.goto("about:blank");
+  posts.length = 0;
+  const { ended } = await replay(page, library, { code: "246810" }, () => ({
+    method: (methods) => Effect.succeed(methods.find((option) => option.method === "email")),
+  }));
+  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+  expect(posts).toEqual([`/login username=${username}&password=${password}`, "/options via=email", "/verify code=246810"]);
+});
