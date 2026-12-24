@@ -319,6 +319,8 @@ it("runs the cases a read designed as one batch and hands publication the host's
     inputField: "cursor",
     outputField: "next_cursor",
   });
+  // A case that expects results or none fails on a refusal, so it runs no closest choice.
+  expect(batches[0]?.cases.some((testCase) => testCase.picks !== undefined)).toBe(false);
 
   // The agent sees every result, a failure with the line that threw.
   const ran = resultOf(f.requests[3], "run");
@@ -954,6 +956,7 @@ const batchesThenPublish = async (
   expect(batches).toHaveLength(edits.length);
   return {
     ...(published.seen[0]?.liveTests as { retired: Record<string, unknown>[] }),
+    batches,
     coverage: published.seen[0]?.coverage ?? "",
     instructions: runs.map((_run, index) =>
       String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
@@ -1517,6 +1520,8 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
     expect.objectContaining({ id: "store-refused", lastVerdict: "fail", excusedBy: "store-not-listed" }),
   ]);
   expect(stillCounting(record)).toBe(0);
+  // A case that expects a refusal runs its closest choice once more on a host that picks.
+  expect(record.batches.map((batch) => batch.cases[0]?.picks)).toEqual([true, true]);
 });
 
 // A tool that read a directory's categories only to its first page refused a value from later in
@@ -4310,6 +4315,40 @@ it("holds a signed-in read to the bar on the cases it ran signed in", async () =
     instruction:
       "Publication review not started: only 1 of 2 live test cases on src/tool.ts pass on this source (50%), and review starts at 70%. Fix the code where a case fails, or the case where it is wrong, run every case again, then call finish_build.",
   });
+});
+
+// A signed-in read runs no input past its few, so no case it runs, a refusal it expects included,
+// runs a refusal's closest choice again.
+it("marks no case of a signed-in read to run a refusal's closest choice again", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  const refusal = {
+    id: "no-sort",
+    purpose: "A sort the site lacks.",
+    input: { query: "lamp", sort: "rating" },
+    expect: "invalid_input",
+  };
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ ...combined, cases: [...combined.cases, refusal] }),
+  });
+  await f.run();
+  expect(batches[0]?.signedIn).toBe(true);
+  expect(batches[0]?.cases.map((testCase) => [testCase.id, testCase.picks])).toEqual([
+    ["every-filter", undefined],
+    ["other-sort", undefined],
+    ["no-sort", undefined],
+  ]);
 });
 
 // Only the version finish_build publishes is held to the bar. An HTTP version beside a published

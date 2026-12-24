@@ -6783,6 +6783,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               id: testCase.id,
               input: testCase.input,
               ...(testCase.next_page === true && cursor !== undefined ? { nextPage: cursor } : {}),
+              // Only a refusal the case expects passes, and a signed-in read runs no input past
+              // its bound (`signedInTestInputLimit`).
+              ...(!signedInBatch &&
+              (testCase.expect === "invalid_input" || testCase.expect === "error")
+                ? { picks: true as const }
+                : {}),
             })),
             workers,
             deadlineAt,
