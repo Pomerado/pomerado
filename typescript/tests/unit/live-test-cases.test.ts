@@ -1,7 +1,12 @@
 import { Effect, Either } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  guardianExecutionPolicy,
+  nativeExecutionEnvironment,
+} from "../../src/guardian/execution-policy.js";
+import {
   type LiveTestOutcome,
+  batchReviewInput,
   caseDigest,
   cursorPairOf,
   decodeCasesFile,
@@ -323,6 +328,22 @@ describe("judgeCase", () => {
     // The HTTP version hands a case to the browser only when the Playwright version passed it.
     expect(verdict({ status: "failed", errorClass: "BrowserNeeded" }, true, true)).toBe("pass");
     expect(verdict({ status: "failed", errorClass: "BrowserNeeded" })).toBe("fail");
+  });
+
+  // Guardian heard that each case runs once, so a rerun with the picked choice went unreviewed.
+  it("tells Guardian which case may run a refusal's closest choice once more", () => {
+    expect(
+      batchReviewInput([
+        { id: "refused", input: { city: "Pari" }, picks: true },
+        { id: "plain", input: { city: "Paris" } },
+      ]).cases,
+    ).toEqual([
+      { id: "refused", input: { city: "Pari" }, picks: true },
+      { id: "plain", input: { city: "Paris" } },
+    ]);
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      "A case with picks that the tool refuses, listing choices, may run once more with the refused input set to the listed choice closest to the value it refused.",
+    );
   });
 
   it("judges a next-page case on page 2, and never fails it for a challenge", () => {

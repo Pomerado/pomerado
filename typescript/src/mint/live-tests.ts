@@ -355,7 +355,8 @@ export interface LiveTestBatchCase {
 
 /**
  * What Guardian's review of a batch reads in `submitted_call.input`: each case's id and input,
- * and, for a case that also runs its next page, the input field the host sets to page 1's cursor.
+ * for a case that also runs its next page, the input field the host sets to page 1's cursor, and
+ * `picks` for a case that may run once more with a refusal's closest choice.
  */
 export const batchReviewInput = (cases: readonly LiveTestBatchCase[]) => ({
   cases: cases.map((testCase) => ({
@@ -364,6 +365,7 @@ export const batchReviewInput = (cases: readonly LiveTestBatchCase[]) => ({
     ...(testCase.nextPage === undefined
       ? {}
       : { next_page: { cursorInput: testCase.nextPage.inputField } }),
+    ...(testCase.picks === true ? { picks: true } : {}),
   })),
 });
 
