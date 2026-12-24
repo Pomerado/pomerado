@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { rankByWords, sameText } from "../../src/runtime/text.js";
+import { rankByWords, readReferences, sameText } from "../../src/runtime/text.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
@@ -591,7 +591,7 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm", { ignoreClockTimes: true })).toBe(true);
 });
 
-it("reads character references with the same function as rankByWords", () => {
+it("reads character references with the same function as rankByWords and readReferences", () => {
   // The function's own source, from its name to the brace that closes its body.
   const decoderOf = (helper: (...args: never[]) => unknown) => {
     const source = String(helper);
@@ -605,6 +605,7 @@ it("reads character references with the same function as rankByWords", () => {
   };
   expect(decoderOf(sameText)).toContain("windows1252");
   expect(decoderOf(rankByWords)).toBe(decoderOf(sameText));
+  expect(decoderOf(readReferences)).toBe(decoderOf(sameText));
 });
 
 it("embeds with its reading of character references", () => {
