@@ -562,6 +562,53 @@ export const sameText = (
 };
 
 /**
+ * `text` with its character references read as the characters `sameText` reads them as, each
+ * accented letter one character (NFC). Text with none stays exactly as it is.
+ */
+export const readReferences = (text: string): string => {
+  // Character references read as sameText reads them, by the same function.
+  const decodeReferences = (text: string): string => {
+    if (!text.includes("&")) return text;
+    const named: Readonly<Record<string, string>> = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", ensp: "\u2002",
+      emsp: "\u2003", thinsp: "\u2009", shy: "\u00ad", lrm: "\u200e", rlm: "\u200f",
+      lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d",
+      bdquo: "\u201e", laquo: "\u00ab", raquo: "\u00bb", ndash: "\u2013", mdash: "\u2014",
+      hellip: "\u2026", middot: "\u00b7", bull: "\u2022", szlig: "\u00df", aelig: "\u00e6",
+      oelig: "\u0153", oslash: "\u00f8", eth: "\u00f0", thorn: "\u00fe", copy: "\u00a9",
+      reg: "\u00ae", trade: "\u2122", euro: "\u20ac", pound: "\u00a3", yen: "\u00a5",
+      cent: "\u00a2", deg: "\u00b0", times: "\u00d7", iexcl: "\u00a1", iquest: "\u00bf",
+    };
+    // A name for a letter with an accent, such as eacute or Ccedil, is the letter and its mark.
+    const marks: Readonly<Record<string, string>> = {
+      grave: "\u0300", acute: "\u0301", circ: "\u0302", tilde: "\u0303", uml: "\u0308",
+      ring: "\u030a", caron: "\u030c", cedil: "\u0327",
+    };
+    // The characters of 128 to 159 in Windows-1252, five of them unassigned and kept.
+    const windows1252 =
+      "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f" +
+      "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+    return text.replace(
+      /&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu,
+      (reference: string, digits?: string, hexDigits?: string, name = "") => {
+        if (digits !== undefined || hexDigits !== undefined) {
+          const code = digits !== undefined ? Number(digits) : parseInt(hexDigits ?? "", 16);
+          if (code >= 0x80 && code <= 0x9f) return windows1252[code - 0x80] ?? reference;
+          const lost = code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff);
+          return lost ? "\ufffd" : String.fromCodePoint(code);
+        }
+        const lower = name.toLowerCase();
+        if (Object.hasOwn(named, lower)) return named[lower] ?? reference;
+        const mark = lower.slice(1);
+        return Object.hasOwn(marks, mark) ? name.slice(0, 1) + (marks[mark] ?? "") : reference;
+      },
+    );
+  };
+  const read = decodeReferences(text);
+  return read === text ? text : read.normalize("NFC");
+};
+
+/**
  * How much of `query`'s words each of `texts` holds, by BM25 (Okapi BM25 with k1 1.2 and b 0.75,
  * and Lucene's word weight), with `texts` as the set that weighs each word: a word few of them
  * hold counts for more. Each score is the text's BM25 score for the query over the query's own
