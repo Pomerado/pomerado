@@ -3600,8 +3600,9 @@ export interface MintDependencies {
   /**
    * Whether the host itself already sent a blocked report of this build back to ask its owner. The
    * harness then sends a later one back as `owner_not_asked` only while no question passed review
-   * or was turned away since, and tells the review of the question that follows that the host
-   * requested it (`hostRequested`). Absent, the harness knows only its own.
+   * or was turned away since, and never when nothing ran since the owner's latest answer, and tells
+   * the review of the question that follows that the host requested it (`hostRequested`). Absent,
+   * the harness knows only its own.
    */
   readonly hostSentBackToAsk?: () => boolean;
   /**

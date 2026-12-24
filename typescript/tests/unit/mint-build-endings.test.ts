@@ -1207,27 +1207,32 @@ it("sends a site's no after a confirmed booking back once, never to ask", async 
   expect(reviewed).toEqual([undefined]);
 });
 
-// A no only for now, or one the host says no answer settles, has nothing to ask, and a host that already sent a report back to ask is
-// never followed by a second one, though its question's review still hears it was requested.
+// A no only for now, or one the host says no answer settles, has nothing to ask. One the host sent
+// back itself ends the build once a question's review, told the host asked for it, turned it away,
+// or when the owner answered just before the host sent it back.
 it.each([
   { name: "only for now", more: { temporary: true }, sentBack: false, nothingToAsk: false },
   { name: "the host sent back to ask", more: {}, sentBack: true, nothingToAsk: false },
+  { name: "the host sent back, answered", more: {}, sentBack: "answered", nothingToAsk: false },
   { name: "no answer settles", more: {}, sentBack: false, nothingToAsk: true },
 ])("ends a site's no $name at once", async ({ more, sentBack, nothingToAsk }) => {
   const reviewed: (true | undefined)[] = [];
   const calls = [
-    ...(sentBack ? [call("request_input", goAhead)] : []),
+    ...(sentBack !== false ? [call("request_input", goAhead)] : []),
     siteDeclined("only", more),
   ];
   const f = await fixture(
     (_request, index) => calls[index] ?? prose("Stopping."),
     {
-      hostSentBackToAsk: () => sentBack,
+      hostSentBackToAsk: () =>
+        sentBack === true || (sentBack === "answered" && reviewed.length > 0),
       hostNothingToAsk: () => nothingToAsk,
+      askInput: () =>
+        Effect.succeed({ uncovered: { type: "confirm", value: { confirmed: true } } }),
       reviewQuestion: (_question, facts) =>
         Effect.sync(() => {
           if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
-          return facts?.blockedOutcome === true
+          return sentBack === "answered" || facts?.blockedOutcome === true
             ? { outcome: "allow_business" as const, rationale: "True." }
             : { outcome: "reword" as const, label: "unsafe" as const, rationale: "Unsafe." };
         }),
@@ -1236,7 +1241,7 @@ it.each([
   );
   expect(await f.run()).toMatchObject({ blocked: { reason: "site_declined" } });
   expect(f.requests).toHaveLength(calls.length);
-  expect(reviewed).toEqual(sentBack ? [true] : []);
+  expect(reviewed).toEqual(sentBack === false ? [] : [sentBack === true ? true : undefined]);
 });
 
 // Guardian's refusal stays a policy block, even when a question also went unanswered.

@@ -5274,12 +5274,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // gap or decline after a step that ran since the owner's latest answer may be one that
         // answer never settled, so it goes back too. Once a report went back, the harness's or the
         // host's own, so does each later one until a question passed its review or was turned away,
-        // as one is when the request rules out asking. A sign-in that never confirmed keeps its
-        // own ending: the site never judged the task. So does a stop the host says no answer
-        // settles (`hostNothingToAsk`), one whose requested result is verified, whose instruction
-        // never says to submit again, and one at the site's block, which no answer gets past: a
-        // block or challenge on a live test's browser, a challenge the host could not get past, a
-        // block the host saw, or the latest step failing at a bot check or rate limit.
+        // as one is when the request rules out asking, unless nothing ran since the owner's latest
+        // answer. A sign-in that never confirmed keeps its own ending: the site never judged the
+        // task. So does a stop the host says no answer settles (`hostNothingToAsk`), one whose
+        // requested result is verified, whose instruction never says to submit again, and one at
+        // the site's block, which no answer gets past: a block or challenge on a live test's
+        // browser, a challenge the host could not get past, a block the host saw, or the latest
+        // step failing at a bot check or rate limit.
         if (
           (reason === "site_lacks_capability" ||
             reason === "caller_input" ||
@@ -5291,7 +5292,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           (ownerAskSent()
             ? dependencies.askInput !== undefined &&
               !ownerAskReached &&
-              ownerAskTurnedAway !== "final"
+              ownerAskTurnedAway !== "final" &&
+              (answeredQuestions.size === 0 || executions.length > ownerAnsweredAt)
             : !ownerAskOffered &&
               (answeredQuestions.size === 0 ||
                 (reason !== "caller_input" && executions.length > ownerAnsweredAt))) &&
@@ -9055,7 +9057,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 dependencies.answeredFile === undefined &&
                 submitted.questions.some((question) => question.type === "file")
               ) {
-                ownerAskTurnedAway = "final";
+                if (ownerAskSent()) ownerAskTurnedAway = "final";
                 return JSON.stringify({
                   status: "question_refused",
                   reason: "file_question_unavailable",
