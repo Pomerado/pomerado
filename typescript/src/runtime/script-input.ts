@@ -717,8 +717,15 @@ export const makeScriptInput = (
           name: oneLine(line.name),
         });
         // `existing` is never sent, so the order keeps its shape for any host.
-        const { fees, delivery, noFinalTotal, selected, unticked, existing, ...facts } =
-          decoded.right;
+        const {
+          fees,
+          delivery,
+          noFinalTotal,
+          selected,
+          unticked,
+          existing: _readFromText,
+          ...facts
+        } = decoded.right;
         // Each shipment's method, date and city and state is its own line.
         const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
           (given) => ({
