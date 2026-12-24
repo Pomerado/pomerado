@@ -1,7 +1,7 @@
 import { createInterface, emitKeypressEvents } from "node:readline";
 import { Effect } from "effect";
 import { makeInputAsker } from "./callback.js";
-import { browserHandoffWaitMs, InputRequestFailure } from "../runtime/input-request.js";
+import { browserHandoffWaitMs, InputRequestFailure, isOptional } from "../runtime/input-request.js";
 import type { InputAnswers, Question } from "../runtime/input-request.js";
 
 /**
@@ -100,6 +100,7 @@ const answerChoices = (question: Extract<Question, { readonly type: "choice" | "
     const reply = (yield* line(
       question.type === "multi_choice" ? "Numbers separated by commas: " : "> ",
     )).trim();
+    if (reply === "" && isOptional(question)) return undefined;
     const selected = (part: string) => question.options[Number(part) - 1]?.id ?? part;
     const offered = (id: string) => question.options.some((option) => option.id === id);
     const ownWords = question.allowOther === true;
@@ -135,6 +136,9 @@ const answerChoices = (question: Extract<Question, { readonly type: "choice" | "
 const answerQuestion = (question: Question): Effect.Effect<unknown, InputRequestFailure> =>
   Effect.gen(function* () {
     process.stderr.write(`\n${question.prompt}\n`);
+    // A confirm's Enter says no, so only another kind of question is skipped with it.
+    if (isOptional(question) && question.type !== "confirm")
+      process.stderr.write("(optional, Enter to skip)\n");
     switch (question.type) {
       case "text":
         if (question.recommended !== undefined)
@@ -184,8 +188,12 @@ export const makeTerminalAsker = () =>
     Effect.gen(function* () {
       if (request.notice !== undefined) process.stderr.write(`\n${request.notice}\n`);
       const answers: Record<string, unknown> = {};
-      for (const question of request.questions)
-        answers[question.id] = yield* answerQuestion(question);
+      for (const question of request.questions) {
+        const answer = yield* answerQuestion(question);
+        // An optional question left empty is skipped.
+        if (!isOptional(question) || (answer !== "" && answer !== undefined))
+          answers[question.id] = answer;
+      }
       return answers satisfies InputAnswers;
     }),
   );

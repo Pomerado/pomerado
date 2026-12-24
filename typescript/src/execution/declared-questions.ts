@@ -1,4 +1,5 @@
 import {
+  isOptional,
   longestPrompt,
   orderNotice,
   type InputRequest,
@@ -62,14 +63,19 @@ const typed = (declaration: ScriptQuestionDeclaration): Typed =>
  * Whether one asked question is exactly one its operation declared: the same id, type and prompt,
  * and the same bounds on what the caller may answer. Only a choice's options come from the page
  * at ask time, and a site field's label. It carries no sign-in mark (`signIn`), which only the
- * host sets. The host checks this against the declarations publication reviewed, never against
- * the ones the running script reports, since the sandbox runs the minted code.
+ * host sets, and no optional mark (`isOptional`), which no declaration takes. The host checks this
+ * against the declarations publication reviewed, never against the ones the running script
+ * reports, since the sandbox runs the minted code.
  */
 const matchesDeclaration = (
   question: Question,
   declaration: ScriptQuestionDeclaration | undefined,
 ): boolean => {
-  if (declaration === undefined || ("signIn" in question && question.signIn !== undefined))
+  if (
+    declaration === undefined ||
+    ("signIn" in question && question.signIn !== undefined) ||
+    isOptional(question)
+  )
     return false;
   const declared = typed(declaration);
   if (declared.type !== "site_field" && question.prompt !== declared.prompt) return false;

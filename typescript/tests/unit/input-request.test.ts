@@ -87,6 +87,26 @@ describe("validateAnswer", () => {
     expect(reason("not an object")).toEqual(["malformed", undefined]);
   });
 
+  it("lets an answer leave out only the questions its asker marked optional", () => {
+    const skippable = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions.map((question) =>
+          question.id === "note" ? { ...question, optional: true } : question,
+        ),
+        { id: "receipt", type: "file", prompt: "A photo of the receipt?", optional: true },
+      ],
+    });
+    expect(Either.getOrThrow(validateAnswer(skippable, { plan: "gold", extras: ["bag"] }))).toEqual(
+      { plan: { type: "choice", value: "gold" }, extras: { type: "multi_choice", value: ["bag"] } },
+    );
+    expect(reason({ extras: ["bag"] }, skippable)).toEqual(["missing_answer", "plan"]);
+    expect(reason({ plan: "gold", extras: ["bag"], note: "" }, skippable)).toEqual([
+      "malformed",
+      "note",
+    ]);
+  });
+
   it("takes the caller's own option and note only where the question allows them", () => {
     const ownWords = Schema.decodeUnknownSync(InputRequest)({
       ...request,

@@ -188,6 +188,12 @@ describe("asksAsDeclared", () => {
     };
     expect(asksAsDeclared(asked, declared)).toBe(true);
     expect(asksAsDeclared(marked, declared)).toBe(false);
+    // No declaration makes a question optional, so the script can't either.
+    const optional = {
+      ...asked,
+      questions: asked.questions.map((question) => ({ ...question, optional: true })),
+    };
+    expect(asksAsDeclared(optional, declared)).toBe(false);
   });
 });
 
