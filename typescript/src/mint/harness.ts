@@ -1017,6 +1017,13 @@ const scriptQuestionInstruction: Readonly<
 const noAnswerInstruction =
   "No answer was given before the question expired. Go on with the answer you recommended for each question in recommended, and list it in finish_build assumptions; if you cannot carry it out, prefer ending the build with report_blocked and saying why. For a question without one, decide how to proceed without it: continue with a sensible default and list it in finish_build assumptions, narrow the tool so it does not need the answer, or end the build with report_blocked (reason question_unanswered when only the caller's answer would let it go on). No answer is never consent, and neither is your recommendation: it authorizes no write, sign-in or change of task, so never cite this question in confirmedBy. Ask again only when the answer is essential: after two questions have gone unanswered, the next one left unanswered ends the build.";
 
+/** A recommended new build whose caller didn't say yes to starting over: the build goes on. */
+const ownerKeptBuild = {
+  reason: "owner_kept_build",
+  instruction:
+    "The caller didn't say yes to starting over, so nothing changed and this build goes on under the current task. Take their answer as a note on this task, and don't recommend a new build again.",
+};
+
 /**
  * How many unanswered questions go back to the minter in one build, the minter's own and its
  * scripts' together. A question's wait pauses the build's active time, so a minter that kept asking
@@ -3220,7 +3227,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             reason: "http_site_named",
             instruction: `The build's site stays ${siteOrigin}, and nothing changed. The owner's own words or yes name ${http.origin}, so work there from this build, with no site change and no new build. If they haven't said yes to a confirm question that names it as not encrypted, ask that before sending their details.`,
           };
-        if (submitted.recommend === "new_mint") return undefined;
+        // A new build goes to review, unless the caller already didn't say yes to starting over.
+        if (submitted.recommend === "new_mint")
+          return startOverDeclined ? ownerKeptBuild : undefined;
         const effects = new Set(
           submitted.changes.flatMap((change) =>
             change.setting === "effect" ? [change.effect] : [],
@@ -5691,14 +5700,49 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           updates: [...taskState.updates, accepted],
         };
       };
+      /** Reviewed text the caller may read, unless screening lengthened it past the limit. */
+      const shown = (text: string | undefined) =>
+        text !== undefined && text.length <= blockedExplanationLimit ? text : undefined;
+      /**
+       * Before the minter's recommended new build that cites the caller's answers ends this one,
+       * asks them once, where the host can ask, whether to start over. Undefined on their yes, else
+       * the minter's result: a no or no answer keeps the build on its task, and a cancel ends it.
+       */
+      const askStartOver = (update: PendingTaskUpdate, confirmedBy: readonly string[]) =>
+        Effect.gen(function* () {
+          const ask = dependencies.askInput;
+          if (ask === undefined || confirmedBy.length === 0) return undefined;
+          const sentence = (text: string | undefined) => text?.replace(/[\s.]+$/, "");
+          const summary = sentence(shown(update.summary));
+          const prompt = `This build read your answer as a different task${summary === undefined ? "" : `: ${summary}`}. Start over with a new build, yes or no? Yes ends this build and suggests this request for the new one: ${sentence(update.suggestedRequest) ?? ""}. No keeps this build on the task you asked for, with your answer as a note on it.`;
+          const requestId = randomUUID();
+          const answered = yield* Effect.either(
+            ask({ questions: [{ id: "start_over", type: "confirm", prompt }] }, { requestId }),
+          );
+          if (answered._tag === "Left") {
+            if (answered.left.noResponse === undefined) return yield* Effect.fail(answered.left);
+            if (answered.left.ownerCancelled === true)
+              return yield* unanswered(answered.left, "asking whether to start over", {
+                step: "question",
+                requestId,
+              });
+          } else {
+            const answer = answered.right["start_over"];
+            if (answer?.type === "confirm" && answer.value.confirmed) return undefined;
+          }
+          startOverDeclined = true;
+          return yield* heldTaskUpdate(
+            "update_refused",
+            ownerKeptBuild,
+            `The caller ${answered._tag === "Left" ? "didn't answer" : "said no"} when asked whether to start over with a new build.`,
+          );
+        });
       /**
        * Ends the build blocked with a recommended new build: the reviewed summary and suggested
        * request, which its caller reads. Text that screening lengthened past the limit stays out.
        */
       const recommendNewMint = (update: PendingTaskUpdate, by: "minter" | "guardian") =>
         Effect.gen(function* () {
-          const shown = (text: string | undefined) =>
-            text !== undefined && text.length <= blockedExplanationLimit ? text : undefined;
           const explanation = shown(update.summary);
           const suggestedRequest = shown(update.suggestedRequest);
           terminal = {
@@ -5802,6 +5846,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * minter to ask the caller. A takeover forgets it, so the caller may be asked once more.
        */
       let newBuildAskedAt: number | undefined;
+      /**
+       * Whether the caller was asked whether to start over and didn't say yes, so no new build the
+       * minter recommends ends this one. A takeover forgets it, so the caller may be asked again.
+       */
+      let startOverDeclined = false;
       /**
        * The latest update the host refused, which every later update review reads, so Guardian
        * can let the minter recommend a new build for a change this build can't make.
@@ -5920,9 +5969,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             });
           // Only the minter's own recommendation ends the build, so it carries its suggested request.
           if (submitted.recommend === "new_mint")
-            return yield* recommendNewMint(
-              update,
-              decision.outcome === "new_mint" ? "guardian" : "minter",
+            return (
+              (yield* askStartOver(update, submitted.confirmedBy)) ??
+              (yield* recommendNewMint(
+                update,
+                decision.outcome === "new_mint" ? "guardian" : "minter",
+              ))
             );
           const accepted: AcceptedTaskUpdate = {
             revision: taskState.revision + 1,

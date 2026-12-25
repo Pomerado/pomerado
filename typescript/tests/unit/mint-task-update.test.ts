@@ -405,7 +405,13 @@ it("ends the build blocked with the recommendation when the change is a differen
         ),
         call("execute", example, "after"),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Actually book me a table" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([
+        { task: "Actually book me a table" },
+        { start_over: { confirmed: true } },
+      ]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -440,7 +446,10 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
           "update",
         ),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Use the other vendor" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -451,6 +460,74 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
   });
   expect(updates.applied).toEqual([]);
 });
+
+// A test-only note in an answer ("don't place a real order") read as a new task ended a long
+// write build, and an aside about a return date ended a read build, with nobody asked.
+it.each([
+  ["a no", { start_over: { confirmed: false } }],
+  ["no answer", undefined],
+] as const)(
+  "asks the caller once whether to start over before a new build ends this one, and goes on after %s",
+  async (_case, wire) => {
+    const updates = updateHost(["allow"]);
+    const recommendation = {
+      summary: "The caller now wants the order review, not a purchase.",
+      changes: [{ setting: "purpose", text: "Show the order review." }],
+      confirmedBy: ["task"],
+      recommend: "new_mint",
+      suggestedRequest:
+        "Show the guest checkout's order review and total without placing the order.",
+    };
+    const asked: AgentInputRequest[] = [];
+    const answer = answering([
+      { task: "Use my billing address. Don't place a real order." },
+      wire ?? {},
+    ]);
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", { questions: [{ id: "task", type: "text", prompt: "Where to?" }] }),
+          call("mint_update", recommendation, "first"),
+          call("mint_update", recommendation, "again"),
+        ][index] ?? prose(),
+      {
+        ...updates.overrides,
+        askInput: (request) => {
+          asked.push(request);
+          const unanswered = new MintFailure({
+            code: "Unavailable",
+            noResponse: { possibleCommit: false },
+          });
+          return asked.length === 2 && wire === undefined
+            ? Effect.fail(unanswered)
+            : answer(request);
+        },
+      },
+      { siteOrigin: site },
+    );
+    const outcome = await f.run();
+    expect(asked[1]?.questions).toEqual([
+      {
+        id: "start_over",
+        type: "confirm",
+        prompt:
+          "This build read your answer as a different task: The caller now wants the order review, not a purchase. Start over with a new build, yes or no? Yes ends this build and suggests this request for the new one: Show the guest checkout's order review and total without placing the order. No keeps this build on the task you asked for, with your answer as a note on it.",
+      },
+    ]);
+    const kept = {
+      status: "update_refused",
+      reason: "owner_kept_build",
+      instruction:
+        "The caller didn't say yes to starting over, so nothing changed and this build goes on under the current task. Take their answer as a note on this task, and don't recommend a new build again.",
+    };
+    expect(resultOf(f.requests, "first")).toMatchObject(kept);
+    // Asked once: the same recommendation again is refused before review, asking nobody.
+    expect(resultOf(f.requests, "again")).toMatchObject(kept);
+    expect(asked).toHaveLength(2);
+    expect(updates.reviews).toHaveLength(1);
+    expect(outcome).not.toHaveProperty("blocked");
+  },
+);
 
 // Guardian called the minter's revised requirement a new task, and the host ended the build with
 // that call: the owner was told to start over, with no request to send, for the task they asked for.
@@ -623,7 +700,7 @@ it("asks the minter to shorten a suggested request that screening pushed past th
       ][index] ?? prose(),
     {
       ...updates.overrides,
-      askInput: answering([{ task: "Use the other vendor" }]),
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
       redactCallerText: (text) => text.replaceAll("ACCT-4471", marker),
     },
     { siteOrigin: site },
@@ -1138,7 +1215,10 @@ it("shows Guardian the host's refusal of an update when the minter recommends a 
         call("mint_update", toLogin, "update"),
         call("mint_update", { ...toLogin, recommend: "new_mint", suggestedRequest }, "new_build"),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ login: "the other login" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([{ login: "the other login" }, { start_over: { confirmed: true } }]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -1175,7 +1255,10 @@ it("shows Guardian that the host can't switch the build's login", async () => {
     {
       ...updates.overrides,
       loginSwitchUnsupported: true,
-      askInput: answering([{ login: "a new build with the other login" }]),
+      askInput: answering([
+        { login: "a new build with the other login" },
+        { start_over: { confirmed: true } },
+      ]),
     },
     { siteOrigin: site },
   );
