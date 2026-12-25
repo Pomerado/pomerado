@@ -1308,14 +1308,18 @@ ${
     await field.fill("", { timeout: 5000 });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
-  ${call.row === undefined ? "await field.focus({ timeout: 5000 });" : "await field.click({ timeout: 5000 });"}
+  const takeFocus = () => field.${call.row === undefined ? "focus" : "click"}({ timeout: 5000 });
+  await takeFocus();
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
   // The tag of the element that holds the focus instead, if another does: the deepest one, read
-  // through open shadow roots; a closed root shows only its host.
-  const activeTag = await field.evaluate((element, [key, questionRequired, mark]) => {
+  // through open shadow roots; a closed root shows only its host. A look \`again\` binds only the
+  // very node, in the very document, that the first look found.
+  const look = (again) => field.evaluate((element, [key, questionRequired, mark, again]) => {
     const holdsFocus = ${holdsFocusCode};
-    if (!holdsFocus(element)) {
+    const seen = key + ":seen";
+    if (!holdsFocus(element) || (again && element[seen] !== element.ownerDocument)) {
+      if (!again) Object.defineProperty(element, seen, { value: element.ownerDocument, configurable: true });
       let active = element.ownerDocument.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       return active === null ? "none" : active.tagName.toLowerCase();
@@ -1327,7 +1331,27 @@ ${
     if (questionRequired) Object.defineProperty(element.ownerDocument.defaultView, key, { value: binding, configurable: true });
     element.setAttribute(key, "");
     return null;
-  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}], { timeout: ${elementReadMs} }, true);
+  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}, again], { timeout: ${elementReadMs} }, true);
+  let activeTag = await look(false);
+  // A field the focus did not stay in, as on a screen still moving in, is focused once more when
+  // it is editable, visible and stable, within 5 s, and checked as before: what it holds, then the
+  // focus, by that look again. Otherwise it stays refused as first found.
+  const ready = async () => {
+    const until = Date.now() + 5000;
+    const handle = await field.elementHandle({ timeout: 5000 });
+    try {
+      for (const state of ["visible", "editable", "stable"])
+        await handle.waitForElementState(state, { timeout: Math.max(1, until - Date.now()) });
+    } finally {
+      await handle.dispose().catch(() => undefined);
+    }
+  };
+  if (activeTag !== null && (await ready().then(() => true, () => false))) {
+    await takeFocus().catch(() => undefined);
+    const held = emptied === null ? false : await holding(emptied).catch(() => undefined);
+    if (held === true) return notEmptied;
+    if (held === false && (await look(true).catch(() => activeTag)) === null) activeTag = null;
+  }
   // The row's other boxes, each bound as the first was, but whether or not it holds the focus.
   if (activeTag === null)
     for (const { index, bindingKey } of ${JSON.stringify(call.row ?? [])})

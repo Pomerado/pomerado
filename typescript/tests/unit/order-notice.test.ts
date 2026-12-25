@@ -240,8 +240,8 @@ describe("an order's facts", () => {
     expect(refused(order({ quantity: 1.5, unit: "l", price: "1.00" }))).toBe(true);
   });
 
-  it("take a price each, a line total or both, never neither", () => {
-    expect(refused(order({ quantity: 1 }))).toBe(true);
+  it("take a price each, a line total, both or neither", () => {
+    expect(refused(order({ quantity: 1 }))).toBe(false);
     expect(refused(order({ quantity: 1, lineTotal: "1.0000" }))).toBe(true);
     expect(refused(order({ quantity: 1, lineTotal: "1.00" }))).toBe(false);
     expect(refused(order({ quantity: 1, price: "1.00", lineTotal: "1.00" }))).toBe(false);
@@ -366,9 +366,9 @@ describe("a script's purchase confirm", () => {
     // One shipment reads, and is sent, as a delivery of the earlier shape.
     const one = asked({ ...lamp, delivery: [shipments[0]] }).request;
     expect(one?.order).toEqual(asked({ ...lamp, delivery: shipments[0] }).request?.order);
-    // A refused shipment is named by its place in the list.
-    const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).result;
-    expect(Either.isLeft(zip) && zip.left.message).toContain("order.delivery[4].to must be");
+    // A shipment left with nothing once its city and state with a digit is left out is dropped.
+    const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).request;
+    expect(zip?.order).toEqual(request.order);
   });
 
   it("refuses a notice that labels one line's total and leaves another's unlabeled", () => {

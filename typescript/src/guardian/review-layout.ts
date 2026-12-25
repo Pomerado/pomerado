@@ -75,7 +75,7 @@ const reviewFields: Record<ReviewKind, readonly string[]> = {
   recovery: ["advice"],
   question: ["label", "answers", "answeredBy"],
   update: [],
-  publication: ["reason", "findings", "publicReason", "responseRulings"],
+  publication: ["reason", "findings", "publicReason", "ownerQuestion", "responseRulings"],
   host: ["label"],
 };
 
@@ -100,6 +100,8 @@ export const decisionFormatOf = (outcomes: readonly GuardianOutcome[]): AgentOut
       },
       // A publication denial's short reason for the caller, apart from the private rationale.
       publicReason: { anyOf: [{ type: "null" }, { type: "string" }] },
+      // A publication escalation's one question for the account owner.
+      ownerQuestion: { anyOf: [{ type: "null" }, { type: "string" }] },
       // A host-defined kind's or a question review's finite code, one its policy lists; the host
       // checks it.
       label: { anyOf: [{ type: "null" }, { type: "string" }] },
@@ -207,6 +209,7 @@ export const decisionFormatOf = (outcomes: readonly GuardianOutcome[]): AgentOut
       "findings",
       "responseRulings",
       "publicReason",
+      "ownerQuestion",
       "label",
       "action",
       "refusal",
