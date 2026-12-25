@@ -115,11 +115,11 @@ const placeOrder = `import { Schema } from "effect";
 import { defineOperation } from "../runtime/index.js";
 export default defineOperation({name:"place_order",input:Schema.Struct({}),output:Schema.Struct({placed:Schema.Boolean}),write:{confirmation:"message",commits:["place"]}},
 async ({kernel,sessionId,decideDialog,enteringCommit,verified}) => {
-  const raised = await kernel.browsers.playwright.execute(sessionId,{code:"const shown = new Promise((resolve) => page.once('dialog', (dialog) => { globalThis.dialog = dialog; resolve({ type: dialog.type(), message: dialog.message(), url: page.url() }); })); void page.locator('#place').click().catch(() => {}); return await shown;",timeout_sec:10});
+  const raised = await kernel.browsers.playwright.execute(sessionId,{code:"const shown = new Promise((resolve) => page.once('dialog', (dialog) => { page.heldDialog = dialog; resolve({ type: dialog.type(), message: dialog.message(), url: page.url() }); })); void page.locator('#place').click().catch(() => {}); return await shown;",timeout_sec:10});
   if(!raised.success) throw new Error("No confirm");
   const decision = await decideDialog({step:"place-order",...raised.result});
   enteringCommit("place");
-  const answered = await kernel.browsers.playwright.execute(sessionId,{code:decision.choice === "accept" ? "await globalThis.dialog.accept(); await page.locator('#placed').waitFor(); return true;" : "await globalThis.dialog.dismiss(); return false;",timeout_sec:10});
+  const answered = await kernel.browsers.playwright.execute(sessionId,{code:decision.choice === "accept" ? "await page.heldDialog.accept(); await page.locator('#placed').waitFor(); return true;" : "await page.heldDialog.dismiss(); return false;",timeout_sec:10});
   if(!answered.success) throw new Error("Order not confirmed");
   if(answered.result === true) verified({confirmation:"message"});
   return {placed:answered.result === true};

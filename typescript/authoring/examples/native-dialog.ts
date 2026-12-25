@@ -4,7 +4,7 @@ import { defineOperation } from "../../src/browser/index.js";
 const InvoiceId = Schema.String.pipe(Schema.pattern(/^[A-Za-z0-9_-]{1,100}$/));
 
 // A native confirm dialog is a host decision between two calls. The first call keeps the
-// dialog on globalThis and returns what it showed, without awaiting the click that raised it.
+// dialog on the page object and returns what it showed, without awaiting the click that raised it.
 // The host decides, and the second call accepts or dismisses the same dialog.
 export default defineOperation(
   {
@@ -25,7 +25,7 @@ export default defineOperation(
         const row = page.getByRole("row").filter({ has: page.getByText(${JSON.stringify(input.invoice_id)}, { exact: true }) });
         if ((await row.count()) !== 1) return { failure: "invoice_missing" };
         const shown = new Promise((resolve) => page.once("dialog", (dialog) => {
-          globalThis.dialog = dialog;
+          page.heldDialog = dialog;
           resolve({ type: dialog.type(), message: dialog.message(), url: page.url() });
         }));
         // The click's own timeout ends inside the absence window, so no late click can
@@ -60,10 +60,10 @@ export default defineOperation(
       code: `
         ${
           decision.choice === "accept"
-            ? `await globalThis.dialog.accept(${JSON.stringify(decision.promptText ?? "")});`
-            : "await globalThis.dialog.dismiss();"
+            ? `await page.heldDialog.accept(${JSON.stringify(decision.promptText ?? "")});`
+            : "await page.heldDialog.dismiss();"
         }
-        delete globalThis.dialog;
+        page.heldDialog = undefined;
         const row = page.getByRole("row").filter({ has: page.getByText(${JSON.stringify(input.invoice_id)}, { exact: true }) });
         // Read the result back: the row is gone only if the site deleted it.
         await row.waitFor({ state: ${JSON.stringify(decision.choice === "accept" ? "detached" : "visible")}, timeout: 30000 });
