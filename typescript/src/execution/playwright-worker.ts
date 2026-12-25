@@ -509,6 +509,9 @@ await Effect.runPromise(
       attached === undefined ? yield* promise(() => browser.newContext()) : browser.contexts()[0];
     if (context === undefined)
       return yield* Effect.fail(new Error("CDP browser has no default context"));
+    // Playwright answers a native dialog no listener takes. The browser's owner answers its own,
+    // so the worker takes each one and leaves it open.
+    if (attached !== undefined) context.on("dialog", () => undefined);
     const { page, target } =
       attached === undefined
         ? yield* promise(() => context.newPage()).pipe(

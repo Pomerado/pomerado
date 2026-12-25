@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Worker } from "node:worker_threads";
 import { test, expect } from "@playwright/test";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type BrowserContext, type Dialog, type Page } from "playwright";
 import { Effect, Fiber } from "effect";
 import {
   makePlaywrightExecutor,
@@ -115,6 +115,27 @@ test("CDP attach drives the page its target id names", async () => {
     await second.setContent("<title>Second page</title>");
     const targetId = await targetIdOf(browser.context, second);
     expect(await native(title, { cdp: { url: browser.url, targetId } })).toBe("Second page");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("CDP attach leaves a native dialog open for the browser's owner to answer", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const shown = new Promise<Dialog>((resolve) => browser.page.once("dialog", resolve));
+    const confirmed = await native(
+      async () => {
+        const answer = browser.page.evaluate(() => confirm("Delete it?"));
+        const dialog = await shown;
+        // Playwright answers a dialog no listener takes within milliseconds.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await dialog.accept();
+        return await answer;
+      },
+      { cdp: { url: browser.url }, library: "patchright" },
+    );
+    expect(confirmed).toBe(true);
   } finally {
     await browser.close();
   }
