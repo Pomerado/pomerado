@@ -22,7 +22,7 @@ import type { FieldFill } from "../../src/runtime/output-lint.js";
 import { validateAnswer } from "../../src/runtime/input-request.js";
 import { resultHardCapBytes } from "../../src/mint/result-digest.js";
 import { makeMintContinuationFixture, readAllow } from "../support/mint-fixtures.js";
-import { portableJobSession } from "../support/portable-mint.js";
+import { portableJobSession, portableMintProjection } from "../support/portable-mint.js";
 
 // A read signed out designs its own live test cases, runs them as batches and reads every result;
 // publication review gets the host's own record of them. These drive the minter's live_tests tool
@@ -679,6 +679,53 @@ it("tells the agent when the host could not read the schemas its verdicts and ne
   expect(ran).toHaveProperty("schemaProblem");
 });
 
+// Fails when a batch runs, or knows a case by, the agent's screened view of its cases: a value the
+// host's projection masks, such as one under a credential-like key, reached the tool masked, and an
+// edit to it alone left the case's earlier pass standing.
+const byId = (session_id: string) => ({
+  cases: [
+    {
+      id: "by-id",
+      purpose: "One record by its id.",
+      input: { query: "lamp", session_id },
+      expect: "result",
+    },
+  ],
+});
+it("runs each case on its file's value while the agent's view stays screened", async () => {
+  const { host, batches } = liveTestHost({}, undefined, { carriesPassedCases: true });
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1)
+        await writeWorkspace(root, { "test/cases.json": JSON.stringify(byId("40712")) });
+      return (
+        [call("live_tests", runAll, "first"), call("live_tests", runAll, "edited")][index] ??
+        prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      projection: portableMintProjection(["40711", "40712"]),
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(byId("40711")),
+  });
+  await f.run();
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.input))).toEqual([
+    [byId("40711").cases[0]?.input],
+    [byId("40712").cases[0]?.input],
+  ]);
+  expect(resultOf(f.requests[1], "first")).toMatchObject({ status: "ran" });
+  expect(resultOf(f.requests[2], "edited")).not.toHaveProperty("carried");
+  expect(JSON.stringify(f.requests.map((request) => request.input))).not.toMatch(/4071[12]/u);
+});
+
 // Fails when the source digest follows the host runtime's relative import out of the workspace:
 // the workspace refuses that path, so live_tests answered source_unreadable and ran nothing.
 it.each(["../../runtime/index.js", "../../browser/index.js"])(
@@ -924,6 +971,7 @@ const batchesThenPublish = async (
   edits: readonly Readonly<Record<string, string>>[],
   schemasAt?: (batch: number) => ToolSchemas,
   result?: LiveTestBatchResult,
+  projection?: ReturnType<typeof portableMintProjection>,
 ) => {
   let turn = 0;
   const { host, batches } = liveTestHost(outcomes, result, {
@@ -948,6 +996,7 @@ const batchesThenPublish = async (
       deadline: Deadline.after(30 * 60_000),
       reviewAndExecute: completedExample,
       publish: published.publish,
+      ...(projection === undefined ? {} : { projection }),
     },
     read,
   );
@@ -1422,6 +1471,40 @@ const retiredUnder = (input: object, published: ToolSchemas, first: ToolSchemas 
     ],
     (batch) => (batch === 0 ? first : published),
   );
+
+// Fails when a retired failure that ran on a value the agent's view masks is matched by that view:
+// masked values read alike, so a pass on another value excused it, or the schema judged the mask.
+const sessionIdPattern = {
+  ...schemas,
+  input: {
+    ...schemas.input,
+    properties: {
+      ...schemas.input.properties,
+      session_id: { type: "string", pattern: "^[0-9]+$" },
+    },
+  },
+};
+it.each([
+  ["no bound", schemas],
+  ["an id pattern", sessionIdPattern],
+])("matches no retired failure by an input its view masks, under %s", async (_name, bound) => {
+  const masked = (session_id: string) => JSON.stringify(withPassing(byId(session_id), 3));
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "by-id": siteRefused } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": masked("40711") },
+      { "src/tool.ts": `${toolSource}void "fixed";\n`, "test/cases.json": masked("40712") },
+    ],
+    () => bound,
+    undefined,
+    portableMintProjection(["40711", "40712"]),
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "by-id", lastVerdict: "fail", clearedBy: expect.anything() }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+  expect(record.retired[0]).not.toHaveProperty("outsideSchema");
+});
 
 // A failure whose input the published schema now refuses tests an input the tool no longer
 // claims. The host reads that from the schema itself, so no relabelled case is involved.
@@ -2763,6 +2846,43 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
     fourth: ["not_run", "not_run"],
     fifth: ["not_run", "not_run"],
   });
+});
+
+// Fails when the signed-in limit counts the agent's screened view of each input: cases that differ
+// only in a value the projection masks counted as one input, and all of them ran.
+it("counts a signed-in read's inputs as its cases file names them", async () => {
+  const values = ["40711", "40712", "40713", "40714", "40715"];
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: signingIn,
+      projection: portableMintProjection(values),
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  const cases = values.map((session_id, index) => ({
+    id: `case-${index}`,
+    purpose: "One record by its id.",
+    input: { query: "lamp", session_id },
+    expect: "result",
+  }));
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ cases }),
+  });
+  await f.run();
+  expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
+  expect(batches).toEqual([]);
 });
 
 it("counts a signed-in read's test inputs across live_tests and execute", async () => {
