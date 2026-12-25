@@ -399,7 +399,10 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
 - Report a confirm popup to `decideDialog` with a literal `step` name, and keep that
   literal in the helper the composed script imports. Runs accept a popup without
   asking only at the step the session accepted it at, so the host refuses to publish
-  a composed script that drops one.
+  a composed script that drops one. When accepting that popup is what sends the change, keep this
+  order in the session and the composed script, as the core skill's `references/native-dialog.ts` does: one call
+  clicks and holds the popup, `decideDialog` decides, `enteringCommit` comes only on a yes, and the
+  next call accepts. A no then ends the run before the commit step, with nothing sent.
 - Place a commit mark only on the step that sends the change to the site, such as a
   submit, save or confirm control, or a control whose handler sends the caller's change to
   the site. Opening a form and typing into its fields change only the page's own state, so

@@ -3346,3 +3346,40 @@ test("dialog example keeps the confirm open for the host and applies accept in t
   expect(calls).toHaveLength(2);
   await expect(page.getByRole("row")).toHaveCount(0);
 });
+
+test("dialog example enters its commit step only once the confirm is accepted", async ({ page }) => {
+  await page.setContent(`<table><tr><td>INV-7</td><td>
+        <button onclick="if (confirm('Delete invoice INV-7?')) this.closest('tr').remove()">Delete</button>
+      </td></tr></table>`);
+  const journal = await Effect.runPromise(makeEffectJournal);
+  const entered: unknown[] = [];
+  const runWith = (choice: "accept" | "dismiss") =>
+    runExample(
+      page,
+      deleteInvoice,
+      { invoice_id: "INV-7" },
+      {
+        journal,
+        dialogs: () =>
+          journal.commits.pipe(
+            Effect.map((commits) => {
+              entered.push(commits.filter(({ state }) => state !== "not_sent"));
+              return { choice };
+            }),
+          ),
+      },
+    );
+  const declined = await runWith("dismiss");
+  expect(failure(declined.result)).toMatchObject({
+    _tag: "OperationFailure",
+    message: "dialog_declined",
+  });
+  await expect(page.getByRole("row")).toHaveCount(1);
+  const accepted = await runWith("accept");
+  expect(accepted.result).toEqual(Either.right({ deleted: true }));
+  // Neither run had entered it when it asked, and the declined one never did.
+  expect(entered).toEqual([[], []]);
+  expect(await Effect.runPromise(journal.commits)).toMatchObject([
+    { name: "delete-invoice", state: "confirmed" },
+  ]);
+});
