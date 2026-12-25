@@ -5719,3 +5719,44 @@ it("ends at once as owner_ended on a no to going on at all", async () => {
   expect(await f.run()).toMatchObject({ blocked: { reason: "owner_ended", explanation } });
   expect(f.requests).toHaveLength(2);
 });
+
+// A repair tells its caller why the run failed as soon as it knows, while it goes on: only a
+// finding Guardian's review of a blocked explanation allows reaches the host, and the same one
+// again is not reviewed twice.
+it("hands the host a repair's finding once Guardian allows it, and the repair goes on", async () => {
+  const finding = "The site now asks for a card before its form, so the tool's step found nothing.";
+  const intent = "The page shows a card form where the tool's form was.";
+  const reported: string[] = [];
+  const reviewed: unknown[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("report_finding", { explanation: "Call the site to finish.", intent }, "rejected"),
+        call("report_finding", { explanation: finding, intent }, "allowed"),
+        call("report_finding", { explanation: finding, intent }, "again"),
+      ][index] ?? prose("Stopping."),
+    {
+      reviewQuestion: (request, options) =>
+        Effect.sync(() => {
+          reviewed.push(options?.blockedOutcome === true && request.questions[0]?.prompt);
+          return request.questions[0]?.prompt === finding
+            ? { outcome: "allow_business" as const, rationale: "Plain and consistent." }
+            : { outcome: "reword" as const, rationale: "It tells the user to contact someone." };
+        }),
+      findingReported: (explanation) =>
+        Effect.sync(() => {
+          reported.push(explanation);
+        }),
+    },
+    { mode: "maintenance", observations: { failure: "The tool's step timed out." } },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[1], "rejected")).toMatchObject({ status: "finding_rejected" });
+  expect(resultOf(f.requests[2], "allowed")).toMatchObject({ status: "finding_reported" });
+  expect(resultOf(f.requests[3], "again")).toMatchObject({ status: "finding_reported" });
+  expect(reported).toEqual([finding]);
+  // The repeat is not reviewed again; any review after these is of the minter's final answer.
+  expect(reviewed[0]).toBe("Call the site to finish.");
+  expect(reviewed.filter((prompt) => prompt === finding)).toHaveLength(1);
+  expect(outcome).not.toHaveProperty("blocked");
+});

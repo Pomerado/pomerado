@@ -51,6 +51,7 @@ import {
   defaultLiveTestCaseMs,
   ExecutionRefusal,
   ExecutionRequest,
+  FindingReport,
   type HostRefusalBasis,
   HostRefusalSource,
   isReadOrWriteChoice,
@@ -953,6 +954,7 @@ const withHostNotices = (
     finish: wrap(actions.finish),
     requestInput: wrap(actions.requestInput),
     ...(actions.reportBlocked === undefined ? {} : { reportBlocked: wrap(actions.reportBlocked) }),
+    ...(actions.reportFinding === undefined ? {} : { reportFinding: wrap(actions.reportFinding) }),
     ...(actions.updateTask === undefined ? {} : { updateTask: wrap(actions.updateTask) }),
     ...(actions.captchaState === undefined ? {} : { captchaState: wrap(actions.captchaState) }),
     ...(actions.liveTests === undefined ? {} : { liveTests: wrap(actions.liveTests) }),
@@ -1830,6 +1832,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * executions the build had then: a report before a new one stands on the same evidence.
        */
       let contradictedReport: { readonly executions: number } | undefined;
+      /** A repair's finding as its minter last sent it, once the host recorded it for its caller. */
+      let reportedFinding: string | undefined;
+      const findingReported = dependencies.findingReported;
       /**
        * Guardian denied a read step (explore, test or example) in this attempt, so that step never
        * ran, and a later step it allowed may not be the one denied: a site-fault report may rest on
@@ -5498,9 +5503,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * screen, host-private redaction, Guardian's question review of a blocked outcome with the
        * same publication refusals and decision ledger), cut to the explanation's bound, with
        * Guardian's decision. Nothing about it may change how the build ends: an empty text, no
-       * review, or a failed screen or review gives nothing.
+       * review, or a failed screen or review gives nothing, recorded under `phase`. A repair's
+       * finding (`report_finding`) takes the same review.
        */
-      const reviewStopExplanation = (text: string | undefined) =>
+      const reviewStopExplanation = (text: string | undefined, phase = "stop_explanation") =>
         Effect.gen(function* () {
           const review = dependencies.reviewQuestion;
           if (text === undefined || text.trim() === "" || review === undefined) return undefined;
@@ -5533,7 +5539,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             Cause.isInterruptedOnly(cause)
               ? Effect.failCause(cause)
               : diagnose({
-                  phase: "stop_explanation",
+                  phase,
                   code: Option.match(Cause.failureOption(cause), {
                     onNone: () => "Defect",
                     onSome: failureCode,
@@ -9723,6 +9729,86 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       notice: shown
                         ? "The build ended blocked. Its caller reads the reason and your explanation; nothing more runs in this attempt."
                         : "The build ended blocked. Guardian could not review your explanation, so the caller reads only the reason's fixed sentence; nothing more runs in this attempt.",
+                    });
+                  }),
+                ),
+            }),
+        // A repair's finding of why its run failed, for its caller while the repair goes on. It
+        // takes the review a stop explanation takes, which is a blocked explanation's, and only a
+        // finding Guardian allows reaches the host. Nothing about it changes how the repair goes
+        // or ends. It runs nothing and holds the permit only to order it with the rest.
+        ...(questionOnly ||
+        request.mode !== "maintenance" ||
+        findingReported === undefined ||
+        dependencies.reviewQuestion === undefined
+          ? {}
+          : {
+              reportFinding: (input: unknown) =>
+                serial.withPermits(1)(
+                  Effect.gen(function* () {
+                    yield* active("publication");
+                    const { explanation } = yield* decode(FindingReport, input, "report_finding");
+                    // The same finding again in this process needs no second review: the caller
+                    // already reads it.
+                    if (explanation === reportedFinding)
+                      return JSON.stringify({
+                        status: "finding_reported",
+                        userInputRequired: false,
+                        notice: "The caller already reads this finding. Go on with the repair.",
+                      });
+                    const review = yield* reviewStopExplanation(explanation, "finding");
+                    yield* active("publication");
+                    if (review?.decision.outcome !== "allow_business") {
+                      yield* diagnose({
+                        phase: "finding",
+                        explanationReview: review?.decision.outcome ?? "unavailable",
+                      });
+                      return JSON.stringify(
+                        review === undefined
+                          ? {
+                              status: "finding_not_reviewed",
+                              userInputRequired: false,
+                              notice:
+                                "The finding could not be reviewed, so the caller does not read it. Go on with the repair; you may report it again.",
+                            }
+                          : {
+                              status: "finding_rejected",
+                              rationale: yield* screenRationale(review.decision.rationale),
+                              userInputRequired: false,
+                              instruction:
+                                "Guardian did not allow this finding to reach the caller, so they do not read it. Revise it using the rationale and call report_finding again, or go on with the repair.",
+                            },
+                      );
+                    }
+                    const recorded = yield* Effect.suspend(() =>
+                      findingReported(review.screened),
+                    ).pipe(
+                      Effect.catchAllDefect((error) =>
+                        Effect.fail(
+                          new MintFailure({
+                            code: "Unavailable",
+                            failureDetail: failureDetail("mint_host_dependency_failed", {
+                              operation: "findingReported",
+                              error,
+                            }),
+                          }),
+                        ),
+                      ),
+                      Effect.as(true),
+                      Effect.catchAll((error) =>
+                        diagnose({ phase: "finding", code: failureCode(error) }).pipe(
+                          Effect.as(false),
+                        ),
+                      ),
+                    );
+                    if (recorded) reportedFinding = explanation;
+                    yield* diagnose({ phase: "finding", explanationReview: "allow_business", recorded });
+                    return JSON.stringify({
+                      status: recorded ? "finding_reported" : "finding_not_recorded",
+                      userInputRequired: false,
+                      notice: recorded
+                        ? "The caller now reads this finding while the repair goes on. Go on with the repair."
+                        : "The host could not record the finding, so the caller does not read it. Go on with the repair.",
                     });
                   }),
                 ),

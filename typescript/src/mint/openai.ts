@@ -75,6 +75,7 @@ import {
   BlockedReport,
   CaptureRequest,
   ExecutionRequest,
+  FindingReport,
   MintFailure,
   PublicationRequest,
   SignedInMarkerCheckRequest,
@@ -585,6 +586,7 @@ const hostToolNames = [
   "retain_capture",
   "finish_build",
   "report_blocked",
+  "report_finding",
   "request_input",
   "mint_update",
   "captcha_state",
@@ -1341,6 +1343,16 @@ const openAIMinter = (
                     ),
                     parameters: parameters(withIntent(BlockedReport)),
                   });
+            const reportFinding = turn.actions.reportFinding;
+            const finding = tool({
+              ...hostTool(
+                "report_finding",
+                "A repair only: tell the caller why the run failed while the repair goes on; it never ends the repair. Call it first, as soon as you understand why the run failed, before you try a fix. explanation says in one or two plain sentences what made the run fail, as a report_blocked explanation would; Guardian reviews it the same way, and the caller reads it only once Guardian allows it. A later, different finding replaces it through the same review. On finding_rejected, revise it using the rationale and call again, or go on with the repair.",
+                "The finding was not recorded, and the caller does not read it. Go on with the repair.",
+                (request) => reportFinding?.(request) ?? notOfferedAction(),
+              ),
+              parameters: parameters(withIntent(FindingReport)),
+            });
             const requestInput = tool({
               ...hostTool(
                 "request_input",
@@ -1434,6 +1446,7 @@ const openAIMinter = (
               "request_input",
               ...(turn.actions.retainCapture === undefined ? [] : ["retain_capture"]),
               ...(turn.actions.reportBlocked === undefined ? [] : ["report_blocked"]),
+              ...(turn.actions.reportFinding === undefined ? [] : ["report_finding"]),
               ...(turn.actions.updateTask === undefined ? [] : ["mint_update"]),
               ...(turn.actions.captchaState === undefined ? [] : ["captcha_state"]),
               ...(turn.actions.requestBrowserRecovery === undefined
@@ -1485,6 +1498,7 @@ const openAIMinter = (
               retainCapture,
               finish,
               blocked,
+              finding,
               requestInput,
               mintUpdate,
               captchaState,
