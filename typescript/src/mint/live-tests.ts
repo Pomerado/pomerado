@@ -1399,9 +1399,11 @@ const retiredViews = (
   replaced: readonly LiveTestRecord[],
   sourceDigest: string | undefined,
   inputSchema: unknown,
+  casesRead: boolean,
 ) => {
   const current = new Map(file.cases.map((testCase) => [testCase.id, caseDigest(testCase)]));
-  const running = new Set(current.values());
+  // The tests the cases file runs, when the host could read it: an unread file retires none.
+  const running = casesRead ? new Set(current.values()) : undefined;
   const deleted = [...records.values()].filter((record) => !current.has(record.id));
   const changed = replaced.filter(
     (record) =>
@@ -1489,7 +1491,11 @@ const retiredViews = (
     const excuse = failed && bound === undefined ? excusedBy(record) : undefined;
     // So does one whose test, its input, expectation and next page, no case runs any longer.
     const testRetired =
-      failed && bound === undefined && excuse === undefined && !running.has(record.caseDigest);
+      failed &&
+      bound === undefined &&
+      excuse === undefined &&
+      running !== undefined &&
+      !running.has(record.caseDigest);
     const counts = failed && bound === undefined && excuse === undefined && !testRetired;
     const lead = counts ? changedExpectationBy(record) : undefined;
     return {
@@ -1626,6 +1632,7 @@ export const liveTestsEvidence = (options: {
       entry.replaced ?? [],
       entry.sourceDigest,
       entry.inputSchema,
+      options.fileProblem === undefined,
     ).map((view) => ({
       version: entry.version,
       ...view,

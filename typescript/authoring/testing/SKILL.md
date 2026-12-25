@@ -382,8 +382,8 @@ result. Any other retired failure stops counting only on what the host can check
 same input after you change the code, with a result the old case's own expectation accepts
 (`excusedBy`; an `InvalidInput` refusal satisfies `error`), or an input schema bound on a value
 the input supplied (`outsideSchema`), which publication checks against the site's own field; a
-field the schema newly requires never counts. Relabelling a case, or rebuilding it under new ids,
-clears nothing and adds another retired failure each time. The record's `clearedBy` says what can
+field the schema newly requires never counts. Rebuilding a case under a new id with the same input
+and expectation clears nothing and adds another retired failure each time. The record's `clearedBy` says what can
 clear each failure that still counts. When `live_tests` answers `no_time`, run the example last and publish; the record says time
 ran out. If publication review then denies for a failure only a new batch could clear, and no batch is left, prefer
 `report_blocked` with reason `host_refused`, naming the refused live tests and the finding.

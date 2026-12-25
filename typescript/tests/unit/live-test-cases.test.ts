@@ -522,8 +522,9 @@ describe("liveTestsEvidence", () => {
       input: quiet.input,
       expect: "empty" as const,
     };
-    const leadOf = (noMatch: boolean) => {
-      const testCase = noMatch ? { ...quiet, noMatch: true } : quiet;
+    const leadOf = (noMatch: boolean, expectation: "result" | "invalid_input" = "result") => {
+      const asked = { ...quiet, expect: expectation };
+      const testCase = noMatch ? { ...asked, noMatch: true } : asked;
       const passing = {
         id: quiet.id,
         caseDigest: caseDigest(testCase),
@@ -553,6 +554,27 @@ describe("liveTestsEvidence", () => {
       changedExpectationBy: quiet.id,
       clearedBy: { siteAnswer: "results" },
     });
+    // A lead that now expects a refusal needs the site's own, by an input-shaped status only.
+    expect(leadOf(false, "invalid_input")).toMatchObject({
+      clearedBy: { siteAnswer: "refusal", refusalStatuses: [400, 413, 414, 422] },
+    });
+  });
+
+  // A cases file the host could not read shows no case, so it retires no test.
+  it("keeps a failure counting while the cases file can't be read", () => {
+    const { record } = liveTestsEvidence({
+      file: { cases: [] },
+      fileProblem: "test/cases.json is not valid JSON.",
+      versions: [
+        {
+          version: "playwright",
+          sourceDigest: "published",
+          records: new Map([[failedThenDeleted.id, failedThenDeleted]]),
+        },
+      ],
+    });
+    expect(record.retired[0]).toHaveProperty("clearedBy");
+    expect(record.retired[0]).not.toHaveProperty("testRetired");
   });
 
   // A host that read no input schema cannot mark a failure outsideSchema, so the record never
