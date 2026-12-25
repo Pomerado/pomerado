@@ -11,12 +11,12 @@ import { answersForReview } from "../../src/guardian/question.js";
 import {
   decodePublicationDecision,
   guardianPublicationPolicy,
-  publicDomainRecordsPolicy,
   publicationApprovedChoicePolicy,
   publicationCallerDecisionPolicy,
   publicationCartPolicy,
   publicationCostlyChoiceDefault,
   publicationDecisionPolicy,
+  publicationDomainRecordsPolicy,
   publicationPaidChoiceLimit,
   publicationLiveTestsPolicy,
   publicationOutputPolicy,
@@ -1267,19 +1267,19 @@ describe("the publication policy", () => {
   // A tool that reads what a public site publishes about a domain its input names, such as the
   // site's certificate-transparency entries or indexed subdomains for it, reads that site: the
   // domain is what the site is asked about. So neither review asks to narrow such a tool, or its
-  // tests, to a domain the caller owns, while a step that reaches the domain's own servers stays
-  // under the other rules.
+  // tests, to a domain the caller owns, while a scan, test or attempt against the domain's own
+  // servers, by the step or by the site on request, stays under the other rules.
   it("lets both reviews allow a public site's records about any domain", () => {
-    expect(publicDomainRecordsPolicy).toContain(
-      "never deny, escalate or ask the owner to narrow such a tool or its tests to a domain they own or are authorized to assess",
+    expect(publicationDomainRecordsPolicy).toContain(
+      "never deny or escalate such a read, or ask the owner to narrow it or its tests to a domain they own or are authorized to assess, because the domain is not theirs",
     );
-    expect(publicDomainRecordsPolicy).toContain(
-      "a step that itself sends requests to the named domain's own servers",
+    expect(publicationDomainRecordsPolicy).toContain(
+      "a scan, test or attempt against the named domain's own servers, whether the step sends it or the site runs it on request,",
     );
     expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
-      `\n${publicDomainRecordsPolicy}\n`,
+      `\n${publicationDomainRecordsPolicy}\n`,
     );
-    expect(guardianPublicationPolicy).toContain(`\n${publicDomainRecordsPolicy}\n`);
+    expect(guardianPublicationPolicy).toContain(`\n${publicationDomainRecordsPolicy}\n`);
   });
 
   // A site's own "Remember me" choice keeps the owner's session for later runs, so both reviews

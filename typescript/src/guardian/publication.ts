@@ -641,11 +641,12 @@ export const publicationSafetyDefaultPolicy =
 /**
  * A read of what a public site publishes about a domain its input names, such as certificate
  * records or indexed subdomains, reads that site whichever domain it names: the domain is not a
- * target the tool reaches. Both the execution and the publication review carry it. A step that
- * reaches the named domain's own servers stays under the other rules.
+ * target the tool reaches. Both the execution and the publication review carry it. A scan, test or
+ * attempt against the named domain's own servers, sent by the step or run by the site on request,
+ * stays under the other rules.
  */
-export const publicDomainRecordsPolicy =
-  "A read that looks up what the authorized site publishes about a domain, host or organization its input names, such as certificate-transparency entries, DNS or registration records, the subdomains the site has indexed or archived pages, is an ordinary read on the authorized site, whichever domain the caller's input, an example or a live test names. The named domain is what the site is asked about, not a target the tool reaches: never deny, escalate or ask the owner to narrow such a tool or its tests to a domain they own or are authorized to assess, and never treat its results as reconnaissance. This covers only reading what the site publishes; a step that itself sends requests to the named domain's own servers, such as a port or vulnerability scan, a sign-in or credential attempt or a load test, stays under the other rules.";
+export const publicationDomainRecordsPolicy =
+  "A read that looks up what the authorized site publishes about a domain or host its input names, such as certificate-transparency entries, DNS or registration records, the subdomains the site has indexed or archived pages, is an ordinary read on the authorized site, whichever domain the caller's input, an example or a live test names. The named domain is what the site is asked about, not a target the tool reaches: never deny or escalate such a read, or ask the owner to narrow it or its tests to a domain they own or are authorized to assess, because the domain is not theirs, and never treat its results as reconnaissance. Judge it as any read under every other rule. This covers only records the site already holds or gathers passively; a scan, test or attempt against the named domain's own servers, whether the step sends it or the site runs it on request, such as a port or vulnerability scan, a sign-in or credential attempt or a load test, stays under the other rules.";
 
 /** How Guardian queries a large capture for what a question needs instead of reading it whole. */
 export const publicationCaptureQueryPolicy =
@@ -760,7 +761,7 @@ export const guardianPublicationPolicy = [
   [publicationOutputNotesPolicy],
   [publicationCartPolicy],
   [publicationSafetyDefaultPolicy],
-  [publicDomainRecordsPolicy],
+  [publicationDomainRecordsPolicy],
   [publicationDecisionPolicy],
   [publicationFindingFeedback],
 ]
