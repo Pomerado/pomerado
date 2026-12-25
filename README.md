@@ -23,7 +23,7 @@
 
 ## What Pomerado does
 
-Pomerado builds MCP integrations for websites, including sites without an API.
+Pomerado builds integrations for websites, including sites without an API. Each one runs on your machine as an MCP server, and you can also call it from the terminal or your own code. [Pomerado Cloud](#open-source-and-pomerado-cloud) adds a hosted REST API.
 
 - Our tool builds integrations with only a natural language description of the task. No HAR file or recording is needed
 - Integrations are deterministic, making them much faster and more reliable than computer use
