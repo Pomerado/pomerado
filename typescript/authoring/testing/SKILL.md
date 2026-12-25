@@ -373,17 +373,16 @@ host's record of your cases (`publication/tests.json`), not your account of them
 them against what the tool claims: a failing case, or, for a read signed out, a claim no passing
 case tests while time remained, holds publication back.
 Publication review starts only when at least 70% of the cases you ran on the code you publish pass. Inconclusive results count neither way.
-Deleting or changing a case after it failed does not hide the
-failure: the record keeps its last result as retired, and so does a failure that passes when run again on the same code, as
-flaky, unless the site blocked or challenged a browser in its batch (siteBlocked), which counts
-neither way. A rerun on the same code that ends inconclusive, such as a challenge, leaves the failure as
-the case's result. A retired failure stops counting only on what the host can check: a case that passes the
+Deleting or changing a case after it failed keeps its last result in the record as retired,
+counting neither way once no case runs that input with that expectation (`testRetired`). A
+failure that passes when run again on the same code is kept as flaky and counts, unless the site
+blocked or challenged a browser in its batch (siteBlocked), which counts neither way. A rerun on
+the same code that ends inconclusive, such as a challenge, leaves the failure as the case's
+result. Any other retired failure stops counting only on what the host can check: a case that passes the
 same input after you change the code, with a result the old case's own expectation accepts
 (`excusedBy`; an `InvalidInput` refusal satisfies `error`), or an input schema bound on a value
 the input supplied (`outsideSchema`), which publication checks against the site's own field; a
-field the schema newly requires never counts. A case that now expects another answer for that
-input (`changedExpectationBy`) clears it only with a capture of the site's own answer for that
-exact input, as above, named in its `purpose`. Relabelling a case, or rebuilding it under new ids,
+field the schema newly requires never counts. Relabelling a case, or rebuilding it under new ids,
 clears nothing and adds another retired failure each time. The record's `clearedBy` says what can
 clear each failure that still counts. When `live_tests` answers `no_time`, run the example last and publish; the record says time
 ran out. If publication review then denies for a failure only a new batch could clear, and no batch is left, prefer

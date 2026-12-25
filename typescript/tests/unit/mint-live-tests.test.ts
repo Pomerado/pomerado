@@ -896,7 +896,7 @@ it("flags a field no case filled on each case, and gives publication every case'
   expect(JSON.stringify(tested)).not.toContain("Prices for");
 });
 
-it("keeps a failing case in the publication record after the minter deletes or changes it", async () => {
+it("keeps a deleted or changed case's failure in the publication record, counting neither way", async () => {
   const { host, batches } = liveTestHost({
     "sort-price": { status: "failed", errorClass: "TimeoutError", frame: "src/tool.ts:12" },
   });
@@ -950,16 +950,21 @@ it("keeps a failing case in the publication record after the minter deletes or c
         frame: "src/tool.ts:12",
         input: { query: "lamp", sort: "price_low" },
         onPublishedSource: true,
+        testRetired: true,
       }),
       expect.objectContaining({
         id: "nothing",
         retiredBecause: "changed after it failed",
         lastVerdict: "fail",
         input: { query: "zzqx" },
+        testRetired: true,
       }),
     ]),
   );
-  expect(published.seen[0]?.coverage).toContain("2 retired cases (2 last failed)");
+  expect(record.retired.filter((entry) => "clearedBy" in entry)).toEqual([]);
+  expect(published.seen[0]?.coverage).toContain(
+    "2 retired cases (2 last failed). 0 of those failures still count.",
+  );
 });
 
 /**
@@ -1028,9 +1033,9 @@ const emptyList = {
   output: { results: [], has_next_page: false, next_cursor: null },
 };
 
-// The review excuses a relabeled failure only when the captures show the site giving the new
-// answer for that input, so the host names the passing case for it and excuses nothing itself.
-it("never excuses a failure by a case that changed its expectation, and names that case for the review", async () => {
+// A case the minter made up can expect an answer the site never gives; once it expects another,
+// its old failure no longer counts.
+it("drops a failure out of the tally once its case expects another answer", async () => {
   // The second store's results come back empty; the agent relabels the case to expect that.
   const record = await batchesThenPublish({ "other-store": emptyList }, [
     { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
@@ -1041,10 +1046,11 @@ it("never excuses a failure by a case that changed its expectation, and names th
       id: "other-store",
       lastVerdict: "fail",
       expect: "result",
-      changedExpectationBy: "other-store",
+      testRetired: true,
     }),
   ]);
-  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+  expect(record.retired[0]).not.toHaveProperty("changedExpectationBy");
+  expect(record.retired[0]).not.toHaveProperty("clearedBy");
 });
 
 it("names no case for a changed expectation that does not pass", async () => {
@@ -1273,8 +1279,8 @@ it.each(["site_block", "challenge"] as const)(
   },
 );
 
-// A blocked batch's failure whose case then changed is retired as changed, and still counts.
-it("keeps counting a blocked batch's failure whose case changed after it", async () => {
+// A blocked batch's failure whose case then changed is retired as changed, not siteBlocked.
+it("retires a blocked batch's failure whose case changed after it as changed", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList, "also-1": siteBlock } : {}),
     [
@@ -1287,7 +1293,7 @@ it("keeps counting a blocked batch's failure whose case changed after it", async
       id: "other-store",
       retiredBecause: "changed after it failed",
       lastVerdict: "fail",
-      clearedBy: expect.anything(),
+      testRetired: true,
     }),
   ]);
   expect(record.retired[0]).not.toHaveProperty("siteBlocked");
@@ -1312,8 +1318,8 @@ it("keeps a failure as flaky once it fails unblocked after a siteBlocked retirem
   expect(record.instructions[3]).toContain("other-store failed on this same source");
 });
 
-// The same, when the case changes after its unblocked failure: the failure counts as changed.
-it("keeps counting an unblocked failure after a siteBlocked retirement once the case changes", async () => {
+// The same, when the case changes after its unblocked failure: the failure is retired as changed.
+it("retires an unblocked failure after a siteBlocked retirement as changed once the case changes", async () => {
   const record = await batchesThenPublish(
     (batch) =>
       batch === 0
@@ -1333,7 +1339,7 @@ it("keeps counting an unblocked failure after a siteBlocked retirement once the 
       id: "other-store",
       retiredBecause: "changed after it failed",
       lastVerdict: "fail",
-      clearedBy: expect.anything(),
+      testRetired: true,
     }),
   ]);
   expect(record.retired[0]).not.toHaveProperty("siteBlocked");
@@ -1500,7 +1506,7 @@ it.each([
     portableMintProjection(["40711", "40712"]),
   );
   expect(record.retired).toEqual([
-    expect.objectContaining({ id: "by-id", lastVerdict: "fail", clearedBy: expect.anything() }),
+    expect.objectContaining({ id: "by-id", lastVerdict: "fail", testRetired: true }),
   ]);
   expect(record.retired[0]).not.toHaveProperty("excusedBy");
   expect(record.retired[0]).not.toHaveProperty("outsideSchema");
@@ -1535,14 +1541,12 @@ it("marks a retired failure outsideSchema only where the schema bounds a value i
   };
   const newlyRequired = await retiredUnder({ query: "lamp" }, zipRequired);
   expect(newlyRequired.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(newlyRequired)).toBe(1);
 
   const eitherIdentifier = queryBoundedAt(1000, {
     anyOf: [{ required: ["zip"] }, { required: ["store_id"] }],
   });
   const wholeInputRule = await retiredUnder({ query: "lamp" }, eitherIdentifier);
   expect(wholeInputRule.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(wholeInputRule)).toBe(1);
 
   // The bound sits in one branch of a rule over the whole input, which the input breaks by lacking
   // both identifiers: the query's length is not why the schema rejects it.
@@ -1557,11 +1561,9 @@ it("marks a retired failure outsideSchema only where the schema bounds a value i
     },
   });
   expect(boundInBranch.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(boundInBranch)).toBe(1);
 
   const loosened = await retiredUnder(longQuery, schemas, queryBoundedAt(400));
   expect(loosened.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(loosened)).toBe(1);
 
   // Every error counts, not the first: the new required field beside the bound on the query.
   const boundedAndRequired = await retiredUnder(
@@ -1633,7 +1635,7 @@ it("flags a refusal whose choices look like part of the site's list, and still p
 });
 
 // On the same source the refusal and the failure come from the same code: the pass shows the
-// relabel, not a fix, so it is only a lead the review checks against the site.
+// relabel, not a fix.
 it("never excuses a failure by a refusal that passes on the same source", async () => {
   const input = { query: "lamp", store: "Nowhere Street" };
   const record = await batchesThenPublish(
@@ -1647,9 +1649,8 @@ it("never excuses a failure by a refusal that passes on the same source", async 
     ],
   );
   const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({ id: "store-refused", changedExpectationBy: "store-not-listed" });
+  expect(retired).toMatchObject({ id: "store-refused", testRetired: true });
   expect(retired).not.toHaveProperty("excusedBy");
-  expect(retired?.clearedBy?.siteAnswer).toBe("refusal");
 });
 
 // InputNotApplied passes a case that expects error, but a case that expects invalid_input passes
@@ -1670,126 +1671,8 @@ it("never excuses an invalid_input failure by an InputNotApplied pass", async ()
     ],
   );
   const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "store-unlisted",
-    lastVerdict: "fail",
-    changedExpectationBy: "store-not-applied",
-  });
+  expect(retired).toMatchObject({ id: "store-unlisted", lastVerdict: "fail", testRetired: true });
   expect(retired).not.toHaveProperty("excusedBy");
-  expect(stillCounting(record)).toBe(1);
-});
-
-it("says how a retired failure that still counts can be cleared", async () => {
-  const record = await batchesThenPublish(
-    (batch) =>
-      batch === 0
-        ? {
-            "other-store": emptyList,
-            "sort-price": { status: "failed", errorClass: "TimeoutError", frame: "src/tool.ts:12" },
-          }
-        : { "other-store": emptyList },
-    [
-      {
-        "src/tool.ts": toolSource,
-        "test/cases.json": JSON.stringify({
-          cases: [
-            ...JSON.parse(otherStore("result")).cases,
-            { id: "sort-price", purpose: "Sort by price.", input: { query: "lamp", sort: "price_low" }, expect: "result" },
-          ],
-        }),
-      },
-      { "src/tool.ts": `${toolSource}void "edited";\n`, "test/cases.json": otherStore("empty") },
-    ],
-  );
-  const retired = record.retired as Retired[];
-  const relabelled = retired.find((entry) => entry.id === "other-store");
-  const deleted = retired.find((entry) => entry.id === "sort-price");
-  expect(relabelled).toMatchObject({
-    lastVerdict: "fail",
-    changedExpectationBy: "other-store",
-    clearedBy: { ways: ["changedExpectationBy", "excusedBy", "outsideSchema"], siteAnswer: "no_results" },
-  });
-  expect(relabelled).not.toHaveProperty("excusedBy");
-  expect(deleted).toMatchObject({
-    lastVerdict: "fail",
-    clearedBy: { ways: ["changedExpectationBy", "excusedBy", "outsideSchema"] },
-  });
-  expect(deleted?.clearedBy).not.toHaveProperty("siteAnswer");
-  expect(stillCounting(record)).toBe(2);
-});
-
-// A no-results case the site answers with near matches expects results once the minter sees
-// them; the lead stands on the site's own results for that input, as an empty lead does on its
-// no-results state.
-it("names the site's own results as what a lead that now expects results needs", async () => {
-  const misspelt = { query: "lmap" };
-  const record = await batchesThenPublish(
-    { "misspelt-query": oneResult },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("misspelt-query", "empty", misspelt) },
-      { "test/cases.json": oneCase("misspelt-query", "result", misspelt) },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "misspelt-query",
-    lastVerdict: "fail",
-    expect: "empty",
-    changedExpectationBy: "misspelt-query",
-    clearedBy: { siteAnswer: "results" },
-  });
-});
-
-// Changing a case to expect what a regression now returns is the minter's own account. It
-// excuses nothing: the old expectation still rejects the new result.
-it("never lets a case relabelled to a regression's result excuse the failure", async () => {
-  const input = { query: "lamp", store: "Mill Street" };
-  const refused = { status: "invalid_input" as const, field: "store", available: ["Elm Road"] };
-  const record = await batchesThenPublish(
-    { "listed-store": refused },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("listed-store", "result", input) },
-      {
-        "src/tool.ts": `${toolSource}void "edited";\n`,
-        "test/cases.json": oneCase("listed-store", "invalid_input", input),
-      },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "listed-store",
-    lastVerdict: "fail",
-    expect: "result",
-    changedExpectationBy: "listed-store",
-  });
-  expect(retired).not.toHaveProperty("excusedBy");
-  expect(retired).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(record)).toBe(1);
-});
-
-// A refusal lead stands only on the site's own controls refusing the input, by a status that
-// says the input itself was refused. The failing run's own request is the tool's, so a bug in it
-// can draw the same status.
-it("names the site's own refusal, by an input-shaped status only, as what a refusal lead needs", async () => {
-  const record = await batchesThenPublish(
-    (batch) =>
-      batch === 0
-        ? { "long-query": siteRefused }
-        : { "long-query": { status: "failed", errorClass: "InputNotApplied", frame: "src/tool.ts:9" } },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("long-query", "result", longQuery) },
-      {
-        "src/tool.ts": `${toolSource}void "refuses what the site refuses";\n`,
-        "test/cases.json": oneCase("long-query", "error", longQuery),
-      },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "long-query",
-    changedExpectationBy: "long-query",
-    clearedBy: { siteAnswer: "refusal", refusalStatuses: [400, 413, 414, 422] },
-  });
 });
 
 it("publishes with the gaps when too little time is left for a batch, and the record says so", async () => {

@@ -456,9 +456,16 @@ describe("the signed-in test input bound", () => {
 });
 
 describe("liveTestsEvidence", () => {
+  // A case rebuilt under a new id still runs the deleted case's test, so its failure counts.
+  const rebuilt = {
+    id: "sort-by-price",
+    purpose: "Sort by price.",
+    input: { query: "lamp", sort: "price_low" },
+    expect: "result" as const,
+  };
   const failedThenDeleted = {
     id: "sort-price",
-    caseDigest: "case",
+    caseDigest: caseDigest(rebuilt),
     sourceDigest: "earlier",
     verdict: "fail" as const,
     got: "TimeoutError",
@@ -472,7 +479,7 @@ describe("liveTestsEvidence", () => {
   // and a passing case of its input still clear it, so it keeps counting.
   it("keeps a deleted failure counting, with a source fix as its way out, when time ran out", () => {
     const { record, coverage } = liveTestsEvidence({
-      file: { cases: [] },
+      file: { cases: [rebuilt] },
       outOfTime: true,
       versions: [
         {
@@ -525,8 +532,9 @@ describe("liveTestsEvidence", () => {
         got: "a result",
         durationMs: 1,
       };
+      // A case still runs the failed empty test, so its failure counts.
       return liveTestsEvidence({
-        file: { cases: [testCase] },
+        file: { cases: [testCase, { ...quiet, id: "quiet-month-empty", expect: "empty" }] },
         versions: [
           {
             version: "playwright",
@@ -550,18 +558,9 @@ describe("liveTestsEvidence", () => {
   // A host that read no input schema cannot mark a failure outsideSchema, so the record never
   // offers that way out.
   it("offers no schema bound as a way out when the host read no input schema", () => {
-    const failed = {
-      id: "deleted-case",
-      caseDigest: "case",
-      sourceDigest: "earlier",
-      verdict: "fail" as const,
-      got: "TimeoutError",
-      durationMs: 1,
-      input: { query: "lamp" },
-      expect: "result" as const,
-    };
+    const failed = { ...failedThenDeleted, id: "deleted-case" };
     const { record } = liveTestsEvidence({
-      file: { cases: [] },
+      file: { cases: [rebuilt] },
       versions: [
         { version: "playwright", sourceDigest: "published", records: new Map([[failed.id, failed]]) },
       ],
