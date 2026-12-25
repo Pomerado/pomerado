@@ -1938,11 +1938,13 @@ export type TaskUpdateRequest = typeof TaskUpdateRequest.Type;
  *   changed.
  * - `reword`: Guardian's feedback, or its new build call on another `recommend: "update"` before
  *   the task changed, after the caller was asked once; nothing changed and the build continues.
- * - `new_mint_recommended`: the minter recommended a new build and Guardian did not object. This
- *   build ends blocked with the recommendation and its suggested request.
+ * - `new_mint_recommended`: the minter recommended a new build, Guardian did not object, and the
+ *   caller, where the harness asked whether to start over, said yes. This build ends blocked with
+ *   the recommendation and its suggested request.
  * - `review_unavailable`: the review did not complete; resubmit within the review outage budget.
  * - `update_refused`: the harness or host cannot apply this change to this build, such as a site
- *   change once the build cannot run another live example. Nothing changed.
+ *   change once the build cannot run another live example, or the caller didn't say yes to
+ *   starting over (`owner_kept_build`). Nothing changed.
  * - `review_invalid_outcome`: the review returned an outcome its kind does not accept, even after one
  *   correction. Nothing changed; revise or withdraw the update. A second one in an attempt ends it
  *   incomplete.
