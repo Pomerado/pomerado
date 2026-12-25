@@ -638,8 +638,8 @@ of no use to a caller.
   not a disclosed limit: read it from the page, or leave the field out.
 - When the site's own data has a field for a fact, return that field's value, never one inferred
   from display text or context, and give display text only as display text. When the request or a
-  requested change conflicts with that field, ask the owner with `request_input` or say so in
-  `finish_build` coverage.
+  requested change conflicts with that field, still return that field's value, and ask the owner
+  with `request_input` or say so in `finish_build` coverage.
 - Return facts about the records, never about how the browser reached the page, such as the URL
   its navigation ended on or the steps it took. Such a field ties every later
   version of the tool to that route, so a faster version that reads the same records another way,
