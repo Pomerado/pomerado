@@ -1854,6 +1854,11 @@ export const BlockedReport = Schema.Struct({
   ),
 });
 /**
+ * What a repair sends `report_finding`: why its run failed, which its caller reads while the
+ * repair goes on, once Guardian's review of a blocked explanation allows it.
+ */
+export const FindingReport = Schema.Struct({ explanation: BuildBlocked.fields.explanation });
+/**
  * A blocked build as recorded and shown: its reason, and its screened explanation only when
  * Guardian's question review allowed the caller to read it. `new_mint_recommended` is the ending of
  * a `mint_update` whose change belongs in a new build: the reviewed summary of the change and the
@@ -2291,6 +2296,11 @@ export interface MintActions {
   readonly requestInput: (input: unknown) => Effect.Effect<string, MintFailure>;
   /** Ends the build blocked (`BuildBlocked`); absent on a question-only turn. */
   readonly reportBlocked?: (input: unknown) => Effect.Effect<string, MintFailure>;
+  /**
+   * Tells a repair's caller why the run failed (`FindingReport`) while the repair goes on; absent
+   * outside a repair and where the host has no `findingReported` hook.
+   */
+  readonly reportFinding?: (input: unknown) => Effect.Effect<string, MintFailure>;
   /**
    * Changes the task's settings (`TaskUpdateRequest`), with a `TaskUpdateStatus` result; absent on
    * a question-only turn and where the host has no task update hooks.
@@ -3320,6 +3330,14 @@ export interface MintDependencies {
   readonly suspendHandedBack?: (
     question: UnansweredQuestion,
   ) => Effect.Effect<"suspended" | "not_suspended", MintFailure>;
+  /**
+   * A repair's finding of why its run failed (`report_finding`), screened and allowed by Guardian's
+   * review of a blocked explanation, for the host to show its caller while the repair goes on. A
+   * later finding the review allows replaces it. It never ends the repair or changes how it ends,
+   * and a failure is recorded and leaves the repair as it was. Absent, the minter is not offered
+   * `report_finding`, which only a repair (`mode` `maintenance`) is.
+   */
+  readonly findingReported?: (explanation: string) => Effect.Effect<void, MintFailure>;
   /**
    * Removes host-private values, such as the build's account reference, from text the agent
    * writes for its caller: each request's notice, prompts and option labels, and its blocked
