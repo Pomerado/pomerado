@@ -5795,9 +5795,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let refusedUpdate: PendingTaskUpdate["refusedUpdate"];
       /**
-       * The change of the site, the login or the effect the gate last refused until the caller
-       * confirms it, which the agent's questions are reviewed with until a confirmed update
-       * applies. A takeover forgets it: the gate records it again when the update comes back.
+       * The change the gate last refused until the caller confirms it (`HostConfirmation`), which
+       * the agent's questions are reviewed with until a confirmed update applies. A takeover
+       * forgets it: the gate records it again when the update comes back.
        */
       let hostConfirmation: HostConfirmation | undefined;
       /** Guardian's review of a confirmed update, then the host's application of an allowed one. */
@@ -9918,22 +9918,31 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           instruction: `No one who owns this tool can confirm a change that loosens or removes an output${outputsOnly ? "" : ", or changes a requirement or the purpose,"} now, so nothing changed. Keep the registered contract (adding or tightening a field needs no confirmation). Prefer leaving out the part of the request that needs this change: remove any code or output field you added only for it, publish the rest, and name the part you left out in coverage. End with report_blocked, reason site_lacks_capability, naming the field, only when no part of the request can be published.`,
                         });
                       // The owner's own request may confirm what it names, which Guardian judges.
-                      if (askedConfirmer === "owner" && submitted.confirmedBy.length === 0)
+                      // The agent's next questions are reviewed knowing the owner's yes is needed.
+                      if (askedConfirmer === "owner" && submitted.confirmedBy.length === 0) {
+                        hostConfirmation = { changes: [{ setting: "contract" }] };
                         return yield* heldTaskUpdate("clarification_required", {
                           source: "host",
                           reason: "confirmation_required",
                           instruction:
                             "A change to the published tool's contract needs its owner's confirmation, and nothing changed. Ask with request_input, naming the change and what the site no longer shows, then call mint_update again naming the questions answered in confirmedBy.",
                         });
+                      }
                       // An example input applies in maintenance only once the owner picked it in
-                      // an answer in this build; their request alone never names it.
-                      if (changesInput && submitted.confirmedBy.length === 0)
+                      // an answer in this build; their request alone never names it, nor does a
+                      // value the build only tested. The record names its fields, never values.
+                      if (changesInput && submitted.confirmedBy.length === 0) {
+                        const fields = submitted.changes.flatMap((change) =>
+                          change.setting === "input" ? Object.keys(change.values) : [],
+                        );
+                        hostConfirmation = { changes: [{ setting: "input", fields }] };
                         return yield* heldTaskUpdate("clarification_required", {
                           source: "host",
                           reason: "confirmation_required",
                           instruction:
                             "An example input change needs the owner's answer to a question in this build, and nothing changed. Ask with request_input, naming the new value, then call mint_update again naming the question answered in confirmedBy.",
                         });
+                      }
                     }
                     // Running signed out narrows what the build may do, on a host that keeps
                     // the sign-ins that must stay (`signedOutNarrows`).
