@@ -602,11 +602,12 @@ describe("a purchase confirm's order", () => {
             order: {
               currency: "GBP",
               items: [
-                { name: "Synthetic cable", quantity: 2 },
+                { name: "Synthetic cable", quantity: 2, price: undefined },
                 { name: "Synthetic plug", quantity: 1, price: "€4,50", lineTotal: "4.10" },
               ],
               fees: [{ name: "Synthetic fee", amount: "Free" }],
               shipping: "FREE",
+              tax: undefined,
               delivery: [{ method: "Standard", to: "Exampleton, CA 90001" }, { to: "12 Example St" }],
               total: "13.10",
             },

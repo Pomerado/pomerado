@@ -139,7 +139,7 @@ const ScriptDelivery = Schema.Struct({
   to: Schema.optional(NameLine),
 });
 /** An amount from the page, left out unless it is decimal text (`Amount`). */
-const PageAmount = Schema.optionalToOptional(Schema.String, Amount, {
+const PageAmount = Schema.optionalToOptional(Schema.UndefinedOr(Schema.String), Amount, {
   decode: Option.filter(Schema.is(Amount)),
   encode: (amount) => amount,
 });
