@@ -4828,6 +4828,8 @@ it("sends a one-browser host only the stale cases that can start before the reru
   expect(batches.slice(1).map((batch) => batch.cases.map(({ id }) => id))).toEqual([
     ["case-1", "case-2"],
   ]);
+  // The reruns end by their own deadline, which keeps the review's reserve, never later.
+  expect(batches[1]?.latestDeadlineAt).toBeUndefined();
   const record = published.seen[0]?.liveTests as {
     cases: { id: string; results: { playwright: { status: string } } }[];
   };
@@ -4838,6 +4840,131 @@ it("sends a one-browser host only the stale cases that can start before the reru
     "stale",
     "stale",
   ]);
+});
+
+/**
+ * A host that runs every case of a batch one at a time on one browser, as a host may on a site
+ * that must see one session at a time: its review takes `reviewMs`, then each case takes its whole
+ * limit, and a case starts only while that limit is left before the end it gives the batch,
+ * `endOf`: by default its latest end (`latestDeadlineAt`), or its deadline when the harness offers
+ * none.
+ */
+const oneAtATimeHost = (
+  time: { now: number },
+  reviewMs: number,
+  endOf = (batch: LiveTestBatch) => batch.latestDeadlineAt ?? batch.deadlineAt,
+) => {
+  const caseTimeoutMs = 60_000;
+  const batches: LiveTestBatch[] = [];
+  const host: LiveTestHost = {
+    maxWorkers: 1,
+    caseTimeoutMs,
+    schemas: () => Effect.succeed(schemas),
+    run: (batch) =>
+      Effect.sync(() => {
+        batches.push(batch);
+        time.now += reviewMs;
+        const endAt = endOf(batch);
+        return {
+          status: "ran" as const,
+          reviewId: "review_batch",
+          lanes: 1,
+          cases: batch.cases.map((testCase) => {
+            if (time.now + caseTimeoutMs > endAt)
+              return {
+                id: testCase.id,
+                outcome: { status: "inconclusive" as const, reason: "deadline" as const },
+                durationMs: 0,
+              };
+            time.now += caseTimeoutMs;
+            return {
+              id: testCase.id,
+              outcome: {
+                status: "completed" as const,
+                output: { results: [{ name: "Lamp" }], has_next_page: true, next_cursor: "c2" },
+              },
+              durationMs: caseTimeoutMs,
+              lane: 0,
+              start: "warm" as const,
+            };
+          }),
+        };
+      }),
+  };
+  return { host, batches };
+};
+
+/** One batch of `count` cases on `oneAtATimeHost` in an attempt with `attemptMs` left. */
+const oneAtATimeBatch = async (
+  count: number,
+  attemptMs: number,
+  reviewMs = 0,
+  endOf?: (batch: LiveTestBatch) => number,
+) => {
+  const { time, clock } = manualClock();
+  const startedAt = time.now;
+  const { host, batches } = oneAtATimeHost(time, reviewMs, endOf);
+  const { file } = scoredBatch({ pass: count, fail: 0 });
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("live_tests", runAll, "run"),
+        call("execute", example, "example"),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(attemptMs, () => time.now),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run(undefined, clock);
+  const record = published.seen[0]?.liveTests as {
+    outOfTime?: boolean;
+    cases: { results: { playwright: { status: string } } }[];
+  };
+  return {
+    batch: batches[0],
+    startedAt,
+    reruns: batches.length - 1,
+    outOfTime: record.outOfTime,
+    statuses: record.cases.map((testCase) => testCase.results.playwright.status),
+  };
+};
+
+// A host that must run a batch's cases one after another, its review first, could fit no more
+// than about nine one-minute cases in the batch's ten minutes, so a batch of twelve left cases
+// unrun for another batch to pick up. Such a host may end the batch as late as two minutes before
+// the attempt's end, so every case runs in the one batch.
+it("lets a host that runs cases one at a time end a batch by the attempt's end, not ten minutes", async () => {
+  const ran = await oneAtATimeBatch(12, 30 * 60_000, 2 * 60_000);
+  expect(ran.batch?.deadlineAt).toBe(ran.startedAt + 10 * 60_000);
+  expect(ran.batch?.latestDeadlineAt).toBe(ran.startedAt + 28 * 60_000);
+  expect(ran.statuses).toEqual(Array.from({ length: 12 }, () => "pass"));
+  expect(ran.outOfTime).toBeUndefined();
+  // With less than ten minutes left, the attempt's end is the batch's deadline already.
+  const short = await oneAtATimeBatch(3, 8 * 60_000);
+  expect(short.batch?.deadlineAt).toBe(short.startedAt + 6 * 60_000);
+  expect(short.batch?.latestDeadlineAt).toBeUndefined();
+});
+
+// A case the attempt's own end stopped, in a batch its host ran past its ten minutes, means the
+// attempt ran out of time for live tests, as when the attempt's end set the batch's deadline.
+it("says time ran out when a batch run one case at a time reached the attempt's end", async () => {
+  const ran = await oneAtATimeBatch(12, 13 * 60_000);
+  expect(ran.batch?.latestDeadlineAt).toBe(ran.startedAt + 11 * 60_000);
+  expect(ran.statuses.filter((status) => status === "pass")).toHaveLength(11);
+  expect(ran.outOfTime).toBe(true);
+  expect(ran.reruns).toBe(0);
+  // A case its host's own end stopped, with time left in the attempt for more, spent nothing.
+  const own = await oneAtATimeBatch(12, 30 * 60_000, 0, (batch) => batch.deadlineAt + 60_000);
+  expect(own.statuses.filter((status) => status === "pass")).toHaveLength(11);
+  expect(own.outOfTime).toBeUndefined();
 });
 
 // A host with several browsers may still stop a case at the reruns' deadline, such as one whose
