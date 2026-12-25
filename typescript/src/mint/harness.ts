@@ -5691,14 +5691,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const shown = (text: string | undefined) =>
         text !== undefined && text.length <= blockedExplanationLimit ? text : undefined;
       /**
-       * Before the minter's recommended new build ends this one after the caller answered, asks
-       * them once, where the host can ask, whether to start over. Undefined on their yes, else the
-       * minter's result: a no or no answer keeps the build on its task, and a cancel ends it.
+       * Before the minter's recommended new build that cites the caller's answers ends this one,
+       * asks them once, where the host can ask, whether to start over. Undefined on their yes, else
+       * the minter's result: a no or no answer keeps the build on its task, and a cancel ends it.
        */
-      const askStartOver = (update: PendingTaskUpdate) =>
+      const askStartOver = (update: PendingTaskUpdate, confirmedBy: readonly string[]) =>
         Effect.gen(function* () {
           const ask = dependencies.askInput;
-          if (ask === undefined || answeredQuestions.size === 0) return undefined;
+          if (ask === undefined || confirmedBy.length === 0) return undefined;
           const sentence = (text: string | undefined) => text?.replace(/[\s.]+$/, "");
           const summary = sentence(shown(update.summary));
           const prompt = `This build read your answer as a different task${summary === undefined ? "" : `: ${summary}`}. Start over with a new build, yes or no? Yes ends this build and suggests this request for the new one: ${sentence(update.suggestedRequest) ?? ""}. No keeps this build on the task you asked for, with your answer as a note on it.`;
@@ -5957,7 +5957,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // Only the minter's own recommendation ends the build, so it carries its suggested request.
           if (submitted.recommend === "new_mint")
             return (
-              (yield* askStartOver(update)) ??
+              (yield* askStartOver(update, submitted.confirmedBy)) ??
               (yield* recommendNewMint(
                 update,
                 decision.outcome === "new_mint" ? "guardian" : "minter",
