@@ -763,6 +763,7 @@ export const makeRunFiles = (options: {
       screenshot,
       checkOutput,
       overCap: () => overCap,
+      fileBytes: limits.fileBytes,
     };
   });
 

@@ -603,15 +603,19 @@ const collectFailure = (error: unknown) => {
  * (once more with cookies for the page's own site only, if that request failed), and, when the site
  * answers a file, hands its bytes to the browser as a download named for the file, which the armed
  * capture takes as it takes any other. A non-2xx answer, or a web page sent without `attachment`,
- * is no file. Pasted into the page, so it refers to nothing outside its own body.
+ * is no file. No answer at all (`unreachable`) is told apart from an answer whose bytes stopped
+ * coming (`cut_off`) or did not all come in time (`timed_out`). Past `maxBytes` it reads no more
+ * and hands on what came, which the capture refuses over the host's cap as it refuses any download
+ * that size. Pasted into the page, so it refers to nothing outside its own body.
  */
 async function fetchFileInPage(request: {
   readonly url: string;
   readonly timeoutMs: number;
   readonly extensions: Readonly<Record<string, string>>;
+  readonly maxBytes?: number;
 }): Promise<
   | { readonly started: true }
-  | { readonly failed: "unreachable" | "page" }
+  | { readonly failed: "unreachable" | "page" | "cut_off" | "timed_out" }
   | { readonly failed: "status"; readonly status: number }
 > {
   const signal = AbortSignal.timeout(request.timeoutMs);
@@ -652,12 +656,22 @@ async function fetchFileInPage(request: {
   if (name === "") name = "download";
   const extension = request.extensions[type];
   if (!name.includes(".") && extension !== undefined) name = `${name}.${extension}`;
-  let blob: Blob;
+  const reader = response.body?.getReader();
+  const chunks: BlobPart[] = [];
+  let size = 0;
   try {
-    blob = await response.blob();
+    for (let read = await reader?.read(); read?.done === false; read = await reader?.read()) {
+      chunks.push(read.value);
+      size += read.value.byteLength;
+      if (request.maxBytes !== undefined && size > request.maxBytes) {
+        reader?.cancel().catch(() => undefined);
+        break;
+      }
+    }
   } catch {
-    return { failed: "unreachable" };
+    return { failed: signal.aborted ? "timed_out" : "cut_off" };
   }
+  const blob = new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -671,7 +685,7 @@ async function fetchFileInPage(request: {
 
 const FetchedInPage = Schema.Union(
   Schema.Struct({ started: Schema.Literal(true) }),
-  Schema.Struct({ failed: Schema.Literal("unreachable", "page") }),
+  Schema.Struct({ failed: Schema.Literal("unreachable", "page", "cut_off", "timed_out") }),
   Schema.Struct({ failed: Schema.Literal("status"), status: Schema.Number }),
 );
 
@@ -680,6 +694,8 @@ const fetchFailureMessages = {
   unreachable:
     "files.fetch could not read the address from the page: it did not answer in time, or it is on another site that does not share it with this page",
   page: "files.fetch got a web page, not a file, from the address; it is usually a sign-in or error page",
+  cut_off: "files.fetch got an answer from the address, but the file's transfer was cut off before it finished",
+  timed_out: "files.fetch got an answer from the address, but the file did not finish arriving in time",
 } as const;
 
 /**
@@ -820,7 +836,12 @@ const scriptFiles = (
       } catch (error) {
         throw fileFailure(error);
       }
-      const request = { url: address.href, timeoutMs, extensions: typeExtensions };
+      const request = {
+        url: address.href,
+        timeoutMs,
+        extensions: typeExtensions,
+        maxBytes: files.fileBytes,
+      };
       const ended = () => Effect.runPromise(Effect.ignore(files.collect({ slot, timeoutMs: 0 })));
       let fetched: typeof FetchedInPage.Type;
       try {
