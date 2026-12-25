@@ -5,7 +5,9 @@ const InvoiceId = Schema.String.pipe(Schema.pattern(/^[A-Za-z0-9_-]{1,100}$/));
 
 // A native confirm dialog is a host decision between two calls. The first call keeps the
 // dialog on the page object and returns what it showed, without awaiting the click that raised it.
-// The host decides, and the second call accepts or dismisses the same dialog.
+// The host decides, and the second call accepts or dismisses the same dialog. Accepting it is what
+// sends the change, so the commit step is entered after the decision, right before that call: a
+// declined dialog then ends the run with nothing sent.
 export default defineOperation(
   {
     name: "delete_invoice",
@@ -17,8 +19,9 @@ export default defineOperation(
         description: "True when the invoice is gone from the list after the dialog",
       }),
     }),
+    write: { confirmation: "readback", commits: ["delete-invoice"] },
   },
-  async ({ kernel, sessionId, input, decideDialog, errors }) => {
+  async ({ kernel, sessionId, input, decideDialog, enteringCommit, verified, errors }) => {
     const raised = await kernel.browsers.playwright.execute(sessionId, {
       timeout_sec: 60,
       code: `
@@ -55,18 +58,22 @@ export default defineOperation(
       });
     // The step name is the same on every run, so the host can match this dialog next time.
     const decision = await decideDialog({ step: "delete-invoice", ...shown });
+    if (decision.choice !== "accept") {
+      await kernel.browsers.playwright.execute(sessionId, {
+        timeout_sec: 60,
+        code: "await page.heldDialog.dismiss(); page.heldDialog = undefined; return true;",
+      });
+      throw new errors.OperationFailure("dialog_declined", { dispatch: "not_sent" });
+    }
+    enteringCommit("delete-invoice");
     const answered = await kernel.browsers.playwright.execute(sessionId, {
       timeout_sec: 60,
       code: `
-        ${
-          decision.choice === "accept"
-            ? `await page.heldDialog.accept(${JSON.stringify(decision.promptText ?? "")});`
-            : "await page.heldDialog.dismiss();"
-        }
+        await page.heldDialog.accept(${JSON.stringify(decision.promptText ?? "")});
         page.heldDialog = undefined;
         const row = page.getByRole("row").filter({ has: page.getByText(${JSON.stringify(input.invoice_id)}, { exact: true }) });
         // Read the result back: the row is gone only if the site deleted it.
-        await row.waitFor({ state: ${JSON.stringify(decision.choice === "accept" ? "detached" : "visible")}, timeout: 30000 });
+        await row.waitFor({ state: "detached", timeout: 30000 });
         return { deleted: (await row.count()) === 0 };
       `,
     });
@@ -75,6 +82,10 @@ export default defineOperation(
         dispatch: "sent",
         stderr: answered.stderr,
       });
-    return Schema.decodeUnknownSync(Schema.Struct({ deleted: Schema.Boolean }))(answered.result);
+    const result = Schema.decodeUnknownSync(Schema.Struct({ deleted: Schema.Boolean }))(
+      answered.result,
+    );
+    verified();
+    return result;
   },
 );
