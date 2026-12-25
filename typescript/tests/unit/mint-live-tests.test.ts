@@ -683,21 +683,39 @@ it("tells the agent when the host could not read the schemas its verdicts and ne
 // host's projection masks, such as one under a credential-like key, reached the tool masked, and an
 // edit to it alone left the case's earlier pass standing.
 const byId = (session_id: string) => ({
-  cases: [{ id: "by-id", purpose: "One record by its id.", input: { query: "lamp", session_id }, expect: "result" }],
+  cases: [
+    {
+      id: "by-id",
+      purpose: "One record by its id.",
+      input: { query: "lamp", session_id },
+      expect: "result",
+    },
+  ],
 });
-it("runs each case on the value its file names while the agent's view of it stays screened", async () => {
+it("runs each case on its file's value while the agent's view stays screened", async () => {
   const { host, batches } = liveTestHost({}, undefined, { carriesPassedCases: true });
   let root = "";
   const f = await fixture(
     async (_request, index) => {
-      if (index === 1) await writeWorkspace(root, { "test/cases.json": JSON.stringify(byId("40712")) });
-      return [call("live_tests", runAll, "first"), call("live_tests", runAll, "edited")][index] ?? prose();
+      if (index === 1)
+        await writeWorkspace(root, { "test/cases.json": JSON.stringify(byId("40712")) });
+      return (
+        [call("live_tests", runAll, "first"), call("live_tests", runAll, "edited")][index] ??
+        prose()
+      );
     },
-    { liveTests: host, deadline: Deadline.after(30 * 60_000), projection: portableMintProjection(["40711", "40712"]) },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      projection: portableMintProjection(["40711", "40712"]),
+    },
     read,
   );
   root = (f.workspace as unknown as { root: string }).root;
-  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(byId("40711")) });
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(byId("40711")),
+  });
   await f.run();
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.input))).toEqual([
     [byId("40711").cases[0]?.input],
@@ -953,6 +971,7 @@ const batchesThenPublish = async (
   edits: readonly Readonly<Record<string, string>>[],
   schemasAt?: (batch: number) => ToolSchemas,
   result?: LiveTestBatchResult,
+  projection?: ReturnType<typeof portableMintProjection>,
 ) => {
   let turn = 0;
   const { host, batches } = liveTestHost(outcomes, result, {
@@ -977,6 +996,7 @@ const batchesThenPublish = async (
       deadline: Deadline.after(30 * 60_000),
       reviewAndExecute: completedExample,
       publish: published.publish,
+      ...(projection === undefined ? {} : { projection }),
     },
     read,
   );
@@ -1451,6 +1471,40 @@ const retiredUnder = (input: object, published: ToolSchemas, first: ToolSchemas 
     ],
     (batch) => (batch === 0 ? first : published),
   );
+
+// Fails when a retired failure that ran on a value the agent's view masks is matched by that view:
+// masked values read alike, so a pass on another value excused it, or the schema judged the mask.
+const sessionIdPattern = {
+  ...schemas,
+  input: {
+    ...schemas.input,
+    properties: {
+      ...schemas.input.properties,
+      session_id: { type: "string", pattern: "^[0-9]+$" },
+    },
+  },
+};
+it.each([
+  ["no bound", schemas],
+  ["an id pattern", sessionIdPattern],
+])("matches no retired failure by an input its view masks, under %s", async (_name, bound) => {
+  const masked = (session_id: string) => JSON.stringify(withPassing(byId(session_id), 3));
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "by-id": siteRefused } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": masked("40711") },
+      { "src/tool.ts": `${toolSource}void "fixed";\n`, "test/cases.json": masked("40712") },
+    ],
+    () => bound,
+    undefined,
+    portableMintProjection(["40711", "40712"]),
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "by-id", lastVerdict: "fail", clearedBy: expect.anything() }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+  expect(record.retired[0]).not.toHaveProperty("outsideSchema");
+});
 
 // A failure whose input the published schema now refuses tests an input the tool no longer
 // claims. The host reads that from the schema itself, so no relabelled case is involved.

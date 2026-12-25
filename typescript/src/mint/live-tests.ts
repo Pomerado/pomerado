@@ -992,6 +992,11 @@ export interface LiveTestRecord {
   readonly start?: LiveTestStart;
   /** The case as it ran, so a result outlives the case's removal or edit. */
   readonly input?: Input;
+  /**
+   * The case ran on its input as its cases file holds it, which `input` shows screened
+   * (`runInput`), so no other result is matched to it by `input`.
+   */
+  readonly screenedInput?: true;
   readonly purpose?: string;
   readonly expect?: LiveTestExpectation;
   readonly nextPage?: true;
@@ -1058,6 +1063,7 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   input: Schema.optionalWith(Schema.Record({ key: Schema.String, value: Schema.Unknown }), {
     exact: true,
   }),
+  screenedInput: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   purpose: Schema.optionalWith(Schema.String, { exact: true }),
   expect: Schema.optionalWith(LiveTestExpectation, { exact: true }),
   nextPage: Schema.optionalWith(Schema.Literal(true), { exact: true }),
@@ -1403,12 +1409,17 @@ const retiredViews = (
       current.get(record.id) !== record.caseDigest,
   );
   const outside = publishedInputCheck(inputSchema);
-  // What a current case runs and expects, for the cases that pass on the published source.
+  // What a current case runs and expects, for the cases that pass on the published source. One
+  // that runs on a value its screened input masks is left out, as is a result that ran on one
+  // (`screenedInput`): what they show is not what they ran.
   const runs = (input: unknown, expect: unknown, nextPage: boolean) =>
     canonical([input, expect, nextPage]);
+  const shownAsRun = (record: LiveTestRecord) =>
+    record.screenedInput === true ? undefined : record.input;
   const passing = file.cases.flatMap((testCase) => {
     const record = records.get(testCase.id);
     return record !== undefined &&
+      runInput(testCase) === testCase.input &&
       caseStatus(testCase, record, sourceDigest, file.resultsList) === "pass"
       ? [
           {
@@ -1429,12 +1440,13 @@ const retiredViews = (
    * on the published source, which is flaky or unfixed.
    */
   const excusedBy = (record: LiveTestRecord) => {
-    if (record.sourceDigest === sourceDigest || record.input === undefined) return undefined;
-    const ran = runs(record.input, record.expect, record.nextPage === true);
+    const ranInput = shownAsRun(record);
+    if (record.sourceDigest === sourceDigest || ranInput === undefined) return undefined;
+    const ran = runs(ranInput, record.expect, record.nextPage === true);
     const same = passing.find((entry) => entry.runs === ran);
     if (same !== undefined || record.expect === undefined) return same?.id;
     const { expect: expectation } = record;
-    const input = canonical([record.input, record.nextPage === true]);
+    const input = canonical([ranInput, record.nextPage === true]);
     return passing.find(
       (entry) => entry.input === input && refusalSatisfies(expectation, entry.record),
     )?.id;
@@ -1446,8 +1458,9 @@ const retiredViews = (
    * the new expectation.
    */
   const changedExpectationBy = (record: LiveTestRecord) => {
-    if (record.input === undefined || record.expect === undefined) return undefined;
-    const input = canonical([record.input, record.nextPage === true]);
+    const ranInput = shownAsRun(record);
+    if (ranInput === undefined || record.expect === undefined) return undefined;
+    const input = canonical([ranInput, record.nextPage === true]);
     return passing.find((entry) => entry.input === input && entry.expect !== record.expect);
   };
   return [
@@ -1469,10 +1482,9 @@ const retiredViews = (
     // A failure the site's block caused, or one the host's own rerun passed, counts neither way.
     const failed =
       record.verdict === "fail" && record.siteBlocked !== true && record.hostRetried !== true;
+    const ranInput = shownAsRun(record);
     const bound =
-      failed && record.input !== undefined && outside !== undefined
-        ? outside(record.input)
-        : undefined;
+      failed && ranInput !== undefined && outside !== undefined ? outside(ranInput) : undefined;
     const excuse = failed && bound === undefined ? excusedBy(record) : undefined;
     const counts = failed && bound === undefined && excuse === undefined;
     const lead = counts ? changedExpectationBy(record) : undefined;
