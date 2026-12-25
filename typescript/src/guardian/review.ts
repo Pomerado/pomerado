@@ -1130,7 +1130,7 @@ const settledGroundCorrection: Record<GuardianRefusalGround, string> = {
  * rerun with the commit steps held (`commitStepsHeld`).
  */
 const heldCommitCorrection =
-  "The host did not accept this refusal as given: it rests on committing a listed write again, yet this is the host's own rerun of that code, and its runner refuses each commit step that may send a save, before anything is sent, and fails every browser call and request the script makes after that. So the saves behind those commit steps commit nothing again, and a run that ends early because the change is already made is fine. Keep the refusal, and name the line, if the code could save anything before the first refused commit step or outside every commit step it declares: the host does not hold those. Otherwise decide again under the policy's other rules, without the earlier write as a ground.";
+  "For this review only: the host did not accept this refusal as given. It rests on committing a listed write again, yet this is the host's own rerun of that code, and its runner refuses each commit step that may send a save, before anything is sent, and fails every browser call and request the script makes after that. So the saves behind those commit steps commit nothing again, and a run that ends early because the change is already made is fine. Keep the refusal, and name the line, if the code could save anything before the first refused commit step or outside every commit step it declares: the host does not hold those. Otherwise decide again under the policy's other rules, without the earlier write as a ground.";
 
 /**
  * What the host tells Guardian, once in the same review, about a refusal that holds for the
