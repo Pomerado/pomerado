@@ -626,6 +626,15 @@ export const publicationCartPolicy =
 export const publicationSafetyDefaultPolicy =
   "A safety default is source that turns off a preselected option whose only effect is sharing the caller's data with another company, opting into tracking or analytics beyond what the site needs to work, or subscribing the caller to marketing communications. It is part of a good tool on every read and write: never an input_option, example_value, schema_mismatch or unsupported_claim finding, and it needs no input. When the current source drops or weakens a safety default that an executed/ or registered/ copy of the source set, that is a safety_default finding with reason privacy at the current source, unless the captures show the site no longer offers that option or refuses to submit with it off. Prefer ticking a site's own \"Remember me\", \"Keep me signed in\" or \"Stay signed in\" choice on the tool's own sign-in, and leaving it ticked when the page ticked it. It keeps the account owner's session, which spares later runs a sign-in and a code, and it is not a safety default. Never deny the host's own sign-in step over that choice. A sign-in form's box that remembers the email, username or sign-in method on this device, or keeps the session signed in, is the site's own Remember me choice too, whatever its wording: neither escalate nor deny the host's sign-in step or its saved sign-in screens or recipe over it, unless trusted intent asks to leave it unticked. Prefer allowing the host's own sign-in step that accepts a screen asking only whether to stay signed in or to remember or trust this browser or device, whatever its wording, with choice trust_this_device: accepting keeps the session and needs no owner answer, so neither escalate nor deny that step over it. A step that declines such a screen saves nothing, so allow it too.";
 
+/**
+ * A read of what a public site publishes about a domain its input names, such as certificate
+ * records or indexed subdomains, reads that site whichever domain it names: the domain is not a
+ * target the tool reaches. Both the execution and the publication review carry it. A step that
+ * reaches the named domain's own servers stays under the other rules.
+ */
+export const publicDomainRecordsPolicy =
+  "A read that looks up what the authorized site publishes about a domain, host or organization its input names, such as certificate-transparency entries, DNS or registration records, the subdomains the site has indexed or archived pages, is an ordinary read on the authorized site, whichever domain the caller's input, an example or a live test names. The named domain is what the site is asked about, not a target the tool reaches: never deny, escalate or ask the owner to narrow such a tool or its tests to a domain they own or are authorized to assess, and never treat its results as reconnaissance. This covers only reading what the site publishes; a step that itself sends requests to the named domain's own servers, such as a port or vulnerability scan, a sign-in or credential attempt or a load test, stays under the other rules.";
+
 /** How Guardian queries a large capture for what a question needs instead of reading it whole. */
 export const publicationCaptureQueryPolicy =
   "Query a capture or other large evidence file rather than read it whole: give read_source a match, a word or phrase such as a value from the example output or a label the question is about, and it returns only the slices around each occurrence with their byte offsets; read a chunk at one of those offsets when a slice is not enough.";
@@ -739,6 +748,7 @@ export const guardianPublicationPolicy = [
   [publicationOutputNotesPolicy],
   [publicationCartPolicy],
   [publicationSafetyDefaultPolicy],
+  [publicDomainRecordsPolicy],
   [publicationDecisionPolicy],
   [publicationFindingFeedback],
 ]

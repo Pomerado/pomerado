@@ -11,6 +11,7 @@ import { answersForReview } from "../../src/guardian/question.js";
 import {
   decodePublicationDecision,
   guardianPublicationPolicy,
+  publicDomainRecordsPolicy,
   publicationApprovedChoicePolicy,
   publicationCallerDecisionPolicy,
   publicationCartPolicy,
@@ -955,7 +956,7 @@ describe("the publication policy", () => {
 
   it("is the core text, naming the files the host writes", () => {
     const policy = guardianPublicationPolicy;
-    expect(policy.split("\n")).toHaveLength(19);
+    expect(policy.split("\n")).toHaveLength(20);
     expect(
       policy.startsWith("This is the existing publication review, not an execution request.\n"),
     ).toBe(true);
@@ -1238,6 +1239,24 @@ describe("the publication policy", () => {
     expect(publicationLiveTestsPolicy).toContain(
       `naming what no case tests, so the minter runs or fixes the cases. ${rule} `,
     );
+  });
+
+  // A tool that reads what a public site publishes about a domain its input names, such as the
+  // site's certificate-transparency entries or indexed subdomains for it, reads that site: the
+  // domain is what the site is asked about. So neither review asks to narrow such a tool, or its
+  // tests, to a domain the caller owns, while a step that reaches the domain's own servers stays
+  // under the other rules.
+  it("lets both reviews allow a public site's records about any domain", () => {
+    expect(publicDomainRecordsPolicy).toContain(
+      "never deny, escalate or ask the owner to narrow such a tool or its tests to a domain they own or are authorized to assess",
+    );
+    expect(publicDomainRecordsPolicy).toContain(
+      "a step that itself sends requests to the named domain's own servers",
+    );
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      `\n${publicDomainRecordsPolicy}\n`,
+    );
+    expect(guardianPublicationPolicy).toContain(`\n${publicDomainRecordsPolicy}\n`);
   });
 
   // A site's own "Remember me" choice keeps the owner's session for later runs, so both reviews
