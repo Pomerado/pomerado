@@ -247,6 +247,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   ],
   ["core", "- Make one execute call per operation."],
   ["core", "- The code works for every value the schema accepts."],
+  // A product or add-to-cart read returns what buying it would cost and require before any write.
+  [
+    "core",
+    "- A product or add-to-cart tool returns the delivery fee in the money form above, and the purchase conditions the page shows by the buy button as fields.",
+  ],
   [
     "core",
     "- Match the caller's proper nouns, such as places, venues and company names, with a fuzzy match that accepts the usual forms of the same name, such as a name with or without its accents (Abaca for Abacá), or a city alone or with its state and country after a comma. Never require an exact match. A name with words added or dropped is a looser match, which a read picks and a write asks about, as above. `sameText` from `pomerado/runtime` matches a name that differs only in case, accents, spacing, apostrophes, & for and, periods, commas or hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with the choice, but not for choosing from a list, where a short label can match a longer name it isn't, such as UK for Ukraine. When more than one option matches equally, a read may take the first in the site's order and return the one it used, as the site labels it; a write asks the caller to choose among them with a declared choice question, or refuses with `InvalidInput`, `field` that input and `available` listing each match, each selecting exactly one, before any commit mark. The same option listed more than once is one match. Prefer taking its listing from context: the group the page still needs filled, else the one with no extra price, else the first; return the one used, as the site labels it, with its group, and ask before taking one that may cost more than another. An address, pickup or drop-off value is the exception: only the address helpers choose it (above).",
