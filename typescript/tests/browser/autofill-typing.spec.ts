@@ -669,7 +669,7 @@ const fillMovingIn = async (page: Page, swap: boolean) => {
     const panel = document.getElementById("panel");
     const back = document.getElementById("back");
     if (panel === null || back === null) throw new Error("Fixture screen missing");
-    const moving = panel.animate([{ transform: "translateX(80px)" }, { transform: "none" }], 1_500);
+    const moving = panel.animate([{ transform: "translateX(80px)" }, { transform: "none" }], 3_000);
     panel.addEventListener("focusin", () => {
       if (moving.playState === "running") back.focus();
     });

@@ -1340,7 +1340,7 @@ ${
     const until = Date.now() + 5000;
     const handle = await field.elementHandle({ timeout: 5000 });
     try {
-      for (const state of ["editable", "stable"])
+      for (const state of ["visible", "editable", "stable"])
         await handle.waitForElementState(state, { timeout: Math.max(1, until - Date.now()) });
     } finally {
       await handle.dispose().catch(() => undefined);
@@ -1348,8 +1348,8 @@ ${
   };
   if (activeTag !== null && (await ready().then(() => true, () => false))) {
     await takeFocus().catch(() => undefined);
-    if (emptied !== null && (await holding(emptied))) return notEmptied;
-    if ((await look(true)) === null) activeTag = null;
+    if (emptied !== null && (await holding(emptied).catch(() => false))) return notEmptied;
+    if ((await look(true).catch(() => activeTag)) === null) activeTag = null;
   }
   // The row's other boxes, each bound as the first was, but whether or not it holds the focus.
   if (activeTag === null)
