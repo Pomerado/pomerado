@@ -3420,6 +3420,15 @@ export interface MintDependencies {
    */
   readonly siteMoveUnsupported?: true;
   /**
+   * Why the host can't move this build to `origin` now, in plain words for the minter, or
+   * undefined when it may: `applyTaskUpdate` would refuse that `site` change. The harness asks
+   * when the minter proposes the change, before the host asks for the caller's confirmation or
+   * Guardian reviews it, and refuses it as `site_move_refused` with that reason, so the build goes
+   * on on its current site. The reason reaches the minter unscreened, so it holds no caller or
+   * private value. Absent, a `site` change is confirmed and reviewed as before.
+   */
+  readonly siteMoveRefusal?: (origin: string) => string | undefined;
+  /**
    * The host can't switch this build's login to another now: `applyTaskUpdate` would refuse a
    * `login` `different_login` change. The harness reads it at each update review, which reads it
    * as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new build the minter
