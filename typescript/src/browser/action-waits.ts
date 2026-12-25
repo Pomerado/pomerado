@@ -687,7 +687,7 @@ const waitForReady = async (target, options = {}) => {
   try {
     progress.begin();
     // deadline, a Date.now() time such as the call's own, bounds the wait wherever the action left it.
-    const until = Math.min(begun + timeout, options.deadline ?? Infinity);
+    let until = Math.min(begun + timeout, options.deadline ?? Infinity);
     let box;
     let readySince;
     let quietBefore = false;
@@ -780,6 +780,7 @@ const waitForReady = async (target, options = {}) => {
       const threw = [...ownErrors].map(([name, error]) => ", " + name + ' last threw "' + outcomeWaitClean(String(error), 200) + '"');
       const said = readyWaitSaid(state.blockers, state.details, state.visible) + threw.join("");
       const reasonOf = (fallback) => (state.blockers[0] === "ambiguous" ? "ready_ambiguous" : fallback);
+      if (now >= until) until += progress.heldMore(until);
       if (now >= until) {
         const reason = reasonOf("ready_timeout");
         const failure = readyWaitFailure(reason, " after " + Math.round(Math.max(0, until - begun)) + " ms: " + said + "; " + progress.describe(),

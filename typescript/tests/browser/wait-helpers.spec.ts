@@ -100,6 +100,46 @@ test("an answer already on the page returns at the first look, with no second lo
   expect(answer.report?.[0]?.summary).toMatch(/^waitForOutcome: "results" showed after \d+ ms \(1 look\); /u);
 });
 
+// A host held the page for work of its own from 0.1 s to 2.5 s of a call whose 1 s wait's element
+// shows at 2.6 s: each wait goes on for the time held, and takes what it used of it from the call's
+// extra time.
+for (const [name, wait] of [
+  ["waitForOutcome", "waitForOutcome({ shown: go }, options)"],
+  ["waitForReady", "waitForReady(go, { ...options, stableMs: 100 })"],
+  ["waitForValues", "waitForValues({ label: go }, { ...options, stableMs: 100 })"],
+] as const)
+  test(`${name} goes on for the time the host held the page, within the call's extra time`, async ({ page }) => {
+    await page.setContent(`<button type="button" id="go" hidden>Go</button>`);
+    const answer = await call(
+      page,
+      `
+      const held = { total: 0, since: undefined };
+      const host = { execution: "run-1", end: Date.now() + 10000, extra: 0, limits: { callExtraMs: 30000, executionExtraMs: 60000, callEndMarginMs: 2000 } };
+      globalThis.__pomeradoPageReady = { held, spent: new Map(), store: { getStore: () => host } };
+      const timers = [
+        setTimeout(() => { held.since = Date.now(); }, 100),
+        setTimeout(() => { held.total += Date.now() - held.since; held.since = undefined; }, 2500),
+        setTimeout(() => page.evaluate(() => { document.querySelector("#go").hidden = false; }).catch(() => {}), 2600),
+      ];
+      const go = page.locator("#go");
+      const options = { timeout: 1000, noProgressMs: 1000 };
+      const started = Date.now();
+      try {
+        await ${wait};
+        return { ms: Date.now() - started, extra: host.extra, spent: globalThis.__pomeradoPageReady.spent.get("run-1") };
+      } finally {
+        timers.forEach(clearTimeout);
+        delete globalThis.__pomeradoPageReady;
+      }
+    `,
+    );
+    expect(answer.error).toBeUndefined();
+    const { ms, extra, spent } = answer.result as { ms: number; extra: number; spent: number };
+    expect(extra).toBeGreaterThan(1000);
+    expect(extra).toBeLessThanOrEqual(ms - 1000);
+    expect(spent).toBe(extra);
+  });
+
 // A cancel whose page shows the site's in-between banner after `workingMs`, then its final one
 // after `doneMs` (never when null).
 const cancelPage = (page: Page, workingMs: number, doneMs: number | null) =>
