@@ -694,12 +694,13 @@ strict as the rules here say. `missing`, `skipped_items` and a listed part's nul
 rules here on unread, always-null and unfilled fields. Prefer fixing the read behind a `read`
 entry the build sees, as for a failing case.
 
-**Optional extras.** A part the output returns only once the site has it ready, such as a file or
-drawing link the site prepares on request, never holds back the values the call needs: read and
-check those first, then wait for the part with its own `timeout`, at most half of `remainingMs()`.
-When the site still shows it being prepared at that limit, list the part in `missing` (Partial
-results) with `cause` `site` and a reason saying it was not ready, and return the rest; never put a
-made-up link or value in its place.
+**Optional extras.** A part the output returns only when the site has it ready never holds back the
+values the call needs: read and check those first, then wait for the part within the budgets
+below, ending by its call's own end (the wait's `deadline`) so the call still returns the rest.
+When the site's own sign that it is still preparing the part, which the code names, shows at that
+limit, list the part in `missing` (Partial results) with `cause` `site` and a reason saying it was
+not ready; any other failure of the part follows Partial results. Never put a made-up link or value
+in its place.
 
 **List items.** In a list the output returns, such as search results, orders or listings, an
 item's identity is its name, id or link, and stays required. Type each of its other fields that a
