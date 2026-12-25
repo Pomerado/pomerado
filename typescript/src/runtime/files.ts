@@ -317,6 +317,12 @@ export interface FileChannel {
   readonly screenshot?: (
     request: ScreenshotTarget & { readonly timeoutMs: number },
   ) => Effect.Effect<FileObject, FileRefused>;
+  /**
+   * The host's per-file cap in bytes (`FileLimits.fileBytes`), past which `files.fetch` stops
+   * reading an answer, which `collect` then refuses as it refuses any download over the cap.
+   * Optional: without it, `files.fetch` reads the whole answer first.
+   */
+  readonly fileBytes?: number;
 }
 
 /** The context's `files`: what an operation's script calls. */
@@ -385,8 +391,9 @@ export interface ScriptFiles {
    * on one that lets the page read it; when the request fails, the address is asked once more with
    * cookies for the page's own site only, so another site's public link loads. It waits up to
    * `timeoutMs` (30 s by default). An answer other than 2xx, a web page sent without `attachment`,
-   * or an address the page cannot read throws an `OperationFailure` that says which; so does a file
-   * `collect` would refuse.
+   * an address the page cannot read, or a file whose transfer was cut off or did not finish in time
+   * throws an `OperationFailure` that says which; so does a file `collect` would refuse, and an
+   * answer over the host's per-file cap fails as soon as its bytes pass the cap.
    */
   readonly fetch: (url: string, options?: { readonly timeoutMs?: number }) => Promise<FileObject>;
   /**
