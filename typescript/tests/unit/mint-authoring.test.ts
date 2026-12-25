@@ -1071,6 +1071,23 @@ it("has a write's last question before a commit that pays pass order, in any cha
 });
 
 /*
+ * A tool said a rate was not a members-only price because the rate's label said so, while the
+ * site's own data flagged it as one, and its change request had asked for the label. Another
+ * gave every statement the currency of the site's country, though the site's data named each
+ * statement's. The core skill has a tool return the field the site's data holds for a fact, and
+ * the publication review finds a fact inferred where such a field holds it.
+ */
+it("has a tool return the site's own field for a fact, never one inferred from display text", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  expect((texts.get("core") ?? "").replace(/\s+/g, " ")).toContain(
+    "- When the site's own data has a field for a fact, return that field's value, never one inferred from display text or context, and give display text only as display text. When the request or a requested change conflicts with that field, still return that field's value, and ask the owner with `request_input` or say so in `finish_build` coverage.",
+  );
+  expect(publicationOutputPolicy).toContain(
+    "Inferred fact: an output fact the source infers from display text or context instead of reading the field of the site's own data that the captures clearly show holds it. Display text returned as display text is not this finding. A value read as the page shows it is not inferred, and a borderline case is a follow-up to name in the rationale, not a finding.",
+  );
+});
+
+/*
  * A checkout's final confirm folded each line's quantity into its name, passed the line total as
  * the price each, and listed its fees and tip as items. The writes and caller-input skills name
  * the order's own fields for those, and the cart skill suggests the same parts for a checkout's
