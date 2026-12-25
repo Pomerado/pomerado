@@ -1870,7 +1870,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * Guardian refused an execution with a refusal it did not mark `correctable`, or refused a
        * publication for a reason no correction gets past, in this attempt. A publication denial
-       * that names a correction is not one, nor is a correctable execution refusal.
+       * that names a correction is not one, nor is a correctable execution refusal or a
+       * publication escalation that asks the owner a question.
        */
       let guardianRefused = recovered?.guardianRefused === true;
       /**
@@ -2436,13 +2437,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         review: Review,
       ) =>
         Effect.gen(function* () {
+          const { ownerQuestion: asked, ...kept } = review;
           const rationale = yield* screenRationale(review.rationale);
+          // A question its screen could not clear is not asked: the denial's own reply stands.
+          const ownerQuestion =
+            asked === undefined
+              ? undefined
+              : yield* screenMintText(dependencies, asked).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                );
           return {
-            ...review,
+            ...kept,
             rationale,
-            ...(review.ownerQuestion === undefined
-              ? {}
-              : { ownerQuestion: yield* screenRationale(review.ownerQuestion) }),
+            ...(ownerQuestion === undefined ? {} : { ownerQuestion }),
             ...(review.findings === undefined
               ? {}
               : { findings: yield* minterFindings(review.findings) }),
@@ -9000,9 +9007,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         : "Publication diagnostic unavailable.",
                     repeatableRead: repeatableRead || error.rerunBeforeSave === true,
                   },
-                  (review?.ownerQuestion !== undefined
-                    ? `Not published yet: Guardian needs the owner's answer to this question first: ${review.ownerQuestion} Ask the owner with request_input, then call finish_build again.`
-                    : error.code === "ReviewDenied" && error.review?.reason === "evidence"
+                  (review?.ownerQuestion === undefined
+                    ? ""
+                    : `Guardian needs the owner's answer to this question: ${review.ownerQuestion} Ask the owner with request_input before you call finish_build again. `) +
+                    (error.code === "ReviewDenied" && error.review?.reason === "evidence"
                     ? "Not published yet: Guardian needs more evidence to judge this publication, and the rationale names each missing item. Gather each one within your authority, such as running the live tests or cases it names so their results reach the test record, or exploring the site's own controls for a capture it names, and fix every finding, then call finish_build again. A retired failure in publication/tests.json clears only by a way its clearedBy lists: running the same cases again on the same source clears none. Missing evidence is not a refusal and never a reason for a policy block. The existing example and result remain recorded." +
                       findingAnswerInstruction
                     : error.code === "ReviewDenied" && error.review !== undefined

@@ -1734,10 +1734,10 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   outage, and Guardian finding the build's evidence contradicts a report that the site is at
  *   fault hands it back to the build to keep working, once in the attempt.
  * - `policy`: Guardian refused an execution with refusal `final`, or refused a publication for a
- *   reason no correction gets past (`publicationRefusalUnfixable`), in this attempt, and nothing
- *   within authority gets past it. An execution refusal Guardian marked `correctable` is never one,
- *   except its denial of the latest read step when a site gap just went back as `own_rule_refused`
- *   and nothing ran since.
+ *   reason no correction gets past (`publicationRefusalUnfixable`) without asking the owner a
+ *   question, in this attempt, and nothing within authority gets past it. An execution refusal
+ *   Guardian marked `correctable` is never one, except its denial of the latest read step when a
+ *   site gap just went back as `own_rule_refused` and nothing ran since.
  * - `owner_declined`: the owner explicitly said no to a step the build needs: a confirm question
  *   answered no, or a login request declined. A new build's first report that stands only on a no
  *   to the minter's own plain confirm goes back once (`owner_declined_step`). A build's first
