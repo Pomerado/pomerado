@@ -1,6 +1,6 @@
 <h1 align="center"><a href="https://pomerado.ai">Pomerado</a></h1>
 
-<p align="center">Turn websites into MCP integrations your agent can rely on.</p>
+<p align="center">Turn any website into an API or MCP server your agent can rely on.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="License MIT"></a>
@@ -171,6 +171,12 @@ This repository is the complete Pomerado core, released under the MIT license. E
 - Access control over who can use each integration
 - A managed browser fleet that handles bot protection
 - Breakage detection that notices when a site changes and repairs the integration automatically
+
+Cloud also has [ready-made integrations](https://pomerado.ai/marketplace), each with its own API and MCP server, so you may not need to build one.
+
+- Travel and dining: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [OpenTable](https://pomerado.ai/marketplace/opentable), [Resy](https://pomerado.ai/marketplace/resy)
+- Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Walmart](https://pomerado.ai/marketplace/walmart), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
+- Work and shipping: [LinkedIn](https://pomerado.ai/marketplace/linkedin), [GitHub](https://pomerado.ai/marketplace/github), [QuickBooks Online](https://pomerado.ai/marketplace/qbo-intuit), [FedEx](https://pomerado.ai/marketplace/fedex), [UPS](https://pomerado.ai/marketplace/ups), [USPS](https://pomerado.ai/marketplace/usps)
 
 ## Documentation for humans and agents
 
