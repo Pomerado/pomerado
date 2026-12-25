@@ -22,7 +22,7 @@ import type { FieldFill } from "../../src/runtime/output-lint.js";
 import { validateAnswer } from "../../src/runtime/input-request.js";
 import { resultHardCapBytes } from "../../src/mint/result-digest.js";
 import { makeMintContinuationFixture, readAllow } from "../support/mint-fixtures.js";
-import { portableJobSession } from "../support/portable-mint.js";
+import { portableJobSession, portableMintProjection } from "../support/portable-mint.js";
 
 // A read signed out designs its own live test cases, runs them as batches and reads every result;
 // publication review gets the host's own record of them. These drive the minter's live_tests tool
@@ -677,6 +677,24 @@ it("tells the agent when the host could not read the schemas its verdicts and ne
   const ran = resultOf(f.requests[1], "run");
   expect(ran["status"]).toBe("ran");
   expect(ran).toHaveProperty("schemaProblem");
+});
+
+// Fails when a batch runs the agent's screened view of its cases: a value the host's projection
+// masks, such as one under a credential-like key, reached the tool masked and every case failed.
+it("runs each case on the value its file names while the agent's view of it stays screened", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) => [call("live_tests", runAll, "run")][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), projection: portableMintProjection(["40711"]) },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  const byId = { id: "by-id", purpose: "One record by its id.", input: { query: "lamp", session_id: "40711" }, expect: "result" };
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify({ cases: [byId] }) });
+  await f.run();
+  expect(batches[0]?.cases.map((testCase) => testCase.input)).toEqual([byId.input]);
+  expect(resultOf(f.requests[1], "run")).toMatchObject({ status: "ran" });
+  expect(JSON.stringify(f.requests[1]?.input)).not.toContain("40711");
 });
 
 // Fails when the source digest follows the host runtime's relative import out of the workspace:

@@ -6322,6 +6322,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           return Either.left(`${liveTestCasesPath} could not be read.`);
         }
       });
+      /**
+       * Each case's input by id as the cases file holds it, read from the workspace itself. The agent
+       * reads the file screened (`readCasesFile`), which masks a value under a credential-like key
+       * such as `session_id`, so a batch runs each case on the value it names here, while what the
+       * agent, Guardian and the record see stays screened. None when the file cannot be read.
+       */
+      const writtenCaseInputs = Effect.promise(async () => {
+        try {
+          const content = await dependencies.workspace.readFile?.({ path: liveTestCasesPath });
+          const text = typeof content === "string" ? content : new TextDecoder().decode(content);
+          const read = decodeCasesFile(text);
+          if (Either.isLeft(read)) return new Map<string, LiveTestCase["input"]>();
+          return new Map(read.right.cases.map((testCase) => [testCase.id, testCase.input] as const));
+        } catch {
+          return new Map<string, LiveTestCase["input"]>();
+        }
+      });
       /** Schemas the host read, by entrypoint and source digest, so one source is read once. */
       const liveTestSchemas = new Map<string, { readonly input: unknown; readonly output: unknown }>();
       /**
@@ -6791,6 +6808,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             })
             .map((testCase) => testCase.id);
           const selected = named.filter((testCase) => !carried.includes(testCase.id));
+          const written = yield* writtenCaseInputs;
+          const runInput = (testCase: LiveTestCase) => written.get(testCase.id) ?? testCase.input;
           const carriedView =
             carried.length === 0
               ? {}
@@ -6818,7 +6837,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             sourceDigest: digest,
             cases: selected.map((testCase) => ({
               id: testCase.id,
-              input: testCase.input,
+              input: runInput(testCase),
               ...(testCase.next_page === true && cursor !== undefined ? { nextPage: cursor } : {}),
               // Only a refusal the case expects passes, and a signed-in read runs no input past
               // its bound (`signedInTestInputLimit`).
@@ -7148,7 +7167,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               sourceDigest === digest &&
               judged.verdict === "fail" &&
               !hostRetriedCases.has(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`) &&
-              host.retriesFailure?.({ input: testCase.input }) === true,
+              host.retriesFailure?.({ input: runInput(testCase) }) === true,
           );
           for (const { testCase } of retried)
             hostRetriedCases.add(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`);
