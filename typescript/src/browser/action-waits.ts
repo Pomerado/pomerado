@@ -687,7 +687,7 @@ const waitForReady = async (target, options = {}) => {
   try {
     progress.begin();
     // deadline, a Date.now() time such as the call's own, bounds the wait wherever the action left it.
-    const until = Math.min(begun + timeout, options.deadline ?? Infinity);
+    let until = Math.min(begun + timeout, options.deadline ?? Infinity);
     let box;
     let readySince;
     let quietBefore = false;
@@ -753,6 +753,7 @@ const waitForReady = async (target, options = {}) => {
         state = { blockers: ["absent"] };
       }
       const now = Date.now();
+      if (now >= until) until += progress.heldMore(until);
       if (state.box !== undefined && box !== undefined && state.box !== box) state.blockers.push("moving");
       box = state.box;
       for (const blocker of state.blockers) waitedFor.add(blocker);
