@@ -26,7 +26,9 @@ export type { PlaywrightLibrary };
 
 /**
  * A running Chromium reached through its DevTools websocket, such as one started with
- * `--remote-debugging-port` or a cloud browser's CDP URL.
+ * `--remote-debugging-port` or a cloud browser's CDP URL. The executor leaves each `alert`,
+ * `confirm` and `prompt` in the browser's own context open for the host or a script's own listener
+ * to answer, and accepts a `beforeunload` no listener takes.
  */
 export interface PlaywrightCdpAttach {
   /** The websocket URL. The executor connects to it once, so a URL that works once will do. */

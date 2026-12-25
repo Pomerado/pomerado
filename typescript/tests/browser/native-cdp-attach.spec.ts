@@ -120,6 +120,27 @@ test("CDP attach drives the page its target id names", async () => {
   }
 });
 
+test("CDP attach leaves a native dialog open for the browser's owner to answer", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const shown = browser.page.waitForEvent("dialog");
+    const confirmed = await native(
+      async () => {
+        const answer = browser.page.evaluate(() => confirm("Delete it?"));
+        const dialog = await shown;
+        // Playwright answers a dialog no listener takes within milliseconds.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await dialog.accept();
+        return await answer;
+      },
+      { cdp: { url: browser.url }, library: "patchright" },
+    );
+    expect(confirmed).toBe(true);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a warm spare worker attaches the next executor to that executor's own browser", async () => {
   const first = await devtoolsBrowser();
   const second = await devtoolsBrowser();
