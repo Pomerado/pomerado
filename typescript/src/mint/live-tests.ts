@@ -103,8 +103,9 @@ export const LiveTestCase = Schema.Struct({
    */
   noMatch: Schema.optionalWith(Schema.Boolean, { exact: true }),
   /**
-   * Why the case's output may leave out over a quarter of the items it read (`judgeSkippedItems`),
-   * such as a page whose items mostly have no name, id or link.
+   * Why the case's output may leave out the items `judgeSkippedItems` fails it for, such as a page
+   * whose items mostly have no name, id or link. Like `purpose`, it leaves the case's digest
+   * unchanged; a rerun that passes with it replaces that failure (`skippedItems`).
    */
   skipped_note: Schema.optionalWith(Text, { exact: true }),
 });
@@ -549,6 +550,8 @@ export interface JudgedCase {
   readonly refusal?: { readonly field?: string; readonly available?: readonly RefusalValue[] };
   /** The output the verdict judged, for an excerpt; absent when the run returned none. */
   readonly output?: unknown;
+  /** `judgeSkippedItems` failed the case. */
+  readonly skippedItems?: true;
 }
 
 /** The lists an output holds: its own top-level arrays, or itself when it is one. */
@@ -906,19 +909,12 @@ export const judgeCase = (
   }
 };
 
-/** The records an output's lists hold, at any depth. */
-const recordsIn = (value: unknown): number =>
-  Array.isArray(value)
-    ? value.reduce<number>((sum, item) => sum + (isRecord(item) ? 1 : 0) + recordsIn(item), 0)
-    : isRecord(value)
-      ? Object.values(value).reduce<number>((sum, child) => sum + recordsIn(child), 0)
-      : 0;
-
 /**
- * A passing case that expects results, failed when its output's top-level `skipped_items` is over
- * a quarter of the items the read read: those it skipped and those it kept, a list read's rows or
- * the records a details read's lists hold, apart from `missing`. A case whose `skipped_note` says
- * why passes. The harness judges its live test batches so, beside `judgeCase`.
+ * A passing case that expects results, failed when an output it judged left out items, by the
+ * output's top-level `skipped_items`: a list read's over a quarter of the items it read, those it
+ * skipped and the rows it kept, and a details read's any, since what it read is unknown. A
+ * next-page case is judged on both pages. A case whose `skipped_note` says why passes. The harness
+ * judges its live test batches so, beside `judgeCase`.
  */
 export const judgeSkippedItems = (
   testCase: Pick<LiveTestCase, "expect" | "skipped_note">,
@@ -926,31 +922,28 @@ export const judgeSkippedItems = (
   judged: JudgedCase,
   list: PrimaryList | undefined,
 ): JudgedCase => {
-  const output = isRecord(judged.output) ? judged.output : undefined;
-  const skipped = output?.["skipped_items"];
-  if (
-    output === undefined ||
-    judged.verdict !== "pass" ||
-    testCase.expect !== "result" ||
-    testCase.skipped_note !== undefined ||
-    typeof skipped !== "number" ||
-    !(skipped > 0)
-  )
-    return judged;
-  const kept =
-    list === undefined
-      ? Object.entries(output).reduce(
-          (sum, [key, value]) => (key === "missing" ? sum : sum + recordsIn(value)),
-          0,
-        )
-      : (rowsOf(output, list)?.length ?? 0);
-  if (skipped * 4 <= skipped + kept) return judged;
-  const page = run.outcome.status === "completed" && run.followUp !== undefined ? "Page 2: " : "";
-  return {
-    ...judged,
-    verdict: "fail",
-    detail: `${page}The tool left out ${skipped} items (skipped_items), over a quarter of those it read. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.`,
-  };
+  const noted = testCase.skipped_note !== undefined;
+  if (judged.verdict !== "pass" || testCase.expect !== "result" || noted) return judged;
+  const pages: readonly (readonly [string, unknown])[] =
+    run.outcome.status === "completed" && run.followUp !== undefined
+      ? [
+          ["Page 1: ", run.outcome.output],
+          ["Page 2: ", judged.output],
+        ]
+      : [["", judged.output]];
+  for (const [page, output] of pages) {
+    const skipped = isRecord(output) ? output["skipped_items"] : undefined;
+    if (typeof skipped !== "number" || !(skipped > 0)) continue;
+    const kept = list === undefined ? undefined : (rowsOf(output, list)?.length ?? 0);
+    if (kept !== undefined && skipped * 4 <= skipped + kept) continue;
+    return {
+      ...judged,
+      verdict: "fail",
+      skippedItems: true,
+      detail: `${page}The tool left out ${skipped} items (skipped_items)${kept === undefined ? "" : ", over a quarter of those it read"}. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.`,
+    };
+  }
+  return judged;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -982,19 +975,11 @@ export const runInput = (testCase: LiveTestCase) => testCase[writtenInput] ?? te
 
 /**
  * A digest of what a case runs and expects, so an edited case's earlier result is stale. Its
- * purpose is a description: rewording it leaves the result standing. Its `skipped_note` changes
- * what passes, so it joins the digest when set.
+ * purpose is a description: rewording it leaves the result standing.
  */
 export const caseDigest = (testCase: LiveTestCase) =>
   createHash("sha256")
-    .update(
-      canonical([
-        runInput(testCase),
-        testCase.expect,
-        testCase.next_page === true,
-        ...(testCase.skipped_note === undefined ? [] : [testCase.skipped_note]),
-      ]),
-    )
+    .update(canonical([runInput(testCase), testCase.expect, testCase.next_page === true]))
     .digest("hex")
     .slice(0, 16);
 
@@ -1089,6 +1074,8 @@ export interface LiveTestRecord {
    * such results; ones from before its sign-in tested another session.
    */
   readonly signedIn?: true;
+  /** `judgeSkippedItems` failed the case: a rerun that passes with a `skipped_note` replaces it. */
+  readonly skippedItems?: true;
 }
 
 export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
@@ -1135,6 +1122,7 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   blockedBatch: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   siteBlocked: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   signedIn: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+  skippedItems: Schema.optionalWith(Schema.Literal(true), { exact: true }),
 });
 
 /** The first few items of an output, as compact text, for an excerpt. */
@@ -1549,8 +1537,7 @@ const retiredViews = (
     const bound =
       failed && ranInput !== undefined && outside !== undefined ? outside(ranInput) : undefined;
     const excuse = failed && bound === undefined ? excusedBy(record) : undefined;
-    // So does one whose test, its input, expectation, next page and skipped_note, no case runs
-    // any longer.
+    // So does one whose test, its input, expectation and next page, no case runs any longer.
     const testRetired =
       failed &&
       bound === undefined &&
@@ -1749,7 +1736,7 @@ export const liveTestsEvidence = (options: {
       kind: "host_live_tests",
       note: nothing
         ? "Written by the host, never by the minter. The minter designed and ran no live test case, so beyond the example nothing was tested live."
-        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, also hostRetried when the host itself ran it again right after that batch, or siteBlocked when the site blocked or challenged a browser in the batch it failed in; hostRetried and siteBlocked count neither way), with their last result. A retired failure stops counting when the host marks it hostRetried, siteBlocked, testRetired or outsideSchema or names its excusedBy. testRetired means no case runs its input, expectation and next page, with its skipped_note, any longer. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
+        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, also hostRetried when the host itself ran it again right after that batch, or siteBlocked when the site blocked or challenged a browser in the batch it failed in; hostRetried and siteBlocked count neither way), with their last result. A retired failure stops counting when the host marks it hostRetried, siteBlocked, testRetired or outsideSchema or names its excusedBy. testRetired means no case runs its input, expectation and next page any longer. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
       ...(signedIn
         ? {
             signedIn: true,
