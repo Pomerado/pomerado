@@ -1088,15 +1088,15 @@ export const isKernelOperation = (
  * commit after the timeout counts, so a URL the click's own handler changed in place doesn't. A
  * page that doesn't commit by then leaves the click's own timeout, as before. A click, not a
  * trial, that timed out because another element took the pointer at its last look, its target
- * found, visible, enabled and stable, tries again for up to 10 s more, before the call's own limit,
- * while that cover keeps changing or the page keeps sending or answering requests: it stops once
- * the same cover has held for `timeoutDefaults.unchanged` with no request in flight. Playwright
- * blocks a press its target doesn't get, so trying again never clicks twice. A click still covered
- * then ends with its first timeout, which names the cover; one that fails otherwise ends with its
- * own error. Every other click is Playwright's own, with no wait added, and a `page` that isn't
- * Playwright's is left as it is. Each wrapper holds Playwright's own click, which the next call
- * wraps instead of a wrapper a call left behind. It is one line, so the call's code keeps its line
- * numbers.
+ * found, visible, enabled and stable, tries again a second at a time while a whole try fits in the
+ * next 10 s and before the call's own limit, and while that cover keeps changing or the page keeps
+ * sending or answering requests: it stops once the same cover has held for
+ * `timeoutDefaults.unchanged` with no request in flight. Playwright blocks a press its target
+ * doesn't get, so trying again never clicks twice. A click still covered then ends with its first
+ * timeout, which names the cover; one that fails otherwise ends with its own error. Every other
+ * click is Playwright's own, with no wait added, and a `page` that isn't Playwright's is left as it
+ * is. Each wrapper holds Playwright's own click, which the next call wraps instead of a wrapper a
+ * call left behind. It is one line, so the call's code keeps its line numbers.
  */
 const clickNavigationWait = String.raw`(until) => {
   if (typeof page === "undefined" || typeof page?.mainFrame !== "function" || typeof page.locator !== "function") return () => {};
@@ -1155,12 +1155,12 @@ const clickNavigationWait = String.raw`(until) => {
             } else if (hit !== cover) changedAt = Date.now();
             cover = hit;
             const left = ends - Date.now();
-            if (left <= 0 || (pending.size === 0 && Date.now() - changedAt >= ${timeoutDefaults.unchanged})) {
+            if (left < 1000 || (pending.size === 0 && Date.now() - changedAt >= ${timeoutDefaults.unchanged})) {
               timedOut.message = String(timedOut.message).replace(/^[^\n]*/u, (line) => line + " Covered by " + cover + ".");
               throw timedOut;
             }
             tries = [...args];
-            tries[at] = { ...args[at], timeout: Math.min(1000, left) };
+            tries[at] = { ...args[at], timeout: 1000 };
           }
         }
       } finally {

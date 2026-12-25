@@ -1095,9 +1095,10 @@ control or Escape and check it closed. When a pop-up you opened is still open a 
 Escape, prefer clicking a neutral spot outside it, such as the page or section heading, and check
 again, since many pickers close only on an outside click; if it still stays open, throw naming it
 rather than waiting longer. A click Playwright keeps reporting as intercepted by the
-same element is a page state, not slowness. When a pop-up other than those under Cookie banners
-covers the control, close it only with its own visible close control; if it has none, fail saying
-a pop-up blocked the page, never return no match. After an action that navigates or re-renders, wait
+same element is a page state, not slowness. When a pop-up the site opened on its own, other than
+those under Cookie banners, covers the control, close it only with its own visible close control;
+if it has none, fail saying a pop-up blocked the page, never return no match. After an action that
+navigates or re-renders, wait
 for the committed state
 (URL, selected value or header) before checking identity or reading. Use bounded retrying
 waits: re-check the condition until it holds or the budget ends, then throw `OperationFailure`
