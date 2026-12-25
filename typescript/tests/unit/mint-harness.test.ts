@@ -2996,13 +2996,14 @@ it("tells the agent to ask a rejected read-or-write question again, never to wit
 });
 
 // A reword came back as "reword the question, or withdraw it", and builders dropped questions the
-// owner needed to answer. Guardian's label now says whether a question is still needed.
+// owner needed to answer. Guardian's label now says whether a question is still needed. A second
+// reword that named no rule still dropped one, though it asked only for other words.
 it("tells the minter to ask a reworded question again unless Guardian found none needed", async () => {
   const responses: Record<string, unknown>[] = [];
   const asks = [
     { id: "account", label: "unclear" },
-    // The same question sent back again after its rewording, with no label.
-    { id: "account", label: undefined },
+    // The same question sent back again after its rewording, under a label that names no rule.
+    { id: "account", label: "other" },
     { id: "plan", label: "repeat" },
     { id: "region", label: undefined },
   ] as const;
@@ -3033,8 +3034,8 @@ it("tells the minter to ask a reworded question again unless Guardian found none
   );
   // A question that needs other words is asked again; one Guardian found unneeded is not.
   expect(responses[0]).toMatchObject({ questionNeeded: true });
-  // Sent back again with no label that says it is still needed, the minter goes on without it.
-  expect(responses[1]).toMatchObject({ questionNeeded: false });
+  // Sent back again under no rule, it is not dropped: the rationale says whether to ask it.
+  expect(responses[1]).not.toHaveProperty("questionNeeded");
   expect(responses[2]).toMatchObject({ questionNeeded: false });
   // An older reviewer gives no label, so the rationale alone says which.
   expect(responses[3]).not.toHaveProperty("questionNeeded");
