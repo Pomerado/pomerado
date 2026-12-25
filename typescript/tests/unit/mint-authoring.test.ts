@@ -1996,7 +1996,10 @@ it("has a tool read a filter's options before acting on one named after the call
 it("has a tool read a site's whole list of choices before refusing a value", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
-    'Read the whole list, or search within it where the site lets you, before matching the value or refusing it: every page, letter or section the site splits it into and whatever a "show more" hides, never only its first page or first 50 or 100 options.',
+    'Read the whole list, or search within it where the site lets you, before matching the value or refusing it: every page, letter or section the site splits it into and whatever a "show more" hides, never only its first page or first 50 or 100 options. Pass `field`, and `available`, every option the page offers as selectable, or the entries a search within the list showed,',
+  );
+  expect((texts.get("search") ?? "").replace(/\s+/g, " ")).toContain(
+    "take a string and match it against the choices this search's page offers.",
   );
 });
 

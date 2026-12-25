@@ -64,7 +64,8 @@ separately are both applied as given, even when they're far apart.
      before matching the value or refusing it: every page, letter or section the site splits it
      into and whatever a "show more" hides, never only its first page or first 50 or 100 options.
      Pass `field`, and `available`, every option
-     the page offers as selectable, each as the field's input schema takes it, whenever the page
+     the page offers as selectable, or the entries a search within the list showed, each as the
+     field's input schema takes it, whenever the page
      lists them, and `available: []` when it lists none, the refusal has no `kind` and its
      message doesn't start "Caller input error:".
      `available` lists only values the caller could send back unchanged in that field, each on
