@@ -403,7 +403,7 @@ export const Question = Schema.Union(
 export type Question = typeof Question.Type;
 
 /** An amount as the checkout shows it, in the order's currency, never a long number. */
-const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
+export const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
 /** The longest item name an order shows, in UTF-16 code units. */
 export const longestItemName = 200;
 const ItemName = Schema.String.pipe(Schema.pattern(/\S/u), Schema.maxLength(longestItemName));
@@ -445,20 +445,21 @@ export const OrderItem = Schema.Struct({
       "yd",
     ),
   ),
-  /** At least one of `price` and `lineTotal` (checked in OrderFacts). */
   price: Schema.optional(Amount),
   lineTotal: Schema.optional(Amount),
 });
 /** A fee the checkout charges, by its name there. */
 export const OrderFee = Schema.Struct({ name: ItemName, amount: Amount });
+/** A destination's city and state, with no digit, so no street, unit or ZIP. */
+export const DeliveryTo = ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u));
 /**
  * How, when and where the order arrives, as the checkout shows them: a method, a date, the
- * destination's city and state (`to`), with no digit, so no street, unit or ZIP, or any of them.
+ * destination's city and state (`to`, `DeliveryTo`), or any of them.
  */
 export const OrderDelivery = Schema.Struct({
   method: Schema.optional(ItemName),
   date: Schema.optional(ItemName),
-  to: Schema.optional(ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u))),
+  to: Schema.optional(DeliveryTo),
 }).pipe(
   Schema.filter(
     (delivery) =>
@@ -477,13 +478,8 @@ export const OrderFacts = Schema.Struct({
     Schema.minItems(1),
     Schema.maxItems(20),
     Schema.filter(
-      (items) =>
-        items.every(
-          (item) =>
-            (item.unit !== undefined || Number.isInteger(item.quantity)) &&
-            (item.price !== undefined || item.lineTotal !== undefined),
-        ),
-      { message: () => "each item has a price or line total, and a whole quantity unless a unit" },
+      (items) => items.every((item) => item.unit !== undefined || Number.isInteger(item.quantity)),
+      { message: () => "each item has a whole quantity unless a unit" },
     ),
   ),
   discount: Schema.optional(Amount),

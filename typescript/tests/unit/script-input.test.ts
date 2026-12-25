@@ -583,6 +583,44 @@ describe("a purchase confirm's order", () => {
     expect(refused.request).toBeUndefined();
   });
 
+  // A line the page shows in a shape the order doesn't take, such as a price in another currency,
+  // a free shipping line or a ZIP, never stops the purchase question.
+  it("is asked with each line that breaks its rule left out, its total and currency as given", () => {
+    const declared: ScriptQuestionDeclarations = {
+      confirm_order: { type: "confirm", prompt: "Place this order?" },
+    };
+    const sent: InputRequest[] = [];
+    const result = Effect.runSync(
+      Effect.either(
+        makeScriptInput(declared, (request) =>
+          Effect.sync(() => {
+            sent.push(request);
+            return { confirm_order: { confirmed: false } };
+          }),
+        ).ask({
+          confirm_order: {
+            order: {
+              currency: "GBP",
+              items: [
+                { name: "Synthetic cable", quantity: 2, price: undefined },
+                { name: "Synthetic plug", quantity: 1, price: "€4,50", lineTotal: "4.10" },
+              ],
+              fees: [{ name: "Synthetic fee", amount: "Free" }],
+              shipping: "FREE",
+              tax: undefined,
+              delivery: [{ method: "Standard", to: "Exampleton, CA 90001" }, { to: "12 Example St" }],
+              total: "13.10",
+            },
+          },
+        }),
+      ),
+    );
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: false } }));
+    expect(sent[0]?.notice).toBe(
+      'Order: 2 × "Synthetic cable"; 1 × "Synthetic plug" (line total 4.10 GBP). Delivery: "Standard". Total: 13.10 GBP.',
+    );
+  });
+
   describe("that can't be asked", () => {
     const declared: ScriptQuestionDeclarations = {
       confirm_order: { type: "choice", prompt: "Place this order?" },
@@ -650,13 +688,6 @@ describe("a purchase confirm's order", () => {
         because("order.items[0].quantity does not pass its check"),
       ],
       [
-        "an item with neither a price nor a line total",
-        { ...order, items: [{ name: "Synthetic cable", quantity: 2 }] },
-        because(
-          "order.items breaks the rule that each item has a price or line total, and a whole quantity unless a unit",
-        ),
-      ],
-      [
         "more than 20 items",
         { ...order, items: Array.from({ length: 21 }, () => order.items[0]) },
         because("order.items has 21 entries; the limit is 20"),
@@ -696,10 +727,10 @@ describe("a purchase confirm's order", () => {
       const message = refusal({
         confirm_order: {
           options,
-          order: { ...order, items: [{ name: "Synthetic name 4c2d", quantity: 2, price: "$4.50" }] },
+          order: { ...order, items: [{ name: "Synthetic name 4c2d", quantity: 2 }], total: "$4.50" },
         },
       });
-      expect(message).toMatch(/^Script question confirm_order could not be asked because order\.items\[0\]\.price /);
+      expect(message).toMatch(/^Script question confirm_order could not be asked because order\.total /);
       for (const text of ["4c2d", "$4.50"]) expect(message).not.toContain(text);
     });
   });
