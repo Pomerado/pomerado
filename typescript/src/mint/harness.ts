@@ -6872,13 +6872,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ),
             );
           // A batch its host ran one case at a time past `deadlineAt`, toward the attempt's end,
-          // spent the attempt's time when no case can start before that end any more.
+          // spent the attempt's time when no case can start before that end any more, read now,
+          // since a hold that paused the attempt's deadline moved it.
           const endedAt = yield* Clock.currentTimeMillis;
           const attemptSpent =
             attemptBound ||
             (latestDeadlineAt === batchDeadline.attemptEndAt &&
               endedAt > deadlineAt &&
-              endedAt + ranWithMs > latestDeadlineAt);
+              endedAt + ranWithMs > (yield* liveTestDeadline).attemptEndAt);
           // The source the batch ran: a change while it ran leaves its results stale.
           const after = yield* stepDigest(request.entrypoint);
           const sourceDigest = after === digest ? digest : "changed_while_running";

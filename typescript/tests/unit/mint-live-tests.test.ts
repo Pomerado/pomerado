@@ -4845,10 +4845,15 @@ it("sends a one-browser host only the stale cases that can start before the reru
 /**
  * A host that runs every case of a batch one at a time on one browser, as a host may on a site
  * that must see one session at a time: its review takes `reviewMs`, then each case takes its whole
- * limit, and a case starts only while that limit is left before the batch's latest end
- * (`latestDeadlineAt`), or its deadline when the harness offers none.
+ * limit, and a case starts only while that limit is left before the end it gives the batch,
+ * `endOf`: by default its latest end (`latestDeadlineAt`), or its deadline when the harness offers
+ * none.
  */
-const oneAtATimeHost = (time: { now: number }, reviewMs: number) => {
+const oneAtATimeHost = (
+  time: { now: number },
+  reviewMs: number,
+  endOf = (batch: LiveTestBatch) => batch.latestDeadlineAt ?? batch.deadlineAt,
+) => {
   const caseTimeoutMs = 60_000;
   const batches: LiveTestBatch[] = [];
   const host: LiveTestHost = {
@@ -4859,7 +4864,7 @@ const oneAtATimeHost = (time: { now: number }, reviewMs: number) => {
       Effect.sync(() => {
         batches.push(batch);
         time.now += reviewMs;
-        const endAt = batch.latestDeadlineAt ?? batch.deadlineAt;
+        const endAt = endOf(batch);
         return {
           status: "ran" as const,
           reviewId: "review_batch",
@@ -4890,10 +4895,15 @@ const oneAtATimeHost = (time: { now: number }, reviewMs: number) => {
 };
 
 /** One batch of `count` cases on `oneAtATimeHost` in an attempt with `attemptMs` left. */
-const oneAtATimeBatch = async (count: number, attemptMs: number, reviewMs = 0) => {
+const oneAtATimeBatch = async (
+  count: number,
+  attemptMs: number,
+  reviewMs = 0,
+  endOf?: (batch: LiveTestBatch) => number,
+) => {
   const { time, clock } = manualClock();
   const startedAt = time.now;
-  const { host, batches } = oneAtATimeHost(time, reviewMs);
+  const { host, batches } = oneAtATimeHost(time, reviewMs, endOf);
   const { file } = scoredBatch({ pass: count, fail: 0 });
   const published = publications();
   const f = await fixture(
@@ -4951,6 +4961,10 @@ it("says time ran out when a batch run one case at a time reached the attempt's 
   expect(ran.statuses.filter((status) => status === "pass")).toHaveLength(11);
   expect(ran.outOfTime).toBe(true);
   expect(ran.reruns).toBe(0);
+  // A case its host's own end stopped, with time left in the attempt for more, spent nothing.
+  const own = await oneAtATimeBatch(12, 30 * 60_000, 0, (batch) => batch.deadlineAt + 60_000);
+  expect(own.statuses.filter((status) => status === "pass")).toHaveLength(11);
+  expect(own.outOfTime).toBeUndefined();
 });
 
 // A host with several browsers may still stop a case at the reruns' deadline, such as one whose

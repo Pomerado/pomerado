@@ -1198,7 +1198,8 @@ export interface LiveTestHost {
    * host runs each of its cases on the build's own signed-in browser, one at a time and warm,
    * never on a new browser, which would hold no session. `runLiveTestCase` runs a case and its next page. A
    * case a host problem, a challenge, a site block or the deadline stopped is `inconclusive`; a
-   * case not run by `batch.deadlineAt` (epoch milliseconds) is `inconclusive` with reason
+   * case not run by `batch.deadlineAt` (epoch milliseconds), or by the end a host that runs the
+   * batch one case at a time gave it (`batch.latestDeadlineAt`), is `inconclusive` with reason
    * `deadline`. A host may record the batch as one history entry marked `agent_chosen_batch`, as
    * the local host does; none is required. A host's own batch of a caller's recent inputs, which it
    * runs outside the harness before a repair publishes, is marked `recent_inputs_batch` instead.
