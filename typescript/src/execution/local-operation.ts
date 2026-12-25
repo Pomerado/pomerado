@@ -662,7 +662,14 @@ export const runLocalOperation = (
         ...(options.browserTimeZone === undefined
           ? {}
           : { browserTimeZone: options.browserTimeZone }),
-        ...(options.files !== undefined ? { files: true } : {}),
+        ...(options.files === undefined
+          ? {}
+          : {
+              files: true,
+              ...(options.files.fileBytes === undefined
+                ? {}
+                : { fileBytes: options.files.fileBytes }),
+            }),
         ...(options.list === undefined ? {} : { list: options.list }),
         ...(options.http === undefined || options.mode === "contract"
           ? {}
