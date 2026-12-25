@@ -7160,15 +7160,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   : { id: run.id, outcome: { status: "completed", output: before }, durationMs: 0 },
                 "list" in shape ? shape.list : undefined,
               ).verdict === "pass";
-            // So is a failure only the skipped-items check made, once the case says why.
-            const noted =
-              passedAgain && previous.skippedItems === true && testCase.skipped_note !== undefined;
+            // So is a failure an earlier release's skipped-items check made, which now only flags.
+            const skipFailure = passedAgain && previous.skippedItems === true;
             if (
               previous !== undefined &&
               previous.verdict === "fail" &&
               (previous.caseDigest !== digestOfCase || passedAgain) &&
               !misjudged &&
-              !noted
+              !skipFailure
             ) {
               const kept = liveTestReplaced.findIndex(
                 (entry) =>

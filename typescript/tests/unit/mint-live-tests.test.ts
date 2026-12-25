@@ -2363,9 +2363,10 @@ it("keeps a case marked noMatch in the publication record, and marking a passed 
   );
 });
 
-// A read that left out most of the rows it read still returned results, so its case passed. It
-// fails once skipped_items is over a quarter of what it read, until the case says why.
-it("fails a case whose output left out over a quarter of the items it read, until the case says why", async () => {
+// A read that left out most of the rows it read still returned results, so its case passes. Once
+// skipped_items is over a quarter of what it read, the minter is asked whether it means to, until
+// the case says why.
+it("flags, without failing, a case whose output left out over a quarter of the items it read", async () => {
   const page = (names: readonly string[], skipped: number) => ({
     status: "completed" as const,
     output: {
@@ -2397,14 +2398,16 @@ it("fails a case whose output left out over a quarter of the items it read, unti
   const verdictOf = (cases: Record<string, unknown>[] | undefined, id: string) =>
     cases?.find((testCase) => testCase["id"] === id);
   expect(verdictOf(first, "most-skipped")).toMatchObject({
-    status: "fail",
+    status: "pass",
     got: "results (1)",
     detail:
-      "The tool left out 3 items (skipped_items), over a quarter of those it read. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.",
+      "Are you sure the tool should leave out 3 of the 4 items it read (skipped_items)? Keep every item whose name, id or link can be read.",
   });
   expect(verdictOf(first, "few-skipped")).toMatchObject({ status: "pass" });
-  // Once the case says why, its pass on the same source replaces the failure, which never counts.
+  expect(verdictOf(first, "few-skipped")).not.toHaveProperty("detail");
+  // Once the case says why, it is no longer flagged.
   expect(verdictOf(second, "most-skipped")).toMatchObject({ status: "pass" });
+  expect(verdictOf(second, "most-skipped")).not.toHaveProperty("detail");
   expect(record.retired).toEqual([]);
   expect(record).toMatchObject({
     cases: [
