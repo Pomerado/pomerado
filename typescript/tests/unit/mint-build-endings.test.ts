@@ -5755,7 +5755,8 @@ it("hands the host a repair's finding once Guardian allows it, and the repair go
   expect(resultOf(f.requests[2], "allowed")).toMatchObject({ status: "finding_reported" });
   expect(resultOf(f.requests[3], "again")).toMatchObject({ status: "finding_reported" });
   expect(reported).toEqual([finding]);
-  // Any review after these is of the minter's final answer.
-  expect(reviewed.slice(0, 2)).toEqual(["Call the site to finish.", finding]);
+  // The repeat is not reviewed again; any review after these is of the minter's final answer.
+  expect(reviewed[0]).toBe("Call the site to finish.");
+  expect(reviewed.filter((prompt) => prompt === finding)).toHaveLength(1);
   expect(outcome).not.toHaveProperty("blocked");
 });

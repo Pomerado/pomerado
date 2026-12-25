@@ -5503,7 +5503,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * screen, host-private redaction, Guardian's question review of a blocked outcome with the
        * same publication refusals and decision ledger), cut to the explanation's bound, with
        * Guardian's decision. Nothing about it may change how the build ends: an empty text, no
-       * review, or a failed screen or review gives nothing.
+       * review, or a failed screen or review gives nothing, recorded under `phase`. A repair's
+       * finding (`report_finding`) takes the same review.
        */
       const reviewStopExplanation = (text: string | undefined, phase = "stop_explanation") =>
         Effect.gen(function* () {
@@ -9716,7 +9717,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         // takes the review a stop explanation takes, which is a blocked explanation's, and only a
         // finding Guardian allows reaches the host. Nothing about it changes how the repair goes
         // or ends. It runs nothing and holds the permit only to order it with the rest.
-        ...(questionOnly || request.mode !== "maintenance" || findingReported === undefined
+        ...(questionOnly ||
+        request.mode !== "maintenance" ||
+        findingReported === undefined ||
+        dependencies.reviewQuestion === undefined
           ? {}
           : {
               reportFinding: (input: unknown) =>
@@ -9724,7 +9728,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   Effect.gen(function* () {
                     yield* active("publication");
                     const { explanation } = yield* decode(FindingReport, input, "report_finding");
-                    // The same finding again needs no second review: the caller already reads it.
+                    // The same finding again in this process needs no second review: the caller
+                    // already reads it.
                     if (explanation === reportedFinding)
                       return JSON.stringify({
                         status: "finding_reported",
@@ -9754,7 +9759,20 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                             },
                       );
                     }
-                    const recorded = yield* findingReported(review.screened).pipe(
+                    const recorded = yield* Effect.suspend(() =>
+                      findingReported(review.screened),
+                    ).pipe(
+                      Effect.catchAllDefect((error) =>
+                        Effect.fail(
+                          new MintFailure({
+                            code: "Unavailable",
+                            failureDetail: failureDetail("mint_host_dependency_failed", {
+                              operation: "findingReported",
+                              error,
+                            }),
+                          }),
+                        ),
+                      ),
                       Effect.as(true),
                       Effect.catchAll((error) =>
                         diagnose({ phase: "finding", code: failureCode(error) }).pipe(

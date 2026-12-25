@@ -3334,8 +3334,9 @@ export interface MintDependencies {
    * A repair's finding of why its run failed (`report_finding`), screened and allowed by Guardian's
    * review of a blocked explanation, for the host to show its caller while the repair goes on. A
    * later finding the review allows replaces it. It never ends the repair or changes how it ends,
-   * and a failure is recorded and leaves the repair as it was. Absent, the minter is not offered
-   * `report_finding`, which only a repair (`mode` `maintenance`) is.
+   * and a failure is recorded and leaves the repair as it was. Absent, or without
+   * `reviewQuestion`, the minter is not offered `report_finding`, which only a repair (`mode`
+   * `maintenance`) is. A host leaves it off for an owner's requested change, where no run failed.
    */
   readonly findingReported?: (explanation: string) => Effect.Effect<void, MintFailure>;
   /**
@@ -3451,7 +3452,8 @@ export interface MintDependencies {
   readonly reviewOutageBudgetMs?: number;
   /**
    * How long Guardian's review of the minter's last answer (`stopExplanation`) may take before
-   * the build ends without it; one minute by default.
+   * the build ends without it, and of a repair's finding (`report_finding`) before it is left
+   * unshown; one minute by default.
    */
   readonly stopExplanationReviewMs?: number;
   readonly exampleClaimed?: boolean;
