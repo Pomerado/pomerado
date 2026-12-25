@@ -1536,11 +1536,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       const confirmAsks = new Map<string, string>();
       /**
-       * The ids of questions Guardian already sent back once for other words. Sent back again, one
-       * is asked again only while the latest review's label says a question is still needed.
-       */
-      const rewordedQuestions = new Set<string>();
-      /**
        * Whether the owner's latest request_input kept an answer Guardian reads, with no other call
        * through the turn's actions since: what `owner_ended` stands on. A secret or sign-in answer
        * is never kept.
@@ -1870,7 +1865,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * Guardian refused an execution with a refusal it did not mark `correctable`, or refused a
        * publication for a reason no correction gets past, in this attempt. A publication denial
-       * that names a correction is not one, nor is a correctable execution refusal.
+       * that names a correction is not one, nor is a correctable execution refusal or a
+       * publication escalation that asks the owner a question.
        */
       let guardianRefused = recovered?.guardianRefused === true;
       /**
@@ -2430,15 +2426,25 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           readonly rationale: string;
           readonly findings?: readonly PublicationFinding[] | undefined;
           readonly responseRulings?: readonly ResponseRuling[] | undefined;
+          readonly ownerQuestion?: string | undefined;
         },
       >(
         review: Review,
       ) =>
         Effect.gen(function* () {
+          const { ownerQuestion: asked, ...kept } = review;
           const rationale = yield* screenRationale(review.rationale);
+          // A question its screen could not clear is not asked: the denial's own reply stands.
+          const ownerQuestion =
+            asked === undefined
+              ? undefined
+              : yield* screenMintText(dependencies, asked).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                );
           return {
-            ...review,
+            ...kept,
             rationale,
+            ...(ownerQuestion === undefined ? {} : { ownerQuestion }),
             ...(review.findings === undefined
               ? {}
               : { findings: yield* minterFindings(review.findings) }),
@@ -5789,9 +5795,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        */
       let refusedUpdate: PendingTaskUpdate["refusedUpdate"];
       /**
-       * The change of the site, the login or the effect the gate last refused until the caller
-       * confirms it, which the agent's questions are reviewed with until a confirmed update
-       * applies. A takeover forgets it: the gate records it again when the update comes back.
+       * The change the gate last refused until the caller confirms it (`HostConfirmation`), which
+       * the agent's questions are reviewed with until a confirmed update applies. A takeover
+       * forgets it: the gate records it again when the update comes back.
        */
       let hostConfirmation: HostConfirmation | undefined;
       /** Guardian's review of a confirmed update, then the host's application of an allowed one. */
@@ -6514,12 +6520,36 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             shape === undefined || !("outputSchema" in shape)
               ? []
               : unreturnedValues(fills, shape.outputSchema, shape.inputSchema);
+          // This version's retired failures that still count toward publication, as its record
+          // shows them, so the minter sees before its next full batch what no rerun clears.
+          const record = yield* liveTestsForPublication(entrypoint, true);
+          const retiredStillCounting = [...(record?.record.retired ?? [])].flatMap((entry) =>
+            entry.clearedBy === undefined
+              ? []
+              : [
+                  {
+                    version: entry.version,
+                    id: entry.id,
+                    retiredBecause: entry.retiredBecause,
+                    expect: entry.expect,
+                    input: entry.input,
+                    clearedBy: entry.clearedBy,
+                  },
+                ],
+          );
           return {
             kind: "host_live_tests",
             entrypoint,
             ...(Either.isLeft(read) ? { casesFileProblem: read.left } : {}),
             cases: shown,
             ...(options.ran === undefined ? {} : { otherCases: file.cases.length - options.ran.length }),
+            ...(retiredStillCounting.length === 0
+              ? {}
+              : {
+                  retiredStillCounting,
+                  retiredStillCountingNote:
+                    "These retired failures still count against publication: running cases again on the same source clears none; each clears only by a way its clearedBy lists.",
+                }),
             ...(untestedValues.length === 0
               ? {}
               : {
@@ -8635,6 +8665,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 publication._tag === "Left" &&
                 publication.left.code === "ReviewDenied" &&
                 denial !== undefined &&
+                denial.ownerQuestion === undefined &&
                 publicationRefusalUnfixable(denial)
               ) {
                 guardianRefused = true;
@@ -8995,7 +9026,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         : "Publication diagnostic unavailable.",
                     repeatableRead: repeatableRead || error.rerunBeforeSave === true,
                   },
-                  (error.code === "ReviewDenied" && error.review?.reason === "evidence"
+                  (review?.ownerQuestion === undefined
+                    ? ""
+                    : `Guardian needs the owner's answer to this question: ${review.ownerQuestion} Ask the owner with request_input before you call finish_build again. `) +
+                    (error.code === "ReviewDenied" && error.review?.reason === "evidence"
                     ? "Not published yet: Guardian needs more evidence to judge this publication, and the rationale names each missing item. Gather each one within your authority, such as running the live tests or cases it names so their results reach the test record, or exploring the site's own controls for a capture it names, and fix every finding, then call finish_build again. A retired failure in publication/tests.json clears only by a way its clearedBy lists: running the same cases again on the same source clears none. Missing evidence is not a refusal and never a reason for a policy block. The existing example and result remain recorded." +
                       findingAnswerInstruction
                     : error.code === "ReviewDenied" && error.review !== undefined
@@ -9268,20 +9302,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 if (review.outcome !== "allow_business") {
                   // The latest review's label decides, even for a question reworded before: one
                   // still needed is asked again, and the attempt's model calls bound the rounds. A
-                  // question reworded before whose latest label names no rule is not asked again.
-                  const ids = submitted.questions.map((question) => question.id);
-                  const rewordedBefore = ids.some((id) => rewordedQuestions.has(id));
-                  if (!effectQuestion) for (const id of ids) rewordedQuestions.add(id);
+                  // label that names no rule never drops it: the rationale says whether to ask.
                   const unlabelled = review.label === undefined || review.label === "other";
                   // One label can't drop a whole batch: its rationale says which questions stay.
-                  const questionNeeded = effectQuestion
-                    ? undefined
-                    : unlabelled
-                      ? rewordedBefore
-                        ? false
-                        : undefined
+                  const questionNeeded =
+                    effectQuestion || unlabelled
+                      ? undefined
                       : !questionNotNeededLabels.includes(review.label) ||
-                        (ids.length > 1 ? undefined : false);
+                        (submitted.questions.length > 1 ? undefined : false);
                   return JSON.stringify({
                     status: "question_rejected",
                     rationale,
@@ -9291,11 +9319,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       ? "Reword the question using the rationale and call request_input again. This read-or-write question is required, and no other tool opens until the person answers it. The host sets its two answer labels, so change only the prompt."
                       : questionNeeded === true
                         ? "Guardian wants this question in other words: the owner still needs to answer it. Call request_input again, once, with the question reworded as the rationale says and the same question ids; do not drop it. The reworded question is reviewed again."
-                        : rewordedBefore && unlabelled
-                          ? "Guardian sent this question back again after it was reworded once, so it is not asked again. Go on without asking it, using what the rationale says, and do not ask it again in other words."
-                          : questionNeeded === false
-                            ? "Guardian found no question needed: the rationale says why, such as an answer you already have or the default the step keeps. Continue without asking it, and do not ask it again in other words."
-                            : "Call request_input again, once, with the question reworded as the rationale says and the same question ids; the reworded question is reviewed again. Continue without it only when the rationale says plainly that no question is needed, such as for a value you were already given or that the site shows.",
+                        : questionNeeded === false
+                          ? "Guardian found no question needed: the rationale says why, such as an answer you already have or the default the step keeps. Continue without asking it, and do not ask it again in other words."
+                          : "Call request_input again, once, with the question reworded as the rationale says and the same question ids; the reworded question is reviewed again. Continue without it only when the rationale says plainly that no question is needed, such as for a value you were already given or that the site shows.",
                   });
                 }
               }
@@ -9916,22 +9942,31 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           instruction: `No one who owns this tool can confirm a change that loosens or removes an output${outputsOnly ? "" : ", or changes a requirement or the purpose,"} now, so nothing changed. Keep the registered contract (adding or tightening a field needs no confirmation). Prefer leaving out the part of the request that needs this change: remove any code or output field you added only for it, publish the rest, and name the part you left out in coverage. End with report_blocked, reason site_lacks_capability, naming the field, only when no part of the request can be published.`,
                         });
                       // The owner's own request may confirm what it names, which Guardian judges.
-                      if (askedConfirmer === "owner" && submitted.confirmedBy.length === 0)
+                      // The agent's next questions are reviewed knowing the owner's yes is needed.
+                      if (askedConfirmer === "owner" && submitted.confirmedBy.length === 0) {
+                        hostConfirmation = { changes: [{ setting: "contract" }] };
                         return yield* heldTaskUpdate("clarification_required", {
                           source: "host",
                           reason: "confirmation_required",
                           instruction:
                             "A change to the published tool's contract needs its owner's confirmation, and nothing changed. Ask with request_input, naming the change and what the site no longer shows, then call mint_update again naming the questions answered in confirmedBy.",
                         });
+                      }
                       // An example input applies in maintenance only once the owner picked it in
-                      // an answer in this build; their request alone never names it.
-                      if (changesInput && submitted.confirmedBy.length === 0)
+                      // an answer in this build; their request alone never names it, nor does a
+                      // value the build only tested. The record names its fields, never values.
+                      if (changesInput && submitted.confirmedBy.length === 0) {
+                        const fields = submitted.changes.flatMap((change) =>
+                          change.setting === "input" ? Object.keys(change.values) : [],
+                        );
+                        hostConfirmation = { changes: [{ setting: "input", fields }] };
                         return yield* heldTaskUpdate("clarification_required", {
                           source: "host",
                           reason: "confirmation_required",
                           instruction:
                             "An example input change needs the owner's answer to a question in this build, and nothing changed. Ask with request_input, naming the new value, then call mint_update again naming the question answered in confirmedBy.",
                         });
+                      }
                     }
                     // Running signed out narrows what the build may do, on a host that keeps
                     // the sign-ins that must stay (`signedOutNarrows`).

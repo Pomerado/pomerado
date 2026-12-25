@@ -335,6 +335,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
     "Give the evidence in `intent` and a plain one- or two-sentence `explanation` for the caller",
   ],
   ["workspace/AGENTS.md", "Do not manufacture success from model prose."],
+  // Before publishing, a build looks over its own results, as a check of its own and never a hold.
+  [
+    "workspace/AGENTS.md",
+    "Also look over the results your example and tests returned, and make sure they make sense.",
+  ],
   [
     "publication",
     "Read this before your first `finish_build`. `finish_build` asks the host to review the current source and publish it against an execution that already ran",
@@ -1992,11 +1997,15 @@ it("has a tool read a filter's options before acting on one named after the call
 
 // A tool read a directory's categories only to its first page, A to C, and refused a valid one
 // from later in the list. Another refused a filter value its site listed only past the first
-// entries the filter showed.
+// entries the filter showed. A third said a site didn't offer a value its filter left out, though
+// the filter listed only the site's top choices.
 it("has a tool read a site's whole list of choices before refusing a value", async () => {
   const texts = await renderedTexts("typescript/authoring");
   expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
     'Read the whole list, or search within it where the site lets you, before matching the value or refusing it: every page, letter or section the site splits it into and whatever a "show more" hides, never only its first page or first 50 or 100 options. Pass `field`, and `available`, every option the page offers as selectable, or the entries a search within the list showed,',
+  );
+  expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
+    "When the list shows only the site's top choices and nothing opens the rest, the message says the value isn't among the choices shown, never that the site doesn't offer it.",
   );
   expect((texts.get("search") ?? "").replace(/\s+/g, " ")).toContain(
     "take a string and match it against the choices this search's page offers.",

@@ -286,7 +286,13 @@ export const reviewDenied = (
   reviewId: string,
   decision: Pick<
     GuardianDecision,
-    "rationale" | "reason" | "findings" | "responseRulings" | "publicReason" | "refusal"
+    | "rationale"
+    | "reason"
+    | "findings"
+    | "responseRulings"
+    | "publicReason"
+    | "ownerQuestion"
+    | "refusal"
   > & {
     readonly outcome: "deny" | "escalate";
   },
@@ -303,6 +309,7 @@ export const reviewDenied = (
         ? {}
         : { responseRulings: decision.responseRulings }),
       ...(decision.publicReason === undefined ? {} : { publicReason: decision.publicReason }),
+      ...(decision.ownerQuestion === undefined ? {} : { ownerQuestion: decision.ownerQuestion }),
       ...(decision.refusal === undefined ? {} : { refusal: decision.refusal }),
     },
   });

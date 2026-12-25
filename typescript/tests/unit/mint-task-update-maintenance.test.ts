@@ -312,6 +312,63 @@ it("asks the owner before reviewing an example input change their requested chan
   expect(host.applied).toEqual([]);
 });
 
+// A change only the owner's answer confirms reaches the agent's next question review as the host's
+// own record, so the review can tell that question from one the request or a test value settles.
+// Fails while the gate records only a site, login or effect change, so the review reworded the
+// owner's question as already authorized and the change never applied.
+it.each([
+  {
+    case: "an example input change in their requested change",
+    confirmer: "owner_request" as const,
+    request: changeRequest,
+    question: dayQuestion,
+    update: pickedDay,
+    held: { changes: [{ setting: "input", fields: ["day"] }] },
+  },
+  {
+    case: "a change to the tool's contract",
+    confirmer: "owner" as const,
+    request: repair,
+    question: colorQuestion,
+    update: dropColor,
+    held: { changes: [{ setting: "contract" }] },
+  },
+])(
+  "tells the question review the owner must confirm $case, until it applies",
+  async ({ confirmer, request, question, update, held }) => {
+    const host = updateHost();
+    const reviewed: unknown[] = [];
+    const later = { questions: [{ id: "later", type: "text" as const, prompt: "Anything else?" }] };
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.updateTask!({ ...update, confirmedBy: [] });
+          yield* turn.actions.requestInput(question);
+          yield* turn.actions.updateTask!(update);
+          yield* turn.actions.requestInput(later);
+        }),
+      {
+        ...host.dependencies,
+        askInput: () =>
+          Effect.succeed({
+            day: { type: "choice" as const, value: "next" },
+            color: { type: "choice" as const, value: "drop" },
+            later: { type: "text" as const, value: "No" },
+          }),
+        taskUpdateConfirmer: () => Effect.succeed(confirmer),
+        reviewQuestion: (_request, facts) =>
+          Effect.sync(() => {
+            reviewed.push(facts?.hostConfirmation);
+            return { outcome: "allow_business" as const, rationale: "The owner decides." };
+          }),
+      },
+    );
+    await f.run(request);
+    expect(reviewed).toEqual([held, undefined]);
+    expect(host.applied).toHaveLength(1);
+  },
+);
+
 // A repair of a failed run, a change nobody who owns the tool asked for, and a host whose answering
 // person only settles requirements all keep the run's input.
 it.each(["owner", "owner_requirements", "none"] as const)(

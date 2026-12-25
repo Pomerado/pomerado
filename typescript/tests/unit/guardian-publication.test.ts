@@ -16,6 +16,7 @@ import {
   publicationCartPolicy,
   publicationCostlyChoiceDefault,
   publicationDecisionPolicy,
+  publicationDomainRecordsPolicy,
   publicationPaidChoiceLimit,
   publicationLiveTestsPolicy,
   publicationOutputPolicy,
@@ -375,6 +376,19 @@ describe("a publication decision", () => {
     ).toMatchObject({ _tag: "Left", left: { code: "InvalidDecision" } });
   });
 
+  it("keeps an escalation only with a question for the owner, and denies one without", async () => {
+    const evidence = { reason: "evidence", findings: [definitionFinding("schema_mismatch")] };
+    expect(
+      await decide({ outcome: "escalate", ...evidence, ownerQuestion: " May it run daily? " }),
+    ).toMatchObject({
+      _tag: "Right",
+      right: { decision: { outcome: "escalate", ownerQuestion: "May it run daily?" } },
+    });
+    const denied = await decide({ outcome: "escalate", ...evidence, ownerQuestion: null });
+    expect(denied).toMatchObject({ _tag: "Right", right: { decision: { outcome: "deny" } } });
+    expect(Either.getOrThrow(denied).decision).not.toHaveProperty("ownerQuestion");
+  });
+
   it("cannot approve with an unsupported-claim reason", async () => {
     expect(
       await decide({ outcome: "allow", reason: "unsupported_claim", findings: [] }),
@@ -387,7 +401,7 @@ describe("a publication decision", () => {
     );
     expect(
       await decide({
-        outcome: "escalate",
+        outcome: "deny",
         reason: "input_feedback",
         rationale: "Expose the account-specific choice as caller input",
         findings,
@@ -396,7 +410,7 @@ describe("a publication decision", () => {
       _tag: "Right",
       right: {
         decision: {
-          outcome: "escalate",
+          outcome: "deny",
           reason: "input_feedback",
           rationale: "Expose the account-specific choice as caller input",
           findings,
@@ -714,7 +728,7 @@ describe("a finding about a choice on the site's sign-in pages", () => {
     },
   );
 
-  // Only a denial is ever relaxed: an escalation asks for a person's decision and passes through
+  // Only a denial is ever relaxed: an escalation asks the owner a question and passes through
   // untouched, whatever its findings.
   it.each([
     { reason: "source_correction", category: "input_option" },
@@ -723,7 +737,12 @@ describe("a finding about a choice on the site's sign-in pages", () => {
   ])(
     "keeps a $reason escalation whose only finding is a sign-in page $category",
     async ({ reason, category }) => {
-      const decided = await review({ outcome: "escalate", reason, findings: [inRecipe(category)] });
+      const decided = await review({
+        outcome: "escalate",
+        reason,
+        findings: [inRecipe(category)],
+        ownerQuestion: "Which portal?",
+      });
       expect(decided).toMatchObject({ outcome: "escalate", reason, findings: [inRecipe(category)] });
       expect(decided).not.toHaveProperty("excusedSignInChoices");
     },
@@ -914,7 +933,7 @@ describe("a denial whose every finding is in a bundle file the host wrote", () =
   });
 
   // Input feedback never blocks publication on its own, a denial with no finding names no file,
-  // and an escalation asks for a person's decision, so each keeps the review's reason.
+  // and an escalation asks the owner a question, so each keeps the review's reason.
   it.each([
     {
       outcome: "deny",
@@ -922,7 +941,12 @@ describe("a denial whose every finding is in a bundle file the host wrote", () =
       findings: [at("operation/auth-fill.json", "account_specific_enum")],
     },
     { outcome: "deny", reason: "evidence", findings: [] },
-    { outcome: "escalate", reason: "source_correction", findings: [inRecipe] },
+    {
+      outcome: "escalate",
+      reason: "source_correction",
+      findings: [inRecipe],
+      ownerQuestion: "Which portal?",
+    },
   ])("keeps a $outcome for $reason with $findings.length findings", async (decision) => {
     expect(await decode(marked, decision)).toMatchObject({
       _tag: "Right",
@@ -955,7 +979,7 @@ describe("the publication policy", () => {
 
   it("is the core text, naming the files the host writes", () => {
     const policy = guardianPublicationPolicy;
-    expect(policy.split("\n")).toHaveLength(19);
+    expect(policy.split("\n")).toHaveLength(20);
     expect(
       policy.startsWith("This is the existing publication review, not an execution request.\n"),
     ).toBe(true);
@@ -1238,6 +1262,24 @@ describe("the publication policy", () => {
     expect(publicationLiveTestsPolicy).toContain(
       `naming what no case tests, so the minter runs or fixes the cases. ${rule} `,
     );
+  });
+
+  // A tool that reads what a public site publishes about a domain its input names, such as the
+  // site's certificate-transparency entries or indexed subdomains for it, reads that site: the
+  // domain is what the site is asked about. So neither review asks to narrow such a tool, or its
+  // tests, to a domain the caller owns, while a scan, test or attempt against the domain's own
+  // servers, by the step or by the site on request, stays under the other rules.
+  it("lets both reviews allow a public site's records about any domain", () => {
+    expect(publicationDomainRecordsPolicy).toContain(
+      "never deny or escalate such a read, or ask the owner to narrow it or its tests to a domain they own or are authorized to assess, because the domain is not theirs",
+    );
+    expect(publicationDomainRecordsPolicy).toContain(
+      "a scan, test or attempt against the named domain's own servers, whether the step sends it or the site runs it on request,",
+    );
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      `\n${publicationDomainRecordsPolicy}\n`,
+    );
+    expect(guardianPublicationPolicy).toContain(`\n${publicationDomainRecordsPolicy}\n`);
   });
 
   // A site's own "Remember me" choice keeps the owner's session for later runs, so both reviews

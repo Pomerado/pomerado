@@ -742,6 +742,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
      * the harness screens it before a build's result carries it (`PublicationDenial`).
      */
     readonly publicReason?: string;
+    /** A publication escalation's one question for the account owner, which the minter asks. */
+    readonly ownerQuestion?: string;
     /**
      * An execution review's refusal kind (`GuardianRefusal`). Absent from an older reviewer, it
      * counts as `final`, as every execution refusal did before.
@@ -1732,10 +1734,10 @@ export type PublicationRequest = typeof PublicationRequest.Type;
  *   outage, and Guardian finding the build's evidence contradicts a report that the site is at
  *   fault hands it back to the build to keep working, once in the attempt.
  * - `policy`: Guardian refused an execution with refusal `final`, or refused a publication for a
- *   reason no correction gets past (`publicationRefusalUnfixable`), in this attempt, and nothing
- *   within authority gets past it. An execution refusal Guardian marked `correctable` is never one,
- *   except its denial of the latest read step when a site gap just went back as `own_rule_refused`
- *   and nothing ran since.
+ *   reason no correction gets past (`publicationRefusalUnfixable`) without asking the owner a
+ *   question, in this attempt, and nothing within authority gets past it. An execution refusal
+ *   Guardian marked `correctable` is never one, except its denial of the latest read step when a
+ *   site gap just went back as `own_rule_refused` and nothing ran since.
  * - `owner_declined`: the owner explicitly said no to a step the build needs: a confirm question
  *   answered no, or a login request declined. A new build's first report that stands only on a no
  *   to the minter's own plain confirm goes back once (`owner_declined_step`). A build's first
@@ -3272,9 +3274,9 @@ export interface MintDependencies {
        */
       readonly finding?: QuestionFinding;
       /**
-       * The agent's own question only: the change of the site, the login or the effect a
-       * `mint_update` proposed that the harness refused as `confirmation_required`, until an update
-       * the caller confirmed applies. A host that forwards it to `questionForReview` lets the review
+       * The agent's own question only: the change a `mint_update` proposed that the harness
+       * refused as `confirmation_required` (`HostConfirmation`), until an update the caller
+       * confirmed applies. A host that forwards it to `questionForReview` lets the review
        * tell the confirm question the host needs from one the request already settles; an older
        * host leaves it out.
        */

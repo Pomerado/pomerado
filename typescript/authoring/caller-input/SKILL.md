@@ -68,6 +68,8 @@ separately are both applied as given, even when they're far apart.
      field's input schema takes it, whenever the page
      lists them, and `available: []` when it lists none, the refusal has no `kind` and its
      message doesn't start "Caller input error:".
+     When the list shows only the site's top choices and nothing opens the rest, the message says
+     the value isn't among the choices shown, never that the site doesn't offer it.
      `available` lists only values the caller could send back unchanged in that field, each on
      its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
