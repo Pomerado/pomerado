@@ -111,7 +111,7 @@ export const contractBreakingInstruction = (write: boolean) =>
  * again and never runs the write again.
  */
 export const inputContractChangedInstruction = (write: boolean) =>
-  `Not published and not reviewed: this publication would refuse values that inputs the published tool already declares accept today, so calls that work now would stop working. brokenInputs names each one and how it changed. A requested change may add optional inputs, widen what an input accepts or add a default, and may narrow an input only to a limit the site itself states, such as its own maxlength or allowed range; it never removes an input or makes one required. Restore each named input so it accepts at least what the published tool's does, up to such a limit, keep every new input optional, ${
+  `Not published and not reviewed: this publication would refuse values that inputs the published tool already declares accept today, so calls that work now would stop working. brokenInputs names each one and how it changed. A requested change may add optional inputs, widen what an input accepts or add a default, and may narrow an input only to a limit the site itself states, such as its own maxlength or allowed range; it never removes an input or makes one required. Restore each named input so it accepts at least what the published tool's does, and refuse a value the site no longer takes with InvalidInput and field that input. Keep every new input optional, ${
     write
       ? "and call finish_build again with the same executionId; never run the write again for this."
       : "run the example again with the edited code, and call finish_build with that execution."
