@@ -1347,7 +1347,7 @@ const openAIMinter = (
             const finding = tool({
               ...hostTool(
                 "report_finding",
-                "A repair only: tell the caller why the run failed while the repair goes on; it never ends the repair. Call it first, as soon as you understand why the run failed, before you try a fix. explanation says in one or two plain sentences what stopped the run on the site, as a report_blocked explanation would; Guardian reviews it the same way, and the caller reads it only once Guardian allows it. A later, different finding replaces it through the same review. On finding_rejected, revise it using the rationale and call again, or go on with the repair.",
+                "A repair only: tell the caller why the run failed while the repair goes on; it never ends the repair. Call it first, as soon as you understand why the run failed, before you try a fix. explanation says in one or two plain sentences what made the run fail, as a report_blocked explanation would; Guardian reviews it the same way, and the caller reads it only once Guardian allows it. A later, different finding replaces it through the same review. On finding_rejected, revise it using the rationale and call again, or go on with the repair.",
                 "The finding was not recorded, and the caller does not read it. Go on with the repair.",
                 (request) => reportFinding?.(request) ?? notOfferedAction(),
               ),

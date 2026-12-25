@@ -2298,7 +2298,8 @@ export interface MintActions {
   readonly reportBlocked?: (input: unknown) => Effect.Effect<string, MintFailure>;
   /**
    * Tells a repair's caller why the run failed (`FindingReport`) while the repair goes on; absent
-   * outside a repair and where the host has no `findingReported` hook.
+   * outside a repair, on a question-only turn, and where the host has no `findingReported` hook or
+   * no `reviewQuestion`.
    */
   readonly reportFinding?: (input: unknown) => Effect.Effect<string, MintFailure>;
   /**

@@ -9733,6 +9733,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     if (explanation === reportedFinding)
                       return JSON.stringify({
                         status: "finding_reported",
+                        userInputRequired: false,
                         notice: "The caller already reads this finding. Go on with the repair.",
                       });
                     const review = yield* reviewStopExplanation(explanation, "finding");
@@ -9748,7 +9749,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                               status: "finding_not_reviewed",
                               userInputRequired: false,
                               notice:
-                                "Guardian could not review the finding, so the caller does not read it. Go on with the repair; you may report it again.",
+                                "The finding could not be reviewed, so the caller does not read it. Go on with the repair; you may report it again.",
                             }
                           : {
                               status: "finding_rejected",
