@@ -663,7 +663,7 @@ async function fetchFileInPage(request: {
     for (let read = await reader?.read(); read?.done === false; read = await reader?.read()) {
       chunks.push(read.value);
       size += read.value.byteLength;
-      if (request.maxBytes !== undefined && size > request.maxBytes) {
+      if (typeof request.maxBytes === "number" && size > request.maxBytes) {
         reader?.cancel().catch(() => undefined);
         break;
       }

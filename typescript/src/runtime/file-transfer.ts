@@ -763,7 +763,7 @@ export const makeRunFiles = (options: {
       screenshot,
       checkOutput,
       overCap: () => overCap,
-      fileBytes: limits.fileBytes,
+      ...(Number.isSafeInteger(limits.fileBytes) ? { fileBytes: limits.fileBytes } : {}),
     };
   });
 

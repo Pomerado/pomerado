@@ -605,7 +605,7 @@ return true;`,
 test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page, another site's private one, a transfer that stalls or is cut off, and one over the cap as it comes", async () => {
   test.info().annotations.push({
     type: "slow",
-    description: "One native run that fetches seven addresses through Chromium",
+    description: "One native run that fetches ten addresses through Chromium",
   });
   const site = await startFileSite();
   const other = await startFileSite();
@@ -627,7 +627,7 @@ async ({files}) => {
     expired: await fetched("/expired.pdf"),
     missing: await fetched("/missing.pdf"),
     mislabelled: await fetched("/mislabelled.pdf"),
-    stalled: await fetched("/stalled.pdf", undefined, 1000),
+    stalled: await fetched("/stalled.pdf", undefined, 2000),
     cut: await fetched("/cut.pdf"),
     large: await fetched("/large.pdf"),
   };

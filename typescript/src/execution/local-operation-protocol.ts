@@ -103,7 +103,7 @@ export const LocalOperationStart = Schema.Struct({
   /** The host places and collects files for the script's `files`. */
   files: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** The host's per-file cap, the script's `files.fileBytes`. */
-  fileBytes: Schema.optionalWith(Schema.Int.pipe(Schema.positive()), { exact: true }),
+  fileBytes: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
   /** The host carries an HTTP version's `SiteHttp` requests over this transport. */
   http: Schema.optionalWith(
     Schema.Struct({ name: HttpTransportName, capabilities: Schema.Array(HttpCapability) }),
