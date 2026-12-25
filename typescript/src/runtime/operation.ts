@@ -78,7 +78,8 @@ export const commitMarkMaxLength = 48;
  * A purchase's output once the site confirmed its order but the order's receipt, such as its number
  * or total, could not be read. A tool declares `OrderPlacedReceiptUnreadable` as a branch of its
  * output's top-level union and returns `orderPlacedReceiptUnreadable` after `verified()`, so its
- * caller knows the order went through and never places it again.
+ * caller knows the order went through and never places it again. Keep both values unchanged: every
+ * published schema that declares the branch holds them, and a host may match them exactly.
  */
 export const orderPlacedReceiptUnreadable = {
   status: "order_placed_receipt_unreadable",
