@@ -452,24 +452,27 @@ describe("a publication reviewed again in the same build", () => {
   });
 
   it("also sends the findings of every round before the prior one, oldest first", async () => {
-    const [nullable, schema] = deny.findings;
-    const secondDeny = { ...deny, findings: [schema] };
-    const requests = recorded([[message(deny)], [message(secondDeny)], [message(allow)]]);
+    const secondDeny = { ...deny, findings: deny.findings.slice(1) };
+    const requests = recorded([
+      [message(deny)],
+      [message(secondDeny)],
+      [message(deny)],
+      [message(allow)],
+    ]);
     const guardian = makeGuardian(reviewer(), undefined, {});
     await Effect.runPromise(guardian.review(pendingFor(roundOne), reader(roundOne)));
-    await Effect.runPromise(guardian.review(pendingFor(roundTwo), reader(roundTwo)));
-    await Effect.runPromise(guardian.review(pendingFor(roundTwo), reader(roundTwo)));
+    for (let round = 2; round <= 4; round++)
+      await Effect.runPromise(guardian.review(pendingFor(roundTwo), reader(roundTwo)));
+    const listed = (findings: typeof deny.findings) =>
+      findings.map(({ path, category, explanation }) => ({ path, category, explanation }));
     expect(deltaOf(requests[1]).earlierFindings).toBeUndefined();
     const third = deltaOf(requests[2]);
-    expect(third.priorReview.findings.map((finding) => finding.explanation)).toEqual([
-      schema?.explanation,
-    ]);
-    expect(third.earlierFindings).toEqual(
-      [nullable, schema].map((finding) => ({
-        path: finding?.path,
-        category: finding?.category,
-        explanation: finding?.explanation,
-      })),
+    expect(third.priorReview.findings.map(({ explanation }) => explanation)).toEqual(
+      secondDeny.findings.map(({ explanation }) => explanation),
+    );
+    expect(third.earlierFindings).toEqual(listed(deny.findings));
+    expect(deltaOf(requests[3]).earlierFindings).toEqual(
+      listed([...deny.findings, ...secondDeny.findings]),
     );
   });
 

@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { Option, Schema } from "effect";
-import { cutToLimit, PublicationFinding, PublicationReason } from "./review-contracts.js";
+import {
+  cutToLimit,
+  PublicationFinding,
+  PublicationReason,
+  ResponseRuling,
+} from "./review-contracts.js";
 import type { FindingResponse } from "./review-contracts.js";
 import { publicationFindingId } from "./publication.js";
 import { ownerNamedOrigins } from "./owner-named-origins.js";
@@ -78,6 +83,10 @@ const RoundDecision = Schema.Struct({
   reason: Schema.optional(PublicationReason),
   rationale: Schema.String,
   findings: Schema.optionalWith(Schema.Array(PublicationFinding), { default: () => [] }),
+});
+/** A decision's rulings on the minter's answers, which the kept round itself leaves out. */
+const DecisionRulings = Schema.Struct({
+  responseRulings: Schema.optionalWith(Schema.Array(ResponseRuling), { default: () => [] }),
 });
 
 /** A finding of a round before the prior one: what it asked for, without its earlier range. */
@@ -161,13 +170,20 @@ export const publicationRound = (
   Option.getOrUndefined(
     Option.map(Schema.decodeUnknownOption(RoundDecision)(decision), (decided) => {
       const before = new Map(prior?.files.map((file) => [file.path, file]));
+      // A prior finding this round accepted the minter's answer to is overturned, not history.
+      const rulings = Schema.decodeUnknownOption(DecisionRulings)(decision);
+      const accepted = new Set(
+        Option.isSome(rulings)
+          ? rulings.value.responseRulings
+              .filter(({ ruling }) => ruling === "accepted")
+              .map(({ finding }) => finding)
+          : [],
+      );
       const earlier = [
         ...(prior?.earlierFindings ?? []),
-        ...(prior?.decision.findings ?? []).map(({ path, category, explanation }) => ({
-          path,
-          category,
-          explanation,
-        })),
+        ...(prior?.decision.findings ?? [])
+          .filter((finding) => !accepted.has(publicationFindingId(finding)))
+          .map(({ path, category, explanation }) => ({ path, category, explanation })),
       ].slice(-earlierFindingsKept);
       let kept = 0;
       return {
