@@ -651,6 +651,8 @@ of no use to a caller.
   crossed-out one.
 - A price the page shows as a starting amount, "from $X" or "$X+", is that minimum, not zero:
   prefer returning it marked as a minimum.
+- A product or add-to-cart tool returns the delivery fee the page shows in the money form above,
+  and the purchase conditions it shows by the buy button as fields.
 - When you check a total against its rows, count every charge and credit row the price summary
   shows, never a fixed list of named rows.
 - Expand collapsed text (a "more", "show all" or similar control) before reading it, and read it

@@ -1012,6 +1012,7 @@ const batchesThenPublish = async (
     ...(published.seen[0]?.liveTests as { retired: Record<string, unknown>[] }),
     batches,
     coverage: published.seen[0]?.coverage ?? "",
+    replies: runs.map((_run, index) => resultOf(f.requests[index + 1], `run_${index}`)),
     instructions: runs.map((_run, index) =>
       String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
     ),
@@ -1103,7 +1104,7 @@ it("keeps a failure that passed when run again on the same code as flaky", async
 // Publication review holds a flaky case as a missing wait, so the batch reply says so instead of
 // "Every case passes" until a pass after a code change.
 it("names a case that passed only when run again unchanged as flaky in the batch reply", async () => {
-  const { instructions } = await batchesThenPublish(
+  const { instructions, replies } = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
     [
       { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
@@ -1114,6 +1115,12 @@ it("names a case that passed only when run again unchanged as flaky in the batch
   expect(instructions[1]).toContain("other-store failed on this same source");
   expect(instructions[1]).not.toMatch(/^Every case passes/);
   expect(instructions[2]).toMatch(/^Every case passes on the current source/);
+  // Before the next full batch, the reply shows the retired failure that still counts, until a
+  // pass after a code change clears it.
+  expect(replies[1]?.["retiredStillCounting"]).toEqual([
+    expect.objectContaining({ version: "playwright", id: "other-store", expect: "result" }),
+  ]);
+  expect(replies[2]).not.toHaveProperty("retiredStillCounting");
 });
 
 // A host that retries a failed case runs it once more itself before the minter hears of it, and a
