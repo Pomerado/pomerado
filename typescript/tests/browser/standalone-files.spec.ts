@@ -602,10 +602,10 @@ return true;`,
   }
 });
 
-test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page or another site's private one", async () => {
+test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page, another site's private one, a transfer that stalls or is cut off, and one over the cap as it comes", async () => {
   test.info().annotations.push({
     type: "slow",
-    description: "One native run that fetches seven addresses through Chromium",
+    description: "One native run that fetches ten addresses through Chromium",
   });
   const site = await startFileSite();
   const other = await startFileSite();
@@ -618,7 +618,7 @@ test("files.fetch returns a PDF the site shows inline or another site shares, di
 import { defineOperation } from "../runtime/index.js";
 export default defineOperation({name:"send_receipt",input:Schema.Struct({}),output:Schema.Unknown},
 async ({files}) => {
-  const fetched = (path, from = ${JSON.stringify(site.url)}) => files.fetch(new URL(path, from).href, { timeoutMs: 5000 }).then((file) => file, (error) => error.message);
+  const fetched = (path, from = ${JSON.stringify(site.url)}, timeoutMs = 5000) => files.fetch(new URL(path, from).href, { timeoutMs }).then((file) => file, (error) => error.message);
   return {
     report: await fetched("/report.pdf"),
     shared: await fetched("/public.pdf", ${JSON.stringify(other.url)}),
@@ -627,8 +627,12 @@ async ({files}) => {
     expired: await fetched("/expired.pdf"),
     missing: await fetched("/missing.pdf"),
     mislabelled: await fetched("/mislabelled.pdf"),
+    stalled: await fetched("/stalled.pdf", undefined, 2000),
+    cut: await fetched("/cut.pdf"),
+    large: await fetched("/large.pdf"),
   };
 });`,
+      limits: { fileBytes: 4096, runFiles: 10, runBytes: 1024 * 1024 },
     },
     contractJsonSchema(Schema.Struct({})),
   );
@@ -664,6 +668,15 @@ async ({files}) => {
     expect(output["missing"]).toBe("files.fetch got HTTP 404 from the address, not a file");
     expect(output["mislabelled"]).toBe(
       "The host refused the file: invalid_download. Its name ends in .pdf, but its 67 bytes are not a PDF: they look like an HTML or XML page.",
+    );
+    expect(output["stalled"]).toBe(
+      "files.fetch got an answer from the address, but the file did not finish arriving in time",
+    );
+    expect(output["cut"]).toBe(
+      "files.fetch got an answer from the address, but the file's transfer was cut off before it finished",
+    );
+    expect(output["large"]).toBe(
+      "The downloaded file is over the host's size limit for one file (too_large)",
     );
   } finally {
     await served.close();
