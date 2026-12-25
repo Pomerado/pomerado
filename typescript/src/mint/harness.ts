@@ -6520,12 +6520,36 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             shape === undefined || !("outputSchema" in shape)
               ? []
               : unreturnedValues(fills, shape.outputSchema, shape.inputSchema);
+          // This version's retired failures that still count toward publication, as its record
+          // shows them, so the minter sees before its next full batch what no rerun clears.
+          const record = yield* liveTestsForPublication(entrypoint, true);
+          const retiredStillCounting = [...(record?.record.retired ?? [])].flatMap((entry) =>
+            entry.clearedBy === undefined
+              ? []
+              : [
+                  {
+                    version: entry.version,
+                    id: entry.id,
+                    retiredBecause: entry.retiredBecause,
+                    expect: entry.expect,
+                    input: entry.input,
+                    clearedBy: entry.clearedBy,
+                  },
+                ],
+          );
           return {
             kind: "host_live_tests",
             entrypoint,
             ...(Either.isLeft(read) ? { casesFileProblem: read.left } : {}),
             cases: shown,
             ...(options.ran === undefined ? {} : { otherCases: file.cases.length - options.ran.length }),
+            ...(retiredStillCounting.length === 0
+              ? {}
+              : {
+                  retiredStillCounting,
+                  retiredStillCountingNote:
+                    "These retired failures still count against publication: running cases again on the same source clears none; each clears only by a way its clearedBy lists.",
+                }),
             ...(untestedValues.length === 0
               ? {}
               : {
