@@ -2523,6 +2523,51 @@ it("gives a later question review the instruction each publication refusal carri
   ]);
 });
 
+// A publication escalation went back like a denial, so nobody asked the owner what it needed.
+it("hands a publication escalation's question to the minter and its question review", async () => {
+  const recorded: PublicationDecision[] = [];
+  const reviewed: PublicationDecision[] = [];
+  let refusal: unknown;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        refusal = JSON.parse(yield* turn.actions.finish(publication));
+        yield* turn.actions.requestInput(textQuestion("May the tool read your saved addresses?"));
+      }),
+    {
+      publicationDecisions: {
+        record: (decision) =>
+          Effect.sync(() => {
+            recorded.push(decision);
+          }),
+        list: Effect.sync(() => recorded),
+      },
+      publish: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "ReviewDenied",
+            review: {
+              outcome: "escalate",
+              reason: "authority",
+              rationale: "The request does not say whether saved addresses may be read.",
+              ownerQuestion: "May the tool read your saved addresses?",
+            },
+          }),
+        ),
+      reviewQuestion: (_request, options) =>
+        Effect.sync(() => {
+          reviewed.push(...(options?.publicationDecisions ?? []));
+          return { outcome: "allow_business" as const, rationale: "Plain." };
+        }),
+    },
+  );
+  await f.run();
+  const instruction: unknown = Reflect.get(Object(refusal), "instruction");
+  expect(instruction).toContain("May the tool read your saved addresses? Ask the owner");
+  expect(reviewed).toEqual([expect.objectContaining({ instruction })]);
+});
+
 // A host that failed during the review that repeated a refused outcome ended the attempt with no
 // host failure, so the outcome hid the host's own cause.
 it("ends with the host's own cause when it fails during a refused-outcome review", async () => {
@@ -2996,13 +3041,14 @@ it("tells the agent to ask a rejected read-or-write question again, never to wit
 });
 
 // A reword came back as "reword the question, or withdraw it", and builders dropped questions the
-// owner needed to answer. Guardian's label now says whether a question is still needed.
+// owner needed to answer. Guardian's label now says whether a question is still needed. A second
+// reword that named no rule still dropped one, though it asked only for other words.
 it("tells the minter to ask a reworded question again unless Guardian found none needed", async () => {
   const responses: Record<string, unknown>[] = [];
   const asks = [
     { id: "account", label: "unclear" },
-    // The same question sent back again after its rewording, with no label.
-    { id: "account", label: undefined },
+    // The same question sent back again after its rewording, under a label that names no rule.
+    { id: "account", label: "other" },
     { id: "plan", label: "repeat" },
     { id: "region", label: undefined },
   ] as const;
@@ -3033,8 +3079,8 @@ it("tells the minter to ask a reworded question again unless Guardian found none
   );
   // A question that needs other words is asked again; one Guardian found unneeded is not.
   expect(responses[0]).toMatchObject({ questionNeeded: true });
-  // Sent back again with no label that says it is still needed, the minter goes on without it.
-  expect(responses[1]).toMatchObject({ questionNeeded: false });
+  // Sent back again under no rule, it is not dropped: the rationale says whether to ask it.
+  expect(responses[1]).not.toHaveProperty("questionNeeded");
   expect(responses[2]).toMatchObject({ questionNeeded: false });
   // An older reviewer gives no label, so the rationale alone says which.
   expect(responses[3]).not.toHaveProperty("questionNeeded");

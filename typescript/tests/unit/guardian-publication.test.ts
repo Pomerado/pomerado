@@ -376,6 +376,19 @@ describe("a publication decision", () => {
     ).toMatchObject({ _tag: "Left", left: { code: "InvalidDecision" } });
   });
 
+  it("keeps an escalation only with a question for the owner, and denies one without", async () => {
+    const evidence = { reason: "evidence", findings: [definitionFinding("schema_mismatch")] };
+    expect(
+      await decide({ outcome: "escalate", ...evidence, ownerQuestion: " May it run daily? " }),
+    ).toMatchObject({
+      _tag: "Right",
+      right: { decision: { outcome: "escalate", ownerQuestion: "May it run daily?" } },
+    });
+    const denied = await decide({ outcome: "escalate", ...evidence, ownerQuestion: null });
+    expect(denied).toMatchObject({ _tag: "Right", right: { decision: { outcome: "deny" } } });
+    expect(Either.getOrThrow(denied).decision).not.toHaveProperty("ownerQuestion");
+  });
+
   it("cannot approve with an unsupported-claim reason", async () => {
     expect(
       await decide({ outcome: "allow", reason: "unsupported_claim", findings: [] }),
@@ -388,7 +401,7 @@ describe("a publication decision", () => {
     );
     expect(
       await decide({
-        outcome: "escalate",
+        outcome: "deny",
         reason: "input_feedback",
         rationale: "Expose the account-specific choice as caller input",
         findings,
@@ -397,7 +410,7 @@ describe("a publication decision", () => {
       _tag: "Right",
       right: {
         decision: {
-          outcome: "escalate",
+          outcome: "deny",
           reason: "input_feedback",
           rationale: "Expose the account-specific choice as caller input",
           findings,
@@ -715,7 +728,7 @@ describe("a finding about a choice on the site's sign-in pages", () => {
     },
   );
 
-  // Only a denial is ever relaxed: an escalation asks for a person's decision and passes through
+  // Only a denial is ever relaxed: an escalation asks the owner a question and passes through
   // untouched, whatever its findings.
   it.each([
     { reason: "source_correction", category: "input_option" },
@@ -724,7 +737,12 @@ describe("a finding about a choice on the site's sign-in pages", () => {
   ])(
     "keeps a $reason escalation whose only finding is a sign-in page $category",
     async ({ reason, category }) => {
-      const decided = await review({ outcome: "escalate", reason, findings: [inRecipe(category)] });
+      const decided = await review({
+        outcome: "escalate",
+        reason,
+        findings: [inRecipe(category)],
+        ownerQuestion: "Which portal?",
+      });
       expect(decided).toMatchObject({ outcome: "escalate", reason, findings: [inRecipe(category)] });
       expect(decided).not.toHaveProperty("excusedSignInChoices");
     },
@@ -915,7 +933,7 @@ describe("a denial whose every finding is in a bundle file the host wrote", () =
   });
 
   // Input feedback never blocks publication on its own, a denial with no finding names no file,
-  // and an escalation asks for a person's decision, so each keeps the review's reason.
+  // and an escalation asks the owner a question, so each keeps the review's reason.
   it.each([
     {
       outcome: "deny",
@@ -923,7 +941,12 @@ describe("a denial whose every finding is in a bundle file the host wrote", () =
       findings: [at("operation/auth-fill.json", "account_specific_enum")],
     },
     { outcome: "deny", reason: "evidence", findings: [] },
-    { outcome: "escalate", reason: "source_correction", findings: [inRecipe] },
+    {
+      outcome: "escalate",
+      reason: "source_correction",
+      findings: [inRecipe],
+      ownerQuestion: "Which portal?",
+    },
   ])("keeps a $outcome for $reason with $findings.length findings", async (decision) => {
     expect(await decode(marked, decision)).toMatchObject({
       _tag: "Right",

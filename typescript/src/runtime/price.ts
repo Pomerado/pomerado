@@ -26,7 +26,7 @@ const sign = [...Object.keys(signs), "$", "¥", "kr"]
   .join("|");
 const amountPattern = new RegExp(
   `^(?:(?<pre>[A-Z]{3}) ?)?(?<before>${sign})? ?(?<number>\\d(?:[ ,.'’]?\\d)*|[.,]\\d+)` +
-    ` ?(?<after>${sign})?(?: (?<post>[A-Z]{3}))?$`,
+    ` ?(?<after>${sign})?(?: ?(?<post>[A-Z]{3}))?$`,
   "u",
 );
 const startingAt = /^(?:from|starting at|starts at) /iu;
