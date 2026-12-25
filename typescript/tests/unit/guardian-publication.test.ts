@@ -16,6 +16,7 @@ import {
   publicationCartPolicy,
   publicationCostlyChoiceDefault,
   publicationDecisionPolicy,
+  publicationDomainRecordsPolicy,
   publicationPaidChoiceLimit,
   publicationLiveTestsPolicy,
   publicationOutputPolicy,
@@ -978,7 +979,7 @@ describe("the publication policy", () => {
 
   it("is the core text, naming the files the host writes", () => {
     const policy = guardianPublicationPolicy;
-    expect(policy.split("\n")).toHaveLength(19);
+    expect(policy.split("\n")).toHaveLength(20);
     expect(
       policy.startsWith("This is the existing publication review, not an execution request.\n"),
     ).toBe(true);
@@ -1261,6 +1262,24 @@ describe("the publication policy", () => {
     expect(publicationLiveTestsPolicy).toContain(
       `naming what no case tests, so the minter runs or fixes the cases. ${rule} `,
     );
+  });
+
+  // A tool that reads what a public site publishes about a domain its input names, such as the
+  // site's certificate-transparency entries or indexed subdomains for it, reads that site: the
+  // domain is what the site is asked about. So neither review asks to narrow such a tool, or its
+  // tests, to a domain the caller owns, while a scan, test or attempt against the domain's own
+  // servers, by the step or by the site on request, stays under the other rules.
+  it("lets both reviews allow a public site's records about any domain", () => {
+    expect(publicationDomainRecordsPolicy).toContain(
+      "never deny or escalate such a read, or ask the owner to narrow it or its tests to a domain they own or are authorized to assess, because the domain is not theirs",
+    );
+    expect(publicationDomainRecordsPolicy).toContain(
+      "a scan, test or attempt against the named domain's own servers, whether the step sends it or the site runs it on request,",
+    );
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      `\n${publicationDomainRecordsPolicy}\n`,
+    );
+    expect(guardianPublicationPolicy).toContain(`\n${publicationDomainRecordsPolicy}\n`);
   });
 
   // A site's own "Remember me" choice keeps the owner's session for later runs, so both reviews
