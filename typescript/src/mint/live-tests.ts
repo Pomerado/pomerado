@@ -103,7 +103,15 @@ export const LiveTestCase = Schema.Struct({
    */
   noMatch: Schema.optionalWith(Schema.Boolean, { exact: true }),
 });
-export type LiveTestCase = typeof LiveTestCase.Type;
+/**
+ * Where a case read through the host's projection keeps its input as its cases file holds it, when
+ * the projection masked a value in it (`withWrittenInput`). A symbol, so never in the file's JSON
+ * or schema, a record or a view.
+ */
+export const writtenInput: unique symbol = Symbol("writtenInput");
+export type LiveTestCase = typeof LiveTestCase.Type & {
+  readonly [writtenInput]?: (typeof LiveTestCase.Type)["input"];
+};
 
 /** Something the tool claims that the agent chose not to test, and why. */
 export const LiveTestNotTested = Schema.Struct({ what: Text, reason: Text });
@@ -904,13 +912,29 @@ const canonical = (value: unknown): string =>
       : entry,
   );
 
+/** `testCase` as the agent's screened read shows it, running on `input`, as its file holds it. */
+export const withWrittenInput = (
+  testCase: LiveTestCase,
+  input: LiveTestCase["input"] | undefined,
+): LiveTestCase =>
+  input === undefined || canonical(input) === canonical(testCase.input)
+    ? testCase
+    : { ...testCase, [writtenInput]: input };
+
+/**
+ * The input a case runs on and is known by: as its cases file holds it, so a batch runs the value
+ * the agent wrote, and an edit to a value the agent's view masks makes a new case. What the agent,
+ * a review and a record read is `input`, the screened view.
+ */
+export const runInput = (testCase: LiveTestCase) => testCase[writtenInput] ?? testCase.input;
+
 /**
  * A digest of what a case runs and expects, so an edited case's earlier result is stale. Its
  * purpose is a description: rewording it leaves the result standing.
  */
 export const caseDigest = (testCase: LiveTestCase) =>
   createHash("sha256")
-    .update(canonical([testCase.input, testCase.expect, testCase.next_page === true]))
+    .update(canonical([runInput(testCase), testCase.expect, testCase.next_page === true]))
     .digest("hex")
     .slice(0, 16);
 

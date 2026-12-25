@@ -175,10 +175,12 @@ import {
   primaryListOf,
   publicationReviewReserveMs,
   reviewPassPercent,
+  runInput,
   signedInTestInputLimit,
   signedInTestInputRefusal,
   testInputKey,
   uncountedTestInputs,
+  withWrittenInput,
   type LiveTestCase,
   type LiveTestCasesFile,
   type LiveTestRecord,
@@ -6311,32 +6313,45 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         const record = recordsFor(entrypoint).get(id);
         return record === undefined || !signedIn() || record.signedIn === true ? record : undefined;
       };
-      /** The agent's cases file as it stands, or why it cannot be used. */
+      /**
+       * Each case's input by id as the cases file holds it, read from the workspace itself, or none
+       * when it cannot be read.
+       */
+      const writtenCaseInputs = async () => {
+        try {
+          const content = await dependencies.workspace.readFile?.({ path: liveTestCasesPath });
+          const text = typeof content === "string" ? content : new TextDecoder().decode(content);
+          const read = decodeCasesFile(text);
+          return new Map(
+            Either.isLeft(read)
+              ? []
+              : read.right.cases.map((testCase) => [testCase.id, testCase.input] as const),
+          );
+        } catch {
+          return new Map<string, LiveTestCase["input"]>();
+        }
+      };
+      /**
+       * The agent's cases file as it stands, or why it cannot be used. The agent reads it screened,
+       * which masks a value under a credential-like key such as `session_id`, so each case shows
+       * that view and runs, and is known, by its input as the file holds it (`runInput`).
+       */
       const readCasesFile = Effect.promise(async () => {
         try {
           if ((await session.pathExists?.(liveTestCasesPath)) !== true)
             return decodeCasesFile(undefined);
           const text: unknown = await session.readFile?.({ path: liveTestCasesPath });
-          return decodeCasesFile(typeof text === "string" ? text : undefined);
+          const read = decodeCasesFile(typeof text === "string" ? text : undefined);
+          if (Either.isLeft(read)) return read;
+          const written = await writtenCaseInputs();
+          return Either.right({
+            ...read.right,
+            cases: read.right.cases.map((testCase) =>
+              withWrittenInput(testCase, written.get(testCase.id)),
+            ),
+          });
         } catch {
           return Either.left(`${liveTestCasesPath} could not be read.`);
-        }
-      });
-      /**
-       * Each case's input by id as the cases file holds it, read from the workspace itself. The agent
-       * reads the file screened (`readCasesFile`), which masks a value under a credential-like key
-       * such as `session_id`, so a batch runs each case on the value it names here, while what the
-       * agent, Guardian and the record see stays screened. None when the file cannot be read.
-       */
-      const writtenCaseInputs = Effect.promise(async () => {
-        try {
-          const content = await dependencies.workspace.readFile?.({ path: liveTestCasesPath });
-          const text = typeof content === "string" ? content : new TextDecoder().decode(content);
-          const read = decodeCasesFile(text);
-          if (Either.isLeft(read)) return new Map<string, LiveTestCase["input"]>();
-          return new Map(read.right.cases.map((testCase) => [testCase.id, testCase.input] as const));
-        } catch {
-          return new Map<string, LiveTestCase["input"]>();
         }
       });
       /** Schemas the host read, by entrypoint and source digest, so one source is read once. */
@@ -6698,10 +6713,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // Fixed for the batch: a sign-in cannot start while it holds the execution permit.
           const signedInBatch = signedIn();
           const overLimit = signedInBatch
-            ? signedInTestInputRefusal(
-                signedInTestInputs,
-                named.map((testCase) => testCase.input),
-              )
+            ? signedInTestInputRefusal(signedInTestInputs, named.map(runInput))
             : undefined;
           if (overLimit !== undefined)
             return JSON.stringify({
@@ -6808,8 +6820,6 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             })
             .map((testCase) => testCase.id);
           const selected = named.filter((testCase) => !carried.includes(testCase.id));
-          const written = yield* writtenCaseInputs;
-          const runInput = (testCase: LiveTestCase) => written.get(testCase.id) ?? testCase.input;
           const carriedView =
             carried.length === 0
               ? {}
@@ -6891,10 +6901,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           if (signedInBatch)
             signedInTestInputs.push(
-              ...uncountedTestInputs(
-                signedInTestInputs,
-                selected.map((testCase) => testCase.input),
-              ),
+              ...uncountedTestInputs(signedInTestInputs, selected.map(runInput)),
             );
           // A batch its host ran one case at a time past `deadlineAt`, toward the attempt's end,
           // spent the attempt's time when no case can start before that end any more, read now,
@@ -7366,7 +7373,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
                 !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
                 (testCase.next_page !== true || pages) &&
-                (!signedInRead || signedInTestInputs.includes(testInputKey(testCase.input))),
+                (!signedInRead || signedInTestInputs.includes(testInputKey(runInput(testCase)))),
             );
             // Cases that last ran with the same longer limit share a batch, which asks for it.
             const byLimit = new Map<number | null, LiveTestCase[]>();
