@@ -1348,8 +1348,9 @@ ${
   };
   if (activeTag !== null && (await ready().then(() => true, () => false))) {
     await takeFocus().catch(() => undefined);
-    if (emptied !== null && (await holding(emptied).catch(() => false))) return notEmptied;
-    if ((await look(true).catch(() => activeTag)) === null) activeTag = null;
+    const held = emptied === null ? false : await holding(emptied).catch(() => undefined);
+    if (held === true) return notEmptied;
+    if (held === false && (await look(true).catch(() => activeTag)) === null) activeTag = null;
   }
   // The row's other boxes, each bound as the first was, but whether or not it holds the focus.
   if (activeTag === null)
