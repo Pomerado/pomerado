@@ -102,6 +102,12 @@ export const LiveTestCase = Schema.Struct({
    * case, so it leaves the case's digest, and its result, unchanged.
    */
   noMatch: Schema.optionalWith(Schema.Boolean, { exact: true }),
+  /**
+   * Why the case's output may leave out the items `judgeSkippedItems` fails it for, such as a page
+   * whose items mostly have no name, id or link. Like `purpose`, it leaves the case's digest
+   * unchanged; a rerun that passes with it replaces that failure (`skippedItems`).
+   */
+  skipped_note: Schema.optionalWith(Text, { exact: true }),
 });
 /**
  * Where a case read through the host's projection keeps its input as its cases file holds it, when
@@ -544,6 +550,8 @@ export interface JudgedCase {
   readonly refusal?: { readonly field?: string; readonly available?: readonly RefusalValue[] };
   /** The output the verdict judged, for an excerpt; absent when the run returned none. */
   readonly output?: unknown;
+  /** `judgeSkippedItems` failed the case. */
+  readonly skippedItems?: true;
 }
 
 /** The lists an output holds: its own top-level arrays, or itself when it is one. */
@@ -901,6 +909,43 @@ export const judgeCase = (
   }
 };
 
+/**
+ * A passing case that expects results, failed when an output it judged left out items, by the
+ * output's top-level `skipped_items`: a list read's over a quarter of the items it read, those it
+ * skipped and the rows it kept, and a details read's any, since what it read is unknown. A
+ * next-page case is judged on both pages. A case whose `skipped_note` says why passes. The harness
+ * judges its live test batches so, beside `judgeCase`.
+ */
+export const judgeSkippedItems = (
+  testCase: Pick<LiveTestCase, "expect" | "skipped_note">,
+  run: LiveTestCaseRun,
+  judged: JudgedCase,
+  list: PrimaryList | undefined,
+): JudgedCase => {
+  const noted = testCase.skipped_note !== undefined;
+  if (judged.verdict !== "pass" || testCase.expect !== "result" || noted) return judged;
+  const pages: readonly (readonly [string, unknown])[] =
+    run.outcome.status === "completed" && run.followUp !== undefined
+      ? [
+          ["Page 1: ", run.outcome.output],
+          ["Page 2: ", judged.output],
+        ]
+      : [["", judged.output]];
+  for (const [page, output] of pages) {
+    const skipped = isRecord(output) ? output["skipped_items"] : undefined;
+    if (typeof skipped !== "number" || !(skipped > 0)) continue;
+    const kept = list === undefined ? undefined : (rowsOf(output, list)?.length ?? 0);
+    if (kept !== undefined && skipped * 4 <= skipped + kept) continue;
+    return {
+      ...judged,
+      verdict: "fail",
+      skippedItems: true,
+      detail: `${page}The tool left out ${skipped} items (skipped_items)${kept === undefined ? "" : ", over a quarter of those it read"}. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.`,
+    };
+  }
+  return judged;
+};
+
 // ---------------------------------------------------------------------------------------------
 // Results the harness keeps, and what the agent and the publication review read.
 
@@ -1029,6 +1074,8 @@ export interface LiveTestRecord {
    * such results; ones from before its sign-in tested another session.
    */
   readonly signedIn?: true;
+  /** `judgeSkippedItems` failed the case: a rerun that passes with a `skipped_note` replaces it. */
+  readonly skippedItems?: true;
 }
 
 export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
@@ -1075,6 +1122,7 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   blockedBatch: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   siteBlocked: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   signedIn: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+  skippedItems: Schema.optionalWith(Schema.Literal(true), { exact: true }),
 });
 
 /** The first few items of an output, as compact text, for an excerpt. */
@@ -1592,6 +1640,7 @@ export const liveTestsEvidence = (options: {
     expect: testCase.expect,
     ...(testCase.next_page === true ? { next_page: true } : {}),
     ...(testCase.noMatch === true ? { noMatch: true } : {}),
+    ...(testCase.skipped_note === undefined ? {} : { skipped_note: testCase.skipped_note }),
     input: testCase.input,
     results: Object.fromEntries(
       versions.map((entry) => {
