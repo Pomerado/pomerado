@@ -646,6 +646,66 @@ test("a field that hands its focus to another element is refused, naming that el
   expect(received).toEqual([]);
 });
 
+/**
+ * A screen whose field moves in once the host inspected it, its page sending any focus to its
+ * Back button until it settles; `swap` puts a new field in the old one's place as it settles.
+ */
+const fillMovingIn = async (page: Page, swap: boolean) => {
+  const received = await serve(
+    page,
+    `<div id="panel"><label>Password<input name="password" type="password"></label></div>
+<button type="button" id="back">Back</button>`,
+  );
+  const step: AutofillStep = {
+    fields: [{ selector: "input[name=password]", slot: "password" }],
+    submit: 'button:text-is("Sign in")',
+  };
+  const host = await hostPage(page);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({ step, page: host, siteOrigin: site, authenticationOrigins: [] }),
+  );
+  if ("outcome" in inspection) throw new Error(`Fixture inspection refused: ${inspection.reason}`);
+  await page.evaluate((swap) => {
+    const panel = document.getElementById("panel");
+    const back = document.getElementById("back");
+    if (panel === null || back === null) throw new Error("Fixture screen missing");
+    const moving = panel.animate([{ transform: "translateX(80px)" }, { transform: "none" }], 1_500);
+    panel.addEventListener("focusin", () => {
+      if (moving.playState === "running") back.focus();
+    });
+    void moving.finished.then(() => {
+      const field = panel.querySelector("input");
+      if (swap && field !== null) field.replaceWith(field.cloneNode());
+    });
+  }, swap);
+  const { keyboard } = await hostKeyboard(page);
+  const report = await Effect.runPromise(
+    fillAutofillStep({ step, values: [password], inspection, page: host, keyboard, settleMs: 500 }),
+  );
+  return { report, received };
+};
+
+test("a field the focus leaves while its screen moves in is typed once the screen settles", async ({
+  page,
+}) => {
+  const { report, received } = await fillMovingIn(page, false);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([{ password }]);
+});
+
+test("a field the page replaced while its screen moved in is refused as first found", async ({
+  page,
+}) => {
+  const { report, received } = await fillMovingIn(page, true);
+  expect(report).toMatchObject({
+    outcome: "refused",
+    reason: "credential_target_refused",
+    failureDetail: { phase: "not_focused", context: { activeTag: "button" } },
+  });
+  expect(await page.locator("input[name=password]").inputValue()).toBe("");
+  expect(received).toEqual([]);
+});
+
 /** Fills `step` with `values` by trusted keys on the page as served. */
 const fillWithKeys = async (page: Page, step: AutofillStep, values: readonly string[]) => {
   const host = await hostPage(page);
