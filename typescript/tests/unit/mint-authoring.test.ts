@@ -335,6 +335,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
     "Give the evidence in `intent` and a plain one- or two-sentence `explanation` for the caller",
   ],
   ["workspace/AGENTS.md", "Do not manufacture success from model prose."],
+  // Before publishing, a build looks over its own results, as a check of its own and never a hold.
+  [
+    "workspace/AGENTS.md",
+    "Also look over the results your example and tests returned, and make sure they make sense.",
+  ],
   [
     "publication",
     "Read this before your first `finish_build`. `finish_build` asks the host to review the current source and publish it against an execution that already ran",

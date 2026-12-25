@@ -17,7 +17,9 @@ export const report =
  * name, size and sha256), a link that downloads a statement and one for each of two months'
  * statements, and documents served inline: `/report.pdf` a PDF, `/expired.pdf` a sign-in
  * page in its place, `/mislabelled.pdf` that page sent as a PDF, `/public.pdf` the PDF that any
- * site may read without cookies, `/moved?to=<address>` a redirect there and `/missing.pdf` a 404. `received` lists each upload,
+ * site may read without cookies, `/moved?to=<address>` a redirect there and `/missing.pdf` a 404,
+ * `/stalled.pdf` a PDF whose bytes stop coming, `/cut.pdf` one whose connection closes partway
+ * and `/large.pdf` 8 KiB that never ends. `received` lists each upload,
  * and `requested` the path of every request the site answered. Its `/drop` page uploads a file the moment its input holds one; with `frame`, the main page
  * embeds that address in an iframe. `/shadow-drop` does the same with its input inside an open
  * shadow root. `/chip` takes the file its input holds on change into a chip, then clears the input.
@@ -59,6 +61,15 @@ export const startFileSite = async (options: { readonly frame?: string } = {}) =
         response.setHeader("Content-Disposition", "inline");
         if (url.pathname === "/public.pdf") response.setHeader("Access-Control-Allow-Origin", "*");
         response.end(url.pathname === "/mislabelled.pdf" ? signIn : report);
+        return;
+      }
+      if (["/stalled.pdf", "/cut.pdf", "/large.pdf"].includes(url.pathname)) {
+        response.setHeader("Content-Type", "application/pdf");
+        if (url.pathname === "/cut.pdf") {
+          response.setHeader("Content-Length", String(report.length));
+          response.write(report.slice(0, 10), () => response.destroy());
+        } else
+          response.write(url.pathname === "/large.pdf" ? "%".repeat(8192) : report.slice(0, 10));
         return;
       }
       if (url.pathname === "/moved") {
@@ -141,9 +152,10 @@ document.getElementById("upload").addEventListener("click", async () => {
     received,
     requested,
     close: () =>
-      new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      ),
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      }),
   };
 };
 
