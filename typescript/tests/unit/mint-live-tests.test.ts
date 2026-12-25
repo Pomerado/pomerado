@@ -2363,6 +2363,60 @@ it("keeps a case marked noMatch in the publication record, and marking a passed 
   );
 });
 
+// A read that left out most of the rows it read still returned results, so its case passed. It
+// fails once skipped_items is over a quarter of what it read, unless the case says why.
+it("fails a case whose output left out over a quarter of the items it read, unless the case says why", async () => {
+  const page = (names: readonly string[], skipped: number) => ({
+    status: "completed" as const,
+    output: {
+      results: names.map((name) => ({ name })),
+      has_next_page: false,
+      next_cursor: null,
+      skipped_items: skipped,
+    },
+  });
+  const { host } = liveTestHost({
+    "most-skipped": page(["Lamp"], 3),
+    "skips-noted": page(["Desk"], 3),
+    "few-skipped": page(["Chair", "Stool", "Bench", "Sofa"], 1),
+  });
+  const skipCases = {
+    cases: [
+      { id: "most-skipped", purpose: "Four lamps.", input: { query: "lamp" }, expect: "result" },
+      {
+        id: "skips-noted",
+        purpose: "One desk among ads.",
+        input: { query: "desk" },
+        expect: "result",
+        skipped_note: "Three of the page's four tiles are ads with no name, id or link.",
+      },
+      { id: "few-skipped", purpose: "Four seats, one ad.", input: { query: "seat" }, expect: "result" },
+    ],
+  };
+  const f = await fixture(
+    async (_request, index) =>
+      [call("execute", example, "example"), call("live_tests", runAll, "run")][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: completedExample },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(skipCases),
+  });
+  await f.run();
+
+  const ran = resultOf(f.requests[2], "run")["cases"] as Record<string, unknown>[];
+  const verdictOf = (id: string) => ran.find((testCase) => testCase["id"] === id);
+  expect(verdictOf("most-skipped")).toMatchObject({
+    status: "fail",
+    got: "results (1)",
+    detail:
+      "The tool left out 3 items (skipped_items), over a quarter of those it read. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.",
+  });
+  expect(verdictOf("skips-noted")).toMatchObject({ status: "pass" });
+  expect(verdictOf("few-skipped")).toMatchObject({ status: "pass" });
+});
+
 // A whole-catalog read can return megabytes. The plan shows a named case's output
 // whole only while it is small; a larger one is saved as a workspace file and the plan shows its
 // digest, so one plan never carries more than the host returns for any result.

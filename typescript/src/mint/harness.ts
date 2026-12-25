@@ -156,6 +156,7 @@ import {
   cursorPairOf,
   decodeCasesFile,
   judgeCase,
+  judgeSkippedItems,
   liveTestCasesPath,
   liveTestInconclusiveStopsBrowser,
   failingCasesRefusal,
@@ -6953,12 +6954,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               liveTestVersion(request.entrypoint) === "http"
                 ? liveTestRecords.playwright.get(run.id)
                 : undefined;
-            const judged = judgeCase(
+            const list = "list" in shape ? shape.list : undefined;
+            const judged = judgeSkippedItems(
               testCase,
               run,
-              "list" in shape ? shape.list : undefined,
-              played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
-              "inputSchema" in shape ? shape.inputSchema : undefined,
+              judgeCase(
+                testCase,
+                run,
+                list,
+                played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+                "inputSchema" in shape ? shape.inputSchema : undefined,
+              ),
+              list,
             );
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
