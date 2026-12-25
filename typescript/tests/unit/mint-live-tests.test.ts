@@ -2363,6 +2363,57 @@ it("keeps a case marked noMatch in the publication record, and marking a passed 
   );
 });
 
+// A read that left out most of the rows it read still returned results, so its case passed. It
+// fails once skipped_items is over a quarter of what it read, until the case says why.
+it("fails a case whose output left out over a quarter of the items it read, until the case says why", async () => {
+  const page = (names: readonly string[], skipped: number) => ({
+    status: "completed" as const,
+    output: {
+      results: names.map((name) => ({ name })),
+      has_next_page: false,
+      next_cursor: null,
+      skipped_items: skipped,
+    },
+  });
+  const note = "Three of the page's four tiles are ads with no name, id or link.";
+  const file = (noted: boolean) =>
+    JSON.stringify({
+      cases: [
+        {
+          id: "most-skipped",
+          purpose: "Four lamps.",
+          input: { query: "lamp" },
+          expect: "result",
+          ...(noted ? { skipped_note: note } : {}),
+        },
+        { id: "few-skipped", purpose: "Four seats, one ad.", input: { query: "seat" }, expect: "result" },
+      ],
+    });
+  const record = await batchesThenPublish(
+    { "most-skipped": page(["Lamp"], 3), "few-skipped": page(["Chair", "Stool", "Bench", "Sofa"], 1) },
+    [{ "src/tool.ts": toolSource, "test/cases.json": file(false) }, { "test/cases.json": file(true) }],
+  );
+  const [first, second] = record.replies.map((reply) => reply["cases"] as Record<string, unknown>[]);
+  const verdictOf = (cases: Record<string, unknown>[] | undefined, id: string) =>
+    cases?.find((testCase) => testCase["id"] === id);
+  expect(verdictOf(first, "most-skipped")).toMatchObject({
+    status: "fail",
+    got: "results (1)",
+    detail:
+      "The tool left out 3 items (skipped_items), over a quarter of those it read. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.",
+  });
+  expect(verdictOf(first, "few-skipped")).toMatchObject({ status: "pass" });
+  // Once the case says why, its pass on the same source replaces the failure, which never counts.
+  expect(verdictOf(second, "most-skipped")).toMatchObject({ status: "pass" });
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    cases: [
+      { id: "most-skipped", skipped_note: note, results: { playwright: { status: "pass" } } },
+      { id: "few-skipped", results: { playwright: { status: "pass" } } },
+    ],
+  });
+});
+
 // A whole-catalog read can return megabytes. The plan shows a named case's output
 // whole only while it is small; a larger one is saved as a workspace file and the plan shows its
 // digest, so one plan never carries more than the host returns for any result.

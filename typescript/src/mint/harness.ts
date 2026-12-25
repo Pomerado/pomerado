@@ -156,6 +156,7 @@ import {
   cursorPairOf,
   decodeCasesFile,
   judgeCase,
+  judgeSkippedItems,
   liveTestCasesPath,
   liveTestInconclusiveStopsBrowser,
   failingCasesRefusal,
@@ -6965,12 +6966,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               liveTestVersion(request.entrypoint) === "http"
                 ? liveTestRecords.playwright.get(run.id)
                 : undefined;
-            const judged = judgeCase(
+            const list = "list" in shape ? shape.list : undefined;
+            const judged = judgeSkippedItems(
               testCase,
               run,
-              "list" in shape ? shape.list : undefined,
-              played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
-              "inputSchema" in shape ? shape.inputSchema : undefined,
+              judgeCase(
+                testCase,
+                run,
+                list,
+                played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+                "inputSchema" in shape ? shape.inputSchema : undefined,
+              ),
+              list,
             );
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun, such as a challenge or a site block, tested nothing about
@@ -7101,11 +7108,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   : { id: run.id, outcome: { status: "completed", output: before }, durationMs: 0 },
                 "list" in shape ? shape.list : undefined,
               ).verdict === "pass";
+            // So is a failure only the skipped-items check made, once the case says why.
+            const noted =
+              passedAgain && previous.skippedItems === true && testCase.skipped_note !== undefined;
             if (
               previous !== undefined &&
               previous.verdict === "fail" &&
               (previous.caseDigest !== digestOfCase || passedAgain) &&
-              !misjudged
+              !misjudged &&
+              !noted
             ) {
               const kept = liveTestReplaced.findIndex(
                 (entry) =>
@@ -7164,6 +7175,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(testCase.noMatch === true ? { noMatch: true } : {}),
               ...(file.resultsList === undefined ? {} : { resultsList: file.resultsList }),
               ...(signedInBatch ? { signedIn: true as const } : {}),
+              ...(judged.skippedItems === true ? { skippedItems: true as const } : {}),
               // The longer limit the batch asked for each case, so a rerun asks for it again.
               ...(caseMs === undefined ? {} : { caseSeconds: caseMs / 1_000 }),
               // A failure in a blocked batch, unless this case already failed on this source in a
