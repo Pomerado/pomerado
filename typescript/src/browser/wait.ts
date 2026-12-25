@@ -294,12 +294,14 @@ const waitProgress = (options = {}) => {
   let causedUntil = -Infinity;
   let acted = false;
   let lastProgress = started;
-  // The host's held time as the wait began, at its last progress and at its last look, and what the
-  // wait took of it.
+  // The host's held time as the wait began, at its last progress and at its last look, what the
+  // wait took of it, the wait's end before it took any, and the call state it took it from.
   let heldFrom = waitHeldMs();
   let heldAtProgress = heldFrom;
   let heldAtSample = heldFrom;
   let heldGiven = 0;
+  let heldBase;
+  let heldHost;
   let signs = {};
   const mark = (kind, at = Date.now()) => {
     const sign = (signs[kind] ??= { first: at - started, last: at - started });
@@ -478,7 +480,8 @@ const waitProgress = (options = {}) => {
   const quietMs = () => (samples < 2 ? 0 : sampledAt - lastProgress - (heldAtSample - heldAtProgress));
   // How much longer a wait past its end, until, goes on: the time the host held the page since the
   // wait began that it has not taken yet, as far as the call's extra time allows (waitHeldMs), and
-  // none when that ends before now.
+  // none when that ends before now. It takes it at once, and gives back what it didn't use as it
+  // stops (heldReturn).
   const heldMore = (until) => {
     const ready = globalThis.__pomeradoPageReady;
     const call = ready?.store?.getStore?.();
@@ -488,8 +491,18 @@ const waitProgress = (options = {}) => {
     if (!(ms >= 1) || until + ms <= Date.now() || typeof ready.spent?.set !== "function") return 0;
     call.extra += ms;
     ready.spent.set(call.execution, spent + ms);
+    heldBase ??= until;
+    heldHost = { ready, call };
     heldGiven += ms;
     return ms;
+  };
+  const heldReturn = () => {
+    if (heldHost === undefined) return;
+    const { ready, call } = heldHost;
+    const unused = heldGiven - Math.min(heldGiven, Math.max(0, Date.now() - heldBase));
+    call.extra -= unused;
+    ready.spent.set(call.execution, (ready.spent.get(call.execution) ?? 0) - unused);
+    heldHost = undefined;
   };
   const causedInflight = () => {
     const now = Date.now();
@@ -513,6 +526,7 @@ const waitProgress = (options = {}) => {
       lastProgress = started;
       heldFrom = heldAtProgress = heldAtSample = waitHeldMs();
       heldGiven = 0;
+      heldBase = undefined;
       signs = {};
       samples = 0;
     },
@@ -557,6 +571,7 @@ const waitProgress = (options = {}) => {
       return seen + (ignoredRepeats > 0 ? "; ignored " + ignoredRepeats + " repeating requests" : "");
     },
     stop: async (inPage = true) => {
+      heldReturn();
       page.off("request", onRequest);
       page.off("requestfinished", onFinished);
       page.off("requestfailed", onFailed);
@@ -1135,11 +1150,6 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // such requests held it back still returns in time. One clock read serves this and the
       // deadline below, so the hold never outlasts the deadline even with no unchanged window.
       const now = Date.now();
-      if (now >= until) {
-        const more = progress.heldMore(until);
-        until += more;
-        hardStop += more;
-      }
       const holding = now < until - unchangedMs && (inflightAtStart || progress.causedInflight());
       let stale = now < unchangedFrom || holding;
       let answered = false;
@@ -1295,6 +1305,12 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           await unblocked(progress.sample(["panel closed"]));
           continue;
         }
+      }
+      // Past its end, a wait no pending answer holds goes on for the time the host held the page.
+      if (now >= until && pendingSince === undefined) {
+        const more = progress.heldMore(until);
+        until += more;
+        hardStop += more;
       }
       if (now >= until && held !== undefined) {
         const evidence = await waitBounded(
@@ -1580,7 +1596,6 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
       }
       await progress.sample(changes);
       const now = Date.now();
-      if (now >= until) until += progress.heldMore(until);
       if (state !== undefined) {
         if (state.snapshot !== candidate) {
           candidate = state.snapshot;
@@ -1594,11 +1609,12 @@ const valueWaitLoop = async (wait, options, evaluate, timeoutDefault, holds = []
           return state.result;
         }
       }
+      if (now >= until) until += progress.heldMore(until);
       if (now >= until) {
         const problems = state?.problems ?? "the page was being replaced";
         const failure = valueWaitFailure(
           "values_timeout",
-          " after " + Math.round(timeout) + " ms: " + problems + "; " + progress.describe(),
+          " after " + Math.round(until - begun) + " ms: " + problems + "; " + progress.describe(),
           { progress: progress.diagnostics() },
         );
         finish({ reason: "values_timeout" }, failure.message);

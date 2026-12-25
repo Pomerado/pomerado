@@ -753,7 +753,6 @@ const waitForReady = async (target, options = {}) => {
         state = { blockers: ["absent"] };
       }
       const now = Date.now();
-      if (now >= until) until += progress.heldMore(until);
       if (state.box !== undefined && box !== undefined && state.box !== box) state.blockers.push("moving");
       box = state.box;
       for (const blocker of state.blockers) waitedFor.add(blocker);
@@ -781,6 +780,7 @@ const waitForReady = async (target, options = {}) => {
       const threw = [...ownErrors].map(([name, error]) => ", " + name + ' last threw "' + outcomeWaitClean(String(error), 200) + '"');
       const said = readyWaitSaid(state.blockers, state.details, state.visible) + threw.join("");
       const reasonOf = (fallback) => (state.blockers[0] === "ambiguous" ? "ready_ambiguous" : fallback);
+      if (now >= until) until += progress.heldMore(until);
       if (now >= until) {
         const reason = reasonOf("ready_timeout");
         const failure = readyWaitFailure(reason, " after " + Math.round(Math.max(0, until - begun)) + " ms: " + said + "; " + progress.describe(),

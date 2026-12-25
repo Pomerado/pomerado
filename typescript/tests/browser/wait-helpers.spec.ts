@@ -101,7 +101,8 @@ test("an answer already on the page returns at the first look, with no second lo
 });
 
 // A host held the page for work of its own from 0.1 s to 2.5 s of a call whose 1 s wait's element
-// shows at 2.6 s: each wait goes on for the time held, taken from the call's extra time.
+// shows at 2.6 s: each wait goes on for the time held, and takes what it used of it from the call's
+// extra time.
 for (const [name, wait] of [
   ["waitForOutcome", "waitForOutcome({ shown: go }, options)"],
   ["waitForReady", "waitForReady(go, { ...options, stableMs: 100 })"],
@@ -122,9 +123,10 @@ for (const [name, wait] of [
       ];
       const go = page.locator("#go");
       const options = { timeout: 1000, noProgressMs: 1000 };
+      const started = Date.now();
       try {
         await ${wait};
-        return { extra: host.extra, spent: globalThis.__pomeradoPageReady.spent.get("run-1") };
+        return { ms: Date.now() - started, extra: host.extra, spent: globalThis.__pomeradoPageReady.spent.get("run-1") };
       } finally {
         timers.forEach(clearTimeout);
         delete globalThis.__pomeradoPageReady;
@@ -132,9 +134,9 @@ for (const [name, wait] of [
     `,
     );
     expect(answer.error).toBeUndefined();
-    const { extra, spent } = answer.result as { extra: number; spent: number };
+    const { ms, extra, spent } = answer.result as { ms: number; extra: number; spent: number };
     expect(extra).toBeGreaterThan(1000);
-    expect(extra).toBeLessThanOrEqual(2500);
+    expect(extra).toBeLessThanOrEqual(ms - 1000);
     expect(spent).toBe(extra);
   });
 
