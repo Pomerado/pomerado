@@ -150,7 +150,8 @@ export const unfixableFindingCategories = [
 /**
  * Whether a publication review's deny or escalation is a refusal a `policy` block may stand on:
  * an unfixable reason, or an unfixable finding under any reason. The outcome alone never decides
- * it: an escalation for missing evidence asks the minter to gather it, like a denial does.
+ * it: an escalation for missing evidence asks the minter to gather it, like a denial does. The
+ * harness counts no escalation that asks the owner a question.
  */
 export const publicationRefusalUnfixable = (review: {
   readonly reason?: PublicationReason | undefined;

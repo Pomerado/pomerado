@@ -219,6 +219,11 @@ export const GuardianDecision = Schema.Struct({
    */
   publicReason: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
   /**
+   * A publication escalation's one question the account owner can answer, which the minter asks
+   * them. Other outcomes and kinds have none.
+   */
+  ownerQuestion: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
+  /**
    * An execution review's label of what the code does on the website. Every execution allow
    * carries one; a deny or escalate may. Other kinds have none.
    */

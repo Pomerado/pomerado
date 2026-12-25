@@ -2523,6 +2523,51 @@ it("gives a later question review the instruction each publication refusal carri
   ]);
 });
 
+// A publication escalation went back like a denial, so nobody asked the owner what it needed.
+it("hands a publication escalation's question to the minter and its question review", async () => {
+  const recorded: PublicationDecision[] = [];
+  const reviewed: PublicationDecision[] = [];
+  let refusal: unknown;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        refusal = JSON.parse(yield* turn.actions.finish(publication));
+        yield* turn.actions.requestInput(textQuestion("May the tool read your saved addresses?"));
+      }),
+    {
+      publicationDecisions: {
+        record: (decision) =>
+          Effect.sync(() => {
+            recorded.push(decision);
+          }),
+        list: Effect.sync(() => recorded),
+      },
+      publish: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "ReviewDenied",
+            review: {
+              outcome: "escalate",
+              reason: "authority",
+              rationale: "The request does not say whether saved addresses may be read.",
+              ownerQuestion: "May the tool read your saved addresses?",
+            },
+          }),
+        ),
+      reviewQuestion: (_request, options) =>
+        Effect.sync(() => {
+          reviewed.push(...(options?.publicationDecisions ?? []));
+          return { outcome: "allow_business" as const, rationale: "Plain." };
+        }),
+    },
+  );
+  await f.run();
+  const instruction: unknown = Reflect.get(Object(refusal), "instruction");
+  expect(instruction).toContain("May the tool read your saved addresses? Ask the owner");
+  expect(reviewed).toEqual([expect.objectContaining({ instruction })]);
+});
+
 // A host that failed during the review that repeated a refused outcome ended the attempt with no
 // host failure, so the outcome hid the host's own cause.
 it("ends with the host's own cause when it fails during a refused-outcome review", async () => {
