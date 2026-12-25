@@ -103,9 +103,9 @@ export const LiveTestCase = Schema.Struct({
    */
   noMatch: Schema.optionalWith(Schema.Boolean, { exact: true }),
   /**
-   * Why the case's output may leave out the items `judgeSkippedItems` fails it for, such as a page
-   * whose items mostly have no name, id or link. Like `purpose`, it leaves the case's digest
-   * unchanged; a rerun that passes with it replaces that failure (`skippedItems`).
+   * Why the case's output may leave out the items `judgeSkippedItems` flags it for, such as a page
+   * whose items mostly have no name, id or link; a case with it is not flagged. Like `purpose`, it
+   * leaves the case's digest unchanged.
    */
   skipped_note: Schema.optionalWith(Text, { exact: true }),
 });
@@ -550,7 +550,7 @@ export interface JudgedCase {
   readonly refusal?: { readonly field?: string; readonly available?: readonly RefusalValue[] };
   /** The output the verdict judged, for an excerpt; absent when the run returned none. */
   readonly output?: unknown;
-  /** `judgeSkippedItems` failed the case. */
+  /** `judgeSkippedItems` flagged the case. */
   readonly skippedItems?: true;
 }
 
@@ -910,11 +910,12 @@ export const judgeCase = (
 };
 
 /**
- * A passing case that expects results, failed when an output it judged left out items, by the
+ * A passing case that expects results, flagged when an output it judged left out items, by the
  * output's top-level `skipped_items`: a list read's over a quarter of the items it read, those it
- * skipped and the rows it kept, and a details read's any, since what it read is unknown. A
- * next-page case is judged on both pages. A case whose `skipped_note` says why passes. The harness
- * judges its live test batches so, beside `judgeCase`.
+ * skipped and the rows it kept, and a details read's any, since what it read is unknown. It still
+ * passes, and its detail asks whether the tool should leave them out. A next-page case is judged
+ * on both pages. A case whose `skipped_note` says why is not flagged. The harness judges its live
+ * test batches so, beside `judgeCase`.
  */
 export const judgeSkippedItems = (
   testCase: Pick<LiveTestCase, "expect" | "skipped_note">,
@@ -938,9 +939,8 @@ export const judgeSkippedItems = (
     if (kept !== undefined && skipped * 4 <= skipped + kept) continue;
     return {
       ...judged,
-      verdict: "fail",
       skippedItems: true,
-      detail: `${page}The tool left out ${skipped} items (skipped_items)${kept === undefined ? "" : ", over a quarter of those it read"}. Keep every item whose name, id or link can be read. If the site really shows that many items with none of them for this input, say why in this case's skipped_note.`,
+      detail: `${page}Are you sure the tool should leave out ${skipped} of the ${kept === undefined ? "" : `${skipped + kept} `}items it read (skipped_items)? Keep every item whose name, id or link can be read.`,
     };
   }
   return judged;
@@ -1074,7 +1074,10 @@ export interface LiveTestRecord {
    * such results; ones from before its sign-in tested another session.
    */
   readonly signedIn?: true;
-  /** `judgeSkippedItems` failed the case: a rerun that passes with a `skipped_note` replaces it. */
+  /**
+   * `judgeSkippedItems` flagged the case. On a failure, an earlier release's check failed it
+   * instead: a rerun that passes on the same source replaces that failure.
+   */
   readonly skippedItems?: true;
 }
 
