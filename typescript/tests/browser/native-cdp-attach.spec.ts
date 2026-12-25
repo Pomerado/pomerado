@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Worker } from "node:worker_threads";
 import { test, expect } from "@playwright/test";
-import { chromium, type BrowserContext, type Dialog, type Page } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
 import { Effect, Fiber } from "effect";
 import {
   makePlaywrightExecutor,
@@ -123,7 +123,7 @@ test("CDP attach drives the page its target id names", async () => {
 test("CDP attach leaves a native dialog open for the browser's owner to answer", async () => {
   const browser = await devtoolsBrowser();
   try {
-    const shown = new Promise<Dialog>((resolve) => browser.page.once("dialog", resolve));
+    const shown = browser.page.waitForEvent("dialog");
     const confirmed = await native(
       async () => {
         const answer = browser.page.evaluate(() => confirm("Delete it?"));

@@ -510,8 +510,17 @@ await Effect.runPromise(
     if (context === undefined)
       return yield* Effect.fail(new Error("CDP browser has no default context"));
     // Playwright answers a native dialog no listener takes. The browser's owner answers its own,
-    // so the worker takes each one and leaves it open.
-    if (attached !== undefined) context.on("dialog", () => undefined);
+    // so the worker leaves each one open, but accepts a beforeunload no other listener takes, as
+    // Playwright does: dismissing it would cancel the navigation, and leaving a page sends nothing.
+    if (attached !== undefined)
+      context.on("dialog", (dialog) => {
+        // Playwright's emitters count their listeners, though its types leave the count out.
+        const listening = (emitter: unknown) =>
+          (emitter as { listenerCount: (event: string) => number }).listenerCount("dialog");
+        const others = listening(context) - 1 + (dialog.page() ? listening(dialog.page()) : 0);
+        if (dialog.type() === "beforeunload" && others === 0)
+          void dialog.accept().catch(() => undefined);
+      });
     const { page, target } =
       attached === undefined
         ? yield* promise(() => context.newPage()).pipe(
