@@ -3,13 +3,14 @@ import { Context, Data, Effect, Either, Option, ParseResult, Schema, SchemaAST }
 import { isCardSlot } from "../destinations/payment-frames.js";
 import type { Deadline } from "./deadline.js";
 import {
+  Amount,
   ConfirmQuestion,
+  DeliveryTo,
   InputRequest,
   longestItemName,
   mostOrderLabels,
   longestPrompt,
   OrderFacts,
-  OrderFee,
   OrderItem,
   orderNotice,
   QuestionId,
@@ -137,17 +138,31 @@ const ScriptDelivery = Schema.Struct({
   date: Schema.optional(NameLine),
   to: Schema.optional(NameLine),
 });
+/** An amount from the page, left out unless it is decimal text (`Amount`). */
+const PageAmount = Schema.optionalToOptional(Schema.UndefinedOr(Schema.String), Amount, {
+  decode: Option.filter(Schema.is(Amount)),
+  encode: (amount) => amount,
+});
 /**
  * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
  * delivery's method, date and city and state, and a preselected or unticked option's label, reach
  * the caller on one line, its character references read (`readReferences`), and a long one
  * shortened (`cutTo`); of more labels than an order lists, the first are kept. An order that ships
- * in several gives a list of deliveries, one per shipment.
+ * in several gives a list of deliveries, one per shipment. Only its currency and total stop the
+ * question when they break their rules: any other amount that isn't decimal text, with a fee
+ * that has one, and a city and state with a digit are left out, and so is a shipment left with
+ * nothing.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
-  items: Schema.Array(Schema.Struct({ ...OrderItem.fields, name: NameLine })),
-  fees: Schema.optional(Schema.Array(Schema.Struct({ ...OrderFee.fields, name: NameLine }))),
+  items: Schema.Array(
+    Schema.Struct({ ...OrderItem.fields, name: NameLine, price: PageAmount, lineTotal: PageAmount }),
+  ),
+  fees: Schema.optional(Schema.Array(Schema.Struct({ name: NameLine, amount: Schema.String }))),
+  discount: PageAmount,
+  shipping: PageAmount,
+  tax: PageAmount,
+  tip: PageAmount,
   delivery: Schema.optional(Schema.Union(ScriptDelivery, Schema.Array(ScriptDelivery))),
   noFinalTotal: Schema.optional(Schema.Boolean),
   selected: Schema.optional(Schema.Array(NameLine)),
@@ -731,13 +746,18 @@ export const makeScriptInput = (
           ...facts
         } = decoded.right;
         // Each shipment's method, date and city and state is its own line.
-        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
-          (given) => ({
-            ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
-            ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
-            ...(given.to === undefined ? {} : { to: oneLine(given.to) }),
-          }),
+        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).flatMap(
+          (given) => {
+            const to = given.to === undefined ? undefined : oneLine(given.to);
+            const kept = {
+              ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
+              ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
+              ...(to === undefined || !Schema.is(DeliveryTo)(to) ? {} : { to }),
+            };
+            return Object.keys(kept).length === 0 ? [] : [kept];
+          },
         );
+        const paid = (fees ?? []).filter((fee) => Schema.is(Amount)(fee.amount));
         orderedBy = id;
         order = {
           ...facts,
@@ -745,7 +765,7 @@ export const makeScriptInput = (
           // An empty list, or `noFinalTotal` unless true, is left out, and a list of one delivery
           // is sent as that delivery, so an order of the earlier shape still decodes on a host
           // that predates it.
-          ...(fees === undefined || fees.length === 0 ? {} : { fees: fees.map(named) }),
+          ...(paid.length === 0 ? {} : { fees: paid.map(named) }),
           ...(noFinalTotal === true ? { noFinalTotal } : {}),
           ...(selected === undefined || selected.length === 0
             ? {}

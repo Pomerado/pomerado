@@ -36,8 +36,10 @@ work. The published tool does not repeat it: on each run it opens only the group
 inputs use (see "Apply and read back").
 
 - Take each input's choices from the site. When it offers the same choices for every query, the
-  enum lists all of them as the page shows them. When they depend on the query, such as sizes or
-  brands, take a string and match it against the choices this search's page shows.
+  enum lists all of them as the page shows them. When they depend on the query but always come
+  from one set the site defines that you can read whole, the enum lists that set and the run
+  still matches the value against this search's page. Otherwise, such as for sizes or brands,
+  take a string and match it against the choices this search's page offers.
 - Filters and sort are choices: set them as "Configure, then read" in the core skill says, and
   read the results last. Match a caller's value against the choices the group offers on this
   search's page as "Choices the site offers" in the caller-input skill says. A broader choice
