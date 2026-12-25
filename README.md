@@ -166,7 +166,7 @@ This repository is the complete Pomerado core, released under the MIT license. E
 
 [Pomerado Cloud](https://pomerado.ai) runs this same core as a managed service. It adds the operations that production use needs.
 
-- Hosting for your integrations and their jobs
+- Hosting for your integrations and their jobs, with a REST API and hosted MCP servers
 - OAuth brokerage and saved logins
 - Access control over who can use each integration
 - A managed browser fleet that handles bot protection
@@ -174,8 +174,8 @@ This repository is the complete Pomerado core, released under the MIT license. E
 
 Cloud also has [ready-made integrations](https://pomerado.ai/marketplace), each with its own API and MCP server, so you may not need to build one.
 
-- Travel and dining: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [OpenTable](https://pomerado.ai/marketplace/opentable), [Resy](https://pomerado.ai/marketplace/resy)
-- Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Walmart](https://pomerado.ai/marketplace/walmart), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
+- Travel and tickets: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [Expedia](https://pomerado.ai/marketplace/expedia), [Ticketmaster](https://pomerado.ai/marketplace/ticketmaster)
+- Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Costco](https://pomerado.ai/marketplace/costco), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
 - Work and shipping: [LinkedIn](https://pomerado.ai/marketplace/linkedin), [GitHub](https://pomerado.ai/marketplace/github), [QuickBooks Online](https://pomerado.ai/marketplace/qbo-intuit), [FedEx](https://pomerado.ai/marketplace/fedex), [UPS](https://pomerado.ai/marketplace/ups), [USPS](https://pomerado.ai/marketplace/usps)
 
 ## Documentation for humans and agents
