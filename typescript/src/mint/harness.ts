@@ -3202,6 +3202,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           siteOrigin !== undefined &&
           http?.setting === "site" &&
           (dependencies.siteMoveUnsupported === true ||
+            dependencies.siteMoveRefusal?.(http.origin) !== undefined ||
             (refusedUpdate?.reason === "change_unsupported" &&
               refusedUpdate.changes.some(
                 (change) => change.setting === "site" && change.origin === http.origin,

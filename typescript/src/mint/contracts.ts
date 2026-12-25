@@ -3422,7 +3422,8 @@ export interface MintDependencies {
    * undefined when it may: `applyTaskUpdate` would refuse that `site` change. The harness asks
    * when the minter proposes the change, before the host asks for the caller's confirmation or
    * Guardian reviews it, and refuses it as `site_move_refused` with that reason, so the build goes
-   * on on its current site. Absent, a `site` change is confirmed and reviewed as before.
+   * on on its current site. The reason reaches the minter unscreened, so it holds no caller or
+   * private value. Absent, a `site` change is confirmed and reviewed as before.
    */
   readonly siteMoveRefusal?: (origin: string) => string | undefined;
   /**

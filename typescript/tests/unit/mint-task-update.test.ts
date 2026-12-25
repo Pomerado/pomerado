@@ -1076,6 +1076,11 @@ it("keeps a build on its site for an http address the owner said yes to, once th
   expect(known.answer("new_build")).toMatchObject(kept);
   expect(known.outcome.blocked).toBeUndefined();
   expect(known.updates.reviews).toEqual([]);
+  // A host that says why it can't move this build there.
+  const barred = await httpBuild(httpForm, { siteMoveRefusal: () => "It never landed there." });
+  expect(barred.answer("move")).toMatchObject(kept);
+  expect(barred.answer("new_build")).toMatchObject(kept);
+  expect(barred.outcome.blocked).toBeUndefined();
   // A host that says so only by refusing the move itself.
   const refused = await httpBuild(httpForm, {}, { refuse: true });
   expect(refused.answer("move")).toMatchObject({ reason: "change_unsupported" });
