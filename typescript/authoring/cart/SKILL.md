@@ -177,6 +177,10 @@ rather than working around it to pay.
 When the purchase click or its wait fails or shows no outcome, the account's order list or
 receipt can still settle it: an order found there as new, by the writes skill's read-back rules,
 was placed, so call `verified()` and return its details.
+When the site confirms the order but its receipt, such as the order number or total, can't be
+read, call `verified()` and return `orderPlacedReceiptUnreadable` from `pomerado/runtime`, with
+`OrderPlacedReceiptUnreadable` a branch of the output's top-level union, rather than throwing: it
+tells the caller the order went through.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the
