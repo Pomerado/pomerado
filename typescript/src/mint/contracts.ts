@@ -742,6 +742,8 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
      * the harness screens it before a build's result carries it (`PublicationDenial`).
      */
     readonly publicReason?: string;
+    /** A publication escalation's one question for the account owner, which the minter asks. */
+    readonly ownerQuestion?: string;
     /**
      * An execution review's refusal kind (`GuardianRefusal`). Absent from an older reviewer, it
      * counts as `final`, as every execution refusal did before.
