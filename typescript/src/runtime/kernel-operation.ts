@@ -1118,7 +1118,7 @@ const clickNavigationWait = String.raw`(until) => {
         changedAt = Date.now();
       };
       let tries = args;
-      let first;
+      let timedOut;
       let cover;
       let ends;
       try {
@@ -1145,8 +1145,8 @@ const clickNavigationWait = String.raw`(until) => {
             }
             const hit = coveredBy(error);
             if (hit === undefined || args[at]?.trial === true) throw error;
-            if (first === undefined) {
-              first = error;
+            if (timedOut === undefined) {
+              timedOut = error;
               changedAt = Date.now();
               ends = Math.min(changedAt + 10000, until);
               tab.on("request", sent);
@@ -1156,15 +1156,15 @@ const clickNavigationWait = String.raw`(until) => {
             cover = hit;
             const left = ends - Date.now();
             if (left <= 0 || (pending.size === 0 && Date.now() - changedAt >= ${timeoutDefaults.unchanged})) {
-              first.message = String(first.message).replace(/^[^\n]*/u, (line) => line + " Covered by " + cover + ".");
-              throw first;
+              timedOut.message = String(timedOut.message).replace(/^[^\n]*/u, (line) => line + " Covered by " + cover + ".");
+              throw timedOut;
             }
             tries = [...args];
             tries[at] = { ...args[at], timeout: Math.min(1000, left) };
           }
         }
       } finally {
-        if (first !== undefined) {
+        if (timedOut !== undefined) {
           tab.off("request", sent);
           tab.off("requestfinished", done);
           tab.off("requestfailed", done);
