@@ -3283,6 +3283,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               instruction:
                 "This host can't move this build to another site, so nothing changed. A new build is the way: call mint_update with recommend new_mint and a suggestedRequest for a build on the other site, or finish under the current site.",
             };
+          // So is a move this host says it can't make to that site.
+          const moveRefusal = submitted.changes
+            .map((change) =>
+              change.setting === "site" ? dependencies.siteMoveRefusal?.(change.origin) : undefined,
+            )
+            .find((refusal) => refusal !== undefined);
+          if (moveRefusal !== undefined)
+            return {
+              reason: "site_move_refused",
+              instruction: `${moveRefusal} Nothing changed. Go on building on the current site, and don't ask the caller about this move.`,
+            };
           if (writeSession === "open")
             return {
               reason: "write_session_open",

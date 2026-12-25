@@ -979,6 +979,42 @@ it("refuses a site move when proposed on a host that can't move builds, and show
   expect(updates.applied).toEqual([]);
 });
 
+// A host that moves some builds says why it can't make this move when the minter proposes it, so
+// the caller is never asked to confirm a move the host would refuse, and the build goes on.
+it("refuses a proposed site move the host says it can't make, before anyone is asked", async () => {
+  const updates = updateHost(["allow"]);
+  const asked: AgentInputRequest[] = [];
+  const named: string[] = [];
+  const why = "The browser never landed on that site.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("mint_update", { ...toSister, confirmedBy: [] }, "move")][index] ?? prose(),
+    {
+      ...updates.overrides,
+      siteMoveRefusal: (origin) => {
+        named.push(origin);
+        return why;
+      },
+      askInput: (request) =>
+        Effect.sync(() => {
+          asked.push(request);
+          return {};
+        }),
+    },
+    { siteOrigin: site },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests, "move")).toMatchObject({
+    status: "update_refused",
+    reason: "site_move_refused",
+  });
+  expect(String(resultOf(f.requests, "move")?.["instruction"])).toContain(why);
+  expect(named).toEqual([sister]);
+  expect(asked).toEqual([]);
+  expect(updates.reviews).toEqual([]);
+  expect(outcome.blocked).toBeUndefined();
+});
+
 // The owner said yes to sending a form over http, and the minter took that for a change of site,
 // which the host refused, so the build ended asking for a new one the host would refuse too.
 const httpBuild = async (

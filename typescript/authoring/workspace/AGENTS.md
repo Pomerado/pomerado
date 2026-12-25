@@ -442,7 +442,8 @@ confirms a change to the task, call `mint_update` with it: changed input values,
 options; a requirement, constraint or prerequisite added, dropped or revised (a check before
 the action the site does not offer); the purpose; a read becoming a write, or a write build that has
 sent no write becoming a read; the target site; or the login. Ask with `request_input` first unless the request already settles the change, then
-name the answered questions in `confirmedBy`. Keep the example in step with the tool's inputs:
+name the answered questions in `confirmedBy`. Propose a site change with `mint_update` before asking
+about it, so a move the host can't make is refused first. Keep the example in step with the tool's inputs:
 when the tool drops or renames an input, send that input change in the same update, `null`
 removing the old one. The caller's pick of an option you wrote confirms
 what that option says, and so do their own words. Guardian reviews the update and the host
