@@ -253,6 +253,11 @@ const Delta = Schema.Struct({
   }),
   files: Schema.Array(DeltaFile),
   changedContext: Schema.optional(Schema.Array(Schema.String)),
+  earlierFindings: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ path: Schema.String, category: Schema.String, explanation: Schema.String }),
+    ),
+  ),
 });
 const deltaOf = (request: ModelRequest | undefined) =>
   Schema.decodeUnknownSync(Delta)(reviewRequest(request)["publication_delta"]);
@@ -444,6 +449,28 @@ describe("a publication reviewed again in the same build", () => {
     );
     // The tool did not change since the second round, which read it.
     expect(fileIn(third, toolPath).status).toBe("unchanged");
+  });
+
+  it("also sends the findings of every round before the prior one, oldest first", async () => {
+    const [nullable, schema] = deny.findings;
+    const secondDeny = { ...deny, findings: [schema] };
+    const requests = recorded([[message(deny)], [message(secondDeny)], [message(allow)]]);
+    const guardian = makeGuardian(reviewer(), undefined, {});
+    await Effect.runPromise(guardian.review(pendingFor(roundOne), reader(roundOne)));
+    await Effect.runPromise(guardian.review(pendingFor(roundTwo), reader(roundTwo)));
+    await Effect.runPromise(guardian.review(pendingFor(roundTwo), reader(roundTwo)));
+    expect(deltaOf(requests[1]).earlierFindings).toBeUndefined();
+    const third = deltaOf(requests[2]);
+    expect(third.priorReview.findings.map((finding) => finding.explanation)).toEqual([
+      schema?.explanation,
+    ]);
+    expect(third.earlierFindings).toEqual(
+      [nullable, schema].map((finding) => ({
+        path: finding?.path,
+        category: finding?.category,
+        explanation: finding?.explanation,
+      })),
+    );
   });
 
   it("lists added, removed and re-indexed files, and context that changed", async () => {

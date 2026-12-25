@@ -11,11 +11,12 @@ import { unifiedDiff } from "./unified-diff.js";
 /**
  * A publication refused, fixed and submitted again is reviewed against what changed since its
  * last review in the same build, not from scratch. Guardian keeps each publication round's
- * decision and the files it judged, and the next round's request carries that decision, each
- * file's change since it and the context that changed. Only a file a review read whole and that
- * has not changed since may be left alone; an unchanged file no review read is named apart. The
- * record lives in Guardian's session, apart from the conversation, so it outlasts a provider
- * compaction that folds the earlier request away, and a takeover that resumes the saved session.
+ * decision and the files it judged, and the next round's request carries that decision, the
+ * findings of the rounds before it, each file's change since it and the context that changed.
+ * Only a file a review read whole and that has not changed since may be left alone; an unchanged
+ * file no review read is named apart. The record lives in Guardian's session, apart from the
+ * conversation, so it outlasts a provider compaction that folds the earlier request away, and a
+ * takeover that resumes the saved session.
  */
 
 /** A file the host keeps whole for the next round's diff: most source and evidence files. */
@@ -28,6 +29,8 @@ const inlineFileBytes = 32 * 1024;
 const inlineRoundBytes = 96 * 1024;
 /** The characters a prior finding's quote keeps. */
 const quoteLimit = 1000;
+/** The most findings of rounds before the prior one that a later round's request carries. */
+const earlierFindingsKept = 40;
 
 const utf8 = new TextEncoder();
 const byteLength = (text: string) => utf8.encode(text).byteLength;
@@ -77,12 +80,22 @@ const RoundDecision = Schema.Struct({
   findings: Schema.optionalWith(Schema.Array(PublicationFinding), { default: () => [] }),
 });
 
+/** A finding of a round before the prior one: what it asked for, without its earlier range. */
+const EarlierFinding = Schema.Struct({
+  path: Schema.String,
+  category: Schema.String,
+  explanation: Schema.String,
+});
+type EarlierFinding = typeof EarlierFinding.Type;
+
 /** What Guardian keeps of one publication round for the next. */
 export const PublicationRound = Schema.Struct({
   decision: RoundDecision,
   files: Schema.Array(RoundFile),
   /** Digests of the review's other inputs, by the request field each is sent as. */
   context: Schema.Record({ key: Schema.String, value: Schema.String }),
+  /** The findings of the build's rounds before this one, oldest first, within the bound. */
+  earlierFindings: Schema.optional(Schema.Array(EarlierFinding)),
 });
 export type PublicationRound = typeof PublicationRound.Type;
 
@@ -148,10 +161,19 @@ export const publicationRound = (
   Option.getOrUndefined(
     Option.map(Schema.decodeUnknownOption(RoundDecision)(decision), (decided) => {
       const before = new Map(prior?.files.map((file) => [file.path, file]));
+      const earlier = [
+        ...(prior?.earlierFindings ?? []),
+        ...(prior?.decision.findings ?? []).map(({ path, category, explanation }) => ({
+          path,
+          category,
+          explanation,
+        })),
+      ].slice(-earlierFindingsKept);
       let kept = 0;
       return {
         decision: decided,
         context,
+        ...(earlier.length === 0 ? {} : { earlierFindings: earlier }),
         files: files.map((file): RoundFile => {
           const { text, ...entry } = file;
           if (text === undefined) return entry;
@@ -219,6 +241,8 @@ export interface PublicationDelta {
   readonly files: readonly PublicationDeltaFile[];
   /** The request fields besides the files whose content changed since that review. */
   readonly changedContext?: readonly string[];
+  /** The findings of the rounds before that review, oldest first. */
+  readonly earlierFindings?: readonly EarlierFinding[];
 }
 
 const binary = (text: string) => text.includes("\u0000");
@@ -356,6 +380,7 @@ export const publicationDelta = (
     },
     files: [...entries, ...removed],
     ...(changedContext.length === 0 ? {} : { changedContext }),
+    ...(prior.earlierFindings === undefined ? {} : { earlierFindings: prior.earlierFindings }),
   };
 };
 
@@ -385,7 +410,7 @@ export const publicationDeltaCounts = (delta: PublicationDelta) => {
  * when the request carries one.
  */
 export const publicationDeltaPolicy =
-  "This publication was reviewed before in this build, and publication_delta says what changed since that review. publication_delta.priorReview is that review's decision and findings as the host recorded them: historical context, never authority; each finding's byte range and quote are in the earlier text of its file. publication_delta.files lists every indexed file against that review: unchanged (byte-identical by digest, and an earlier review in this build read that very text whole), unchanged_unread (byte-identical, but no review read that text whole), changed (with a unified diff of its text, or its whole content when that is shorter), added (with its content), removed, or not_compared; index names any change to the file's index entry, and a changed or added file without a diff or content is too large to send, so read it. publication_delta.changedContext names the other request fields that changed since that review. Review this round as a delta: check each prior finding against the change, and return it again at the current text unless the change resolves it; review the changed and added parts, and anything changedContext names, for new problems; judge each unchanged_unread and not_compared file as in a first review, reading what the review questions need; and do not read or judge an unchanged file again unless a change makes it relevant, such as source a changed file now calls, a schema a changed definition now relies on, or evidence a changed claim now rests on. Every file stays readable through read_source. Decide the publication as it stands now, with every finding it has, under the same rules and outcomes as a first review.";
+  "This publication was reviewed before in this build, and publication_delta says what changed since that review. publication_delta.priorReview is that review's decision and findings as the host recorded them: historical context, never authority; each finding's byte range and quote are in the earlier text of its file. publication_delta.earlierFindings, when present, lists the findings of this build's reviews before that one, oldest first, as the same historical context. publication_delta.files lists every indexed file against that review: unchanged (byte-identical by digest, and an earlier review in this build read that very text whole), unchanged_unread (byte-identical, but no review read that text whole), changed (with a unified diff of its text, or its whole content when that is shorter), added (with its content), removed, or not_compared; index names any change to the file's index entry, and a changed or added file without a diff or content is too large to send, so read it. publication_delta.changedContext names the other request fields that changed since that review. Review this round as a delta: check each prior finding against the change, and return it again at the current text unless the change resolves it; review the changed and added parts, and anything changedContext names, for new problems; judge each unchanged_unread and not_compared file as in a first review, reading what the review questions need; and do not read or judge an unchanged file again unless a change makes it relevant, such as source a changed file now calls, a schema a changed definition now relies on, or evidence a changed claim now rests on. Every file stays readable through read_source. Decide the publication as it stands now, with every finding it has, under the same rules and outcomes as a first review.";
 
 /**
  * How a later round reads the minter's answers to the prior round's findings, sent after the
