@@ -203,6 +203,9 @@ export const formControlMessageWords = /\brequired\b|\b(?:is|are) (?:missing|not
  */
 export const formControlsCode = String.raw`
 const formControlFailure = (reason) => Object.assign(new Error(reason), { name: "FormControlFailure" });
+// Playwright's own check of a locator, such as count(), past the look a call's optional screens take
+// before a tool's own (optionalScreens in waitCode).
+const formControlCheck = (locator, name) => (locator[name][Symbol.for("pomerado.optionalScreens.ownCheck")] ?? locator[name]).call(locator);
 /** Words of a validation message, such as "Required" or "This field is required.", rather than a field's name. */
 const formControlMessageWords = ${String(formControlMessageWords)};
 /** Folds case, accents, spacing and punctuation, so "Joe’s Café" and "joes cafe" name the same option. */
@@ -328,18 +331,18 @@ const formControlListbox = async (control, frame, until, timeout) => {
       .flatMap((value) => value.split(/\s+/).filter(Boolean));
     for (const id of ids) {
       const owned = frame.locator("[id=" + JSON.stringify(id) + "]");
-      if ((await owned.count()) !== 1 || !(await owned.isVisible())) continue;
+      if ((await formControlCheck(owned, "count")) !== 1 || !(await formControlCheck(owned, "isVisible"))) continue;
       if ((await owned.getAttribute("role", { timeout })) === "listbox") return owned;
       const inner = owned.locator("[role=listbox]");
-      if ((await inner.count()) === 1) return inner;
+      if ((await formControlCheck(inner, "count")) === 1) return inner;
       return owned;
     }
     if (ids.length === 0) {
       const visible = [];
       const listboxes = frame.locator("[role=listbox]");
-      const count = Math.min(await listboxes.count(), 20);
+      const count = Math.min(await formControlCheck(listboxes, "count"), 20);
       for (let index = 0; index < count; index++)
-        if (await listboxes.nth(index).isVisible()) visible.push(listboxes.nth(index));
+        if (await formControlCheck(listboxes.nth(index), "isVisible")) visible.push(listboxes.nth(index));
       if (visible.length === 1) return visible[0];
       if (visible.length > 1) throw formControlFailure("listbox_missing");
     }
@@ -753,7 +756,7 @@ const formControlBlockingReport = (result) => {
 const formControlBlockingFields = async (scope, before, options) => {
   if (!Array.isArray(before)) throw formControlFailure("labels_missing");
   const timeout = options.timeout ?? 10000;
-  if ((await scope.count()) !== 1 || !(await scope.isVisible())) return null;
+  if ((await formControlCheck(scope, "count")) !== 1 || !(await formControlCheck(scope, "isVisible"))) return null;
   const { fields, flaggedFilled } = await formControlRequiredFields(scope, timeout, "flagged");
   // A field the page already showed before the click, by its label, name or id, may have been
   // cleared or flagged by a save. So may one whose label begins with a label shown before, as
