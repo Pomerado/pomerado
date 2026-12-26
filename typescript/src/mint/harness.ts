@@ -5990,8 +5990,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(dependencies.siteMoveUnsupported === true
                 ? { siteMoveUnsupported: true as const }
                 : {}),
-              // And that another login here can only be a new build.
-              ...(dependencies.loginSwitchUnsupported === true
+              // And that another login here can only be a new build, for an update to another
+              // login only: the same login signing in another way, or going signed out, trades none.
+              ...(dependencies.loginSwitchUnsupported === true &&
+              submitted.changes.some(
+                (change) => change.setting === "login" && change.change === "different_login",
+              )
                 ? { loginSwitchUnsupported: true as const }
                 : {}),
               ...(refusedUpdate === undefined ? {} : { refusedUpdate }),
