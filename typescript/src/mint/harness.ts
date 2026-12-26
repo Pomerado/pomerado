@@ -4583,7 +4583,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             notice:
               executionClosed || hostIsUnavailable()
                 ? availabilityInstruction()
-                : "The host failed with an unexpected error of its own while handling this step; rootCause names it. Your code and request did not cause it, so don't change them for it. The host did not retry the step: run it again, after reconciling any website state it may have changed.",
+                : "The host failed with an unexpected error of its own while handling this step; rootCause names it. It says nothing about your code or request. The host did not retry it: reconcile any website state it may have changed before running it again, and never repeat a claimed example.",
           });
         });
       /** The entrypoint each execution ran, so a repeat of a write's step can be recognized. */
