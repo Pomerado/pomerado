@@ -1,8 +1,12 @@
 import { Effect } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { fillAutofillStep } from "../../src/destinations/autofill-fill.js";
 import type { AutofillInspection, AutofillStep } from "../../src/destinations/autofill-step.js";
-import type { CredentialKeyboard } from "../../src/destinations/credential-keyboard.js";
+import {
+  type CredentialKeyboard,
+  makeCredentialKeyboard,
+  type PrivateCredentialCdp,
+} from "../../src/destinations/credential-keyboard.js";
 import {
   CdpCommandRefused,
   fakeDevtoolsKeyboard,
@@ -217,4 +221,55 @@ it("keeps a refused typing command's reason and method, never the value or its p
   });
   expect(echoed).not.toHaveProperty("failureDetail.context.errorReason");
   expect(JSON.stringify(echoed).toLowerCase()).not.toContain(password);
+});
+
+// A key held for a person's press is held as long as planned, counted from when its key down was
+// sent, so the key down's own round trip to a remote browser is not added to the hold. The key up
+// still comes back before the next key's guard, so the next key waits for both round trips.
+it("holds each held key as long as planned over a socket with a 30 ms round trip", async () => {
+  vi.useFakeTimers();
+  // Every pause comes out 120 ms and every hold 100 ms (`typingPauses`, `keyHolds`).
+  vi.spyOn(Math, "random").mockReturnValue(0.25);
+  try {
+    const sent: { readonly method: string; readonly type?: unknown; readonly at: number }[] = [];
+    let bindingKey = "";
+    const reply = (method: string, params: Record<string, unknown>) => {
+      if (method === "DOM.getDocument")
+        return {
+          root: {
+            backendNodeId: 1,
+            children: [{ backendNodeId: 2, attributes: [bindingKey, ""] }],
+          },
+        };
+      if (method === "DOM.resolveNode") return { object: { objectId: "field" } };
+      if (method !== "Runtime.callFunctionOn") return {};
+      // The key claim answers the guard's remote function, each guard "ready", the last look "inserted".
+      if (params["returnByValue"] === false) return { result: { objectId: "guard" } };
+      const args = params["arguments"];
+      return { result: { value: Array.isArray(args) && args.length === 0 ? "ready" : "inserted" } };
+    };
+    const cdp: PrivateCredentialCdp = {
+      sessions: () => ["page"],
+      send: (method, params) => {
+        sent.push({ method, type: params["type"], at: Date.now() });
+        return new Promise((resolve) => setTimeout(() => resolve(reply(method, params)), 30));
+      },
+    };
+    const target = { bindingKey: "synthetic-binding", documentOrigin: site };
+    bindingKey = target.bindingKey;
+    const typed = Effect.runPromise(
+      makeCredentialKeyboard(cdp).insertText(target, "abcd", { trustedKeys: true, held: true }),
+    );
+    await vi.runAllTimersAsync();
+    expect(await typed).toBe("inserted");
+    const keys = sent.filter(({ method }) => method === "Input.dispatchKeyEvent");
+    const downs = keys.filter(({ type }) => type === "keyDown").map(({ at }) => at);
+    const ups = keys.filter(({ type }) => type === "keyUp").map(({ at }) => at);
+    expect(ups.map((at, index) => at - (downs[index] ?? 0))).toEqual([100, 100, 100, 100]);
+    // Each key down 160 ms after the last: its 100 ms hold, its key up's answer and the guard's.
+    expect(downs.slice(1).map((at, index) => at - (downs[index] ?? 0))).toEqual([160, 160, 160]);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
 });

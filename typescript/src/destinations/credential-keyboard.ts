@@ -546,8 +546,10 @@ const insertAtOnce = (
  * for each character runs its field's guard and, while the field may take the key, presses the key
  * on the field's own session. Each key goes into the field at its place (`across`), the last taking
  * any keys left, so with one field every key goes into it. A person's pause (`typingPauses`) runs
- * from one key's guard to the next; `held` holds each key down for a person's press (`keyHolds`)
- * and spaces the pauses about 120 ms. A single field that dropped keys then takes the text at once
+ * from one key's guard to the next; `held` holds each key down for a person's press (`keyHolds`),
+ * counted from when its key down was sent, so the key down's own round trip is part of the hold
+ * rather than added to it, and spaces the pauses about 120 ms. A key's up still comes back before
+ * the next key's guard. A single field that dropped keys then takes the text at once
  * (`replaceDropped`). Every guard's remote function is released however the typing ends.
  */
 const pressKeys = (
@@ -603,8 +605,10 @@ const pressKeys = (
         });
         const answer = yield* answerOf(checked, GuardAnswer);
         if (answer !== "ready") return answer;
+        const pressedAt = Date.now();
         for (const [at, event] of keyEvents(character).entries()) {
-          if (at > 0 && held) yield* Effect.sleep(holds[index] ?? 0);
+          if (at > 0 && held)
+            yield* Effect.sleep(Math.max(0, (holds[index] ?? 0) - (Date.now() - pressedAt)));
           yield* command(cdp, guard.sessionId, "Input.dispatchKeyEvent", event);
         }
       }
