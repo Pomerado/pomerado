@@ -1,14 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  link,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Clock, Effect, Schema, type Scope } from "effect";
 import { localPromise } from "../execution/local-path.js";
@@ -24,12 +15,7 @@ const CommitMark = Schema.Struct({
 const RecordedOutcome = Schema.Struct({
   code: Schema.Literal(...runOutcomeCodes),
   writeStatus: Schema.NullOr(
-    Schema.Literal(
-      "not_attempted",
-      "may_have_applied",
-      "applied",
-      "not_applied",
-    ),
+    Schema.Literal("not_attempted", "may_have_applied", "applied", "not_applied"),
   ),
   possibleCommit: Schema.Boolean,
   retry: Schema.Literal("never", "fix_input", "same_key", "new_key"),
@@ -51,14 +37,9 @@ export const LocalJobRecord = Schema.Struct({
   beforeOperation: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** The server running the job stopped before it finished, so its outcome is unknown. */
   lost: Schema.optionalWith(Schema.Literal(true), { exact: true }),
-  effect: Schema.optionalWith(
-    Schema.Literal("not_sent", "possible", "verified"),
-    { exact: true },
-  ),
+  effect: Schema.optionalWith(Schema.Literal("not_sent", "possible", "verified"), { exact: true }),
   commits: Schema.optionalWith(Schema.Array(CommitMark), { exact: true }),
-  confirmation: Schema.optionalWith(Schema.Literal("message", "readback"), {
-    exact: true,
-  }),
+  confirmation: Schema.optionalWith(Schema.Literal("message", "readback"), { exact: true }),
   outcome: Schema.optionalWith(RecordedOutcome, { exact: true }),
   /** The process ID and store instance that started the job, as `pid:instance`. */
   owner: Schema.String,
@@ -79,22 +60,13 @@ export type LocalJobUpdate = Partial<
 >;
 
 /** A JobStore the local MCP host runs, with the reads and updates its jobs need. */
-export interface LocalJobStore extends JobStore<
-  RetrySubmission,
-  LocalJobRecord,
-  Error
-> {
+export interface LocalJobStore extends JobStore<RetrySubmission, LocalJobRecord, Error> {
   /** The record the submission's retry key names, or undefined when it names none. */
   readonly lookup: (
     submission: RetrySubmission,
   ) => Effect.Effect<LocalJobRecord | undefined, Error>;
-  readonly get: (
-    id: string,
-  ) => Effect.Effect<LocalJobRecord | undefined, Error>;
-  readonly update: (
-    id: string,
-    patch: LocalJobUpdate,
-  ) => Effect.Effect<void, Error>;
+  readonly get: (id: string) => Effect.Effect<LocalJobRecord | undefined, Error>;
+  readonly update: (id: string, patch: LocalJobUpdate) => Effect.Effect<void, Error>;
   /** Records outlive this process, so a restarted server finds them. */
   readonly persistent: boolean;
 }
@@ -147,9 +119,7 @@ const newRecord = (
 ): LocalJobRecord => ({
   version: 1,
   id,
-  ...(submission.retryKey === undefined
-    ? {}
-    : { retryKey: submission.retryKey }),
+  ...(submission.retryKey === undefined ? {} : { retryKey: submission.retryKey }),
   requestFingerprint: submission.requestFingerprint,
   status: "running",
   createdAt,
@@ -161,11 +131,7 @@ const missingRecord = () =>
   new Error("The job a retry key names was removed. Send the call again.");
 
 /** Jobs kept in this process only, for a host with no folder to keep them in. */
-export const makeMemoryJobStore = (): Effect.Effect<
-  LocalJobStore,
-  never,
-  Scope.Scope
-> =>
+export const makeMemoryJobStore = (): Effect.Effect<LocalJobStore, never, Scope.Scope> =>
   Effect.gen(function* () {
     const owner = yield* openOwner;
     const records = new Map<string, LocalJobRecord>();
@@ -173,14 +139,9 @@ export const makeMemoryJobStore = (): Effect.Effect<
     const lookup = (submission: RetrySubmission) =>
       Clock.currentTimeMillis.pipe(
         Effect.map((now) => {
-          const id =
-            submission.retryKey === undefined
-              ? undefined
-              : keys.get(submission.retryKey);
+          const id = submission.retryKey === undefined ? undefined : keys.get(submission.retryKey);
           const record = id === undefined ? undefined : records.get(id);
-          return record === undefined || expired(record, now)
-            ? undefined
-            : record;
+          return record === undefined || expired(record, now) ? undefined : record;
         }),
       );
     return {
@@ -194,15 +155,11 @@ export const makeMemoryJobStore = (): Effect.Effect<
                 records.delete(id);
                 if (record.retryKey !== undefined) keys.delete(record.retryKey);
               }
-            if (
-              submission.retryKey !== undefined &&
-              keys.has(submission.retryKey)
-            )
+            if (submission.retryKey !== undefined && keys.has(submission.retryKey))
               return undefined;
             const record = newRecord(randomUUID(), submission, owner, now);
             records.set(record.id, record);
-            if (submission.retryKey !== undefined)
-              keys.set(submission.retryKey, record.id);
+            if (submission.retryKey !== undefined) keys.set(submission.retryKey, record.id);
             return record;
           }),
         ),
@@ -210,9 +167,7 @@ export const makeMemoryJobStore = (): Effect.Effect<
       findByRetryKey: (submission) =>
         lookup(submission).pipe(
           Effect.flatMap((record) =>
-            record === undefined
-              ? Effect.fail(missingRecord())
-              : Effect.succeed(record),
+            record === undefined ? Effect.fail(missingRecord()) : Effect.succeed(record),
           ),
         ),
       get: (id) => Effect.sync(() => records.get(id)),
@@ -224,15 +179,12 @@ export const makeMemoryJobStore = (): Effect.Effect<
     };
   });
 
-const recordFile =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/u;
+const recordFile = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/u;
 const isMissing = (error: Error) => "code" in error && error.code === "ENOENT";
 const isTaken = (error: Error) => "code" in error && error.code === "EEXIST";
 const decodeRecord = (text: string) =>
   Schema.decodeUnknown(Schema.parseJson(LocalJobRecord))(text).pipe(
-    Effect.mapError(
-      (cause) => new Error("A local job record can't be read.", { cause }),
-    ),
+    Effect.mapError((cause) => new Error("A local job record can't be read.", { cause })),
   );
 
 /**
@@ -253,18 +205,14 @@ export const removeExpiredRecord = (file: string, swept: LocalJobRecord) =>
       Effect.orElseSucceed(() => undefined),
     );
     if (current?.createdAt !== swept.createdAt || current.owner !== swept.owner)
-      yield* localPromise(() => link(aside, file)).pipe(
-        Effect.catchIf(isTaken, () => Effect.void),
-      );
+      yield* localPromise(() => link(aside, file)).pipe(Effect.catchIf(isTaken, () => Effect.void));
     yield* localPromise(() => rm(aside, { force: true }));
   });
 
 /** A keyed job's ID: a UUID drawn from its retry key, so each key has exactly one file name. */
 const keyedJobId = (retryKey: string) => {
   const hex = createHash("sha256").update(retryKey).digest("hex");
-  const variant = ((Number.parseInt(hex.slice(16, 17), 16) & 3) | 8).toString(
-    16,
-  );
+  const variant = ((Number.parseInt(hex.slice(16, 17), 16) & 3) | 8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 };
 
@@ -282,8 +230,7 @@ export const makeFileJobStore = (
   Effect.gen(function* () {
     const owner = yield* openOwner;
     const path = (id: string) => join(directory, `${id}.json`);
-    const temporary = (id: string) =>
-      join(directory, `.${id}.${randomUUID()}.tmp`);
+    const temporary = (id: string) => join(directory, `.${id}.${randomUUID()}.tmp`);
     const text = (record: LocalJobRecord) => `${JSON.stringify(record)}\n`;
     const read = (id: string) =>
       localPromise(() => readFile(path(id), "utf8")).pipe(
@@ -294,13 +241,9 @@ export const makeFileJobStore = (
     const write = (record: LocalJobRecord) =>
       Effect.gen(function* () {
         const next = temporary(record.id);
-        yield* localPromise(() =>
-          writeFile(next, text(record), { mode: 0o600, flag: "wx" }),
-        );
+        yield* localPromise(() => writeFile(next, text(record), { mode: 0o600, flag: "wx" }));
         yield* localPromise(() => rename(next, path(record.id))).pipe(
-          Effect.tapError(() =>
-            localPromise(() => rm(next, { force: true })).pipe(Effect.ignore),
-          ),
+          Effect.tapError(() => localPromise(() => rm(next, { force: true })).pipe(Effect.ignore)),
         );
       });
     /**
@@ -309,26 +252,19 @@ export const makeFileJobStore = (
      */
     const create = (record: LocalJobRecord) =>
       Effect.gen(function* () {
-        yield* localPromise(() =>
-          mkdir(directory, { recursive: true, mode: 0o700 }),
-        );
+        yield* localPromise(() => mkdir(directory, { recursive: true, mode: 0o700 }));
         const next = temporary(record.id);
-        yield* localPromise(() =>
-          writeFile(next, text(record), { mode: 0o600, flag: "wx" }),
-        );
+        yield* localPromise(() => writeFile(next, text(record), { mode: 0o600, flag: "wx" }));
         return yield* localPromise(() => link(next, path(record.id))).pipe(
           Effect.as(true),
           Effect.catchIf(isTaken, () => Effect.succeed(false)),
-          Effect.ensuring(
-            localPromise(() => rm(next, { force: true })).pipe(Effect.ignore),
-          ),
+          Effect.ensuring(localPromise(() => rm(next, { force: true })).pipe(Effect.ignore)),
         );
       });
     /** A running record whose server stopped is lost: it is failed, finished and never resumed. */
     const current = (record: LocalJobRecord) =>
       Effect.gen(function* () {
-        if (record.status !== "running" || ownerRuns(record.owner))
-          return record;
+        if (record.status !== "running" || ownerRuns(record.owner)) return record;
         const lost: LocalJobRecord = {
           ...record,
           status: "failed",
@@ -342,20 +278,14 @@ export const makeFileJobStore = (
       Schema.is(Schema.UUID)(id)
         ? read(id).pipe(
             Effect.flatMap((record) =>
-              record === undefined
-                ? Effect.succeed(undefined)
-                : current(record),
+              record === undefined ? Effect.succeed(undefined) : current(record),
             ),
           )
         : Effect.succeed(undefined);
-    /** A key names no job once its finished record is past retention. */
     const lookup = (submission: RetrySubmission) =>
       submission.retryKey === undefined
         ? Effect.succeed(undefined)
-        : Effect.all([
-            get(keyedJobId(submission.retryKey)),
-            Clock.currentTimeMillis,
-          ]).pipe(
+        : Effect.all([get(keyedJobId(submission.retryKey)), Clock.currentTimeMillis]).pipe(
             Effect.map(([record, now]) =>
               record === undefined || expired(record, now) ? undefined : record,
             ),
@@ -382,8 +312,7 @@ export const makeFileJobStore = (
             Effect.map((stats) => stats.mtimeMs),
             Effect.orElseSucceed(() => now),
           );
-          if (now - modified >= retentionMs)
-            yield* localPromise(() => rm(file, { force: true }));
+          if (now - modified >= retentionMs) yield* localPromise(() => rm(file, { force: true }));
         }
       }
     });
@@ -394,17 +323,12 @@ export const makeFileJobStore = (
       insert: (submission) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          if (now - sweptAt >= sweepIntervalMs)
-            yield* sweep.pipe(Effect.ignore);
+          if (now - sweptAt >= sweepIntervalMs) yield* sweep.pipe(Effect.ignore);
           const id =
-            submission.retryKey === undefined
-              ? randomUUID()
-              : keyedJobId(submission.retryKey);
+            submission.retryKey === undefined ? randomUUID() : keyedJobId(submission.retryKey);
           // An expired record still holds the key's file, so it goes before the new one is made.
-          const old =
-            submission.retryKey === undefined ? undefined : yield* get(id);
-          if (old !== undefined && expired(old, now))
-            yield* removeExpiredRecord(path(id), old);
+          const old = submission.retryKey === undefined ? undefined : yield* get(id);
+          if (old !== undefined && expired(old, now)) yield* removeExpiredRecord(path(id), old);
           const record = newRecord(id, submission, owner, now);
           return (yield* create(record)) ? record : undefined;
         }),
@@ -412,9 +336,7 @@ export const makeFileJobStore = (
       findByRetryKey: (submission) =>
         lookup(submission).pipe(
           Effect.flatMap((record) =>
-            record === undefined
-              ? Effect.fail(missingRecord())
-              : Effect.succeed(record),
+            record === undefined ? Effect.fail(missingRecord()) : Effect.succeed(record),
           ),
         ),
       get,
