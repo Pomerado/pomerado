@@ -438,6 +438,8 @@ const pagerScanInPage = (rowElements, args) => {
     lists: named("list")?.length ?? 0,
     namedMissing,
     read,
+    // A row the query found that has left the page since: the page redrew its rows in between.
+    stale: rowElements.some((row) => !row.isConnected),
   };
 };
 `;
@@ -602,18 +604,26 @@ const listPager = (spec) => {
     signs: { all: waitLoadingSigns + ", " + waitLoadingClasses, signs: waitLoadingSigns },
   });
   // withRows: the same pass also reads the rows' fields, as read.
+  // A look whose rows the page redrew between Playwright's query and the scan's read judged rows
+  // no longer on the page, such as no list and so no controls: it is no look, and is taken again.
+  // The third such look in a row is judged as it reads.
   const look = async (withRows = false) => {
-    for (const [name, locator] of namedLocators)
-      await locator.evaluateAll((elements, [key, slot]) => {
-        (globalThis[Symbol.for(key)] ??= {})[slot] = elements;
-      }, [token, "named." + name]);
-    const seen = await spec.rows.evaluateAll(pagerScanInPage, {
-      token,
-      key: keySpec,
-      reach,
-      named: namedLocators.map(([name]) => name),
-      ...(withRows ? { read: rowsSpec() } : {}),
-    });
+    let seen;
+    for (let tries = 1; ; tries += 1) {
+      for (const [name, locator] of namedLocators)
+        await locator.evaluateAll((elements, [key, slot]) => {
+          (globalThis[Symbol.for(key)] ??= {})[slot] = elements;
+        }, [token, "named." + name]);
+      const { stale, ...scanned } = await spec.rows.evaluateAll(pagerScanInPage, {
+        token,
+        key: keySpec,
+        reach,
+        named: namedLocators.map(([name]) => name),
+        ...(withRows ? { read: rowsSpec() } : {}),
+      });
+      seen = scanned;
+      if (!stale || tries === 3) break;
+    }
     if (seen.reach !== null) reach = { ...reach, ...seen.reach };
     const result = { ...seen, url: page.url() };
     if (result.urlPage !== null && Number(result.urlPage.value) === 0) urlBase = 1;
