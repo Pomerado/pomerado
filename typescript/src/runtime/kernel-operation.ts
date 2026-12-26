@@ -616,7 +616,12 @@ async function fetchFileInPage(request: {
 }): Promise<
   | { readonly started: true }
   | { readonly failed: "unreachable" | "page" | "cut_off" | "timed_out" }
-  | { readonly failed: "status"; readonly status: number }
+  | {
+      readonly failed: "status";
+      readonly status: number;
+      readonly contentType: string;
+      readonly bytes: number;
+    }
 > {
   const signal = AbortSignal.timeout(request.timeoutMs);
   let response: Response;
@@ -632,7 +637,15 @@ async function fetchFileInPage(request: {
       return { failed: "unreachable" };
     }
   }
-  if (!response.ok) return { failed: "status", status: response.status };
+  if (!response.ok) {
+    const length = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+    return {
+      failed: "status",
+      status: response.status,
+      contentType: response.headers.get("content-type") ?? "",
+      bytes: Number.isSafeInteger(length) && length >= 0 ? length : 0,
+    };
+  }
   const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const disposition = response.headers.get("content-disposition") ?? "";
   if ((type === "text/html" || type === "application/xhtml+xml") && !/^\s*attachment/iu.test(disposition))
@@ -686,7 +699,12 @@ async function fetchFileInPage(request: {
 const FetchedInPage = Schema.Union(
   Schema.Struct({ started: Schema.Literal(true) }),
   Schema.Struct({ failed: Schema.Literal("unreachable", "page", "cut_off", "timed_out") }),
-  Schema.Struct({ failed: Schema.Literal("status"), status: Schema.Number }),
+  Schema.Struct({
+    failed: Schema.Literal("status"),
+    status: Schema.Number,
+    contentType: Schema.String,
+    bytes: Schema.Number,
+  }),
 );
 
 /** What a caller's script reads when `files.fetch` took no file from the address. */
@@ -865,7 +883,24 @@ const scriptFiles = (
           fetched.failed === "status"
             ? `files.fetch got HTTP ${fetched.status} from the address, not a file`
             : fetchFailureMessages[fetched.failed],
-          { dispatch: "unknown" },
+          {
+            dispatch: "unknown",
+            // The site's 403 to the file carries its answer as `readText`'s does, with the
+            // transport `files.fetch`, so a host can tell the site refused this file even
+            // when a script wraps the failure.
+            ...(fetched.failed === "status" && fetched.status === 403
+              ? {
+                  http: {
+                    class: "destination_status",
+                    request: { method: "GET", url: address.href },
+                    status: fetched.status,
+                    contentType: fetched.contentType,
+                    transport: "files.fetch",
+                    bytes: fetched.bytes,
+                  },
+                }
+              : {}),
+          },
         );
       }
       try {
