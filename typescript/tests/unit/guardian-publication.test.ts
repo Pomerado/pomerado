@@ -1525,7 +1525,7 @@ describe("the publication policy", () => {
       "Date in UTC: source that compares a site's date or time with today's date or the time in UTC, such as new Date().toISOString().slice(0, 10), rather than with today in the site's time zone or in that of the place the date is at,",
     );
     expect(publicationOutputPolicy).toContain(
-      "So is an output time the page shows in a local zone written with Z or an offset that zone does not have at that time, or a site's date that source turns into a day through UTC. Neither ends a build on its own:",
+      "So is an output time the page shows in a local zone written with Z or an offset that zone does not have at that time, or a site's date that source turns into a day through UTC, unless the site's own dates are in UTC. Neither ends a build on its own:",
     );
     expect(publicationOutputPolicy).not.toContain("Zone-less time:");
     expect(publicationOutputPolicy).toContain(
