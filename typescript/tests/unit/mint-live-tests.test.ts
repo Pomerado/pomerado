@@ -1388,6 +1388,25 @@ it("replaces a failure judged by another resultsList instead of keeping it as fl
   });
 });
 
+// The same with a rerun the site blocked in between, which tested nothing.
+it("replaces a failure judged by another resultsList after a rerun the site blocked", async () => {
+  const output = { name: "Desk lamp", price: "12", results: [] };
+  const one = { status: "completed" as const, output };
+  const named = JSON.stringify({ ...JSON.parse(otherStore("result")), resultsList: null });
+  const record = await batchesThenPublish(
+    (batch) => ({ "other-store": batch === 1 ? siteBlock : one }),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
+      {},
+      { "test/cases.json": named },
+    ],
+  );
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    cases: [{ id: "other-store", results: { playwright: { status: "pass" } } }],
+  });
+});
+
 // A next-page case the host judged by a one-row totals list that repeats on every page passes once
 // the cases file names the bookings list, on the same source: the new result replaces the failure.
 it("replaces a next-page failure judged by another resultsList instead of keeping it as flaky", async () => {
@@ -1417,27 +1436,52 @@ it("replaces a next-page failure judged by another resultsList instead of keepin
   expect(record).toMatchObject({ cases: [{ id: "page-2", results: { playwright: { status: "pass" } } }] });
 });
 
-// A challenge or a site block on the rerun tests nothing about the tool, so it neither shows the
-// failure was a race nor clears it: the failure keeps counting as the case's result.
-it("keeps a failure counting when its rerun on the same code is inconclusive", async () => {
-  const blocked = { status: "inconclusive" as const, reason: "challenge" as const };
-  const record = (await batchesThenPublish(
-    (batch) => ({ "other-store": batch === 0 ? emptyList : blocked }),
-    [
-      {
-        "src/tool.ts": toolSource,
-        "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
-      },
-      {},
-    ],
-  )) as unknown as {
-    readonly retired: readonly Record<string, unknown>[];
-    readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
-  };
-  expect(record.retired).toEqual([]);
-  expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
-    playwright: { status: "fail" },
-  });
+// A host fault on the rerun tests nothing about the tool, so the failure keeps counting as the
+// case's result. A challenge or a site block there is the site walling the case: the case is
+// inconclusive, as the batch counts it, and counts neither way.
+it.each([
+  { reason: "host", status: "fail" },
+  { reason: "challenge", status: "inconclusive" },
+  { reason: "site_block", status: "inconclusive" },
+] as const)(
+  "after a failure, a rerun on the same code inconclusive on $reason leaves the case $status",
+  async ({ reason, status }) => {
+    const rerun = { status: "inconclusive" as const, reason };
+    const record = (await batchesThenPublish(
+      (batch) => ({ "other-store": batch === 0 ? emptyList : rerun }),
+      [
+        {
+          "src/tool.ts": toolSource,
+          "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
+        },
+        {},
+      ],
+    )) as unknown as {
+      readonly retired: readonly Record<string, unknown>[];
+      readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
+    };
+    expect(record.retired).toEqual([]);
+    expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
+      playwright: { status },
+    });
+  },
+);
+
+// A rerun the site walled tested nothing, so it drops out of the case's runs: a pass after it
+// shows the failure before it was flaky, as a pass right after it does.
+it("keeps a failure as flaky when it passes after a rerun the site blocked", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList }
+        : batch === 1
+          ? { "other-store": siteBlock }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
 });
 
 const oneCase = (id: string, expectation: string, input: object) =>

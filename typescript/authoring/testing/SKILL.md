@@ -377,8 +377,8 @@ Deleting or changing a case after it failed keeps its last result in the record 
 counting neither way once no case runs that input with that expectation (`testRetired`). A
 failure that passes when run again on the same code is kept as flaky and counts, unless the site
 blocked or challenged a browser in its batch (siteBlocked), which counts neither way. A rerun on
-the same code that ends inconclusive, such as a challenge, leaves the failure as the case's
-result. Any other retired failure stops counting only on what the host can check: a case that passes the
+the same code that the site blocked or challenged leaves the case inconclusive; any other
+inconclusive rerun, such as a host fault, leaves the failure as the case's result. Any other retired failure stops counting only on what the host can check: a case that passes the
 same input after you change the code, with a result the old case's own expectation accepts
 (`excusedBy`; an `InvalidInput` refusal satisfies `error`), or an input schema bound on a value
 the input supplied (`outsideSchema`), which publication checks against the site's own field; a
