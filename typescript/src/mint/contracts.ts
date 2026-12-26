@@ -2264,7 +2264,7 @@ export const AgentRequest = Schema.Struct({
       ProposedMultiChoiceQuestion,
       TextQuestion.omit("signIn"),
       ProposedConfirmQuestion,
-      SecretQuestion.omit("signIn"),
+      SecretQuestion.omit("signIn", "allowDecline"),
       FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
