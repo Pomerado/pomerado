@@ -21,6 +21,7 @@ import {
   submitFilled,
 } from "./autofill-state.js";
 import { Unanswered } from "./login-field-asks.js";
+import { InputRequestFailure } from "./input-request.js";
 import { credentialUnavailable } from "./autofill-fresh-values.js";
 import type { ReplaySession } from "./autofill-replay-session.js";
 import { codeScreenOf } from "./autofill-unrecorded-code.js";
@@ -69,12 +70,21 @@ const recordFilledValues = <E extends YieldableError, V extends string, L extend
   if (codeAgain !== undefined && step.fields.some((field) => field.slot === "code"))
     retryState.codeAttempts.current += 1;
 };
+/** The owner was asked and the ask's window ended unanswered: no host reason stands behind it. */
+const ownerSilent = (cause: unknown) =>
+  cause instanceof InputRequestFailure &&
+  cause.code === "NoResponse" &&
+  cause.hostReason === undefined;
 /**
  * A code the step could not get after the site refused one ends as that refusal, unless the host
- * could not read a code it keeps for the login at all (`credentialUnavailable`), which is its own.
+ * could not read a code it keeps for the login at all (`credentialUnavailable`), which is its own,
+ * or the owner left the ask for a new code unanswered (`ownerSilent`), which ends unanswered as a
+ * first code's ask does, so the host can pause on it rather than sign in again.
  */
 const codeRejectedAgain = (codeAgain: CodeRetry | undefined, unanswered: Unanswered) =>
-  codeAgain !== undefined && unanswered.cause !== credentialUnavailable;
+  codeAgain !== undefined &&
+  unanswered.cause !== credentialUnavailable &&
+  !ownerSilent(unanswered.cause);
 /** Whether a step fills a code. */
 const takesCode = (step: Pick<AutofillStep, "fields">) =>
   step.fields.some((field) => field.slot === "code");
