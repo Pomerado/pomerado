@@ -533,6 +533,8 @@ describe("source that could read a typed card back", () => {
     ["ariaSnapshot", `return await page.locator("body").ariaSnapshot();`, "reads an accessibility snapshot"],
     ["a screenshot", `return (await page.screenshot()).toString("base64");`, "takes a screenshot"],
     ["page[\"pdf\"]()", `return await page["pdf"]();`, "prints the page"],
+    ["files.pdf taken apart", `const { pdf } = context.files;\nawait pdf();`, "prints the page"],
+    ["files.pdf in the parameters", `export default async ({ files: { pdf } }) => pdf();`, "prints the page"],
     ["tracing", `await context.tracing.start({ screenshots: true, snapshots: true });`, "records the page"],
     ["startTracing", `await browser.startTracing(page, { screenshots: true });`, "records the page"],
     ["a screencast", `await page.screencast({ path: "pay.webm" });`, "records the page"],

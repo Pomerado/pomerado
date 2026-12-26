@@ -340,9 +340,9 @@ export interface KernelOperationContext<
   /**
    * The run's files: `place` puts a caller's file into a file input on the site, `collect` captures
    * a download the page starts, `collectAll` every download a trigger starts, `fetch` a file at an
-   * address the page can read and `screenshot` a picture of the page. The bytes stay with the host.
-   * A run without the host's file service, such as an offline run, throws `OperationFailure` on
-   * each.
+   * address the page can read, `screenshot` a picture of the page and `pdf` the page as a PDF. The
+   * bytes stay with the host. A run without the host's file service, such as an offline run, throws
+   * `OperationFailure` on each.
    */
   readonly files: ScriptFiles;
   readonly errors: typeof operationErrors;
@@ -584,6 +584,20 @@ const fileFailure = (error: unknown, afterCalls = false) => {
     dispatch:
       afterCalls || refused === undefined || refused.dispatched === true ? "unknown" : "not_sent",
   });
+};
+
+/**
+ * A failed screenshot or PDF of the page, as the script's failure: one over the caps is the host's
+ * limit, as a download's is, named for `what` it was; it sent nothing.
+ */
+const pageFileFailure = (error: unknown, what: string) => {
+  const overCap = error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
+  return overCap === undefined
+    ? fileFailure(error)
+    : new OperationFailure(overCap.replace("downloaded file", what), {
+        cause: error,
+        dispatch: "not_sent",
+      });
 };
 
 /**
@@ -898,15 +912,26 @@ const scriptFiles = (
           }),
         );
       } catch (error) {
-        // A picture over the caps is the host's limit, as a download's is; it sent nothing.
-        const overCap =
-          error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
-        if (overCap !== undefined)
-          throw new OperationFailure(overCap.replace("downloaded file", "screenshot"), {
-            cause: error,
-            dispatch: "not_sent",
-          });
-        throw fileFailure(error);
+        throw pageFileFailure(error, "screenshot");
+      }
+    },
+    pdf: async (pdfOptions) => {
+      const files = channel();
+      if (files.pdf === undefined)
+        throw new OperationFailure("This run's host saves no PDFs of the page", {
+          dispatch: "not_sent",
+        });
+      try {
+        return await settle(
+          files.pdf({
+            timeoutMs: Math.min(
+              pdfOptions?.timeoutMs ?? downloadWaitMs,
+              Math.max(0, options.deadline.remainingMs()),
+            ),
+          }),
+        );
+      } catch (error) {
+        throw pageFileFailure(error, "PDF of the page");
       }
     },
   };

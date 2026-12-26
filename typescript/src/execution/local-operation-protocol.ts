@@ -190,6 +190,12 @@ export const LocalOperationMessage = Schema.Union(
     ...ScreenshotTarget.fields,
     timeoutMs: Schema.Number.pipe(Schema.between(0, 300_000)),
   }),
+  /** `files.pdf`: the host keeps the page saved as a PDF. */
+  Schema.Struct({
+    kind: Schema.Literal("file_pdf"),
+    id: Id,
+    timeoutMs: Schema.Number.pipe(Schema.between(0, 300_000)),
+  }),
   /** One `SiteHttp` request the child validated, for the host's transport to send. */
   Schema.Struct({
     kind: Schema.Literal("http"),
