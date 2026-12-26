@@ -734,6 +734,41 @@ const choicesFault = (
 };
 
 /**
+ * The values `inputSchema` gives as `field`'s `examples`, on its property or a branch of it, local
+ * references resolved; none when it declares no such property.
+ */
+const examplesOf = (inputSchema: unknown, field: string): readonly unknown[] => {
+  if (!isRecord(inputSchema)) return [];
+  const object = branchesOf(resolved(inputSchema, inputSchema), inputSchema).find((branch) =>
+    isRecord(branch["properties"]),
+  );
+  const properties = object?.["properties"];
+  if (!isRecord(properties) || !Object.hasOwn(properties, field)) return [];
+  const property = resolved(properties[field], inputSchema);
+  return [property, ...branchesOf(property, inputSchema)].flatMap((schema) => {
+    const examples = schema["examples"];
+    return Array.isArray(examples) ? examples : [];
+  });
+};
+
+/**
+ * What fails a refusal of `field` whose case sent the very value the input schema gives as that
+ * field's example, which callers build sample requests from. Undefined when it sent another value,
+ * or the refusal names no field.
+ */
+const exampleFault = (
+  inputSchema: unknown,
+  field: string | undefined,
+  input: Input | undefined,
+) => {
+  if (field === undefined || input === undefined || !Object.hasOwn(input, field)) return undefined;
+  const sent = canonical(input[field]);
+  return examplesOf(inputSchema, field).some((example) => canonical(example) === sent)
+    ? `The tool refused ${field}'s own input schema example. Fix the code, or change the example to a value the site offers.`
+    : undefined;
+};
+
+/**
  * What fails a case whose refusal's closest choice ran again (`LiveTestCaseRun.picked`): the tool
  * refused `field` again, declared it did not apply an input, or threw, except a handover to the
  * browser on a case the Playwright version passed. Undefined when it did none of these, as when the
@@ -774,11 +809,14 @@ const pickFault = (
  * the HTTP version's, and the Playwright version passed the same case in this attempt, so the HTTP
  * version's `BrowserNeeded` on it passes, since a host runs the Playwright version for it.
  * `inputSchema`: the tool's published input schema, against which a refusal that would pass is
- * failed when its choices are wrong whatever its caller sent (`choicesFault`), or when its closest
- * choice, run again, was refused or threw (`pickFault`).
+ * failed when it refused the field's own example (`exampleFault`, read from `testCase`'s input as
+ * it ran), when its choices are wrong whatever its caller sent (`choicesFault`), or when its
+ * closest choice, run again, was refused or threw (`pickFault`). One that passes listing no
+ * choices for the field it names, with no `kind`, carries a detail saying so, which the minter and
+ * the publication review read: where the page lists options for that field, it should list them.
  */
 export const judgeCase = (
-  testCase: Pick<LiveTestCase, "expect">,
+  testCase: Pick<LiveTestCase, "expect"> & Partial<Pick<LiveTestCase, "input" | typeof writtenInput>>,
   run: LiveTestCaseRun,
   list: PrimaryList | undefined,
   browserPassed = false,
@@ -849,6 +887,13 @@ export const judgeCase = (
         outcome.available === undefined &&
         outcome.kind === undefined;
       if (testCase.expect === "invalid_input" || testCase.expect === "error") {
+        const refusedExample = exampleFault(
+          inputSchema,
+          outcome.field,
+          testCase[writtenInput] ?? testCase.input,
+        );
+        if (refusedExample !== undefined)
+          return { ...base, verdict: "fail", detail: `${page}${refusedExample}` };
         if (unmarked)
           return {
             ...base,
@@ -868,11 +913,16 @@ export const judgeCase = (
             verdict: "fail",
           };
         }
+        const { field } = outcome;
         return {
           ...base,
           verdict: "pass",
-          ...(outcome.available === undefined || outcome.available.length === 0
-            ? { detail: "The refusal lists no choices (available). Where the page offers choices, list them." }
+          ...(field !== undefined &&
+          outcome.kind === undefined &&
+          (outcome.available === undefined || outcome.available.length === 0)
+            ? {
+                detail: `The refusal lists no choices for ${field} (available). Where the page lists options for ${field}, list them. available: [] is only for a page that lists none.`,
+              }
             : {}),
         };
       }

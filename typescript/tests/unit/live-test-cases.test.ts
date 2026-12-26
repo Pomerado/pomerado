@@ -21,6 +21,7 @@ import {
   signedInTestInputRefusal,
   testInputKey,
   uncountedTestInputs,
+  writtenInput,
 } from "../../src/mint/live-tests.js";
 
 // What the runner reads from a tool's schemas, and the verdicts, are pure and full of edge cases:
@@ -270,6 +271,74 @@ describe("judgeCase", () => {
     // A list of 20 or more, and a field the schema doesn't declare, are left to the host.
     expect(verdict("bedrooms", Array.from({ length: 20 }, (_, index) => `${index + 1} Beds`))).toBe("pass");
     expect(verdict("rooms", ["1 Bed"])).toBe("pass");
+  });
+
+  // Callers build sample requests from a field's example, so a tool that refuses it fails them.
+  it("fails a refusal of the value the input schema gives as its field's example", () => {
+    const inputSchema = {
+      type: "object",
+      properties: {
+        city: { type: "string", examples: ["Springfield"] },
+        cabin: { $ref: "#/$defs/Cabin" },
+        dates: { anyOf: [{ type: "array", items: { type: "string" }, examples: [["2030-01-02"]] }, { type: "null" }] },
+      },
+      $defs: { Cabin: { type: "string", enum: ["economy", "first"], examples: ["economy"] } },
+    };
+    const judged = (
+      input: Record<string, unknown>,
+      field: string | undefined,
+      expectation: "invalid_input" | "error" = "invalid_input",
+    ) =>
+      judgeCase(
+        { expect: expectation, input },
+        {
+          id: "case",
+          outcome: { status: "invalid_input", ...(field === undefined ? {} : { field }), available: [] },
+          durationMs: 1,
+        },
+        undefined,
+        false,
+        inputSchema,
+      );
+    expect(judged({ city: "Springfield" }, "city").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "error").verdict).toBe("fail");
+    // Read through a local reference and a nullable branch, compared as values.
+    expect(judged({ cabin: "economy" }, "cabin").verdict).toBe("fail");
+    expect(judged({ dates: ["2030-01-02"] }, "dates").verdict).toBe("fail");
+    // Another value, another field refused, or a refusal that names none, as before.
+    expect(judged({ city: "Ogdenville" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", cabin: "first" }, "cabin").verdict).toBe("pass");
+    expect(judged({ city: "Springfield" }, undefined).verdict).toBe("pass");
+    // The value the case ran is judged, not a masked view of it.
+    const masked = { expect: "invalid_input" as const, input: { city: "••••" }, [writtenInput]: { city: "Springfield" } };
+    expect(
+      judgeCase(
+        masked,
+        { id: "case", outcome: { status: "invalid_input", field: "city", available: [] }, durationMs: 1 },
+        undefined,
+        false,
+        inputSchema,
+      ).verdict,
+    ).toBe("fail");
+  });
+
+  // An empty list can be honest, so it still passes, with a detail the publication review checks.
+  it("marks a passing refusal that lists no choices for the field it names", () => {
+    const detail = (outcome: Omit<Extract<LiveTestOutcome, { status: "invalid_input" }>, "status">) => {
+      const judged = judgeCase(
+        { expect: "invalid_input" },
+        { id: "case", outcome: { status: "invalid_input", ...outcome }, durationMs: 1 },
+        undefined,
+      );
+      expect(judged.verdict).toBe("pass");
+      return judged.detail;
+    };
+    expect(detail({ field: "city", available: [] })).toBeDefined();
+    expect(detail({ field: "city", message: "Caller input error: no such city." })).toBeDefined();
+    // Choices listed, no field to list them for, or a refusal of another kind, as a cursor's.
+    expect(detail({ field: "city", available: ["Springfield"] })).toBeUndefined();
+    expect(detail({ available: [] })).toBeUndefined();
+    expect(detail({ field: "cursor", available: [], kind: "expired" })).toBeUndefined();
   });
 
   // A caller who picks a refusal's choice sends it back: a tool that refuses it then, or throws,
