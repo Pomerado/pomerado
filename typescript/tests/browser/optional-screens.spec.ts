@@ -458,6 +458,42 @@ test("a screen another one covered is closed once the cover goes", async ({ page
   ).toEqual({ values: { number: "Order 4821" }, clicked: ["place", "promo-no"] });
 });
 
+test("a screen refused for matching twice is closed once the other match goes", async ({ page }) => {
+  // The promotion's recognizer also matches the order's review panel, so the look before the click
+  // refuses it as ambiguous, until the flow places the order and the panel leaves.
+  await page.setContent(`
+    <p id="number" hidden>Order 4821</p>
+    <div class="modal" role="dialog" aria-label="Get 10% off" style="position: fixed; right: 0; bottom: 0; width: 240px; height: 120px; background: white">
+      <button type="button" id="promo-no">No thanks</button></div>
+    <div class="modal" role="dialog" aria-label="Review order" style="position: fixed; left: 0; top: 0; width: 240px; height: 120px; background: white">
+      <button type="button" id="place">Place order</button></div>
+    <script>
+      window.clicked = [];
+      window.shown = () => {
+        if (document.querySelectorAll(".modal:not([hidden])").length === 0) document.getElementById("number").hidden = false;
+      };
+      document.getElementById("promo-no").onclick = (event) => {
+        window.clicked.push("promo-no");
+        event.currentTarget.parentElement.hidden = true;
+        window.shown();
+      };
+      document.getElementById("place").onclick = (event) => {
+        window.clicked.push("place");
+        event.currentTarget.parentElement.remove();
+        window.shown();
+      };
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([
+        { name: "promotion", screen: page.locator(".modal"), close: page.getByRole("button", { name: "No thanks" }) },
+      ]);
+      await page.getByRole("button", { name: "Place order" }).click({ timeout: 2000 });
+      const { values } = await waitForValues({ number: page.locator("#number") }, { noProgressMs: 300 });
+      return { values, clicked: await page.evaluate(() => window.clicked) };`),
+  ).toEqual({ values: { number: "Order 4821" }, clicked: ["place", "promo-no"] });
+});
+
 test("a check made beside an action closes a screen once", async ({ page }) => {
   await page.setContent(`
     <button type="button" id="next">Next</button>

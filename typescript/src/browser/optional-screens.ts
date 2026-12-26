@@ -114,8 +114,7 @@ const optionalScreenSet = {
   // Grows each time the set does, so a look that found no declared screen is not trusted after.
   version: 0,
   unsettled: false,
-  // Whether the running look kept a screen for holding what the step reads or acts on, or left one
-  // another screen covered: either may close at a later step's look.
+  // Whether the running look kept a screen for holding what the step reads or acts on.
   held: false,
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
@@ -172,7 +171,8 @@ const optionalScreenTrigger = (p) => {
 // element's style: dialogs by selector, the elements added or changed since, and the topmost element
 // at points across the viewport, in open shadow roots too, each with its fixed or sticky ancestor.
 // A change counts only inside such an element: a page appending scripts, pixels or rows to its body
-// does not. It returns "none" or "check".
+// does not. Such an element going away counts too, since it may have covered a screen or matched
+// beside one. It returns "none" or "check".
 const optionalScreenGateInPage = ({ settled, dialogs }) => {
   const key = Symbol.for("pomerado.optionalScreens.gate");
   let state = globalThis[key];
@@ -249,7 +249,8 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
   const roots = [...candidates].filter(visible);
   const touched = [...state.targets].some((target) =>
     roots.some((root) => root === target || root.contains(target)));
-  const known = settled && !state.overflow && !touched && roots.every((root) => state.roots.includes(root));
+  const known = settled && !state.overflow && !touched && roots.every((root) => state.roots.includes(root)) &&
+    state.roots.every((root) => roots.includes(root));
   state.targets = new Set();
   state.added = [];
   state.overflow = false;
@@ -260,8 +261,8 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
 };
 // For each page, the key of the last full look that settled it: it found no declared screen, or only
 // screens it kept or refused. The key names the set's version and, when the look kept a screen for
-// holding what the step reads or acts on or left one covered, what that is, so a grown set, or a step
-// that reads or acts on something else, looks again. Any other look settles the page for every step.
+// holding what the step reads or acts on, what that is, so a grown set, or a step that reads or acts
+// on something else, looks again. A look that kept none for that settles the page for every step.
 const optionalScreenSettled = new WeakMap();
 const optionalScreenSettleKey = (holds) =>
   optionalScreenSet.version + "\n" + holds.map((held) => String(held)).join("\n");
@@ -504,11 +505,8 @@ const optionalScreenCloseThrough = async (entry, handle, handles, shown, left, w
       optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.role));
     return false;
   }
-  // Another screen over this one is closed first: this one waits for a later pass, or a later look.
-  if (!control.reached) {
-    optionalScreenSet.held = true;
-    return false;
-  }
+  // Another screen over this one is closed first: this one waits for a later pass.
+  if (!control.reached) return false;
   entry.closed += 1;
   optionalScreenSet.used += 1;
   await handles[index].click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
