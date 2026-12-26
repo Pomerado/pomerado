@@ -499,7 +499,9 @@ exception: it is optional unless the task can't run without it (below).
   over-long value is refused before the site is touched; an input whose one value fills every
   box the caller didn't answer takes no one box's limit and fills only the boxes it fits; a date,
   time or code keeps its `pattern`; a fixed set is a `Literal` enum. Make an input
-  optional only when the site accepts the field blank and the tool works without it.
+  optional only when the site accepts the field blank and the tool works without it, or when it
+  is a count whose obvious value is a default, such as 0 children or 1 room: declare that
+  default with `defaultedInput` and return the count used.
 - Start each field's description with how many values it takes and what each one is, such as "One city name" or "A list of airport codes", so the input's cardinality is clear. A description that starts "By design:" keeps that marker first and puts the number of values after it, such as "By design: one postal code, …", never before it.
 - When a field takes one value and a caller might send several, say "one per call" and prefer a
   `pattern` that refuses a list, such as several codes separated by commas, while still accepting
