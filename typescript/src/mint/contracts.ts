@@ -1356,6 +1356,11 @@ export interface LiveTestBatch {
    * browser. The harness then asks for one worker.
    */
   readonly signedIn?: true;
+  /**
+   * The harness's own rerun of stale and unrun cases before a publication review, on the source
+   * that review judges. Absent on the minter's batches and on the host's retry of a failure.
+   */
+  readonly hostRerun?: true;
 }
 
 export type LiveTestBatchResult =
