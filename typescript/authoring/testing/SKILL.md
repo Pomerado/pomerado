@@ -368,7 +368,8 @@ returned (pagination skill).
 Results count only for the version, the source and the case as they ran: an edit makes them stale.
 After an edit, rerun only the cases it can affect, never the whole suite after each small change.
 Finish in this order: make your last edit, run every case once more (`cases` null) on each
-version you ship, run the example last, then call `finish_build`. Publication review reads the
+version you ship, run the example last, compare its first record with the page field by field,
+then call `finish_build`. Publication review reads the
 host's record of your cases (`publication/tests.json`), not your account of them, and judges
 them against what the tool claims: a failing case, or, for a read signed out, a claim no passing
 case tests while time remained, holds publication back.
