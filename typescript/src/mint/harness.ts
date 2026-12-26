@@ -128,9 +128,11 @@ import type {
   WeakenedOutput,
 } from "./contracts.js";
 import {
+  declinedQuestions,
   isOptional,
   pickedOption,
   type LoginDecline,
+  type Question,
   type ValidAnswers,
 } from "../runtime/input-request.js";
 import {
@@ -1271,6 +1273,28 @@ const loginDeclinedAnswer = (decline: LoginDecline) =>
     userInputRequired: false,
     instruction: loginDeclinedInstruction(decline),
   });
+
+/**
+ * A question as the host asks it in a new build: the caller may decline to give a private detail
+ * the minter asks for and did not mark optional (`allowDecline`), which ends the build.
+ */
+const withPrivateDecline = (question: Question): Question =>
+  question.type === "secret" && question.secretKind === "private_text" && !isOptional(question)
+    ? { ...question, allowDecline: true }
+    : question;
+
+/**
+ * Why a build the owner ended by declining a private detail stopped, quoting the question that
+ * asked for it, which names the site's field, within `blockedExplanationLimit`.
+ */
+const privateDeclinedExplanation = (prompt: string) => {
+  const lead = "You chose not to give the private detail the build asked for: ";
+  const room = blockedExplanationLimit - lead.length - 2;
+  // A cut never leaves half of a character that takes two UTF-16 code units.
+  const quoted =
+    prompt.length <= room ? prompt : `${prompt.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+  return `${lead}"${quoted}"`;
+};
 
 /**
  * The typed ending of an unpublished outcome its own fields name, or undefined: a published build,
@@ -2606,6 +2630,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         reported = false,
       ) =>
         Effect.gen(function* () {
+          // The owner declined a private detail the build asked for: it ends now, never asking
+          // the minter how to go on without it.
+          const [declined] = declinedQuestions(submitted, answers);
+          if (declined !== undefined) {
+            const explanation = privateDeclinedExplanation(declined.prompt);
+            terminal ??= {
+              build: "incomplete",
+              blocked: { reason: "owner_declined", explanation },
+              summary: `The build is blocked (owner_declined): ${explanation}`,
+            };
+            yield* diagnose({ phase: "blocked", reason: "owner_declined", declined: "private" });
+            return JSON.stringify({
+              status: "declined",
+              instruction:
+                "The owner chose not to give this private detail. The host is ending this build.",
+            });
+          }
           const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
@@ -9482,11 +9523,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 !reviewedNoConsent;
               askingRecommended = recommendedAnswers(decoded);
               handedBackQuestion = undefined;
-              const answers = yield* dependencies.askInput(submitted, {
+              const asked =
+                request.mode === "mint"
+                  ? { ...submitted, questions: submitted.questions.map(withPrivateDecline) }
+                  : submitted;
+              const answers = yield* dependencies.askInput(asked, {
                 requestId,
                 ...(reviewId === undefined ? {} : { reviewId }),
               });
-              return yield* inputResult(submitted, answers, marks);
+              return yield* inputResult(asked, answers, marks);
             }).pipe(
               Effect.catchIf(
                 (error) => error.noResponse !== undefined,
