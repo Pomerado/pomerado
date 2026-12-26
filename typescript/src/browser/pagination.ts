@@ -940,17 +940,18 @@ const listPager = (spec) => {
   // controls, page text or summary or the pageNumber hook but never its URL alone, which can change
   // before the page draws; only rows the page before didn't show, as many as the page should show
   // and no more, each with every field filled; no loading sign beside them that wasn't there before
-  // the step; the named list shown once; and a way on that the page's numbers or summary agree
-  // with, so a control that only shows enabled a moment never decides it. That look's rows are the
-  // page's. Anything short of it, such as a short last page, rows of the page before still leaving
-  // or a page still drawing, is read as before.
+  // the step; the named list shown once; and a way on that an enabled number above the new page
+  // backs, since a control that shows enabled a moment, or a total above the rows the site really
+  // lists, never decides it alone. That look's rows are the page's. Anything short of it, such as
+  // a short last page, rows of the page before still leaving or a page still drawing, is read as
+  // before.
   const shownWhole = (before, seen, count, options, mechanism) => {
     if (!Number.isInteger(count) || count < 1 || before.namedMissing || seen.namedMissing) return undefined;
     const shownPage = (look) => (hooks.pageNumber === undefined ? pagerPageOf(look, undefined) : look.page);
     const from = shownPage(before);
     if (from === null || shownPage(seen) !== from + 1) return undefined;
     if (seen.empty || seen.loading || seen.lists > 1 || seen.read.signs > before.read.signs) return undefined;
-    if (!hasNextOf(seen, mechanism) || !evidenceOfMore(seen)) return undefined;
+    if (!hasNextOf(seen, mechanism) || !seen.numbers.some((entry) => entry.n > from + 1 && entry.enabled)) return undefined;
     // As many rows as read would ask for first: the summary's range or the caller's guess, else
     // as many as the page before showed.
     const range = seen.parsed;
@@ -1298,7 +1299,7 @@ const listPager = (spec) => {
  * page before didn't show, no more than the summary's range, the caller's `expect` or else the
  * page before shows and at least that many or `count`, each with its fields filled; no loading
  * sign beside them that wasn't there before the step; the named `list` shown once and every named
- * control found; and a way on that the page's own numbers or summary say leads to more rows. A step
+ * control found; and a way on that an enabled page number above the new page backs. A step
  * short of that, such as onto a short last page, reads the rows and holds the controls as before.
  * A segment's `totalResults` is the summary's exact total only when the page agrees with it; an
  * approximate or contradicted total is null.

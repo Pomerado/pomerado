@@ -389,6 +389,14 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
     expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true, totalResults: 40 } });
   });
 
+  test("half the rows of the page before, still leaving beside half the new ones, are never taken for the next page", async ({
+    page,
+  }) => {
+    // As many rows as a page shows, so only the rows the page before showed tell them apart.
+    const result = await readAsBefore(page, { style: "datatables", total: 40, pageSize: 10, staggerMs: 300 }, "stableMs: 600");
+    expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true, totalResults: 40 } });
+  });
+
   test("a loading sign that stays beside a full page of new rows sends it to the full read", async ({ page }) => {
     const result = await readAsBefore(page, { style: "datatables", total: 40, pageSize: 10, busyLagMs: 400 });
     expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true } });
@@ -407,6 +415,13 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   test("a Next that shows enabled a moment on a full last page doesn't keep the walk going", async ({ page }) => {
     const result = await table(page, { style: "datatables", total: 30, pageSize: 10, lastNextFlickerMs: 150 });
     expect(result).toMatchObject({ rows: records(30), stoppedBy: "end", hasMore: false, steps: 2, totalResults: 30 });
+  });
+
+  test("a Next that shows enabled a moment on a full last page whose total counts a row too many doesn't keep the walk going", async ({
+    page,
+  }) => {
+    const result = await table(page, { style: "datatables", total: 30, pageSize: 10, lastNextFlickerMs: 150, totalOffset: 1 });
+    expect(result).toMatchObject({ rows: records(30), stoppedBy: "end", hasMore: false, steps: 2 });
   });
 
   test("a page numbered only in its URL is read as before", async ({ page }) => {

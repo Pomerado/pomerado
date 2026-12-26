@@ -73,7 +73,7 @@ export interface TableApp {
   readonly openNextLagMs?: number;
   /** Rows appear one at a time, this many milliseconds apart. */
   readonly streamMs?: number;
-  /** Rows show their ids with empty names this long before their names fill in. */
+  /** A step's rows show their ids with empty names this long before their names fill in. */
   readonly lateFieldsMs?: number;
   /** The pager and summary redraw this long after the new rows, and stay live while a page loads. */
   readonly pagerLagMs?: number;
@@ -81,6 +81,11 @@ export interface TableApp {
   readonly busyLagMs?: number;
   /** A step adds the new rows after the old ones, which leave this long later. */
   readonly fadeMs?: number;
+  /**
+   * A step replaces the first half of the old rows with the first half of the new ones; the rest
+   * of the old rows leave, and the rest of the new ones come, this long later.
+   */
+  readonly staggerMs?: number;
   /** The last page's Next shows enabled this long after its rows show, then disabled. */
   readonly lastNextFlickerMs?: number;
   /** The summary's total is this much more than the rows. */
@@ -146,7 +151,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
       tbody.innerHTML = '<tr><td class="empty">No matching records found</td></tr>';
       return;
     }
-    if (config.lateFieldsMs) {
+    if (config.lateFieldsMs && loads > 0) {
       tbody.innerHTML = rows.map((row) => rowHtml({ ...row, name: "" })).join("");
       setTimeout(() => { tbody.innerHTML = rows.map(rowHtml).join(""); }, config.lateFieldsMs);
       return;
@@ -244,6 +249,16 @@ export const tableApp = (options: TableApp) => `<!doctype html>
       const leaving = [...tbody.children];
       tbody.insertAdjacentHTML("beforeend", visibleRows().map(rowHtml).join(""));
       setTimeout(() => leaving.forEach((row) => row.remove()), config.fadeMs);
+    } else if (config.staggerMs) {
+      const leaving = [...tbody.children];
+      const coming = visibleRows();
+      const half = Math.ceil(coming.length / 2);
+      leaving.slice(0, Math.ceil(leaving.length / 2)).forEach((row) => row.remove());
+      tbody.insertAdjacentHTML("beforeend", coming.slice(0, half).map(rowHtml).join(""));
+      setTimeout(() => {
+        leaving.forEach((row) => row.remove());
+        tbody.insertAdjacentHTML("beforeend", coming.slice(half).map(rowHtml).join(""));
+      }, config.staggerMs);
     } else renderRows(visibleRows());
     if (config.pagerLagMs) setTimeout(renderPager, config.pagerLagMs);
     else renderPager();
