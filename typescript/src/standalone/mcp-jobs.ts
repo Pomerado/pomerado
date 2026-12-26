@@ -1,5 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { Cause, Clock, Data, Deferred, Effect, Either, Fiber, type Scope } from "effect";
+import {
+  Cause,
+  Clock,
+  Data,
+  Deferred,
+  Effect,
+  Either,
+  Fiber,
+  FiberId,
+  FiberRef,
+  FiberRefs,
+  RuntimeFlags,
+  Scope,
+  Supervisor,
+} from "effect";
 import { MintFailure } from "../mint/contracts.js";
 import { ReviewFailure } from "../guardian/review.js";
 import { modelFailureMetadata } from "../models/model-failure.js";
@@ -49,6 +63,12 @@ interface Job {
   /** A retry key started the job, so the job store keeps its record. */
   readonly recorded?: true;
   fiber?: Fiber.RuntimeFiber<void>;
+  settling?: true;
+  cancelling?: {
+    readonly by: FiberId.FiberId;
+    readonly watched: Set<number>;
+    changed: Deferred.Deferred<void>;
+  };
 }
 export interface McpJobView {
   readonly job_id: string;
@@ -229,13 +249,52 @@ const storedView = (record: LocalJobRecord): McpJobView => {
   });
   return view;
 };
+// A queued interrupt can discard a protected write's result as the mask comes off.
+// Send only at an interruptible suspension, before the work can resume.
+const interruptIfReady = (job: Job, fiber: Fiber.RuntimeFiber<unknown, unknown>) => {
+  if (!job.cancelling || job.settling) return false;
+  const flags = FiberRefs.getOrDefault(fiber.getFiberRefs(), FiberRef.currentRuntimeFlags);
+  if (!RuntimeFlags.interruptible(flags)) return false;
+  fiber.unsafeInterruptAsFork(job.cancelling.by);
+  return true;
+};
+class JobCancellation extends Supervisor.AbstractSupervisor<void> {
+  readonly value = Effect.void;
+  constructor(private readonly job: Job) {
+    super();
+  }
+  override onSuspend(fiber: Fiber.RuntimeFiber<unknown, unknown>) {
+    if (!this.job.cancelling) return;
+    if (this.job.cancelling.watched.has(fiber.id().id)) interruptIfReady(this.job, fiber);
+    Deferred.unsafeDone(this.job.cancelling.changed, Effect.void);
+  }
+}
+// A timeout masks its parent while racing the work against a clock. Follow just the
+// children it waits for, leaving protected work and unrelated background fibers alone.
+const cancelWork = (job: Job, fiber: Fiber.RuntimeFiber<unknown, unknown>): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    job.cancelling?.watched.add(fiber.id().id);
+    const state = yield* fiber.status;
+    if (state._tag === "Done" || interruptIfReady(job, fiber)) return;
+    if (state._tag !== "Suspended" || state.blockingOn?._tag !== "Composite") return;
+    const waiting = new Set(FiberId.ids(state.blockingOn));
+    for (const child of yield* fiber.children)
+      if (waiting.has(child.id().id)) yield* cancelWork(job, child);
+  });
 const settle = (
   job: Job,
   kind: McpJobKind,
   work: Effect.Effect<unknown, Error, Scope.Scope>,
   recordOutcome: (job: Job, cause?: Cause.Cause<unknown>) => Effect.Effect<void>,
 ) =>
-  Effect.scoped(work).pipe(
+  // Once work returns, let the scope close and the record finish even if cleanup yields.
+  Effect.scoped(
+    work.pipe(
+      Effect.ensuring(Effect.sync(() => {
+        job.settling = true;
+      })),
+    ),
+  ).pipe(
     Effect.matchCauseEffect({
       onFailure: (cause) =>
         Effect.gen(function* () {
@@ -265,10 +324,21 @@ const settle = (
  */
 export const makeMcpJobs = (maxJobs = 1, kind: McpJobKind = "mint", store?: LocalJobStore) =>
   Effect.gen(function* () {
-    const scope = yield* Effect.scope;
     const records = store ?? (yield* makeMemoryJobStore());
     const submitPermit = yield* Effect.makeSemaphore(1);
     const jobs = new Map<string, Job>();
+    // On stdio EOF, let workers already releasing resources finish their records.
+    // Interrupt the rest immediately, leaving unfinished writes unknown on restart.
+    const scope = yield* Effect.acquireRelease(Scope.make(), (workers, exit) =>
+      Effect.forEach(
+        jobs.values(),
+        ({ fiber, settling }) => {
+          if (!fiber) return Effect.void;
+          return settling ? fiber.await : Fiber.interrupt(fiber);
+        },
+        { concurrency: "unbounded", discard: true },
+      ).pipe(Effect.ensuring(Scope.close(workers, exit))),
+    );
     const prune = (now: number) => {
       for (const [id, job] of jobs)
         if (job.finishedAt !== undefined && now - job.finishedAt >= terminalRetentionMs)
@@ -342,11 +412,11 @@ export const makeMcpJobs = (maxJobs = 1, kind: McpJobKind = "mint", store?: Loca
           settle(
             job,
             kind,
-            Effect.suspend(() => work(jobAsker(job))),
+            Effect.suspend(() => (job.cancelling ? Effect.interrupt : work(jobAsker(job)))),
             recordOutcome,
           ).pipe(Effect.interruptible),
           scope,
-        );
+        ).pipe(Effect.supervised(new JobCancellation(job)));
         return snapshot(job);
       });
     /**
@@ -427,11 +497,29 @@ export const makeMcpJobs = (maxJobs = 1, kind: McpJobKind = "mint", store?: Loca
         yield* signalChange(job);
         return snapshot(job);
       });
+    // A client disconnect must not strand an interrupted job with a running record.
     const cancel = (id: string) =>
       Effect.gen(function* () {
         const job = yield* find(id);
-        if (job.finishedAt === undefined && job.fiber !== undefined) {
-          yield* Fiber.interrupt(job.fiber);
+        if (job.fiber !== undefined) {
+          const fiber = job.fiber;
+          if (job.finishedAt === undefined && !job.cancelling && !job.settling) {
+            const request = {
+              by: yield* Effect.fiberId,
+              watched: new Set<number>(),
+              changed: yield* Deferred.make<void>(),
+            };
+            job.cancelling = request;
+            while (!job.settling && !fiber.unsafePoll()) {
+              yield* cancelWork(job, fiber);
+              yield* Deferred.await(request.changed);
+              request.changed = yield* Deferred.make<void>();
+            }
+          }
+          yield* fiber.await;
+          delete job.cancelling;
+          // A write or its cleanup may have finished while cancellation waited.
+          if (job.status !== "running") return snapshot(job);
           job.status = "cancelled";
           job.finishedAt = yield* Clock.currentTimeMillis;
           delete job.pending;
@@ -439,7 +527,7 @@ export const makeMcpJobs = (maxJobs = 1, kind: McpJobKind = "mint", store?: Loca
           yield* signalChange(job);
         }
         return snapshot(job);
-      });
+      }).pipe(Effect.uninterruptible);
     return { start, get, provide, cancel };
   });
 export type McpJobs = Effect.Effect.Success<ReturnType<typeof makeMcpJobs>>;
