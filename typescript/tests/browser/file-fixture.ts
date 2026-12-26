@@ -18,7 +18,7 @@ export const report =
  * statements, and documents served inline: `/report.pdf` a PDF, `/expired.pdf` a sign-in
  * page in its place, `/mislabelled.pdf` that page sent as a PDF, `/public.pdf` the PDF that any
  * site may read without cookies, `/moved?to=<address>` a redirect there and `/missing.pdf` a 404,
- * `/forbidden.pdf` a 403 any site may read,
+ * `/forbidden.pdf` a 403 and `/unauthorized.pdf` a 401, which any site may read,
  * `/stalled.pdf` a PDF whose bytes stop coming, `/cut.pdf` one whose connection closes partway
  * and `/large.pdf` 8 KiB that never ends. `received` lists each upload,
  * and `requested` the path of every request the site answered. Its `/drop` page uploads a file the moment its input holds one; with `frame`, the main page
@@ -79,8 +79,8 @@ export const startFileSite = async (options: { readonly frame?: string } = {}) =
         response.end();
         return;
       }
-      if (url.pathname === "/forbidden.pdf") {
-        response.statusCode = 403;
+      if (["/forbidden.pdf", "/unauthorized.pdf"].includes(url.pathname)) {
+        response.statusCode = url.pathname === "/forbidden.pdf" ? 403 : 401;
         response.setHeader("Content-Type", "text/plain");
         response.setHeader("Access-Control-Allow-Origin", "*");
         response.end("Forbidden");

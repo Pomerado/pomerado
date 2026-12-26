@@ -605,7 +605,7 @@ return true;`,
 test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page, another site's private one, a transfer that stalls or is cut off, and one over the cap as it comes, with the site's answer only on its 403", async () => {
   test.info().annotations.push({
     type: "slow",
-    description: "One native run that fetches twelve addresses through Chromium",
+    description: "One native run that fetches thirteen addresses through Chromium",
   });
   const site = await startFileSite();
   const other = await startFileSite();
@@ -626,6 +626,7 @@ async ({files}) => {
     private: await fetched("/report.pdf", ${JSON.stringify(other.url)}),
     expired: await fetched("/expired.pdf"),
     missing: await fetched("/missing.pdf"),
+    unauthorized: await fetched("/unauthorized.pdf"),
     forbidden: await fetched("/forbidden.pdf"),
     forbiddenShared: await fetched("/forbidden.pdf", ${JSON.stringify(other.url)}),
     mislabelled: await fetched("/mislabelled.pdf"),
@@ -674,6 +675,9 @@ async ({files}) => {
     );
     expect(output["missing"]).toEqual(
       failed("files.fetch got HTTP 404 from the address, not a file"),
+    );
+    expect(output["unauthorized"]).toEqual(
+      failed("files.fetch got HTTP 401 from the address, not a file"),
     );
     for (const [key, from] of [
       ["forbidden", site.url],
