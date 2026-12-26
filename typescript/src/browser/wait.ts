@@ -1395,14 +1395,11 @@ const waitForOutcome = async (outcomes, options = {}) => (await waitForOutcomeRe
 `;
 
 /**
- * `waitForRows`, `waitForValues` and `waitForChange`: wait for the values a tool returns to be
- * filled in and to read the same on two looks.
+ * The page function `waitForRows` and `waitForValues` read values with, as source. `valueCode`
+ * declares it as `waitReadInPage`, and the pager runs it inside its own look, so one read of the
+ * page gives a step's rows with the controls around them.
  */
-const valueCode = String.raw`
-// Runs in the page: reads each element's value, or says it is absent or still loading. A value is
-// still loading when it is empty, reads as a loading word or only dots, matches the author's
-// placeholder, or sits in an aria-busy, skeleton or shimmer element (up to its row).
-const waitReadInPage = (elements, spec) => {
+export const waitReadInPageCode = String.raw`(elements, spec) => {
   const loadingWords = /^(?:loading|updating|calculating|fetching|searching|please wait)\b/i;
   const visible = (element) =>
     typeof element.checkVisibility === "function" ? element.checkVisibility()
@@ -1479,7 +1476,17 @@ const waitReadInPage = (elements, spec) => {
   }
   if (candidates.length > 1) return { state: "ambiguous", count: candidates.length };
   return read(candidates[0], field, undefined, false);
-};
+}`;
+
+/**
+ * `waitForRows`, `waitForValues` and `waitForChange`: wait for the values a tool returns to be
+ * filled in and to read the same on two looks.
+ */
+const valueCode = String.raw`
+// Runs in the page: reads each element's value, or says it is absent or still loading. A value is
+// still loading when it is empty, reads as a loading word or only dots, matches the author's
+// placeholder, or sits in an aria-busy, skeleton or shimmer element (up to its row).
+const waitReadInPage = ${waitReadInPageCode};
 // A field as the page code reads it: a CSS selector inside the row (or the row itself), or for
 // waitForValues a Playwright locator, with an attribute to read instead of the text.
 const waitFieldSpec = (field, where) => {

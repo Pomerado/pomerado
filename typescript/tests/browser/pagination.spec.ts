@@ -312,6 +312,64 @@ return await pager.read(3);`,
   });
 });
 
+test.describe("a page step read in the look that ends its wait", () => {
+  // Each step's segment and the waits that ran for it, by name, from the call's wait report.
+  const steps = (spec: string, body: string) =>
+    `const pager = listPager({ ${spec} });
+const waitsOf = async (read) => {
+  const from = waitReport().length;
+  try {
+    return { segment: await read(), waits: waitReport().slice(from).map((record) => record.wait) };
+  } catch (error) {
+    return { failure: error.reason ?? error.name, waits: waitReport().slice(from).map((record) => record.wait) };
+  }
+};
+${body}`;
+
+  test("a full next page comes from the step's own look, and a short last page is read as before", async ({ page }) => {
+    await openTable(page, { style: "datatables", total: 25, pageSize: 10, delays: [60, 20] });
+    const result = await runPager(
+      page,
+      steps(tableSpec(), `await pager.read(10);
+return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => pager.next(10)) };`),
+    );
+    expect(result).toMatchObject({
+      second: { segment: { rows: records(10, 11), page: 2, hasNext: true, totalResults: 25 }, waits: [] },
+      last: { segment: { rows: records(5, 21), page: 3, hasNext: false, totalResults: 25 } },
+    });
+    // The last page shows no way on, which one look never decides: its rows and controls get their
+    // settle windows.
+    expect((result["last"] as { waits: string[] }).waits).toContain("waitForRows");
+  });
+
+  test("a walk whose next page repeats a row counts it once, that page read in its step's look", async ({ page }) => {
+    await openTable(page, { style: "datatables", total: 25, pageSize: 10, insertAfterFirstStep: true });
+    const result = await runPager(page, steps(tableSpec(), "return await waitsOf(() => pager.collect());"));
+    expect(result).toMatchObject({
+      segment: { rows: records(25), duplicates: 1, listChanged: true, stoppedBy: "end", steps: 2 },
+    });
+    // Page one and the short last page each read their rows; page two came from its step's look.
+    expect((result["waits"] as string[]).filter((wait) => wait === "waitForRows")).toHaveLength(2);
+  });
+
+  test("a Next that changes nothing still stalls, and fails when told to", async ({ page }) => {
+    await openTable(page, { style: "datatables", total: 40, pageSize: 10, deadNextOnPage: 1 });
+    const result = await runPager(
+      page,
+      steps(tableSpec(), `return { stalled: await waitsOf(() => pager.next(10)), failed: await waitsOf(() => pager.next(10, { stall: "fail" })) };`),
+    );
+    expect(result).toMatchObject({
+      stalled: { segment: { rows: [], stalled: true, hasNext: true } },
+      failed: { failure: "pager_stalled" },
+    });
+  });
+
+  test("rows that show their ids before their fields are read once the fields fill", async ({ page }) => {
+    const result = await table(page, { style: "datatables", total: 25, pageSize: 10, lateFieldsMs: 150 });
+    expect(result).toMatchObject({ rows: records(25), duplicates: 0, stoppedBy: "end", steps: 2, totalResults: 25 });
+  });
+});
+
 test.describe("reading a list that has settled", () => {
   test("a list and pager that read the same as before the row wait return without a second settle window", async ({ page }) => {
     // One page whose Next is off and whose summary agrees that the list ends there.

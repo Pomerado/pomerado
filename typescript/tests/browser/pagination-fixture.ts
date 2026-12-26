@@ -73,6 +73,8 @@ export interface TableApp {
   readonly openNextLagMs?: number;
   /** Rows appear one at a time, this many milliseconds apart. */
   readonly streamMs?: number;
+  /** Rows show their ids with empty names this long before their names fill in. */
+  readonly lateFieldsMs?: number;
   /** The summary's total is this much more than the rows. */
   readonly totalOffset?: number;
   /** A row the site adds at the top once page one was read, as a list sorted by newest does. */
@@ -133,6 +135,11 @@ export const tableApp = (options: TableApp) => `<!doctype html>
     tbody.innerHTML = "";
     if (rows.length === 0) {
       tbody.innerHTML = '<tr><td class="empty">No matching records found</td></tr>';
+      return;
+    }
+    if (config.lateFieldsMs) {
+      tbody.innerHTML = rows.map((row) => rowHtml({ ...row, name: "" })).join("");
+      setTimeout(() => { tbody.innerHTML = rows.map(rowHtml).join(""); }, config.lateFieldsMs);
       return;
     }
     if (!config.streamMs) {
