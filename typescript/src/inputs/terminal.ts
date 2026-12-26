@@ -144,8 +144,12 @@ const answerQuestion = (question: Question): Effect.Effect<unknown, InputRequest
         if (question.recommended !== undefined)
           process.stderr.write(`Recommended: ${question.recommended}\n`);
         return yield* line("> ");
-      case "secret":
-        return yield* line("> ", true);
+      case "secret": {
+        if (question.allowDecline !== true) return yield* line("> ", true);
+        // An empty answer, where the question offers it, declines to give it.
+        const value = yield* line("Leave empty to decline and stop the build: ", true);
+        return value === "" ? { declined: true } : value;
+      }
       case "credential": {
         const username =
           question.fields === "username_password"

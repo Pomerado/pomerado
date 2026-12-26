@@ -299,6 +299,11 @@ export const SecretQuestion = Schema.Struct({
     "billing_postal_code",
   ),
   maxLength: Schema.optional(Length),
+  /**
+   * The caller may decline to give it (`{ declined: true }`), such as a private detail of their own
+   * the site asks for. Only the host offers it, and a decline ends the build.
+   */
+  allowDecline: Schema.optional(Schema.Boolean),
   ...signInField,
 });
 export type SecretKind = typeof SecretQuestion.Type.secretKind;
@@ -887,9 +892,18 @@ const validateOne = (
   }
 };
 
+/** The caller's answer declining a secret question that offers it (`allowDecline`). */
+const SecretDecline = Schema.Struct({ declined: Schema.Literal(true) });
+const offersDecline = (question: Question) =>
+  question.type === "secret" && question.allowDecline === true;
+const declines = (question: Question, value: unknown) =>
+  offersDecline(question) && Either.isRight(decodeAs(SecretDecline, value));
+
 /**
  * The one validator of an answer against its request: every question but those the caller skipped
- * (`isOptional`), nothing else.
+ * (`isOptional`), nothing else. A declined secret (`allowDecline`) is left out of the valid answers,
+ * and since it ends the build, the answer may then leave out the request's other questions too,
+ * but each other secret that offers the decline is still answered or declined.
  */
 export const validateAnswer = (
   request: InputRequest,
@@ -903,18 +917,36 @@ export const validateAnswer = (
   );
   if (unexpected !== undefined)
     return Either.left(new InvalidAnswer({ questionId: unexpected, reason: "unexpected_answer" }));
+  const declining = request.questions.some((question) => declines(question, given[question.id]));
   const valid: Record<string, ValidAnswer> = {};
   for (const question of request.questions) {
     if (!Object.hasOwn(given, question.id)) {
-      if (isOptional(question)) continue;
+      if (isOptional(question) || (declining && !offersDecline(question))) continue;
       return Either.left(new InvalidAnswer({ questionId: question.id, reason: "missing_answer" }));
     }
+    if (declines(question, given[question.id])) continue;
     const checked = validateOne(question, given[question.id]);
     if (Either.isLeft(checked)) return Either.left(checked.left);
     valid[question.id] = checked.right;
   }
   return Either.right(valid);
 };
+
+/**
+ * The secret questions the caller declined (`allowDecline`), from the answers `validateAnswer`
+ * returned: those it left out that the caller could not skip.
+ */
+export const declinedQuestions = (
+  request: Pick<InputRequest, "questions">,
+  answers: ValidAnswers,
+) =>
+  request.questions.filter(
+    (question) =>
+      question.type === "secret" &&
+      question.allowDecline === true &&
+      !isOptional(question) &&
+      !Object.hasOwn(answers, question.id),
+  );
 
 /**
  * Whether a question's answer is protected: a secret or a website login, which goes only to the
