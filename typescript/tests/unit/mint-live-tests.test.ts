@@ -1415,28 +1415,36 @@ it("replaces a next-page failure judged by another resultsList instead of keepin
   expect(record).toMatchObject({ cases: [{ id: "page-2", results: { playwright: { status: "pass" } } }] });
 });
 
-// A challenge or a site block on the rerun tests nothing about the tool, so it neither shows the
-// failure was a race nor clears it: the failure keeps counting as the case's result.
-it("keeps a failure counting when its rerun on the same code is inconclusive", async () => {
-  const blocked = { status: "inconclusive" as const, reason: "challenge" as const };
-  const record = (await batchesThenPublish(
-    (batch) => ({ "other-store": batch === 0 ? emptyList : blocked }),
-    [
-      {
-        "src/tool.ts": toolSource,
-        "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
-      },
-      {},
-    ],
-  )) as unknown as {
-    readonly retired: readonly Record<string, unknown>[];
-    readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
-  };
-  expect(record.retired).toEqual([]);
-  expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
-    playwright: { status: "fail" },
-  });
-});
+// A host fault on the rerun tests nothing about the tool, so the failure keeps counting as the
+// case's result. A challenge or a site block there is the site walling the case: the case is
+// inconclusive, as the batch counts it, and counts neither way.
+it.each([
+  { reason: "host", status: "fail" },
+  { reason: "challenge", status: "inconclusive" },
+  { reason: "site_block", status: "inconclusive" },
+] as const)(
+  "after a failure, a rerun on the same code inconclusive on $reason leaves the case $status",
+  async ({ reason, status }) => {
+    const rerun = { status: "inconclusive" as const, reason };
+    const record = (await batchesThenPublish(
+      (batch) => ({ "other-store": batch === 0 ? emptyList : rerun }),
+      [
+        {
+          "src/tool.ts": toolSource,
+          "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
+        },
+        {},
+      ],
+    )) as unknown as {
+      readonly retired: readonly Record<string, unknown>[];
+      readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
+    };
+    expect(record.retired).toEqual([]);
+    expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
+      playwright: { status },
+    });
+  },
+);
 
 const oneCase = (id: string, expectation: string, input: object) =>
   JSON.stringify(

@@ -704,6 +704,12 @@ const namesOwnStep = (refusal: MintFailure) =>
   (refusal.namesStep === true || rationaleStepReasons.has(refusal.reason));
 /** How many host-refused submissions an attempt remembers, the latest kept, to tell a repeat. */
 const rememberedRefusedSubmissions = 8;
+/** Whether the site blocked or challenged a judged run, its reason one that stops its browser. */
+const siteStopped = (judged: { readonly verdict: string; readonly got: string }) =>
+  judged.verdict === "inconclusive" &&
+  Object.entries(liveTestInconclusiveStopsBrowser).some(
+    ([reason, stops]) => stops && reason === judged.got,
+  );
 /** An execution request for a sign-in step, read before it decodes. */
 const isAuthenticate = Schema.is(Schema.Struct({ purpose: Schema.Literal("authenticate") }));
 /** How the minter goes on after a refusal that is neither an outage nor Guardian's. */
@@ -7071,14 +7077,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               list,
             );
             const previous = recordsFor(request.entrypoint).get(run.id);
-            // An inconclusive rerun, such as a challenge or a site block, tested nothing about
-            // the tool, so a failure it follows on the same source and case keeps counting, with
-            // the output it returned. A case the host's own rerun stopped at that rerun's
+            // An inconclusive rerun tested nothing about the tool, so a failure it follows on the
+            // same source and case keeps counting, with the output it returned, unless the site
+            // blocked or challenged that rerun: then the case is inconclusive, as the batch counts
+            // it, and counts neither way. A case the host's own rerun stopped at that rerun's
             // deadline, which always falls before the attempt's, tested nothing either: its
             // earlier result stays, stale or unrun, so a later rerun runs it again.
             const keepsRecord =
               judged.verdict === "inconclusive" &&
               ((previous?.verdict === "fail" &&
+                !siteStopped(judged) &&
                 previous.caseDigest === caseDigest(testCase) &&
                 previous.sourceDigest === sourceDigest) ||
                 (rerun !== undefined && judged.got === "deadline"));
@@ -7096,15 +7104,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   "outputSchema" in shape ? shape.outputSchema : undefined,
                 ),
               });
-          // Whether the site blocked or challenged a browser in this batch: a run judged
-          // inconclusive on a reason that stops using the browser.
-          const blockedBatch = judgedRuns.some(
-            ({ judged }) =>
-              judged.verdict === "inconclusive" &&
-              Object.entries(liveTestInconclusiveStopsBrowser).some(
-                ([reason, stops]) => stops && reason === judged.got,
-              ),
-          );
+          // Whether the site blocked or challenged a browser in this batch.
+          const blockedBatch = judgedRuns.some(({ judged }) => siteStopped(judged));
           for (const { run, testCase, judged, keepsRecord } of judgedRuns) {
             // Passes count as `passed`, since a host may mask a value named `pass` as a password.
             const counted = judged.verdict === "pass" ? "passed" : judged.verdict;
