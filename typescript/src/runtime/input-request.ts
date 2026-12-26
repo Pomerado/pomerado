@@ -894,15 +894,16 @@ const validateOne = (
 
 /** The caller's answer declining a secret question that offers it (`allowDecline`). */
 const SecretDecline = Schema.Struct({ declined: Schema.Literal(true) });
+const offersDecline = (question: Question) =>
+  question.type === "secret" && question.allowDecline === true;
 const declines = (question: Question, value: unknown) =>
-  question.type === "secret" &&
-  question.allowDecline === true &&
-  Either.isRight(decodeAs(SecretDecline, value));
+  offersDecline(question) && Either.isRight(decodeAs(SecretDecline, value));
 
 /**
  * The one validator of an answer against its request: every question but those the caller skipped
  * (`isOptional`), nothing else. A declined secret (`allowDecline`) is left out of the valid answers,
- * and since it ends the build, the answer may then leave out the request's other questions too.
+ * and since it ends the build, the answer may then leave out the request's other questions too,
+ * but each other secret that offers the decline is still answered or declined.
  */
 export const validateAnswer = (
   request: InputRequest,
@@ -920,7 +921,7 @@ export const validateAnswer = (
   const valid: Record<string, ValidAnswer> = {};
   for (const question of request.questions) {
     if (!Object.hasOwn(given, question.id)) {
-      if (isOptional(question) || declining) continue;
+      if (isOptional(question) || (declining && !offersDecline(question))) continue;
       return Either.left(new InvalidAnswer({ questionId: question.id, reason: "missing_answer" }));
     }
     if (declines(question, given[question.id])) continue;

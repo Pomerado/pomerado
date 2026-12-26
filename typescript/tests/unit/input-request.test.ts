@@ -407,6 +407,19 @@ describe("validateAnswer", () => {
     expect(
       reason({ plan: "gold", extras: ["bag"], note: "x", phone: { declined: false } }, offered),
     ).toEqual(["malformed", "phone"]);
+    const twoOffered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions,
+        { ...secret, allowDecline: true },
+        { ...secret, id: "email", allowDecline: true },
+      ],
+    });
+    expect(reason({ phone: { declined: true } }, twoOffered)).toEqual(["missing_answer", "email"]);
+    const oneOfTwo = validateAnswer(twoOffered, { phone: { declined: true }, email: "x" });
+    expect(declinedQuestions(twoOffered, Either.getOrThrow(oneOfTwo)).map(({ id }) => id)).toEqual(
+      ["phone"],
+    );
     const notOffered = Schema.decodeUnknownSync(InputRequest)({
       ...request,
       questions: [...request.questions, secret],
