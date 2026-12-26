@@ -221,9 +221,8 @@ test("an order's confirmation is never closed, even by a set that names every di
   expect(answer.clicked).toEqual(["offer-decline", "go", "room", "place"]);
   expect(answer.records).toEqual([
     { outcome: "closed", screen: "any dialog", where: "before an action" },
+    // The refusal settles the page for the wait and the check after it, since it holds for any step.
     { outcome: "refused", reason: "decision", screen: "any dialog", where: "before an action" },
-    { outcome: "refused", reason: "decision", screen: "any dialog", where: "during waitForValues" },
-    { outcome: "kept", reason: "holds", screen: "any dialog", where: "before a page check" },
   ]);
 });
 
@@ -402,6 +401,24 @@ test("a screen that opens after an action's look is closed before a plain check 
       records: [{ outcome: "closed", screen: "sign-up", where: "before a page check" }],
     });
   }
+});
+
+test("a plain check of a declared screen itself keeps it", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="add">Add to cart</button>
+    <div role="dialog" aria-label="Added to cart" style="position: fixed; inset: 0; background: white" hidden>
+      <button type="button" id="close">Close</button></div>
+    <script>
+      document.getElementById("add").onclick = () => (document.querySelector("[role=dialog]").hidden = false);
+      document.getElementById("close").onclick = () => (document.querySelector("[role=dialog]").hidden = true);
+    </script>`);
+  expect(
+    await result(page, `
+      const added = page.getByRole("dialog", { name: "Added to cart" });
+      await optionalScreens([{ name: "added", screen: added, close: page.getByRole("button", { name: "Close" }) }]);
+      await page.locator("#add").click({ timeout: 2000 });
+      return { shows: await added.isVisible(), records: screenRecords() };`),
+  ).toEqual({ shows: true, records: [{ outcome: "kept", reason: "holds", screen: "added", where: "before a page check" }] });
 });
 
 test("a check made beside an action closes a screen once", async ({ page }) => {

@@ -114,6 +114,8 @@ const optionalScreenSet = {
   // Grows each time the set does, so a look that found no declared screen is not trusted after.
   version: 0,
   unsettled: false,
+  // Whether the running look kept a screen for holding what the step reads or acts on.
+  held: false,
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
   releasing: undefined,
@@ -256,14 +258,15 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
   return roots.length === 0 || known ? "none" : "check";
 };
 // For each page, the key of the last full look that settled it: it found no declared screen, or only
-// screens it kept or refused. The key names the set's version and what the step reads or acts on, so
-// a grown set, or a step that reads or acts on something else, looks again.
+// screens it kept or refused. The key names the set's version and, when the look kept a screen for
+// holding what the step reads or acts on, what that is, so a grown set, or a step that reads or acts
+// on something else, looks again. A look that kept none for that settles the page for every step.
 const optionalScreenSettled = new WeakMap();
 const optionalScreenSettleKey = (holds) =>
   optionalScreenSet.version + "\n" + holds.map((held) => String(held)).join("\n");
 const optionalScreenGate = (p, holds) =>
   p.evaluate(optionalScreenGateInPage, {
-    settled: optionalScreenSettled.get(p) === optionalScreenSettleKey(holds),
+    settled: [optionalScreenSettleKey(holds), String(optionalScreenSet.version)].includes(optionalScreenSettled.get(p)),
     dialogs: optionalScreenDialogs + (optionalScreenSet.known ? ", " + optionalScreenKnownBanners : ""),
   })
     .catch((error) => {
@@ -442,6 +445,7 @@ const optionalScreenClose = async (entry, p, count, holds, until, where, loud) =
         inside = true;
       }
       if (inside) {
+        optionalScreenSet.held = true;
         optionalScreenNote(entry, "kept", where, "holds", optionalScreenWhy.holds());
         return false;
       }
@@ -552,10 +556,12 @@ const optionalScreensClear = async (p, holds, until, where, loud = true) => {
   optionalScreenSettled.delete(p);
   optionalScreenSet.closing = true;
   optionalScreenSet.unsettled = false;
+  optionalScreenSet.held = false;
   try {
     const counts = await optionalScreenCounts(p);
     const closed = counts.every((count) => count === 0) ? 0 : await optionalScreensPass(p, holds, until, where, loud, counts);
-    if (closed === 0 && !optionalScreenSet.unsettled) optionalScreenSettled.set(p, key);
+    if (closed === 0 && !optionalScreenSet.unsettled)
+      optionalScreenSettled.set(p, optionalScreenSet.held ? key : String(optionalScreenSet.version));
     return closed;
   } finally {
     optionalScreenSet.closing = false;
@@ -607,8 +613,9 @@ const optionalScreenWatch = async (p) => {
 // The check goes out at once, beside the look's first read, and goes out again only when the look
 // closed something. Checks made while a look runs on their page share it, and it keeps what each
 // checks. Each wrapper holds Playwright's own check, which the next set wraps instead of a wrapper a
-// set left behind.
+// set left behind, and which core's own helpers call, so only a tool's own checks take the look.
 const optionalScreenOwnCheck = Symbol.for("pomerado.optionalScreens.ownCheck");
+const optionalScreenCheck = (locator, name) => (locator[name][optionalScreenOwnCheck] ?? locator[name]).call(locator);
 const optionalScreenLooking = new WeakMap();
 const optionalScreenChecks = () => {
   if (typeof page?.locator !== "function") return undefined;
@@ -639,11 +646,9 @@ const optionalScreenChecks = () => {
       const closed = look(this);
       const first = check.apply(this, args);
       if (closed === undefined) return first;
-      return closed.then((count) => {
-        if (count === 0) return first;
-        first.catch(() => undefined);
-        return check.apply(this, args);
-      });
+      // Its failure reaches the caller through the promise returned, and is never left unheard meanwhile.
+      first.catch(() => undefined);
+      return closed.then((count) => (count === 0 ? first : check.apply(this, args)));
     };
     looked[optionalScreenOwnCheck] = check;
     prototype[name] = looked;
