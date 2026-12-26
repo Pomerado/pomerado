@@ -4571,6 +4571,9 @@ it("runs every stale or unrun case again on the published source before the revi
     "added",
   ]);
   expect(reruns.every((batch) => batch.sourceDigest !== batches[0]?.sourceDigest)).toBe(true);
+  // Marked as the host's own, so a host gating the minter's batches can tell them apart.
+  expect(reruns.every((batch) => batch.hostRerun === true)).toBe(true);
+  expect(batches[0]?.hostRerun).toBeUndefined();
   expect(published.seen).toHaveLength(1);
   expect(published.seen[0]?.coverage).toContain("24 pass, 0 fail, 0 inconclusive;");
   expect(outcome.build).toBe("published");

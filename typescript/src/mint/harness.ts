@@ -6957,6 +6957,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ? { latestDeadlineAt }
               : {}),
             ...(caseMs === undefined ? {} : { caseTimeoutMs: caseMs }),
+            ...(rerun === undefined || rerun.retry === true ? {} : { hostRerun: true as const }),
           }).pipe(
             // The host's gate refused the batch, such as a cap on live runs.
             Effect.tapError((error) =>
