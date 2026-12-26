@@ -133,6 +133,10 @@ export const paymentFrameOrigins: readonly string[] = [
   // Spreedly: the iFrame payment form's number and CVV frames, on the host its script loads from
   // and sets as their src (developer.spreedly.com, iFrame payment form; iframe-v1.min.js).
   "https://core.spreedly.com",
+  // FreedomPay: Hosted Payment Controls; its HPC script accepts messages only from this origin. No
+  // public FreedomPay doc names it, and it was not seen as a frame: the card frame opens only after
+  // a merchant's final submit.
+  "https://hpc.freedompay.com",
 ];
 
 /**
