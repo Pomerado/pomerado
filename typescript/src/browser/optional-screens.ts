@@ -114,7 +114,8 @@ const optionalScreenSet = {
   // Grows each time the set does, so a look that found no declared screen is not trusted after.
   version: 0,
   unsettled: false,
-  // Whether the running look kept a screen for holding what the step reads or acts on.
+  // Whether the running look kept a screen for holding what the step reads or acts on, or left one
+  // another screen covered: either may close at a later step's look.
   held: false,
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
@@ -259,8 +260,8 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
 };
 // For each page, the key of the last full look that settled it: it found no declared screen, or only
 // screens it kept or refused. The key names the set's version and, when the look kept a screen for
-// holding what the step reads or acts on, what that is, so a grown set, or a step that reads or acts
-// on something else, looks again. A look that kept none for that settles the page for every step.
+// holding what the step reads or acts on or left one covered, what that is, so a grown set, or a step
+// that reads or acts on something else, looks again. Any other look settles the page for every step.
 const optionalScreenSettled = new WeakMap();
 const optionalScreenSettleKey = (holds) =>
   optionalScreenSet.version + "\n" + holds.map((held) => String(held)).join("\n");
@@ -503,8 +504,11 @@ const optionalScreenCloseThrough = async (entry, handle, handles, shown, left, w
       optionalScreenWhy[reason](reason === "decision" ? control.decisions : control.role));
     return false;
   }
-  // Another screen over this one is closed first: this one waits for a later pass.
-  if (!control.reached) return false;
+  // Another screen over this one is closed first: this one waits for a later pass, or a later look.
+  if (!control.reached) {
+    optionalScreenSet.held = true;
+    return false;
+  }
   entry.closed += 1;
   optionalScreenSet.used += 1;
   await handles[index].click({ timeout: Math.min(waitLimits.action, left()) }).catch(() => undefined);
