@@ -73,7 +73,7 @@ export interface TableApp {
   readonly openNextLagMs?: number;
   /** Rows appear one at a time, this many milliseconds apart. */
   readonly streamMs?: number;
-  /** A step's rows show their ids with empty names this long before their names fill in. */
+  /** The rows, on the first page and after each step, show their ids with empty names this long before their names fill in. */
   readonly lateFieldsMs?: number;
   /** The pager and summary redraw this long after the new rows, and stay live while a page loads. */
   readonly pagerLagMs?: number;
@@ -151,7 +151,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
       tbody.innerHTML = '<tr><td class="empty">No matching records found</td></tr>';
       return;
     }
-    if (config.lateFieldsMs && loads > 0) {
+    if (config.lateFieldsMs) {
       tbody.innerHTML = rows.map((row) => rowHtml({ ...row, name: "" })).join("");
       setTimeout(() => { tbody.innerHTML = rows.map(rowHtml).join(""); }, config.lateFieldsMs);
       return;
