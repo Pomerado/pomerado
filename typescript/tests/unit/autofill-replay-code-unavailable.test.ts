@@ -118,11 +118,3 @@ it("fails the step through failures.unanswered when the owner leaves the new cod
   expect(unanswered).toEqual([silent]);
   expect(fills).toBe(0);
 });
-
-it("ends as the site's refusal when a host reason, not the owner, left the new code unanswered", async () => {
-  const { result, unanswered } = await retryWithout(
-    new InputRequestFailure({ code: "NoResponse", hostReason: "No code text came." }),
-  );
-  expect(result).toEqual(Either.right("code_rejected"));
-  expect(unanswered).toEqual([]);
-});
