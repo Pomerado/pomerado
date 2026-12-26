@@ -1488,7 +1488,7 @@ describe("the publication policy", () => {
       "It is also this finding when a read's source discards or replaces the results the site's own search gave for the caller's value through matching of its own: the site's ranking wins over that matching unless its result plainly fails the request.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
-      "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses.",
+      "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses",
     );
     expect(rule("Unchecked amount:", "Unapplied input:")).toBe(
       "Unchecked amount: a money field filled from a site value that the site's own display, in the captures, shows to mean something other than what the field's name and description say. ",
