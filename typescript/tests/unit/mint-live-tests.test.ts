@@ -1160,6 +1160,8 @@ it("runs a failure the host retries once more, and a pass there counts neither w
     ["other-store"],
     ["other-store"],
   ]);
+  // The host's retry is no rerun before a review.
+  expect(batches.every((batch) => batch.hostRerun === undefined)).toBe(true);
   expect(String(resultOf(f.requests[1], "run_0")["instruction"])).toMatch(/^Every case passes/);
   const { retired } = published.seen[0]?.liveTests as { retired: Record<string, unknown>[] };
   expect(retired).toEqual([
