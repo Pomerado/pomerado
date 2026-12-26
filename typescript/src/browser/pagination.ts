@@ -408,6 +408,9 @@ const pagerScanInPage = (rowElements, args) => {
   const end = named("end")?.some(shown) ?? false;
   const loading = named("loading")?.some(shown) ?? false;
   const pagerText = containers.map((element) => norm(element.innerText)).join(" | ").slice(0, 400);
+  // A named control whose elements this document never got, such as when a navigation committed
+  // between the look's calls: the look then judged without it.
+  const namedMissing = args.named.some((name) => named(name) === undefined);
   // The rows' fields as waitForRows reads them, in this same pass, when the look asks for them.
   const read = args.read === undefined ? null : (${waitReadInPageCode})(rowElements, args.read);
   return {
@@ -433,6 +436,7 @@ const pagerScanInPage = (rowElements, args) => {
     summary,
     pagerText,
     lists: named("list")?.length ?? 0,
+    namedMissing,
     read,
   };
 };
@@ -603,7 +607,13 @@ const listPager = (spec) => {
       await locator.evaluateAll((elements, [key, slot]) => {
         (globalThis[Symbol.for(key)] ??= {})[slot] = elements;
       }, [token, "named." + name]);
-    const seen = await spec.rows.evaluateAll(pagerScanInPage, { token, key: keySpec, reach, ...(withRows ? { read: rowsSpec() } : {}) });
+    const seen = await spec.rows.evaluateAll(pagerScanInPage, {
+      token,
+      key: keySpec,
+      reach,
+      named: namedLocators.map(([name]) => name),
+      ...(withRows ? { read: rowsSpec() } : {}),
+    });
     if (seen.reach !== null) reach = { ...reach, ...seen.reach };
     const result = { ...seen, url: page.url() };
     if (result.urlPage !== null && Number(result.urlPage.value) === 0) urlBase = 1;
@@ -925,26 +935,34 @@ const listPager = (spec) => {
     const value = Number(after.urlPage.value);
     if (before.urlPage === null && (before.page ?? 1) === 1 && (value === 1 || value === 2)) urlBase = 2 - value;
   };
-  // A page step whose look already shows the new page whole: the page's own number one on from
-  // before, from its controls, page text or summary or the pageNumber hook but never its URL alone,
-  // which can change before the page draws; new keys; at least as many rows as the page should
-  // show, each with every field filled; no loading sign beside them that wasn't there before the
-  // step; the named list shown once; and a way on. That look's rows are the page's. Anything short
-  // of it, such as a short last page or a page still drawing, is read as before.
+  // A page step whose look already shows the new page whole: no named control missed by a
+  // navigation between the look's calls; the page's own number one on from before, from its
+  // controls, page text or summary or the pageNumber hook but never its URL alone, which can change
+  // before the page draws; only rows the page before didn't show, as many as the page should show
+  // and no more, each with every field filled; no loading sign beside them that wasn't there before
+  // the step; the named list shown once; and a way on that the page's numbers or summary agree
+  // with, so a control that only shows enabled a moment never decides it. That look's rows are the
+  // page's. Anything short of it, such as a short last page, rows of the page before still leaving
+  // or a page still drawing, is read as before.
   const shownWhole = (before, seen, count, options, mechanism) => {
+    if (!Number.isInteger(count) || count < 1 || before.namedMissing || seen.namedMissing) return undefined;
     const shownPage = (look) => (hooks.pageNumber === undefined ? pagerPageOf(look, undefined) : look.page);
     const from = shownPage(before);
     if (from === null || shownPage(seen) !== from + 1) return undefined;
-    if (seen.empty || seen.loading || seen.lists > 1 || seen.read.signs > before.read.signs || !hasNextOf(seen, mechanism))
-      return undefined;
+    if (seen.empty || seen.loading || seen.lists > 1 || seen.read.signs > before.read.signs) return undefined;
+    if (!hasNextOf(seen, mechanism) || !evidenceOfMore(seen)) return undefined;
     // As many rows as read would ask for first: the summary's range or the caller's guess, else
     // as many as the page before showed.
     const range = seen.parsed;
     const fromSummary = range.from !== undefined && range.to !== undefined && range.from > 0 ? range.to - range.from + 1 : undefined;
     const guesses = [fromSummary, options.expect].filter((guess) => Number.isInteger(guess) && guess >= 1);
     const expected = guesses.length === 0 ? before.count : Math.min(...guesses);
+    const keyOf = (row) => (row.key.state === "filled" ? [row.key.value] : []);
+    const earlier = new Set(before.read.rows.flatMap(keyOf));
     const identified = seen.read.rows.filter((row) => row.key.state === "filled");
-    if (identified.length < Math.max(1, Math.min(expected, count))) return undefined;
+    const unique = new Set(identified.flatMap(keyOf));
+    if (unique.size < Math.max(1, Math.min(expected, count)) || unique.size > expected || [...unique].some((key) => earlier.has(key)))
+      return undefined;
     const taken = identified.slice(0, count);
     const fields = rowsSpec().fields;
     const filled = (name, value) => value.state === "filled" || (value.state !== "loading" && fields[name].optional === true);
@@ -1276,12 +1294,14 @@ const listPager = (spec) => {
  * meanwhile: no request, URL change, loading sign or change in the named `list`. A `next` page
  * step reads the rows' fields in each look of its wait, and once one look shows the new page whole
  * it returns that look's rows with no further read: the page's own number one on from before (from
- * its controls, page text or summary, or the `pageNumber` hook, never the URL alone), new keys, at
- * least as many rows as the summary's range, the caller's `expect` or the page before shows, each
- * with its fields filled, no loading sign beside them that wasn't there before the step, the
- * named `list` shown once, and a way on. A step short of that, such as onto a short last page,
- * reads the rows and holds the controls as before. A segment's `totalResults` is the summary's
- * exact total only when the page agrees with it; an approximate or contradicted total is null.
+ * its controls, page text or summary, or the `pageNumber` hook, never the URL alone); only rows the
+ * page before didn't show, no more than the summary's range, the caller's `expect` or else the
+ * page before shows and at least that many or `count`, each with its fields filled; no loading
+ * sign beside them that wasn't there before the step; the named `list` shown once and every named
+ * control found; and a way on that the page's own numbers or summary say leads to more rows. A step
+ * short of that, such as onto a short last page, reads the rows and holds the controls as before.
+ * A segment's `totalResults` is the summary's exact total only when the page agrees with it; an
+ * approximate or contradicted total is null.
  *
  * The pager's methods: `read(count)`, `next(count)`, `goToPage(n, count)` and `replay(steps,
  * count)` return a segment `{ mechanism, rows, more, hasNext, totalResults, page?, range?, href?,

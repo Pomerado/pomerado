@@ -342,14 +342,15 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
     expect((result["last"] as { waits: string[] }).waits).toContain("waitForRows");
   });
 
-  test("a walk whose next page repeats a row counts it once, that page read in its step's look", async ({ page }) => {
+  test("a next page that repeats a row already read is read as before, and the walk counts that row once", async ({ page }) => {
     await openTable(page, { style: "datatables", total: 25, pageSize: 10, insertAfterFirstStep: true });
     const result = await runPager(page, steps(tableSpec(), "return await waitsOf(() => pager.collect());"));
     expect(result).toMatchObject({
       segment: { rows: records(25), duplicates: 1, listChanged: true, stoppedBy: "end", steps: 2 },
     });
-    // Page one and the short last page each read their rows; page two came from its step's look.
-    expect((result["waits"] as string[]).filter((wait) => wait === "waitForRows")).toHaveLength(2);
+    // Each page reads its rows: page two shows a row page one showed, so its step's look alone
+    // never stands for it.
+    expect((result["waits"] as string[]).filter((wait) => wait === "waitForRows")).toHaveLength(3);
   });
 
   test("a Next that changes nothing still stalls, and fails when told to", async ({ page }) => {
@@ -367,6 +368,69 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   test("rows that show their ids before their fields are read once the fields fill", async ({ page }) => {
     const result = await table(page, { style: "datatables", total: 25, pageSize: 10, lateFieldsMs: 150 });
     expect(result).toMatchObject({ rows: records(25), duplicates: 0, stoppedBy: "end", steps: 2, totalResults: 25 });
+  });
+
+  // A step that the step's look alone doesn't show whole reads the rows and holds the controls.
+  const readAsBefore = async (page: Page, options: TableApp, extra = "") => {
+    await openTable(page, options);
+    return runPager(page, steps(tableSpec(extra), "await pager.read(10);\nreturn await waitsOf(() => pager.next(10));"));
+  };
+
+  test("new rows under a pager that still shows the page before are read as before", async ({ page }) => {
+    // The controls' settle window outlasts the lag, as the runtime's own does.
+    const result = await readAsBefore(page, { style: "datatables", total: 40, pageSize: 10, pagerLagMs: 400 }, "stableMs: 600");
+    expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true, totalResults: 40 } });
+    expect(result["waits"]).toContain("waitForRows");
+  });
+
+  test("rows of the page before that are still leaving are never taken for the next page", async ({ page }) => {
+    // The rows' settle window outlasts the old rows, as the runtime's own does a short transition.
+    const result = await readAsBefore(page, { style: "datatables", total: 40, pageSize: 10, fadeMs: 300 }, "stableMs: 600");
+    expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true, totalResults: 40 } });
+  });
+
+  test("a loading sign that stays beside a full page of new rows sends it to the full read", async ({ page }) => {
+    const result = await readAsBefore(page, { style: "datatables", total: 40, pageSize: 10, busyLagMs: 400 });
+    expect(result).toMatchObject({ segment: { rows: records(10, 11), page: 2, hasNext: true } });
+    expect(result["waits"]).toContain("waitForRows");
+  });
+
+  test("a named list the page shows twice still fails as ambiguous after a step", async ({ page }) => {
+    await openTable(page, { style: "datatables", total: 40, pageSize: 10 });
+    const result = await runPager(
+      page,
+      steps(tableSpec('list: page.locator("#app table, #rows")'), "return await waitsOf(() => pager.next(10));"),
+    );
+    expect(result).toMatchObject({ failure: "outcome_ambiguous" });
+  });
+
+  test("a Next that shows enabled a moment on a full last page doesn't keep the walk going", async ({ page }) => {
+    const result = await table(page, { style: "datatables", total: 30, pageSize: 10, lastNextFlickerMs: 150 });
+    expect(result).toMatchObject({ rows: records(30), stoppedBy: "end", hasMore: false, steps: 2, totalResults: 30 });
+  });
+
+  test("a page numbered only in its URL is read as before", async ({ page }) => {
+    const all = records(40);
+    await serve(page, (url) => {
+      const n = Number(url.searchParams.get("page") ?? "1");
+      const shown = all.slice((n - 1) * 10, n * 10);
+      const nav = `<nav aria-label="pagination"><ul class="pagination">${n > 1 ? `<li class="page-item"><a class="page-link" href="/numbered?page=${n - 1}">Previous</a></li>` : ""}${n * 10 < all.length ? `<li class="page-item"><a class="page-link" href="/numbered?page=${n + 1}">Next</a></li>` : ""}</ul></nav>`;
+      return `${rowsHtml(shown)}<p>Showing ${(n - 1) * 10 + 1} to ${(n - 1) * 10 + shown.length} of ${all.length} results</p>${nav}`;
+    });
+    await page.goto(`${origin}/numbered`);
+    // The second step comes once the first showed how the URL counts its pages.
+    const result = await runPager(
+      page,
+      steps(serverSpec(), "await pager.next(10);\nreturn await waitsOf(() => pager.next(10));"),
+    );
+    expect(result).toMatchObject({ segment: { rows: records(10, 21), page: 3, hasNext: true, totalResults: 40 } });
+    expect(result["waits"]).toContain("waitForRows");
+  });
+
+  test("a step told no row count still fails as a read told none does", async ({ page }) => {
+    await openTable(page, { style: "datatables", total: 40, pageSize: 10 });
+    const result = await runPager(page, steps(tableSpec(), "return await waitsOf(() => pager.next(0));"));
+    expect(result).toMatchObject({ failure: "TypeError" });
   });
 });
 

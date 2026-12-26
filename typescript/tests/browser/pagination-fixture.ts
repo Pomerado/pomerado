@@ -75,6 +75,14 @@ export interface TableApp {
   readonly streamMs?: number;
   /** Rows show their ids with empty names this long before their names fill in. */
   readonly lateFieldsMs?: number;
+  /** The pager and summary redraw this long after the new rows, and stay live while a page loads. */
+  readonly pagerLagMs?: number;
+  /** The rows stay marked busy this long after they show. */
+  readonly busyLagMs?: number;
+  /** A step adds the new rows after the old ones, which leave this long later. */
+  readonly fadeMs?: number;
+  /** The last page's Next shows enabled this long after its rows show, then disabled. */
+  readonly lastNextFlickerMs?: number;
   /** The summary's total is this much more than the rows. */
   readonly totalOffset?: number;
   /** A row the site adds at the top once page one was read, as a list sorted by newest does. */
@@ -124,6 +132,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
   let loads = 0;
   let steps = 0;
   let nextHeld = false;
+  let nextFlicker = false;
   const tbody = document.querySelector("#rows");
   const all = () => data.filter((row) => row.name.includes(filter));
   const pages = () => Math.max(1, Math.ceil(all().length / size));
@@ -175,7 +184,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
   const pagerHtml = () => {
     const last = pages();
     const prevOff = current === 1;
-    const nextOff = (current >= last && !config.deadLastNext) || nextHeld;
+    const nextOff = ((current >= last && !config.deadLastNext) || nextHeld) && !nextFlicker;
     const nums = numbersToShow();
     const gaps = (render) => nums.map((n, i) => (i > 0 && n - nums[i - 1] > 1 ? render.gap : "") + render.page(n)).join("");
     switch (config.style) {
@@ -219,7 +228,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
     loads += 1;
     document.querySelector("#loads").textContent = loads;
     tbody.setAttribute("aria-busy", "true");
-    for (const control of document.querySelectorAll("[data-go]")) control.setAttribute("aria-disabled", "true");
+    if (!config.pagerLagMs) for (const control of document.querySelectorAll("[data-go]")) control.setAttribute("aria-disabled", "true");
     if (config.identicalReload) renderRows(visibleRows());
     if (config.clearRows) tbody.innerHTML = "";
     if (config.clearRows) document.querySelector("#info").textContent = "Loading…";
@@ -227,9 +236,19 @@ export const tableApp = (options: TableApp) => `<!doctype html>
     await fetch("/api/wait?ms=" + delay);
     current = Math.min(Math.max(1, target), pages());
     if (config.nextLagMs) nextHeld = true;
-    renderRows(visibleRows());
-    renderPager();
-    tbody.removeAttribute("aria-busy");
+    if (config.lastNextFlickerMs && current >= pages()) {
+      nextFlicker = true;
+      setTimeout(() => { nextFlicker = false; renderPager(); }, config.lastNextFlickerMs);
+    }
+    if (config.fadeMs) {
+      const leaving = [...tbody.children];
+      tbody.insertAdjacentHTML("beforeend", visibleRows().map(rowHtml).join(""));
+      setTimeout(() => leaving.forEach((row) => row.remove()), config.fadeMs);
+    } else renderRows(visibleRows());
+    if (config.pagerLagMs) setTimeout(renderPager, config.pagerLagMs);
+    else renderPager();
+    if (config.busyLagMs) setTimeout(() => tbody.removeAttribute("aria-busy"), config.busyLagMs);
+    else tbody.removeAttribute("aria-busy");
     if (config.nextLagMs) setTimeout(() => { nextHeld = false; renderPager(); }, config.nextLagMs);
   };
   document.addEventListener("click", (event) => {
