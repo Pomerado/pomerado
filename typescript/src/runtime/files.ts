@@ -400,7 +400,8 @@ export interface ScriptFiles {
    * `timeoutMs` (30 s by default). An answer other than 2xx, a web page sent without `attachment`,
    * an address the page cannot read, or a file whose transfer was cut off or did not finish in time
    * throws an `OperationFailure` that says which; so does a file `collect` would refuse, and an
-   * answer over the host's per-file cap fails as soon as its bytes pass the cap.
+   * answer over the host's per-file cap fails as soon as its bytes pass the cap. The site's 403
+   * also carries its answer in the failure's `http`, with the transport `files.fetch`.
    */
   readonly fetch: (url: string, options?: { readonly timeoutMs?: number }) => Promise<FileObject>;
   /**
