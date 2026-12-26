@@ -707,6 +707,9 @@ const pickerPageCode = String.raw`(element, args) => {
  */
 export const pickerCode = String.raw`
 const pickerFailure = (reason) => Object.assign(new Error(reason), { name: "PickerFailure" });
+// Playwright's own check of a locator, such as count(), past the look a call's optional screens take
+// before a tool's own (optionalScreens in waitCode).
+const pickerCheck = (locator, name) => (locator[name][Symbol.for("pomerado.optionalScreens.ownCheck")] ?? locator[name]).call(locator);
 const pickerFold = ${String(foldChoiceText)};
 const pickerRankChoices = ${String(rankChoices)};
 const pickerSpellings = ${String(spellingsOf)};
@@ -1269,7 +1272,7 @@ const pickerOpen = async (s) => {
 const pickerMore = async (s, typed, wanted, query) => {
   const more = s.options.more;
   if (!more || pickerCleanly(typed.found.ranking)) return typed;
-  if (typeof more !== "function" && !(await more.isVisible().catch(() => false))) return typed;
+  if (typeof more !== "function" && !(await pickerCheck(more, "isVisible").catch(() => false))) return typed;
   const before = (await pickerEval(s, "snapshot", { near: false })).signature;
   const since = pickerMark(s);
   if (typeof more === "function") await more();
@@ -1354,7 +1357,7 @@ const pickerLocate = async (s, option) => {
 };
 const pickerClick = async (s, tag, double = false) => {
   const hit = pickerTag(s, "data-pomerado-pick-hit", tag);
-  const target = (await hit.count()) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag);
+  const target = (await pickerCheck(hit, "count")) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag);
   await target.scrollIntoViewIfNeeded({ timeout: Math.min(2000, s.left()) });
   if (double) await target.dblclick({ timeout: Math.min(2000, s.left()) });
   else await target.click({ timeout: Math.min(2000, s.left()) });
@@ -1868,7 +1871,7 @@ const pickerMatchAddress = async (control, match, options = {}) => {
       return { picked: false, reason: "option_missing", wanted: match.wanted, available: [...new Set(texts)].slice(0, 100), matches: [], unit: match.unit };
     const tag = rows[at].tag;
     const hit = pickerTag(s, "data-pomerado-pick-hit", tag);
-    const row = await ((await hit.count()) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag)).elementHandle(s.act());
+    const row = await ((await pickerCheck(hit, "count")) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag)).elementHandle(s.act());
     // Marked as every core pick is (pickedOptionMark), with no token, so cleanup leaves it for the
     // script's click.
     await row.evaluate((element) => element.setAttribute("data-pomerado-pick", ""));

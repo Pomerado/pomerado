@@ -221,8 +221,8 @@ test("an order's confirmation is never closed, even by a set that names every di
   expect(answer.clicked).toEqual(["offer-decline", "go", "room", "place"]);
   expect(answer.records).toEqual([
     { outcome: "closed", screen: "any dialog", where: "before an action" },
+    // The refusal settles the page for the wait and the check after it, since it holds for any step.
     { outcome: "refused", reason: "decision", screen: "any dialog", where: "before an action" },
-    { outcome: "refused", reason: "decision", screen: "any dialog", where: "during waitForValues" },
   ]);
 });
 
@@ -369,6 +369,77 @@ test("a screen a later optionalScreens declares is closed though an earlier look
     clicked: ["other", "close-chat", "next"],
     records: [{ outcome: "closed", screen: "chat", where: "before an action" }],
   });
+});
+
+test("a screen that opens after an action's look is closed before a plain check reads the page", async ({ page }) => {
+  // The search's click opens a sign-up dialog that hides the page from role lookups, as a modal
+  // does, so a count or a visibility check of a result reads nothing while it shows.
+  for (const check of ["count()", "isVisible()"]) {
+    await page.setContent(`
+      <main><button type="button" id="go">Search</button><a href="#tour" hidden>Garden tour</a></main>
+      <div role="dialog" aria-label="Sign up for deals" style="position: fixed; inset: 0; background: white" hidden>
+        <button type="button" id="no">No thanks</button></div>
+      <script>
+        document.getElementById("go").onclick = () => {
+          document.querySelector("main a").hidden = false;
+          document.querySelector("[role=dialog]").hidden = false;
+          document.querySelector("main").setAttribute("aria-hidden", "true");
+        };
+        document.getElementById("no").onclick = () => {
+          document.querySelector("[role=dialog]").hidden = true;
+          document.querySelector("main").removeAttribute("aria-hidden");
+        };
+      </script>`);
+    expect(
+      await result(page, `
+        await optionalScreens([{ name: "sign-up", screen: page.getByRole("dialog", { name: "Sign up for deals" }),
+          close: page.getByRole("button", { name: "No thanks" }) }]);
+        await page.locator("#go").click({ timeout: 2000 });
+        return { seen: await page.getByRole("link", { name: "Garden tour" }).${check}, records: screenRecords() };`),
+    ).toEqual({
+      seen: check === "count()" ? 1 : true,
+      records: [{ outcome: "closed", screen: "sign-up", where: "before a page check" }],
+    });
+  }
+});
+
+test("a plain check of a declared screen itself keeps it", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="add">Add to cart</button>
+    <div role="dialog" aria-label="Added to cart" style="position: fixed; inset: 0; background: white" hidden>
+      <button type="button" id="close">Close</button></div>
+    <script>
+      document.getElementById("add").onclick = () => (document.querySelector("[role=dialog]").hidden = false);
+      document.getElementById("close").onclick = () => (document.querySelector("[role=dialog]").hidden = true);
+    </script>`);
+  expect(
+    await result(page, `
+      const added = page.getByRole("dialog", { name: "Added to cart" });
+      await optionalScreens([{ name: "added", screen: added, close: page.getByRole("button", { name: "Close" }) }]);
+      await page.locator("#add").click({ timeout: 2000 });
+      return { shows: await added.isVisible(), records: screenRecords() };`),
+  ).toEqual({ shows: true, records: [{ outcome: "kept", reason: "holds", screen: "added", where: "before a page check" }] });
+});
+
+test("a check made beside an action closes a screen once", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div role="dialog" aria-label="Sign up for deals" style="position: fixed; inset: 0; background: white">
+      <button type="button" id="no">No thanks</button></div>
+    <script>
+      window.closes = 0;
+      document.getElementById("no").onclick = (event) => {
+        window.closes += 1;
+        event.currentTarget.parentElement.hidden = true;
+      };
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "sign-up", screen: page.getByRole("dialog", { name: "Sign up for deals" }),
+        close: page.getByRole("button", { name: "No thanks" }) }]);
+      await Promise.all([page.locator("#next").click({ timeout: 2000 }), page.locator("#next").count()]);
+      return { closes: await page.evaluate(() => window.closes), closed: screenRecords().filter((record) => record.outcome === "closed").length };`),
+  ).toEqual({ closes: 1, closed: 1 });
 });
 
 test("an overlay no declared screen and no consent platform names is never clicked", async ({ page }) => {

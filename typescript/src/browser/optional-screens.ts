@@ -4,8 +4,9 @@ import { consentBanners } from "./consent-banners.js";
  * The set of optional screens a call declares (`optionalScreens`), pasted inside `waitCode`: screens a
  * site shows only sometimes, at any point of a flow, such as a consent banner, a promotion, an offer
  * to add more items, an app prompt, a survey or a chat widget. Each has a recognizer (`screen`) and a
- * close or decline control (`close`). Wherever one shows, before an action or while a wait is held
- * back, the runtime closes it, in whatever order the screens come, through its own control only.
+ * close or decline control (`close`). Wherever one shows, before an action, before a plain check
+ * such as a locator's count() outside a wait, or while a wait is held back, the runtime closes it,
+ * in whatever order the screens come, through its own control only.
  * Nothing else is clicked on its own: besides the screens a call declares, the runtime closes only
  * the banners of consent platforms it knows by their platforms' own ids and selectors
  * (`consentBanners`). Any other overlay stays, however it looks, until a call declares it.
@@ -113,9 +114,13 @@ const optionalScreenSet = {
   // Grows each time the set does, so a look that found no declared screen is not trusted after.
   version: 0,
   unsettled: false,
+  // Whether the running look kept a screen for holding what the step reads or acts on.
+  held: false,
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
   releasing: undefined,
+  // Puts Playwright's own plain checks back (optionalScreenChecks).
+  checks: undefined,
 };
 const optionalScreenKey = Symbol.for("pomerado.optionalScreens");
 const optionalScreenPatterns = {
@@ -253,14 +258,15 @@ const optionalScreenGateInPage = ({ settled, dialogs }) => {
   return roots.length === 0 || known ? "none" : "check";
 };
 // For each page, the key of the last full look that settled it: it found no declared screen, or only
-// screens it kept or refused. The key names the set's version and what the step reads or acts on, so
-// a grown set, or a step that reads or acts on something else, looks again.
+// screens it kept or refused. The key names the set's version and, when the look kept a screen for
+// holding what the step reads or acts on, what that is, so a grown set, or a step that reads or acts
+// on something else, looks again. A look that kept none for that settles the page for every step.
 const optionalScreenSettled = new WeakMap();
 const optionalScreenSettleKey = (holds) =>
   optionalScreenSet.version + "\n" + holds.map((held) => String(held)).join("\n");
 const optionalScreenGate = (p, holds) =>
   p.evaluate(optionalScreenGateInPage, {
-    settled: optionalScreenSettled.get(p) === optionalScreenSettleKey(holds),
+    settled: [optionalScreenSettleKey(holds), String(optionalScreenSet.version)].includes(optionalScreenSettled.get(p)),
     dialogs: optionalScreenDialogs + (optionalScreenSet.known ? ", " + optionalScreenKnownBanners : ""),
   })
     .catch((error) => {
@@ -439,6 +445,7 @@ const optionalScreenClose = async (entry, p, count, holds, until, where, loud) =
         inside = true;
       }
       if (inside) {
+        optionalScreenSet.held = true;
         optionalScreenNote(entry, "kept", where, "holds", optionalScreenWhy.holds());
         return false;
       }
@@ -540,18 +547,21 @@ const optionalScreensPass = async (p, holds, until, where, loud, first) => {
 // holds are the locators of what the step reads or acts on. The page's own cheap look comes first,
 // then every recognizer at once, and either ends it when no declared screen shows. A look that
 // closes nothing settles the page: until something changes in or around what may be a screen, or
-// the set or what the step reads or acts on changes, the cheap look ends the next ones.
+// the set or what the step reads or acts on changes, the cheap look ends the next ones. A look that
+// another began closing meanwhile, such as the handler before an action, leaves the page to it.
 const optionalScreensClear = async (p, holds, until, where, loud = true) => {
   if (optionalScreenSet.entries.length === 0 || optionalScreenSet.closing || !optionalScreenLive()) return 0;
-  if ((await optionalScreenGate(p, holds)) === "none") return 0;
+  if ((await optionalScreenGate(p, holds)) === "none" || optionalScreenSet.closing) return 0;
   const key = optionalScreenSettleKey(holds);
   optionalScreenSettled.delete(p);
   optionalScreenSet.closing = true;
   optionalScreenSet.unsettled = false;
+  optionalScreenSet.held = false;
   try {
     const counts = await optionalScreenCounts(p);
     const closed = counts.every((count) => count === 0) ? 0 : await optionalScreensPass(p, holds, until, where, loud, counts);
-    if (closed === 0 && !optionalScreenSet.unsettled) optionalScreenSettled.set(p, key);
+    if (closed === 0 && !optionalScreenSet.unsettled)
+      optionalScreenSettled.set(p, optionalScreenSet.held ? key : String(optionalScreenSet.version));
     return closed;
   } finally {
     optionalScreenSet.closing = false;
@@ -596,6 +606,58 @@ const optionalScreenWatch = async (p) => {
   }, { noWaitAfter: true });
   optionalScreenSet.handlers.set(p, any);
 };
+// Playwright takes no look before a plain check of the page: a locator's count(), isVisible() or
+// isHidden(). While the set lives it wraps them, so one made outside a wait and outside a close also
+// takes the look an action takes (optionalScreenWatch), keeping what it checks as a wait keeps what it
+// reads, and a screen that opened after the last look is closed before the check's answer is given.
+// The check goes out at once, beside the look's first read, and goes out again only when the look
+// closed something. Checks made while a look runs on their page share it, and it keeps what each
+// checks. Each wrapper holds Playwright's own check, which the next set wraps instead of a wrapper a
+// set left behind, and which core's own helpers call, so only a tool's own checks take the look.
+const optionalScreenOwnCheck = Symbol.for("pomerado.optionalScreens.ownCheck");
+const optionalScreenCheck = (locator, name) => (locator[name][optionalScreenOwnCheck] ?? locator[name]).call(locator);
+const optionalScreenLooking = new WeakMap();
+const optionalScreenChecks = () => {
+  if (typeof page?.locator !== "function") return undefined;
+  const prototype = Object.getPrototypeOf(page.locator(":root"));
+  const own = (name) => prototype[name]?.[optionalScreenOwnCheck] ?? prototype[name];
+  const visible = own("isVisible");
+  // How many screens the look before locator's check closed, or undefined when it takes none.
+  const look = (locator) => {
+    if (waitsRunning > 0 || optionalScreenSet.closing || !optionalScreenLive() || typeof locator?.page !== "function") return undefined;
+    const p = locator.page();
+    const any = optionalScreenSet.handlers.get(p);
+    if (any === undefined) return undefined;
+    if (!optionalScreenLooking.has(p)) {
+      const holds = [...optionalScreenSet.focus];
+      const closed = visible.call(any)
+        .then((shown) => (shown ? optionalScreensClear(p, holds, Date.now() + waitLimits.action, "before a page check", false) : 0))
+        .catch(() => 0)
+        .finally(() => optionalScreenLooking.delete(p));
+      optionalScreenLooking.set(p, { holds, closed });
+    }
+    const running = optionalScreenLooking.get(p);
+    running.holds.push(locator);
+    return running.closed;
+  };
+  const restores = ["count", "isVisible", "isHidden"].filter((name) => typeof prototype[name] === "function").map((name) => {
+    const check = own(name);
+    const looked = function (...args) {
+      const closed = look(this);
+      const first = check.apply(this, args);
+      if (closed === undefined) return first;
+      // Its failure reaches the caller through the promise returned, and is never left unheard meanwhile.
+      first.catch(() => undefined);
+      return closed.then((count) => (count === 0 ? first : check.apply(this, args)));
+    };
+    looked[optionalScreenOwnCheck] = check;
+    prototype[name] = looked;
+    return () => {
+      if (prototype[name] === looked) prototype[name] = check;
+    };
+  });
+  return () => restores.forEach((restore) => restore());
+};
 // The consent platforms' banners (consentBanners), each closed through its reject control.
 const optionalScreenKnown = ${JSON.stringify(consentBanners)}.map((banner) => ({
   name: "consent banner (" + banner.provider + ")",
@@ -606,6 +668,8 @@ const optionalScreenKnown = ${JSON.stringify(consentBanners)}.map((banner) => ({
 }));
 const optionalScreenRelease = async (set) => {
   set.expired = true;
+  set.checks?.();
+  set.checks = undefined;
   for (const [p, locator] of [...set.handlers]) await p.removeLocatorHandler(locator).catch(() => undefined);
   set.handlers.clear();
   if (set.listener !== undefined) set.context?.off("page", set.listener);
@@ -640,6 +704,7 @@ const optionalScreens = async (screens, options = {}) => {
   context[optionalScreenKey] = optionalScreenSet;
   optionalScreenSet.context = context;
   for (const each of context.pages()) await optionalScreenWatch(each);
+  optionalScreenSet.checks ??= optionalScreenChecks();
   if (optionalScreenSet.listener === undefined) {
     optionalScreenSet.listener = (opened) => {
       if (optionalScreenLive()) optionalScreenWatch(opened).catch(() => undefined);

@@ -447,6 +447,9 @@ const pagerScanInPage = (rowElements, args) => {
  * itself.
  */
 const pagerCode = String.raw`
+// Playwright's own check of a locator, such as count(), past the look a call's optional screens take
+// before a tool's own (optionalScreens in waitCode).
+const pagerCheck = (locator, name) => (locator[name][Symbol.for("pomerado.optionalScreens.ownCheck")] ?? locator[name]).call(locator);
 // Reads a results summary: a range and its total ("Showing 1 to 25 of 312", "1–25 of 312"), a
 // count ("312 results", "Total 85 items"), a shown count ("Showing 20 of 57") or a page count
 // ("Page 2 of 10"). A total that is approximate ("about", "over", "more than", "1,000+", "many")
@@ -648,7 +651,7 @@ const listPager = (spec) => {
       if (name === "numbers") return store.numbers?.find((entry) => entry.n === number)?.element ?? null;
       return store[name] ?? null;
     };
-    const anchor = (await spec.rows.count()) > 0 ? spec.rows.first() : spec.list;
+    const anchor = (await pagerCheck(spec.rows, "count")) > 0 ? spec.rows.first() : spec.list;
     const handle = anchor === undefined
       ? await page.evaluateHandle(reach, [token, slot, n ?? null])
       : await anchor.evaluateHandle((_, args) => {
@@ -679,7 +682,7 @@ const listPager = (spec) => {
   };
   const scrollStep = async () => {
     const element = await chosen("scroller").catch(() => null);
-    const last = (await spec.rows.count()) > 0 ? spec.rows.last() : undefined;
+    const last = (await pagerCheck(spec.rows, "count")) > 0 ? spec.rows.last() : undefined;
     await last?.scrollIntoViewIfNeeded({ timeout: waitLimits.action }).catch(() => undefined);
     if (element !== null) {
       await element.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
