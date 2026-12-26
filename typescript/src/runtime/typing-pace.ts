@@ -22,15 +22,19 @@ export const typingPauses = (text: string, capMs?: number, meanMs = 92): number[
     : pauses.map((pause) => (pause * Math.max(0, capMs)) / total);
 };
 
+/** The shortest a person holds a key down, in milliseconds (`keyHolds`). */
+export const shortestKeyHoldMs = 60;
+
 /**
  * How long a person holds each of `count` keys down, in milliseconds, between its key down and key
- * up: drawn from a normal distribution around 100 ms with a 25 ms spread, kept between 60 and 150.
+ * up: drawn from a normal distribution around 100 ms with a 25 ms spread, kept between 60
+ * (`shortestKeyHoldMs`) and 150.
  */
 export const keyHolds = (count: number): number[] =>
   Array.from({ length: count }, () => {
     const normal =
       Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
-    return Math.min(150, Math.max(60, 100 + 25 * normal));
+    return Math.min(150, Math.max(shortestKeyHoldMs, 100 + 25 * normal));
   });
 
 /** The part of a Playwright locator that typing key by key uses. */

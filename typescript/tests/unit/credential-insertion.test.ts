@@ -223,15 +223,17 @@ it("keeps a refused typing command's reason and method, never the value or its p
   expect(JSON.stringify(echoed).toLowerCase()).not.toContain(password);
 });
 
-// A key held for a person's press is held as long as planned, counted from when its key down was
-// sent, so the key down's own round trip to a remote browser is not added to the hold. The key up
-// still comes back before the next key's guard, so the next key waits for both round trips.
-it("holds each held key as long as planned over a socket with a 30 ms round trip", async () => {
+/**
+ * Types "abcd" by held keys over a fake socket that answers each command after `latencyMs(method,
+ * type)`, with every pause 120 ms and every hold 100 ms (`typingPauses`, `keyHolds`), and gives
+ * when each key down and key up went out and when each key down's answer came back.
+ */
+const typeHeld = async (latencyMs: (method: string, type: unknown) => number) => {
   vi.useFakeTimers();
-  // Every pause comes out 120 ms and every hold 100 ms (`typingPauses`, `keyHolds`).
   vi.spyOn(Math, "random").mockReturnValue(0.25);
   try {
     const sent: { readonly method: string; readonly type?: unknown; readonly at: number }[] = [];
+    const answered: number[] = [];
     let bindingKey = "";
     const reply = (method: string, params: Record<string, unknown>) => {
       if (method === "DOM.getDocument")
@@ -252,7 +254,15 @@ it("holds each held key as long as planned over a socket with a 30 ms round trip
       sessions: () => ["page"],
       send: (method, params) => {
         sent.push({ method, type: params["type"], at: Date.now() });
-        return new Promise((resolve) => setTimeout(() => resolve(reply(method, params)), 30));
+        return new Promise((resolve) =>
+          setTimeout(
+            () => {
+              if (params["type"] === "keyDown") answered.push(Date.now());
+              resolve(reply(method, params));
+            },
+            latencyMs(method, params["type"]),
+          ),
+        );
       },
     };
     const target = { bindingKey: "synthetic-binding", documentOrigin: site };
@@ -263,13 +273,32 @@ it("holds each held key as long as planned over a socket with a 30 ms round trip
     await vi.runAllTimersAsync();
     expect(await typed).toBe("inserted");
     const keys = sent.filter(({ method }) => method === "Input.dispatchKeyEvent");
-    const downs = keys.filter(({ type }) => type === "keyDown").map(({ at }) => at);
-    const ups = keys.filter(({ type }) => type === "keyUp").map(({ at }) => at);
-    expect(ups.map((at, index) => at - (downs[index] ?? 0))).toEqual([100, 100, 100, 100]);
-    // Each key down 160 ms after the last: its 100 ms hold, its key up's answer and the guard's.
-    expect(downs.slice(1).map((at, index) => at - (downs[index] ?? 0))).toEqual([160, 160, 160]);
+    return {
+      downs: keys.filter(({ type }) => type === "keyDown").map(({ at }) => at),
+      ups: keys.filter(({ type }) => type === "keyUp").map(({ at }) => at),
+      answered,
+    };
   } finally {
     vi.restoreAllMocks();
     vi.useRealTimers();
   }
+};
+
+// A key held for a person's press is held as long as planned, counted from when its key down was
+// sent, so the key down's own round trip to a remote browser is not added to the hold. The key up
+// still comes back before the next key's guard, so the next key waits for both round trips.
+it("holds each held key as long as planned over a socket with a 30 ms round trip", async () => {
+  const { downs, ups } = await typeHeld(() => 30);
+  expect(ups.map((at, index) => at - (downs[index] ?? 0))).toEqual([100, 100, 100, 100]);
+  // Each key down 160 ms after the last: its 100 ms hold, its key up's answer and the guard's.
+  expect(downs.slice(1).map((at, index) => at - (downs[index] ?? 0))).toEqual([160, 160, 160]);
+});
+
+// The key down has surely reached the browser only once its answer is back, so however slow that
+// answer, its key up goes at least the shortest hold after it, and the page never feels a key held
+// shorter than a person holds one.
+it("sends a held key's up no sooner than the shortest hold after its key down's answer", async () => {
+  const { downs, ups, answered } = await typeHeld((_, type) => (type === "keyDown" ? 90 : 10));
+  expect(ups.map((at, index) => at - (answered[index] ?? 0))).toEqual([60, 60, 60, 60]);
+  expect(ups.map((at, index) => at - (downs[index] ?? 0))).toEqual([150, 150, 150, 150]);
 });

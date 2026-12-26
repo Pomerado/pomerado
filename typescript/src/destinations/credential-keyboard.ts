@@ -1,5 +1,5 @@
 import { Effect, Either, Option, Schema } from "effect";
-import { keyHolds, typingPauses } from "../runtime/typing-pace.js";
+import { keyHolds, shortestKeyHoldMs, typingPauses } from "../runtime/typing-pace.js";
 import { holdsFocusCode } from "./field-focus-code.js";
 
 /**
@@ -548,8 +548,10 @@ const insertAtOnce = (
  * any keys left, so with one field every key goes into it. A person's pause (`typingPauses`) runs
  * from one key's guard to the next; `held` holds each key down for a person's press (`keyHolds`),
  * counted from when its key down was sent, so the key down's own round trip is part of the hold
- * rather than added to it, and spaces the pauses about 120 ms. A key's up still comes back before
- * the next key's guard. A single field that dropped keys then takes the text at once
+ * rather than added to it, though its key up goes no sooner than `shortestKeyHoldMs` after the
+ * key down's answer, when the key down has surely reached the browser, and spaces the pauses about
+ * 120 ms. A key's up still comes back before the next key's guard. A single field that dropped
+ * keys then takes the text at once
  * (`replaceDropped`). Every guard's remote function is released however the typing ends.
  */
 const pressKeys = (
@@ -608,7 +610,9 @@ const pressKeys = (
         const pressedAt = Date.now();
         for (const [at, event] of keyEvents(character).entries()) {
           if (at > 0 && held)
-            yield* Effect.sleep(Math.max(0, (holds[index] ?? 0) - (Date.now() - pressedAt)));
+            yield* Effect.sleep(
+              Math.max(shortestKeyHoldMs, (holds[index] ?? 0) - (Date.now() - pressedAt)),
+            );
           yield* command(cdp, guard.sessionId, "Input.dispatchKeyEvent", event);
         }
       }
