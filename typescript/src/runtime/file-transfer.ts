@@ -137,9 +137,9 @@ export interface FileHostHook {
   ) => Effect.Effect<readonly CapturedDownload[], Error>;
   /**
    * A new path on the machine the host's page code runs on, for `files.screenshot` to write its PNG
-   * to, and the read of what it wrote, never more than `maxBytes` of it: a file over them is
-   * `tooLarge`. For a host whose page calls return less than one file may hold, as the native
-   * browser's 1 MiB result limit; without it, the page call returns the PNG itself.
+   * to, or `files.pdf` its PDF, and the read of what it wrote, never more than `maxBytes` of it: a
+   * file over them is `tooLarge`. For a host whose page calls return less than one file may hold,
+   * as the native browser's 1 MiB result limit; without it, the page call returns the file itself.
    */
   readonly screenshotFile?: () => Effect.Effect<
     {
@@ -428,12 +428,23 @@ try {
   await element.dispose();
 }`;
 
-const Screenshot = Schema.Union(
+/** What the host's page code made of a picture or PDF of the page. */
+const PageFile = Schema.Union(
   Schema.Struct({ refused: Schema.Literal("field_not_found") }),
+  Schema.Struct({ printing: Schema.Literal(true) }),
   Schema.Struct({ saved: Schema.Literal(true) }),
   Schema.Struct({ tooLarge: Schema.Literal(true) }),
   Schema.Struct({ base64: Schema.String }),
 );
+
+/**
+ * How the host's page code hands back the file in `name`: already written to `sink` when that is a
+ * path, else as base64 when it holds at most `sink` bytes.
+ */
+const pageFileReturn = (name: string, sink: string | number) =>
+  typeof sink === "string"
+    ? "{ saved: true }"
+    : `${name}.length > ${sink} ? { tooLarge: true } : { base64: ${name}.toString("base64") }`;
 
 /**
  * Page code that takes a PNG screenshot of the page, or of the one element `target.selector`
@@ -458,8 +469,24 @@ try { await target.waitFor({ state: "visible", timeout: ${timeoutMs} }); } catch
       : ""
   }
 const image = await target.screenshot({ ${options.join(", ")} });
-return ${typeof sink === "string" ? "{ saved: true }" : `image.length > ${sink} ? { tooLarge: true } : { base64: image.toString("base64") }`};`;
+return ${pageFileReturn("image", sink)};`;
 };
+
+/**
+ * Page code that saves the page as a PDF with its print styles, a page size its styles set
+ * winning, as the browser's own print does, and writes it to `sink` when that is a path, else
+ * returns it as base64 when it holds at most `sink` bytes. Chromium refuses it for a tab whose page
+ * already started its own print, which the code reports as `printing`.
+ */
+const pdfCode = (sink: string | number) => `
+let printed;
+try {
+  printed = await page.pdf({ preferCSSPageSize: true${typeof sink === "string" ? `, path: ${JSON.stringify(sink)}` : ""} });
+} catch (error) {
+  if (/already being printed/iu.test(String(error))) return { printing: true };
+  throw error;
+}
+return ${pageFileReturn("printed", sink)};`;
 
 /**
  * One run's files over a host's hook. A script's reference is resolved by `resolve`, which names
@@ -712,39 +739,64 @@ export const makeRunFiles = (options: {
               }
               return results;
             });
-    const screenshot: NonNullable<RunFiles["screenshot"]> = ({ timeoutMs, ...request }) =>
+    /**
+     * Keeps the file the host's page code `code` makes of the page, given where it hands it back,
+     * as `name` within the run's caps. When the hook names a path, the code writes the file there,
+     * and the host reads it back, bounded; otherwise the page call returns it.
+     */
+    const keepPageFile = (
+      code: (sink: string | number) => string,
+      name: string,
+      timeoutSec: number,
+    ) =>
       Effect.gen(function* () {
         overCap = undefined;
         const unavailable = () => new FileRefused({ reason: "unavailable" });
-        // Decoding keeps only the target's own fields, the selector as data.
-        const target = Schema.decodeUnknownEither(ScreenshotTarget)(request);
-        if (Either.isLeft(target)) return yield* refuse("field_not_found");
         const current = yield* Ref.get(used);
         const room = Math.max(0, Math.min(limits.fileBytes, limits.runBytes - current.bytes));
         const file =
           options.hook.screenshotFile === undefined
             ? undefined
             : yield* options.hook.screenshotFile().pipe(Effect.mapError(unavailable));
-        const shot = yield* run(
-          screenshotCode(target.right, timeoutMs, file?.path ?? room),
-          Math.min(300, Math.ceil(timeoutMs / 500) + 5),
-        ).pipe(
-          Effect.flatMap(Schema.decodeUnknown(Screenshot)),
+        const made = yield* run(code(file?.path ?? room), timeoutSec).pipe(
+          Effect.flatMap(Schema.decodeUnknown(PageFile)),
           Effect.mapError(unavailable),
         );
-        if ("refused" in shot) return yield* refuse(shot.refused);
+        if ("refused" in made) return yield* refuse(made.refused);
+        if ("printing" in made)
+          return yield* Effect.fail(
+            new FileRefused({
+              reason: "unavailable",
+              detail:
+                "The page already started its own print, so this tab can't be saved as a PDF. Call files.pdf before anything on the page starts a print.",
+            }),
+          );
         const taken =
-          "base64" in shot
-            ? new Uint8Array(Buffer.from(shot.base64, "base64"))
-            : "tooLarge" in shot
-              ? shot
+          "base64" in made
+            ? new Uint8Array(Buffer.from(made.base64, "base64"))
+            : "tooLarge" in made
+              ? made
               : file === undefined
                 ? yield* Effect.fail(unavailable())
                 : yield* file.read(room).pipe(Effect.mapError(unavailable));
         if (!(taken instanceof Uint8Array))
           return yield* refuseOverCap(room < limits.fileBytes ? "run_limit" : "too_large");
-        return yield* keepCollected("screenshot.png", taken);
+        return yield* keepCollected(name, taken);
       });
+    const screenshot: NonNullable<RunFiles["screenshot"]> = ({ timeoutMs, ...request }) =>
+      Effect.gen(function* () {
+        overCap = undefined;
+        // Decoding keeps only the target's own fields, the selector as data.
+        const target = Schema.decodeUnknownEither(ScreenshotTarget)(request);
+        if (Either.isLeft(target)) return yield* refuse("field_not_found");
+        return yield* keepPageFile(
+          (sink) => screenshotCode(target.right, timeoutMs, sink),
+          "screenshot.png",
+          Math.min(300, Math.ceil(timeoutMs / 500) + 5),
+        );
+      });
+    const pdf: NonNullable<RunFiles["pdf"]> = ({ timeoutMs }) =>
+      keepPageFile(pdfCode, "page.pdf", Math.min(300, Math.ceil(timeoutMs / 1000) + 5));
     const checkOutput: RunFiles["checkOutput"] = (output) =>
       Ref.get(collected).pipe(
         Effect.flatMap((files) =>
@@ -761,6 +813,7 @@ export const makeRunFiles = (options: {
       collect,
       ...(collectAll === undefined ? {} : { collectAll }),
       screenshot,
+      pdf,
       checkOutput,
       overCap: () => overCap,
       ...(Number.isSafeInteger(limits.fileBytes) ? { fileBytes: limits.fileBytes } : {}),

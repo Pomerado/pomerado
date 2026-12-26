@@ -318,6 +318,11 @@ export interface FileChannel {
     request: ScreenshotTarget & { readonly timeoutMs: number },
   ) => Effect.Effect<FileObject, FileRefused>;
   /**
+   * Saves the run's page as a PDF with its print styles and keeps it for the caller as `collect`
+   * keeps a download. Optional: a host without it refuses `files.pdf`.
+   */
+  readonly pdf?: (request: { readonly timeoutMs: number }) => Effect.Effect<FileObject, FileRefused>;
+  /**
    * The host's per-file cap in bytes (`FileLimits.fileBytes`), past which `files.fetch` stops
    * reading an answer, which `collect` then refuses as it refuses any download over the cap.
    * Optional: without it, `files.fetch` reads the whole answer first.
@@ -407,6 +412,16 @@ export interface ScriptFiles {
   readonly screenshot: (
     options?: ScreenshotTarget & { readonly timeoutMs?: number },
   ) => Promise<FileObject>;
+  /**
+   * Has the host save the page as a PDF with the page's print styles, as the browser's own print
+   * would, and returns it for the output as `collect` returns a download, named `page.pdf`. Use it
+   * for a document the site offers only to print: call it on the page the site's print button
+   * prints, without clicking that button. It waits up to `timeoutMs` (30 s by default). A page that
+   * already started its own print, which a browser may let no other print of that tab follow, and a
+   * PDF over the host's caps, which it names, throw an `OperationFailure`. Saving one sends nothing
+   * to the site. The bytes stay with the host.
+   */
+  readonly pdf: (options?: { readonly timeoutMs?: number }) => Promise<FileObject>;
 }
 
 /** Whether `value` is shaped like a `FileOutput`, the only shape an output file takes. */

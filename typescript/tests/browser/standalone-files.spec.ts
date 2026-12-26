@@ -219,6 +219,43 @@ async ({files}) => ({
   }
 });
 
+test("an MCP tool call returns the page saved as a PDF with its print styles", async () => {
+  const site = await startFileSite();
+  const directory = await mkdtemp(join(tmpdir(), "pomerado-files-qa-"));
+  const served = await serve(
+    site.url,
+    join(directory, "downloads"),
+    {
+      source: `import { Schema } from "effect";
+import { defineOperation } from "../runtime/index.js";
+export default defineOperation({name:"send_receipt",input:Schema.Struct({}),output:Schema.Unknown},
+async ({files}) => ({ printed: await files.pdf() }));`,
+    },
+    contractJsonSchema(Schema.Struct({})),
+  );
+  try {
+    const result = await settled(
+      served.client,
+      served.client.callTool({ name: "send_receipt", arguments: { input: {} } }),
+    );
+    expect(result.isError, JSON.stringify(result)).toBeFalsy();
+    const file = (result.structuredContent as Record<string, { $file: Record<string, unknown> }>)[
+      "printed"
+    ];
+    expect(file?.$file, JSON.stringify(result)).toMatchObject({
+      name: "page.pdf",
+      media_type: "application/pdf",
+    });
+    const bytes = await readFile(fileURLToPath(String(file?.$file["download_url"])));
+    expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(file?.$file["sha256"]).toBe(createHash("sha256").update(bytes).digest("hex"));
+  } finally {
+    await served.close();
+    await site.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a run places only a file its caller's input names, only when its bytes, the input and the caps allow it, and returns only files it collected", async () => {
   test.info().annotations.push({
     type: "slow",
