@@ -30,6 +30,7 @@ it("refuses in a file build an input's files, but not a list a JSON value calls 
     "return data.files?.filter(Boolean).length;",
     "if (node.files.length !== 1) throw new Error();",
     "return { map: await context.files.screenshot({ selector: '#map' }) };",
+    "return { invoice: await context.files.pdf() };",
   ])
     expect(scan(source, true), source).toBeUndefined();
 });

@@ -279,7 +279,8 @@ const handleRequest = (
       message.kind === "file_arm" ||
       message.kind === "file_collect" ||
       message.kind === "file_collect_all" ||
-      message.kind === "file_screenshot"
+      message.kind === "file_screenshot" ||
+      message.kind === "file_pdf"
     ) {
       const files = options.files;
       if (files === undefined || options.mode === "contract" || options.target === "pureFiles")
@@ -295,7 +296,9 @@ const handleRequest = (
                 ? files.collectAll === undefined
                   ? Effect.fail(new FileRefused({ reason: "unavailable" }))
                   : files.collectAll(message)
-                : (files.screenshot?.(message) ??
+                : ((message.kind === "file_pdf"
+                    ? files.pdf?.(message)
+                    : files.screenshot?.(message)) ??
                   Effect.fail(new FileRefused({ reason: "unavailable" })));
       // The refusal's reason crosses to the script as its code; nothing of the file does.
       return answer.pipe(
