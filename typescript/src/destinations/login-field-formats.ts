@@ -38,16 +38,16 @@ const shortCallingCodes = new Set([
   ...["90", "91", "92", "93", "94", "95", "98"],
 ]);
 
-/** A phone number written in international form: its digits after the `+` or `00`. */
+/** A phone number written in international form: its digits after the `+`, `00` or `0011`. */
 const internationalDigits = (number: string) => {
   const written = number.trim();
-  const lead = /^(?:\+|00)/u.exec(written)?.[0];
+  const lead = /^(?:\+|0011|00)/u.exec(written)?.[0];
   return lead === undefined ? undefined : written.slice(lead.length).replaceAll(/[^0-9]/gu, "");
 };
 
 /**
  * A phone number's country calling code, digits only, when the number is written in international
- * form, after `+` or `00`; undefined for a number written another way, which does not say it.
+ * form, after `+`, `00` or `0011`; undefined for a number written another way, which does not say it.
  */
 export const callingCode = (number: string) => {
   const digits = internationalDigits(number);
@@ -59,7 +59,7 @@ export const callingCode = (number: string) => {
 /**
  * A phone number as a field that takes only the local number takes it (`PhoneFormat` `national`):
  * the digits after its country calling code (`callingCode`). Undefined for a number that does not
- * say its calling code, such as one saved without `+` or `00`, which the host types as saved.
+ * say its calling code, such as one saved without `+`, `00` or `0011`, which the host types as saved.
  */
 export const nationalDigits = (number: string) => {
   const code = callingCode(number);
@@ -184,7 +184,7 @@ export interface PhoneTyping {
 }
 
 /**
- * The parts of a phone number the host may type it by: its digits after `+` or `00` and the
+ * The parts of a phone number the host may type it by: its digits after `+`, `00` or `0011` and the
  * digits after its calling code, for a number that says its calling code. A username says it only
  * with `+`, since a username that starts with `00` may be no number dialed abroad.
  */
@@ -203,7 +203,7 @@ const phoneParts = (number: string, username: boolean) => {
  * A field it read takes the first of these forms that fits it (`fitsField`), else the first:
  * - the number as a field it did not read takes it;
  * - the number written in international form, `+` and its digits alone (`+14155550134`);
- * - its digits alone, after any `+` or `00` (`14155550134`, or `4155550134` for a number saved
+ * - its digits alone, after any `+`, `00` or `0011` (`14155550134`, or `4155550134` for a number saved
  *   as `(415) 555-0134`).
  * The digits after the calling code (`4155550134`) come first only beside a native country
  * calling code picker whose choice shows the number's own calling code. Beside a picker that

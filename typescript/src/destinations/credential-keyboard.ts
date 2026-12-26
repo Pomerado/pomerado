@@ -123,7 +123,7 @@ export const phoneReadBackMs = 250;
  * kept its digits. A field may drop up to three leading digits of the number, its country calling
  * code or trunk prefix, and may show up to three of its own before them, such as the picker's
  * calling code: what follows must be the rest of the number, every digit to the last. A number
- * dialed with an international prefix (`00`, or `011`) may also drop the prefix with them. A
+ * dialed with an international prefix (`00`, `011`, or `0011`) may also drop the prefix with them. A
  * number shifted into another country's digits or cut short is `changed`, and `cut_short` when the
  * field's `maxLength` is shorter than the text, as a box that takes only the local number may be
  * for a number typed with its calling code. A field gone from its document, one with no text value
@@ -140,6 +140,7 @@ export const phoneDigitsCode = `function(text) {
   const numbers = [typed];
   if (typed.startsWith("00")) numbers.push(typed.slice(2));
   if (typed.startsWith("011")) numbers.push(typed.slice(3));
+  if (typed.startsWith("0011")) numbers.push(typed.slice(4));
   for (const number of numbers)
     for (let dropped = 0; dropped <= 3; dropped++)
       for (let shown = 0; shown <= 3; shown++) {
