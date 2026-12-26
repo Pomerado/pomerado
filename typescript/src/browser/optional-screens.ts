@@ -4,8 +4,9 @@ import { consentBanners } from "./consent-banners.js";
  * The set of optional screens a call declares (`optionalScreens`), pasted inside `waitCode`: screens a
  * site shows only sometimes, at any point of a flow, such as a consent banner, a promotion, an offer
  * to add more items, an app prompt, a survey or a chat widget. Each has a recognizer (`screen`) and a
- * close or decline control (`close`). Wherever one shows, before an action or while a wait is held
- * back, the runtime closes it, in whatever order the screens come, through its own control only.
+ * close or decline control (`close`). Wherever one shows, before an action, before a plain check
+ * such as a locator's count() outside a wait, or while a wait is held back, the runtime closes it,
+ * in whatever order the screens come, through its own control only.
  * Nothing else is clicked on its own: besides the screens a call declares, the runtime closes only
  * the banners of consent platforms it knows by their platforms' own ids and selectors
  * (`consentBanners`). Any other overlay stays, however it looks, until a call declares it.
@@ -116,6 +117,8 @@ const optionalScreenSet = {
   expired: false,
   ends: typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds : Infinity,
   releasing: undefined,
+  // Puts Playwright's own plain checks back (optionalScreenChecks).
+  checks: undefined,
 };
 const optionalScreenKey = Symbol.for("pomerado.optionalScreens");
 const optionalScreenPatterns = {
@@ -596,6 +599,45 @@ const optionalScreenWatch = async (p) => {
   }, { noWaitAfter: true });
   optionalScreenSet.handlers.set(p, any);
 };
+// Playwright takes no look before a plain check of the page: a locator's count(), isVisible() or
+// isHidden(). While the set lives it wraps them, so one made outside a wait and outside a close first
+// takes the look an action takes (optionalScreenWatch), and a screen that opened after the last look
+// is closed before the check reads the page. Checks made while that look runs on their page wait for
+// it, then go out in the order made. Each wrapper holds Playwright's own check, which the next set
+// wraps instead of a wrapper a set left behind.
+const optionalScreenOwnCheck = Symbol.for("pomerado.optionalScreens.ownCheck");
+const optionalScreenLooking = new WeakMap();
+const optionalScreenChecks = () => {
+  if (typeof page?.locator !== "function") return undefined;
+  const prototype = Object.getPrototypeOf(page.locator(":root"));
+  const own = (name) => prototype[name]?.[optionalScreenOwnCheck] ?? prototype[name];
+  const visible = own("isVisible");
+  const look = (locator) => {
+    if (waitsRunning > 0 || optionalScreenSet.closing || !optionalScreenLive() || typeof locator?.page !== "function") return undefined;
+    const p = locator.page();
+    const any = optionalScreenSet.handlers.get(p);
+    if (any === undefined) return undefined;
+    if (!optionalScreenLooking.has(p))
+      optionalScreenLooking.set(p, (async () => {
+        if (await visible.call(any))
+          await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before a page check", false);
+      })().catch(() => undefined).finally(() => optionalScreenLooking.delete(p)));
+    return optionalScreenLooking.get(p);
+  };
+  const restores = ["count", "isVisible", "isHidden"].filter((name) => typeof prototype[name] === "function").map((name) => {
+    const check = own(name);
+    const looked = function (...args) {
+      const before = look(this);
+      return before === undefined ? check.apply(this, args) : before.then(() => check.apply(this, args));
+    };
+    looked[optionalScreenOwnCheck] = check;
+    prototype[name] = looked;
+    return () => {
+      if (prototype[name] === looked) prototype[name] = check;
+    };
+  });
+  return () => restores.forEach((restore) => restore());
+};
 // The consent platforms' banners (consentBanners), each closed through its reject control.
 const optionalScreenKnown = ${JSON.stringify(consentBanners)}.map((banner) => ({
   name: "consent banner (" + banner.provider + ")",
@@ -606,6 +648,8 @@ const optionalScreenKnown = ${JSON.stringify(consentBanners)}.map((banner) => ({
 }));
 const optionalScreenRelease = async (set) => {
   set.expired = true;
+  set.checks?.();
+  set.checks = undefined;
   for (const [p, locator] of [...set.handlers]) await p.removeLocatorHandler(locator).catch(() => undefined);
   set.handlers.clear();
   if (set.listener !== undefined) set.context?.off("page", set.listener);
@@ -640,6 +684,7 @@ const optionalScreens = async (screens, options = {}) => {
   context[optionalScreenKey] = optionalScreenSet;
   optionalScreenSet.context = context;
   for (const each of context.pages()) await optionalScreenWatch(each);
+  optionalScreenSet.checks ??= optionalScreenChecks();
   if (optionalScreenSet.listener === undefined) {
     optionalScreenSet.listener = (opened) => {
       if (optionalScreenLive()) optionalScreenWatch(opened).catch(() => undefined);
