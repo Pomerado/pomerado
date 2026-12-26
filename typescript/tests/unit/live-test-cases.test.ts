@@ -273,27 +273,40 @@ describe("judgeCase", () => {
     expect(verdict("rooms", ["1 Bed"])).toBe("pass");
   });
 
-  // Callers build sample requests from a field's example, so a tool that refuses it fails them.
-  it("fails a refusal of the value the input schema gives as its field's example", () => {
+  // Callers build sample requests from the fields' examples, so a tool that refuses one fails them.
+  it("fails a refusal of the input schema's own sample of examples", () => {
     const inputSchema = {
-      type: "object",
-      properties: {
-        city: { type: "string", examples: ["Springfield"] },
-        cabin: { $ref: "#/$defs/Cabin" },
-        dates: { anyOf: [{ type: "array", items: { type: "string" }, examples: [["2030-01-02"]] }, { type: "null" }] },
+      $ref: "#/$defs/Input",
+      $defs: {
+        Input: {
+          type: "object",
+          properties: {
+            city: { type: "string", examples: ["Springfield"] },
+            cabin: { $ref: "#/$defs/Cabin" },
+            dates: { anyOf: [{ type: "array", items: { type: "string" }, examples: [["2030-01-02"]] }, { type: "null" }] },
+            tags: { type: "array", items: { type: "string", examples: ["quiet"] } },
+            note: { type: "string" },
+          },
+        },
+        Cabin: { type: "string", enum: ["economy", "first"], examples: ["economy"] },
       },
-      $defs: { Cabin: { type: "string", enum: ["economy", "first"], examples: ["economy"] } },
     };
     const judged = (
       input: Record<string, unknown>,
       field: string | undefined,
       expectation: "invalid_input" | "error" = "invalid_input",
+      kind?: string,
     ) =>
       judgeCase(
         { expect: expectation, input },
         {
           id: "case",
-          outcome: { status: "invalid_input", ...(field === undefined ? {} : { field }), available: [] },
+          outcome: {
+            status: "invalid_input",
+            ...(field === undefined ? {} : { field }),
+            available: [],
+            ...(kind === undefined ? {} : { kind }),
+          },
           durationMs: 1,
         },
         undefined,
@@ -302,12 +315,15 @@ describe("judgeCase", () => {
       );
     expect(judged({ city: "Springfield" }, "city").verdict).toBe("fail");
     expect(judged({ city: "Springfield" }, "city", "error").verdict).toBe("fail");
-    // Read through a local reference and a nullable branch, compared as values.
-    expect(judged({ cabin: "economy" }, "cabin").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "invalid_input", "closed").verdict).toBe("fail");
+    // Read through local references, a nullable branch and an array's items, compared as values.
+    expect(judged({ city: "Springfield", cabin: "economy" }, "cabin").verdict).toBe("fail");
     expect(judged({ dates: ["2030-01-02"] }, "dates").verdict).toBe("fail");
-    // Another value, another field refused, or a refusal that names none, as before.
+    expect(judged({ tags: ["quiet"] }, "tags").verdict).toBe("fail");
+    // Another value anywhere, which may be what the tool refused, or a refusal that names no field.
     expect(judged({ city: "Ogdenville" }, "city").verdict).toBe("pass");
-    expect(judged({ city: "Springfield", cabin: "first" }, "cabin").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", cabin: "first" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", note: "late" }, "city").verdict).toBe("pass");
     expect(judged({ city: "Springfield" }, undefined).verdict).toBe("pass");
     // The value the case ran is judged, not a masked view of it.
     const masked = { expect: "invalid_input" as const, input: { city: "••••" }, [writtenInput]: { city: "Springfield" } };
