@@ -3456,9 +3456,11 @@ export interface MintDependencies {
   readonly siteMoveRefusal?: (origin: string) => string | undefined;
   /**
    * The host can't switch this build's login to another now: `applyTaskUpdate` would refuse a
-   * `login` `different_login` change. The harness reads it at each update review, which reads it
-   * as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new build the minter
-   * recommends for another login needs no refused update first. Absent, as before.
+   * `login` `different_login` change. The harness reads it at each update review with such a
+   * change, which reads it as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new
+   * build the minter recommends for another login needs no refused update first. An update whose
+   * `login` change is `sign_in` or `signed_out` trades no login, so its review never reads it.
+   * Absent, as before.
    */
   readonly loginSwitchUnsupported?: true;
   /**

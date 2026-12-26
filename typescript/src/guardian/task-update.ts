@@ -126,7 +126,10 @@ export interface PendingTaskUpdate {
   readonly maintenance?: { readonly confirmer: ReviewedConfirmer };
   /** Host fact: the host can't move this build to another site, so a site change needs a new build. */
   readonly siteMoveUnsupported?: true;
-  /** Host fact: the host can't switch this build's login, so another login needs a new build. */
+  /**
+   * Host fact: the host can't switch this build's login, so another login needs a new build. Only
+   * an update with a `login` `different_login` change carries it.
+   */
   readonly loginSwitchUnsupported?: true;
   /** Host fact: the changes of the latest update the host refused in this build, and its reason. */
   readonly refusedUpdate?: { readonly changes: readonly TaskChange[]; readonly reason: string };
