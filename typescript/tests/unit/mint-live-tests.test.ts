@@ -1446,6 +1446,23 @@ it.each([
   },
 );
 
+// A rerun the site walled tested nothing, so it drops out of the case's runs: a pass after it
+// shows the failure before it was flaky, as a pass right after it does.
+it("keeps a failure as flaky when it passes after a rerun the site blocked", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList }
+        : batch === 1
+          ? { "other-store": siteBlock }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
+});
+
 const oneCase = (id: string, expectation: string, input: object) =>
   JSON.stringify(
     withPassing(
