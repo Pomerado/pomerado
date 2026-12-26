@@ -20,7 +20,7 @@ import type { KernelOperation } from "../../src/runtime/kernel-operation.js";
 import { runExample } from "./authoring-fixture.js";
 import {
   fastBudgets,
-  openTable,
+  showTable,
   origin,
   records,
   runPager,
@@ -41,7 +41,7 @@ const collect = (page: Page, spec: string, options = "") =>
   runPager(page, `const pager = listPager({ ${spec} });\nreturn await pager.collect({ ${options} });`);
 
 const table = async (page: Page, options: TableApp, collectOptions = "", extra = "") => {
-  await openTable(page, options);
+  await showTable(page, options);
   return collect(page, tableSpec(extra), collectOptions);
 };
 
@@ -127,7 +127,7 @@ test.describe("numbered pages that re-render in place", () => {
   });
 
   test("a windowed pager reaches a far page through the numbers it shows", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 120, pageSize: 10, windowed: true });
+    await showTable(page, { style: "datatables", total: 120, pageSize: 10, windowed: true });
     const segment = await runPager(
       page,
       `const pager = listPager({ ${tableSpec()} });\nreturn await pager.goToPage(7, 10);`,
@@ -183,7 +183,7 @@ test.describe("totals", () => {
   });
 
   test("a last page that contradicts the site's total reports no total", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 30, pageSize: 10, totalOffset: 1 });
+    await showTable(page, { style: "datatables", total: 30, pageSize: 10, totalOffset: 1 });
     const first = await runPager(page, `const pager = listPager({ ${tableSpec()} });\nreturn await pager.read(10);`);
     // Page one cannot tell; the last page can.
     expect(first).toMatchObject({ totalResults: 31 });
@@ -192,7 +192,7 @@ test.describe("totals", () => {
   });
 
   test("an approximate total is no total until the walk counted the whole list", async ({ page }) => {
-    await openTable(page, { style: "mui", total: 18, pageSize: 10, approximate: true });
+    await showTable(page, { style: "mui", total: 18, pageSize: 10, approximate: true });
     const first = await runPager(page, `const pager = listPager({ ${tableSpec()} });\nreturn await pager.read(10);`);
     expect(first).toMatchObject({ rows: records(10), hasNext: true, totalResults: null });
     const result = await collect(page, tableSpec());
@@ -212,7 +212,7 @@ test.describe("lists that change while they are read", () => {
   });
 
   test("a filter that sends the table back to page one is read from page one", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 60, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 60, pageSize: 10 });
     const result = await runPager(
       page,
       `const pager = listPager({ ${tableSpec()} });
@@ -230,7 +230,7 @@ test.describe("lists that change while they are read", () => {
   });
 
   test("a page-size select picks the largest size it offers up to the one asked", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 120, pageSize: 10, pageSizes: [10, 25, 50, 100] });
+    await showTable(page, { style: "datatables", total: 120, pageSize: 10, pageSizes: [10, 25, 50, 100] });
     const result = await runPager(
       page,
       `const pager = listPager({ ${tableSpec()} });
@@ -243,7 +243,7 @@ test.describe("lists that change while they are read", () => {
 
 test.describe("finding and stopping", () => {
   test("find stops on the page that holds the wanted record", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 57, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 57, pageSize: 10 });
     const result = await runPager(
       page,
       `const pager = listPager({ ${tableSpec()} });\nreturn await pager.find((row) => row.name === "Record 34");`,
@@ -257,7 +257,7 @@ test.describe("finding and stopping", () => {
   });
 
   test("find reports a record the list does not hold after reading it all", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 23, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 23, pageSize: 10 });
     const result = await runPager(
       page,
       `const pager = listPager({ ${tableSpec()} });\nreturn await pager.find((row) => row.key === "R999");`,
@@ -298,7 +298,7 @@ return await pager.read(3);`,
   });
 
   test("an empty result is the site's own empty message, never a failure", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 20, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 20, pageSize: 10 });
     await page.locator("#filter").fill("nothing like this");
     await expect(page.locator("#rows .empty")).toBeVisible();
     const result = await runPager(
@@ -327,7 +327,7 @@ const waitsOf = async (read) => {
 ${body}`;
 
   test("a full next page comes from the step's own look, and a short last page is read as before", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 25, pageSize: 10, delays: [60, 20] });
+    await showTable(page, { style: "datatables", total: 25, pageSize: 10, delays: [60, 20] });
     const result = await runPager(
       page,
       steps(tableSpec(), `await pager.read(10);
@@ -343,7 +343,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   });
 
   test("a next page that repeats a row already read is read as before, and the walk counts that row once", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 25, pageSize: 10, insertAfterFirstStep: true });
+    await showTable(page, { style: "datatables", total: 25, pageSize: 10, insertAfterFirstStep: true });
     const result = await runPager(page, steps(tableSpec(), "return await waitsOf(() => pager.collect());"));
     expect(result).toMatchObject({
       segment: { rows: records(25), duplicates: 1, listChanged: true, stoppedBy: "end", steps: 2 },
@@ -354,7 +354,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   });
 
   test("a Next that changes nothing still stalls, and fails when told to", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 40, pageSize: 10, deadNextOnPage: 1 });
+    await showTable(page, { style: "datatables", total: 40, pageSize: 10, deadNextOnPage: 1 });
     const result = await runPager(
       page,
       steps(tableSpec(), `return { stalled: await waitsOf(() => pager.next(10)), failed: await waitsOf(() => pager.next(10, { stall: "fail" })) };`),
@@ -372,7 +372,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
 
   // A step that the step's look alone doesn't show whole reads the rows and holds the controls.
   const readAsBefore = async (page: Page, options: TableApp, extra = "") => {
-    await openTable(page, options);
+    await showTable(page, options);
     return runPager(page, steps(tableSpec(extra), "await pager.read(10);\nreturn await waitsOf(() => pager.next(10));"));
   };
 
@@ -404,7 +404,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   });
 
   test("a named list the page shows twice still fails as ambiguous after a step", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 40, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 40, pageSize: 10 });
     const result = await runPager(
       page,
       steps(tableSpec('list: page.locator("#app table, #rows")'), "return await waitsOf(() => pager.next(10));"),
@@ -443,7 +443,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   });
 
   test("a step told no row count still fails as a read told none does", async ({ page }) => {
-    await openTable(page, { style: "datatables", total: 40, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 40, pageSize: 10 });
     const result = await runPager(page, steps(tableSpec(), "return await waitsOf(() => pager.next(0));"));
     expect(result).toMatchObject({ failure: "TypeError" });
   });
@@ -452,7 +452,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
 test.describe("reading a list that has settled", () => {
   test("a list and pager that read the same as before the row wait return without a second settle window", async ({ page }) => {
     // One page whose Next is off and whose summary agrees that the list ends there.
-    await openTable(page, { style: "datatables", total: 10, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 10, pageSize: 10 });
     // Wide enough that a busy runner's overhead stays well inside the margin either side.
     const settleMs = 2000;
     const result = await runPager(
@@ -468,14 +468,14 @@ return { segment, elapsed: Date.now() - begun };`,
   });
 
   test("a Next that a timer enables after load, while the summary counts more rows, is waited for", async ({ page }) => {
-    await openTable(page, { style: "mui", total: 30, pageSize: 10, openNextLagMs: 600 });
+    await showTable(page, { style: "mui", total: 30, pageSize: 10, openNextLagMs: 600 });
     // The unchanged window spans the timer, so a read that holds the contradicted controls sees it.
     const segment = await runPager(page, `const pager = listPager({ ${tableSpec("unchangedMs: 2000")} });\nreturn await pager.read(10);`);
     expect(segment).toMatchObject({ rows: records(10), hasNext: true, totalResults: 30 });
   });
 
   test("a pager whose Next comes on a moment after a click is still waited for", async ({ page }) => {
-    await openTable(page, { style: "mui", total: 30, pageSize: 10, nextLagMs: 280 });
+    await showTable(page, { style: "mui", total: 30, pageSize: 10, nextLagMs: 280 });
     const segment = await runPager(page, `const pager = listPager({ ${tableSpec()} });\nreturn await pager.goToPage(2, 10);`);
     expect(segment).toMatchObject({ rows: records(10, 11), hasNext: true, totalResults: 30 });
   });
@@ -824,7 +824,7 @@ test.describe("detecting how a list pages", () => {
     ["a single page", { style: "plain", total: 8, pageSize: 10 }, "next_link"],
   ] as const)
     test(`detect names ${name} without acting`, async ({ page }) => {
-      await openTable(page, options);
+      await showTable(page, options);
       const detected = await runPager(page, `const pager = listPager({ ${tableSpec()} });\nreturn await pager.detect();`);
       expect(detected).toMatchObject({ mechanism });
       await expect(page.locator("#loads")).toHaveText("0");
@@ -907,7 +907,7 @@ test.describe("readList through the pager, one call per page", () => {
   test("a table that re-renders in place: page two starts the list again and reaches its page by number", async ({
     page,
   }) => {
-    await openTable(page, { style: "datatables", total: 57, pageSize: 10, delays: [60, 20] });
+    await showTable(page, { style: "datatables", total: 57, pageSize: 10, delays: [60, 20] });
     const tool = readerTool("pages", `rows: page.locator("#rows > tr")`, `await page.goto(${JSON.stringify(`${origin}/`)});`);
     // A limit that ends inside a site page: page two finishes that page and goes on to the next.
     const { first, second } = await twoCalls(page, tool, "list_rows", 15);
@@ -947,7 +947,7 @@ test.describe("readList through the pager, one call per page", () => {
       description: "The example keeps the runtime's default settle and hold times, which each read waits out.",
     });
     test.setTimeout(60_000);
-    await openTable(page, { style: "datatables", total: 57, pageSize: 10 });
+    await showTable(page, { style: "datatables", total: 57, pageSize: 10 });
     const { first, second } = await twoCalls(page, listRecords, "list_records", 15);
     const named = (rows: readonly { readonly key: string; readonly name: string }[]) =>
       rows.map((row) => ({ id: row.key, name: row.name }));
@@ -1016,7 +1016,7 @@ test.describe("readList through the pager on lists that show no control", () => 
 test("readList fails a call whose step leads nowhere while the page shows more, never calling the list ended", async ({
   page,
 }) => {
-  await openTable(page, { style: "datatables", total: 40, pageSize: 10, deadNextOnPage: 2 });
+  await showTable(page, { style: "datatables", total: 40, pageSize: 10, deadNextOnPage: 2 });
   const tool = readerTool("pages", `rows: page.locator("#rows > tr")`, `await page.goto(${JSON.stringify(`${origin}/`)});`);
   const { result } = await runExample(page, tool, { limit: 25 }, { siteOrigin: origin, list: {}, deadlineMs: 40_000 });
   expect(Either.isLeft(result) ? String(result.left) : "no failure").toContain("pager_stalled");

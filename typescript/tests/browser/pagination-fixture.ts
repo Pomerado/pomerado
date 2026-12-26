@@ -296,7 +296,7 @@ export const tableApp = (options: TableApp) => `<!doctype html>
 </body></html>`;
 
 /** Opens a table app at the origin's root. */
-export const openTable = async (page: Page, options: TableApp) => {
+export const showTable = async (page: Page, options: TableApp) => {
   await serve(page, () => tableApp(options));
   await page.goto(`${origin}/`);
 };
