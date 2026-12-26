@@ -2056,7 +2056,8 @@ const waitForChange = async (fields, options = {}) => {
  * names its close or decline control, each a Playwright locator on its own page, or a function of a
  * page that gives one on every page of the browser context, new tabs included. Wherever one shows,
  * the runtime closes it through that control: before each action on its page (a Playwright locator
- * handler, so before a click, a fill or a press), and while `waitForReady`, `waitForOutcome`,
+ * handler, so before a click, a fill or a press), before a locator's `count()`, `isVisible()` or
+ * `isHidden()` made outside a wait, and while `waitForReady`, `waitForOutcome`,
  * `waitForRows`, `waitForValues` or `waitForChange` is held back, which then looks again at what it
  * uncovered. Screens stacked over each other close top first. Each screen is closed at most `limit`
  * (3) times and the call at most `budget` (20) times; a screen that shows again after that while a

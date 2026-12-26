@@ -223,7 +223,7 @@ test("an order's confirmation is never closed, even by a set that names every di
     { outcome: "closed", screen: "any dialog", where: "before an action" },
     { outcome: "refused", reason: "decision", screen: "any dialog", where: "before an action" },
     { outcome: "refused", reason: "decision", screen: "any dialog", where: "during waitForValues" },
-    { outcome: "refused", reason: "decision", screen: "any dialog", where: "before a page check" },
+    { outcome: "kept", reason: "holds", screen: "any dialog", where: "before a page check" },
   ]);
 });
 
@@ -402,6 +402,27 @@ test("a screen that opens after an action's look is closed before a plain check 
       records: [{ outcome: "closed", screen: "sign-up", where: "before a page check" }],
     });
   }
+});
+
+test("a check made beside an action closes a screen once", async ({ page }) => {
+  await page.setContent(`
+    <button type="button" id="next">Next</button>
+    <div role="dialog" aria-label="Sign up for deals" style="position: fixed; inset: 0; background: white">
+      <button type="button" id="no">No thanks</button></div>
+    <script>
+      window.closes = 0;
+      document.getElementById("no").onclick = (event) => {
+        window.closes += 1;
+        event.currentTarget.parentElement.hidden = true;
+      };
+    </script>`);
+  expect(
+    await result(page, `
+      await optionalScreens([{ name: "sign-up", screen: page.getByRole("dialog", { name: "Sign up for deals" }),
+        close: page.getByRole("button", { name: "No thanks" }) }]);
+      await Promise.all([page.locator("#next").click({ timeout: 2000 }), page.locator("#next").count()]);
+      return { closes: await page.evaluate(() => window.closes), closed: screenRecords().filter((record) => record.outcome === "closed").length };`),
+  ).toEqual({ closes: 1, closed: 1 });
 });
 
 test("an overlay no declared screen and no consent platform names is never clicked", async ({ page }) => {

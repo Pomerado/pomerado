@@ -543,10 +543,11 @@ const optionalScreensPass = async (p, holds, until, where, loud, first) => {
 // holds are the locators of what the step reads or acts on. The page's own cheap look comes first,
 // then every recognizer at once, and either ends it when no declared screen shows. A look that
 // closes nothing settles the page: until something changes in or around what may be a screen, or
-// the set or what the step reads or acts on changes, the cheap look ends the next ones.
+// the set or what the step reads or acts on changes, the cheap look ends the next ones. A look that
+// another began closing meanwhile, such as the handler before an action, leaves the page to it.
 const optionalScreensClear = async (p, holds, until, where, loud = true) => {
   if (optionalScreenSet.entries.length === 0 || optionalScreenSet.closing || !optionalScreenLive()) return 0;
-  if ((await optionalScreenGate(p, holds)) === "none") return 0;
+  if ((await optionalScreenGate(p, holds)) === "none" || optionalScreenSet.closing) return 0;
   const key = optionalScreenSettleKey(holds);
   optionalScreenSettled.delete(p);
   optionalScreenSet.closing = true;
@@ -600,11 +601,13 @@ const optionalScreenWatch = async (p) => {
   optionalScreenSet.handlers.set(p, any);
 };
 // Playwright takes no look before a plain check of the page: a locator's count(), isVisible() or
-// isHidden(). While the set lives it wraps them, so one made outside a wait and outside a close first
-// takes the look an action takes (optionalScreenWatch), and a screen that opened after the last look
-// is closed before the check reads the page. Checks made while that look runs on their page wait for
-// it, then go out in the order made. Each wrapper holds Playwright's own check, which the next set
-// wraps instead of a wrapper a set left behind.
+// isHidden(). While the set lives it wraps them, so one made outside a wait and outside a close also
+// takes the look an action takes (optionalScreenWatch), keeping what it checks as a wait keeps what it
+// reads, and a screen that opened after the last look is closed before the check's answer is given.
+// The check goes out at once, beside the look's first read, and goes out again only when the look
+// closed something. Checks made while a look runs on their page share it, and it keeps what each
+// checks. Each wrapper holds Playwright's own check, which the next set wraps instead of a wrapper a
+// set left behind.
 const optionalScreenOwnCheck = Symbol.for("pomerado.optionalScreens.ownCheck");
 const optionalScreenLooking = new WeakMap();
 const optionalScreenChecks = () => {
@@ -612,23 +615,35 @@ const optionalScreenChecks = () => {
   const prototype = Object.getPrototypeOf(page.locator(":root"));
   const own = (name) => prototype[name]?.[optionalScreenOwnCheck] ?? prototype[name];
   const visible = own("isVisible");
+  // How many screens the look before locator's check closed, or undefined when it takes none.
   const look = (locator) => {
     if (waitsRunning > 0 || optionalScreenSet.closing || !optionalScreenLive() || typeof locator?.page !== "function") return undefined;
     const p = locator.page();
     const any = optionalScreenSet.handlers.get(p);
     if (any === undefined) return undefined;
-    if (!optionalScreenLooking.has(p))
-      optionalScreenLooking.set(p, (async () => {
-        if (await visible.call(any))
-          await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before a page check", false);
-      })().catch(() => undefined).finally(() => optionalScreenLooking.delete(p)));
-    return optionalScreenLooking.get(p);
+    if (!optionalScreenLooking.has(p)) {
+      const holds = [...optionalScreenSet.focus];
+      const closed = visible.call(any)
+        .then((shown) => (shown ? optionalScreensClear(p, holds, Date.now() + waitLimits.action, "before a page check", false) : 0))
+        .catch(() => 0)
+        .finally(() => optionalScreenLooking.delete(p));
+      optionalScreenLooking.set(p, { holds, closed });
+    }
+    const running = optionalScreenLooking.get(p);
+    running.holds.push(locator);
+    return running.closed;
   };
   const restores = ["count", "isVisible", "isHidden"].filter((name) => typeof prototype[name] === "function").map((name) => {
     const check = own(name);
     const looked = function (...args) {
-      const before = look(this);
-      return before === undefined ? check.apply(this, args) : before.then(() => check.apply(this, args));
+      const closed = look(this);
+      const first = check.apply(this, args);
+      if (closed === undefined) return first;
+      return closed.then((count) => {
+        if (count === 0) return first;
+        first.catch(() => undefined);
+        return check.apply(this, args);
+      });
     };
     looked[optionalScreenOwnCheck] = check;
     prototype[name] = looked;
