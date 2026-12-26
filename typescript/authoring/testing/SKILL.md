@@ -54,8 +54,10 @@ Design it as soon as you know the page and its inputs, and run it once the examp
   naming the case, then the file a large output's digest names) and check that every returned row satisfies every input it set, such as each
   row's status the one asked for, each date inside the range and each price under the ceiling;
   that the rows it excludes are absent, so the rows differ from the example's; and that the tool
-  read each input back as the site applied it. A row that breaks a filter, or a result no
-  different from the example's, is a bug in the tool: fix the code, never the case.
+  read each input back as the site applied it. When the tool takes a date range, one case starts
+  and ends the range on days the site shows data for, and checks that the first and last returned
+  days equal its bounds. A row that breaks a filter, or a result no different from the example's,
+  is a bug in the tool: fix the code, never the case.
 - When the tool returns a list and the example did not run page two, set `next_page: true` on
   this case, so it runs page two through the cursor page one returned, under the same filters.
   Check that page two holds rows page one did not and that they still satisfy every filter. The

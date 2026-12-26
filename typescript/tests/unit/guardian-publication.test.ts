@@ -1518,10 +1518,14 @@ describe("the publication policy", () => {
   // Matching a record by today's date, or turning the site's "Tomorrow" into a date, picks the
   // wrong day as surely as refusing a past date does when today is UTC's. A time's zone is best
   // effort: a site may show local times and name no zone, so a time without one never blocks a
-  // build, repair or change.
-  it("finds a comparison with today in UTC, and never an output time with no offset on its own", () => {
+  // build, repair or change. A local time written with another zone's offset is a wrong moment,
+  // though, and its fix can always drop the offset, so finding it never blocks either.
+  it("finds a comparison with today in UTC or a local time with a wrong offset, and never an output time with no offset on its own", () => {
     expect(publicationOutputPolicy).toContain(
       "Date in UTC: source that compares a site's date or time with today's date or the time in UTC, such as new Date().toISOString().slice(0, 10), rather than with today in the site's time zone or in that of the place the date is at,",
+    );
+    expect(publicationOutputPolicy).toContain(
+      "So is an output time the page shows in a local zone written with Z or an offset that zone does not have at that time, or a site's date that source turns into a day through UTC. Neither ends a build on its own:",
     );
     expect(publicationOutputPolicy).not.toContain("Zone-less time:");
     expect(publicationOutputPolicy).toContain(
