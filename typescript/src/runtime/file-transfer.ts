@@ -766,7 +766,7 @@ export const makeRunFiles = (options: {
         if ("printing" in made)
           return yield* Effect.fail(
             new FileRefused({
-              reason: "unavailable",
+              reason: "printing",
               detail:
                 "The page already started its own print, so this tab can't be saved as a PDF. Call files.pdf before anything on the page starts a print.",
             }),

@@ -219,7 +219,7 @@ async ({files}) => ({
   }
 });
 
-test("an MCP tool call returns the page saved as a PDF with its print styles", async () => {
+test("an MCP tool call returns the page saved as a PDF", async () => {
   const site = await startFileSite();
   const directory = await mkdtemp(join(tmpdir(), "pomerado-files-qa-"));
   const served = await serve(

@@ -162,6 +162,7 @@ export type DownloadCap = typeof DownloadCap.Type;
  * - `invalid_download`: the server or the name claims a type with a signature, and the download is
  *   empty, its bytes prove no file type (an HTML page sent as a PDF), or it is a PDF cut short.
  * - `not_collected`: an output names a file this run did not collect.
+ * - `printing`: the page already started its own print, so its browser refuses to save it as a PDF.
  */
 export const FileRefusalReason = Schema.Literal(
   "unknown_reference",
@@ -177,6 +178,7 @@ export const FileRefusalReason = Schema.Literal(
   "no_download",
   "invalid_download",
   "not_collected",
+  "printing",
 );
 export type FileRefusalReason = typeof FileRefusalReason.Type;
 

@@ -260,7 +260,7 @@ something, as a form's submit, a link that issues the document or the page a sub
 reopen the finished record and use its own link to the file. The run's page fetches it with its own
 session, so the address must be on the page's site or on a site that lets the page read it; when it
 is not, call `files.fetch` while the page shows the document's own site. Never return a screenshot
-of the viewer as the document. The host refuses a document whose bytes show no file of the type its
+or PDF of the viewer as the document. The host refuses a document whose bytes show no file of the type its
 server or name claims, an empty one included; the site then sent another page, usually a sign-in or
 error page, so fix what made it send that.
 

@@ -127,6 +127,6 @@ it("refuses a PDF of a page that already started its own print, saying so", asyn
   const refused = await Effect.runPromise(
     Effect.flip(files.pdf?.({ timeoutMs: 1000 }) ?? Effect.die("No PDF")),
   );
-  expect(refused.reason).toBe("unavailable");
+  expect(refused.reason).toBe("printing");
   expect(refused.message).toContain("own print");
 });
