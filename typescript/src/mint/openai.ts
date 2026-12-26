@@ -62,7 +62,6 @@ import {
   Either,
   Exit,
   JSONSchema,
-  Option,
   Random,
   Runtime,
   Schema,
@@ -74,6 +73,7 @@ import {
   AgentRequest,
   BlockedReport,
   CaptureRequest,
+  carriedMintFailure as mintFailure,
   ExecutionRequest,
   FindingReport,
   MintFailure,
@@ -308,23 +308,6 @@ const abortOf = (signal: AbortSignal) =>
     signal.addEventListener("abort", aborted, { once: true });
     return Effect.sync(() => signal.removeEventListener("abort", aborted));
   });
-
-const mintFailure = (error: unknown, depth = 0): MintFailure | undefined => {
-  if (depth > 8) return undefined;
-  if (error instanceof MintFailure) return error;
-  if (Runtime.isFiberFailure(error))
-    return mintFailure(
-      Option.getOrUndefined(Cause.failureOption(error[Runtime.FiberFailureCauseId])) ??
-        Option.getOrUndefined(Cause.dieOption(error[Runtime.FiberFailureCauseId])),
-      depth + 1,
-    );
-  if (error !== null && typeof error === "object")
-    return (
-      mintFailure(Reflect.get(error, "cause"), depth + 1) ??
-      mintFailure(Reflect.get(error, "error"), depth + 1)
-    );
-  return undefined;
-};
 
 /** Host-screened review feedback survives SDK error wrappers; raw provider bodies do not. */
 const toolFailureFields = (error: unknown, instruction: string) => {
