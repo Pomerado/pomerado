@@ -1488,7 +1488,7 @@ describe("the publication policy", () => {
       "It is also this finding when a read's source discards or replaces the results the site's own search gave for the caller's value through matching of its own: the site's ranking wins over that matching unless its result plainly fails the request.",
     );
     expect(rule("Wrong failure:", "Strict name check:")).toContain(
-      "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses.",
+      "So is an InvalidInput whose `available` lists values its `field`'s own input schema refuses",
     );
     expect(rule("Unchecked amount:", "Unapplied input:")).toBe(
       "Unchecked amount: a money field filled from a site value that the site's own display, in the captures, shows to mean something other than what the field's name and description say. ",
@@ -1518,10 +1518,14 @@ describe("the publication policy", () => {
   // Matching a record by today's date, or turning the site's "Tomorrow" into a date, picks the
   // wrong day as surely as refusing a past date does when today is UTC's. A time's zone is best
   // effort: a site may show local times and name no zone, so a time without one never blocks a
-  // build, repair or change.
-  it("finds a comparison with today in UTC, and never an output time with no offset on its own", () => {
+  // build, repair or change. A local time written with another zone's offset is a wrong moment,
+  // though, and its fix can always drop the offset, so finding it never blocks either.
+  it("finds a comparison with today in UTC or a local time with a wrong offset, and never an output time with no offset on its own", () => {
     expect(publicationOutputPolicy).toContain(
       "Date in UTC: source that compares a site's date or time with today's date or the time in UTC, such as new Date().toISOString().slice(0, 10), rather than with today in the site's time zone or in that of the place the date is at,",
+    );
+    expect(publicationOutputPolicy).toContain(
+      "So is an output time the page shows in a local zone written with Z or an offset that zone does not have at that time, or a site's date that source turns into a day through UTC, unless the site's own dates are in UTC. Neither ends a build on its own:",
     );
     expect(publicationOutputPolicy).not.toContain("Zone-less time:");
     expect(publicationOutputPolicy).toContain(
