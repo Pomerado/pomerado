@@ -4,9 +4,10 @@
  * A checkout often keeps its card fields in a frame its payment processor serves, so the card
  * never touches the site's own page. The host types a card answer only into a field on the site
  * itself or into a field whose own frame is on one of `paymentFrameOrigins`, on a page whose top
- * document is on the site. Each entry is an exact origin a processor documents for its card
- * fields, a `*` in one standing for exactly one DNS label; nothing else counts, not another
- * subdomain and not another scheme or port.
+ * document is on the site. Each entry is an exact origin a processor serves its card fields from,
+ * as its own documentation shows or, where it publishes none, its own checkout or script does, a
+ * `*` in one standing for exactly one DNS label; nothing else counts, not another subdomain and not
+ * another scheme or port.
  */
 
 /**
@@ -106,7 +107,8 @@ export const isCardSlot = (slot: string | undefined): slot is CardSlot =>
 
 /**
  * The exact frame origins of the major payment processors' card fields. Adding one needs the
- * processor's own documentation of that origin for its card fields.
+ * processor's own documentation of that origin for its card fields or, where it publishes none,
+ * its own checkout or script, with the entry's comment saying which.
  */
 export const paymentFrameOrigins: readonly string[] = [
   // Stripe: Stripe.js Elements and the Payment Element (docs.stripe.com/security/guide, frame-src).
@@ -134,8 +136,8 @@ export const paymentFrameOrigins: readonly string[] = [
   // and sets as their src (developer.spreedly.com, iFrame payment form; iframe-v1.min.js).
   "https://core.spreedly.com",
   // FreedomPay: Hosted Payment Controls; its HPC script accepts messages only from this origin. No
-  // public FreedomPay doc names it, and it was not seen as a frame: the card frame opens only after
-  // a merchant's final submit.
+  // public FreedomPay doc names it, and it was not seen as a frame: on the one checkout seen, the
+  // card frame opened only after its final submit.
   "https://hpc.freedompay.com",
 ];
 
