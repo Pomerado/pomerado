@@ -606,8 +606,8 @@ whose output fails its schema goes to repair.
 - Type each output field as strictly as its value: required text is non-empty and trimmed
   (`Schema.NonEmptyTrimmedString`), a date or time keeps its `pattern`, and a field that reports
   an input's value reuses that input's enum or pattern. Make a needed value optional or nullable
-  only where the page may genuinely not show it. Trim every string you return from the site before
-  returning it.
+  only where the page may genuinely not show it. Trim every string you return from the site: drop
+  the spaces and line breaks at its ends, and keep everything inside it.
 - Outside a list's items, the one exception is a record whose own page genuinely does not show the value, such as an
   item that is sold out and shows no amount, or a listing that shows no date yet. Then the value may be null only together with a
   field that says why, such as its availability, and both descriptions say so. In a new build,
