@@ -48,6 +48,7 @@ import {
   BlockedReport,
   BuildBlocked,
   CaptureRequest,
+  carriedMintFailure,
   defaultLiveTestCaseMs,
   ExecutionRefusal,
   ExecutionRequest,
@@ -4547,6 +4548,44 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               "The host could not safely retain this execution's diagnostics and recorded the gap, so no unscreened observations are available for it. The website action may have completed: treat its effect as possible and reconcile before claiming success; never repeat a claimed example. Continue the build. Site code changes, credentials and user clarification cannot repair this infrastructure failure.",
           }),
         );
+      /**
+       * An unexpected error a host call threw during an execution, such as a TypeError: a failure of
+       * the host's own. Its stack and the error's own fields, such as the address a URL parse
+       * refused, go to the host's diagnostics; the minter gets only its root cause's codes. A
+       * defect that carries a `MintFailure`, as an SDK error wraps one, is left as it is.
+       */
+      const hostErrorFeedback = (error: unknown) =>
+        carriedMintFailure(error) === undefined
+          ? Option.some(hostErrorAnswer(error))
+          : Option.none();
+      const hostErrorAnswer = (error: unknown) =>
+        Effect.gen(function* () {
+          const failure = new MintFailure({
+            code: "Unavailable",
+            failureDetail: failureDetail("mint_host_dependency_failed", {
+              operation: "execute",
+              error,
+            }),
+          });
+          yield* dependencies.diagnostics
+            ?.emit("mint.execution_failed", {
+              code: failure.code,
+              ...failureDetailMetadata(failure),
+            })
+            .pipe(Effect.ignore) ?? Effect.void;
+          yield* recordHostFailure(failure);
+          return JSON.stringify({
+            status: "execution_unavailable",
+            code: failure.code,
+            rootCause: failureRootCause(failure),
+            ...availabilityMetadata(),
+            userInputRequired: false,
+            notice:
+              executionClosed || hostIsUnavailable()
+                ? availabilityInstruction()
+                : "The host failed with an unexpected error of its own while handling this step; rootCause names it. Your code and request did not cause it, so don't change them for it. The host did not retry the step: run it again, after reconciling any website state it may have changed.",
+          });
+        });
       /** The entrypoint each execution ran, so a repeat of a write's step can be recognized. */
       const entrypoints = new Map<string, string>();
       /** Every finish_build result as the minter received it, for the outcome reviewer. */
@@ -8220,6 +8259,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 isAuthenticate(input),
               ),
               Effect.tapError(recordHostFailure),
+              Effect.catchSomeDefect(hostErrorFeedback),
             ),
           ),
         finish: (input) =>

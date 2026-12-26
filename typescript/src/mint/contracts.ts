@@ -26,7 +26,7 @@ import type {
   PolicyFailureSource,
   PolicyFailureUrlCategory,
 } from "../runtime/policy-metadata.js";
-import { Context, Data, Schema, type Effect } from "effect";
+import { Cause, Context, Data, Option, Runtime, Schema, type Effect } from "effect";
 import { commitMarkMaxLength, commitMarkPattern } from "../runtime/operation.js";
 import { cardFillFields } from "../runtime/script-card-fill.js";
 import { DownloadCap } from "../runtime/files.js";
@@ -751,6 +751,27 @@ export class MintFailure extends Data.TaggedError("MintFailure")<{
     readonly refusal?: GuardianRefusal;
   };
 }> {}
+
+/**
+ * The `MintFailure` an error carries: itself, the failure or defect of a fiber failure, or one its
+ * `cause` or `error` holds, as an SDK error wraps the failure its tool call threw.
+ */
+export const carriedMintFailure = (error: unknown, depth = 0): MintFailure | undefined => {
+  if (depth > 8) return undefined;
+  if (error instanceof MintFailure) return error;
+  if (Runtime.isFiberFailure(error))
+    return carriedMintFailure(
+      Option.getOrUndefined(Cause.failureOption(error[Runtime.FiberFailureCauseId])) ??
+        Option.getOrUndefined(Cause.dieOption(error[Runtime.FiberFailureCauseId])),
+      depth + 1,
+    );
+  if (error !== null && typeof error === "object")
+    return (
+      carriedMintFailure(Reflect.get(error, "cause"), depth + 1) ??
+      carriedMintFailure(Reflect.get(error, "error"), depth + 1)
+    );
+  return undefined;
+};
 
 export const MintRequest = Schema.Struct({
   mode: Schema.Literal("mint", "maintenance"),

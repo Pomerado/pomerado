@@ -3832,10 +3832,14 @@ it("records uncertain authentication separately without claiming the business ex
   const f = await fixture(
     (turn) =>
       Effect.gen(function* () {
-        const failed = yield* Effect.exit(
-          turn.actions.execute({ ...execution, purpose: "authenticate", target: "liveBrowser" }),
+        const failed: unknown = JSON.parse(
+          yield* turn.actions.execute({
+            ...execution,
+            purpose: "authenticate",
+            target: "liveBrowser",
+          }),
         );
-        expect(failed._tag).toBe("Failure");
+        expect(failed).toMatchObject({ status: "execution_unavailable" });
       }),
     {
       claimExample: Effect.sync(() => {
@@ -3862,8 +3866,8 @@ it("records possible effects when an executor defects after the durable example 
   const f = await fixture(
     (turn) =>
       Effect.gen(function* () {
-        const failed = yield* Effect.exit(turn.actions.execute(execution));
-        expect(failed._tag).toBe("Failure");
+        const failed: unknown = JSON.parse(yield* turn.actions.execute(execution));
+        expect(failed).toMatchObject({ status: "execution_unavailable" });
         expect(yield* Effect.either(turn.actions.execute(execution))).toMatchObject({
           _tag: "Left",
           left: { code: "AlreadyExecuted" },
@@ -3888,6 +3892,71 @@ it("records possible effects when an executor defects after the durable example 
   expect(result.executions).toHaveLength(1);
   expect(claims).toBe(1);
   expect(dispatches).toBe(1);
+});
+
+it("answers a host's unexpected error in execute as the host's, keeping its stack and URL", async () => {
+  const records: Array<{ readonly name: string; readonly details: unknown }> = [];
+  let answer: unknown;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        answer = JSON.parse(
+          yield* turn.actions.execute({ ...execution, target: "liveBrowser", purpose: "explore" }),
+        );
+      }),
+    {
+      reviewAndExecute: () =>
+        Effect.sync(() => {
+          // A host that reads its browser's address after the connection closed.
+          const address = new URL("/devtools/browser/lost");
+          return {
+            executionId: address.href,
+            status: "completed" as const,
+            effect: "verified" as const,
+            observations: {},
+          };
+        }),
+      diagnostics: {
+        emit: (name, details) => Effect.sync(() => void records.push({ name, details })),
+        retainModelTranscript: () => Effect.void,
+        retainScreenedSource: () => Effect.void,
+      },
+    },
+  );
+  await f.run();
+  expect(answer).toMatchObject({
+    status: "execution_unavailable",
+    code: "Unavailable",
+    rootCause: {
+      subCause: "mint_host_dependency_failed",
+      operation: "execute",
+      errorName: "TypeError",
+      errorCode: "ERR_INVALID_URL",
+    },
+    userInputRequired: false,
+    notice: expect.stringContaining("unexpected error of its own") as unknown,
+  });
+  // The URL and the error's message are for operators, never the minter.
+  expect(JSON.stringify(answer)).not.toContain("/devtools/browser/lost");
+  expect(JSON.stringify(answer)).not.toContain("Invalid URL");
+  expect(records).toContainEqual({
+    name: "mint.execution_failed",
+    details: expect.objectContaining({
+      code: "Unavailable",
+      failureDetail: expect.objectContaining({
+        subCause: "mint_host_dependency_failed",
+        operation: "execute",
+        underlying: expect.objectContaining({
+          name: "TypeError",
+          code: "ERR_INVALID_URL",
+          fields: { input: "/devtools/browser/lost" },
+        }),
+        stack: expect.arrayContaining([
+          expect.stringContaining("mint-harness.test.ts"),
+        ]) as unknown,
+      }) as unknown,
+    }) as unknown,
+  });
 });
 
 it.each(["example", "command"] as const)(
