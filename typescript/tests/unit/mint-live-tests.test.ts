@@ -1386,6 +1386,25 @@ it("replaces a failure judged by another resultsList instead of keeping it as fl
   });
 });
 
+// The same with a rerun the site blocked in between, which tested nothing.
+it("replaces a failure judged by another resultsList after a rerun the site blocked", async () => {
+  const output = { name: "Desk lamp", price: "12", results: [] };
+  const one = { status: "completed" as const, output };
+  const named = JSON.stringify({ ...JSON.parse(otherStore("result")), resultsList: null });
+  const record = await batchesThenPublish(
+    (batch) => ({ "other-store": batch === 1 ? siteBlock : one }),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
+      {},
+      { "test/cases.json": named },
+    ],
+  );
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    cases: [{ id: "other-store", results: { playwright: { status: "pass" } } }],
+  });
+});
+
 // A next-page case the host judged by a one-row totals list that repeats on every page passes once
 // the cases file names the bookings list, on the same source: the new result replaces the failure.
 it("replaces a next-page failure judged by another resultsList instead of keeping it as flaky", async () => {

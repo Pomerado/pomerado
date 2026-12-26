@@ -6707,8 +6707,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const deniedLiveTestCases = new Set<string>();
       /** Each case the host ran again by itself (`retriesFailure`), by version, case and source. */
       const hostRetriedCases = new Set<string>();
-      /** The failure a rerun the site blocked or challenged replaced, by version and case. */
-      const siteStoppedFailures = new Map<string, LiveTestRecord>();
+      /**
+       * The failure a rerun the site blocked or challenged replaced, with its screened output and
+       * page one, by version and case.
+       */
+      const siteStoppedFailures = new Map<
+        string,
+        { readonly record: LiveTestRecord; readonly output: unknown; readonly pageOne: unknown }
+      >();
       const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
         `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
       /**
@@ -7173,15 +7179,26 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             // A rerun the site blocked or challenged tested nothing, so a later run is judged
             // against the failure it replaced: a pass then is flaky, as one right after it is.
             const recorded = records.get(run.id);
-            const previous =
-              recorded?.verdict === "inconclusive"
-                ? (siteStoppedFailures.get(outputAt) ?? recorded)
-                : recorded;
+            const stopped =
+              recorded?.verdict === "inconclusive" ? siteStoppedFailures.get(outputAt) : undefined;
+            const failedBefore =
+              stopped?.record.caseDigest === digestOfCase &&
+              stopped.record.sourceDigest === sourceDigest
+                ? stopped
+                : undefined;
+            const previous = failedBefore?.record ?? recorded;
+            const outputBefore = failedBefore === undefined ? before : failedBefore.output;
+            const pageOneOfPrevious =
+              failedBefore === undefined ? pageOneBefore : failedBefore.pageOne;
             const sameRun =
               previous?.caseDigest === digestOfCase && previous.sourceDigest === sourceDigest;
             if (judged.verdict !== "inconclusive" || !sameRun) siteStoppedFailures.delete(outputAt);
             else if (previous.verdict === "fail" && siteStopped(judged))
-              siteStoppedFailures.set(outputAt, previous);
+              siteStoppedFailures.set(outputAt, {
+                record: previous,
+                output: outputBefore,
+                pageOne: pageOneOfPrevious,
+              });
             // A failure the run replaces stays in the record: the case changed after it, or it
             // passed when run again on the same source and case, which shows it is flaky, unless
             // the site blocked or challenged a browser in its batch: then the site refused the
@@ -7195,20 +7212,24 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const misjudged =
               passedAgain &&
               previous.resultsList !== file.resultsList &&
-              typeof before === "object" &&
-              before !== null &&
+              typeof outputBefore === "object" &&
+              outputBefore !== null &&
               (testCase.next_page !== true ||
-                (typeof pageOneBefore === "object" && pageOneBefore !== null)) &&
+                (typeof pageOneOfPrevious === "object" && pageOneOfPrevious !== null)) &&
               judgeCase(
                 testCase,
                 testCase.next_page === true
                   ? {
                       id: run.id,
-                      outcome: { status: "completed", output: pageOneBefore },
-                      followUp: { status: "completed", output: before },
+                      outcome: { status: "completed", output: pageOneOfPrevious },
+                      followUp: { status: "completed", output: outputBefore },
                       durationMs: 0,
                     }
-                  : { id: run.id, outcome: { status: "completed", output: before }, durationMs: 0 },
+                  : {
+                      id: run.id,
+                      outcome: { status: "completed", output: outputBefore },
+                      durationMs: 0,
+                    },
                 "list" in shape ? shape.list : undefined,
               ).verdict === "pass";
             // So is a failure an earlier release's skipped-items check made, which now only flags.
