@@ -365,8 +365,9 @@ exception: it is optional unless the task can't run without it (below).
   match that accepts the usual forms of the same name, such as a name with or without its
   accents (Abaca for Abacá), or a city alone or with its state and country after a comma.
   Never require an exact match. A name with words added or dropped is a looser match, which a
-  read picks and a write asks about, as above. `sameText` from `pomerado/runtime`
-  matches a name that differs only in case, accents, spacing, apostrophes, & for and, periods,
+  read picks and a write asks about, as above. A name input accepts the names the tool itself
+  returns, and an exact site name beats a longer one that contains it. `sameText` from
+  `pomerado/runtime` matches a name that differs only in case, accents, spacing, apostrophes, & for and, periods,
   commas or hyphens, or in a word the site writes short, such as St-Jean for Saint-Jean, but not one
   with a word added or dropped. Prefer it for confirming the pick, so the read-back agrees with
   the choice, but not for choosing from a list, where a short label can match a longer name it
