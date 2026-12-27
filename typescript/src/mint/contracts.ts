@@ -1220,6 +1220,9 @@ export interface LiveTestHost {
    * shows that no case passed cold. A batch marked `signedIn` belongs to a signed-in read: the
    * host runs each of its cases on the build's own signed-in browser, one at a time and warm,
    * never on a new browser, which would hold no session. `runLiveTestCase` runs a case and its next page. A
+   * host that answers questions in a test gives a case's script only the answers Guardian reviewed
+   * with it (`batchReviewInput`), only to questions the script declares that are no secret, login
+   * or browser hand-off, and reports them in each case run's `answered`. A
    * case a host problem, a challenge, a site block or the deadline stopped is `inconclusive`; a
    * case not run by `batch.deadlineAt` (epoch milliseconds), or by the end a host that runs the
    * batch one case at a time gave it (`batch.latestDeadlineAt`), is `inconclusive` with reason
