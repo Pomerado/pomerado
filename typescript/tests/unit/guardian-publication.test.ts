@@ -1515,6 +1515,19 @@ describe("the publication policy", () => {
     expect(guardianPublicationPolicy).toContain(publicationOutputPolicy);
   });
 
+  // A product page's price, stock and delivery can differ by place, and a read that can't be told
+  // the caller's place reads them for whatever place the site picked for its browser.
+  it("finds a read of a price, stock or delivery the site sets by place with no input for that place", () => {
+    expect(
+      publicationOutputPolicy.slice(
+        publicationOutputPolicy.indexOf("Unapplied input:"),
+        publicationOutputPolicy.indexOf("Applied without readback:"),
+      ),
+    ).toContain(
+      "So is a read that returns a price, stock or delivery the captures show the site setting by place, such as for a ZIP, postcode or store the page shows, with no input for that place.",
+    );
+  });
+
   // Matching a record by today's date, or turning the site's "Tomorrow" into a date, picks the
   // wrong day as surely as refusing a past date does when today is UTC's. A time's zone is best
   // effort: a site may show local times and name no zone, so a time without one never blocks a

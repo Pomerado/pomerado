@@ -328,7 +328,10 @@ exception: it is optional unless the task can't run without it (below).
   them for the caller to choose one, each selecting exactly one, with a declared choice
   question (.agents/caller-input/SKILL.md) or `pickRefusal`, which lists them as `available`;
   a read may instead take the first in the site's own order and return the one it used, as the
-  site labels it.
+  site labels it. In a read, when the site's own search for the caller's full text returns
+  exactly one result, other than for an address, pickup or drop-off value, use it even with no
+  match, whatever script its name is in, and return the site's name for it, saying it differs
+  from the caller's, with no translation or transliteration.
   Resolve a typed address, pickup or drop-off value through the site's suggestions in two calls:
   in one, `pickerTypeAddress`,
   then, once the list shows every suggestion the site offers for it, `pickerAddressRows` from
@@ -433,6 +436,8 @@ exception: it is optional unless the task can't run without it (below).
   - Make it optional unless the task can't run without it. Left out, the site's own default
     applies: return the value the site used, such as the store the page shows, and say in the
     description that the site picks it, which can differ from run to run.
+  - A read that returns a price, stock or delivery the site sets by place takes an optional ZIP
+    or postcode input and returns the place it read them for, the caller's or the site's own.
   - When the caller gives one, honor it. Try each way the site offers, preferring one that needs
     nothing more from the caller, then read the applied value back from the page and return it
     as `applied_<input>`, such as `applied_store`, `applied_zip` or `applied_vehicle`. For a
