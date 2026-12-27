@@ -7048,6 +7048,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (testCase.expect === "invalid_input" || testCase.expect === "error")
                 ? { picks: true as const }
                 : {}),
+              ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
             })),
             workers,
             deadlineAt,
@@ -7336,6 +7337,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               durationMs: Math.max(0, Math.round(run.durationMs)),
               ...(run.lane === undefined ? {} : { lane: run.lane }),
               ...(run.start === undefined ? {} : { start: run.start }),
+              ...(run.answered === undefined || run.answered.length === 0
+                ? {}
+                : { answered: run.answered }),
               input: testCase.input,
               ...(runInput(testCase) === testCase.input ? {} : { screenedInput: true as const }),
               purpose: testCase.purpose,

@@ -141,6 +141,114 @@ test("runs a read's planned cases on reset pages after one review, and hands pub
   }
 });
 
+/** A price lookup that asks its caller which of the page's seasons to read when none is given. */
+const seasonTool = `import { Schema } from "effect";
+import { defineOperation } from "../runtime/index.js";
+export default defineOperation({name:"season_prices",input:Schema.Struct({query:Schema.String,season:Schema.optional(Schema.String)}),output:Schema.Struct({results:Schema.Array(Schema.String)}),questions:{season:{type:"choice",prompt:"Which season's prices should I read?"}}},
+async ({kernel,sessionId,input,ask}) => {
+  const response = await kernel.browsers.playwright.execute(sessionId,{code:"return ['summer','winter']",timeout_sec:5});
+  if(!response.success) throw new Error(String(response.error));
+  const season = input.season ?? (await ask({season:{options:response.result.map((value) => ({value,label:value}))}})).season;
+  return {results:[input.query + " " + season]};
+});`;
+
+test("hands a case's answers to the questions its script asks, and records which it answered", async () => {
+  // Chromium runs both cases, an example and a publication review, as the first spec does.
+  test.setTimeout(90_000);
+  const site = await startSite((_request, response) =>
+    html(response, "<title>Prices</title><h1>Prices</h1>"),
+  );
+  try {
+    const guardian = recordingGuardian();
+    const seasonCases = {
+      cases: [
+        {
+          id: "answered",
+          purpose: "The second season, as a caller who picks it when asked.",
+          input: { query: "lamp" },
+          answers: { season: "o2" },
+          expect: "result",
+        },
+        { id: "unanswered", purpose: "No season, and no answer.", input: { query: "lamp" }, expect: "result" },
+      ],
+    };
+    const { built, requests } = await mint({
+      effect: "read",
+      url: site.url,
+      guardian,
+      intent: "Read a season's prices",
+      timeoutMs: 600_000,
+      turns: [
+        () => patch({ "src/tool.mjs": seasonTool, "test/cases.json": JSON.stringify(seasonCases) }),
+        () => [
+          call("live_tests", {
+            intent: "Run every planned case",
+            action: "run",
+            entrypoint: "src/tool.mjs",
+            cases: null,
+            maxWorkers: 1,
+          }),
+        ],
+        () => [
+          call(
+            "execute",
+            execution("example", "src/tool.mjs", {
+              exampleInput: '{"query":"lamp","season":"summer"}',
+            }),
+            "example",
+          ),
+        ],
+        (request) => [
+          call("finish_build", {
+            intent: "Publish the price lookup",
+            entrypoint: "src/tool.mjs",
+            executionId: executionIdOf(request, "example"),
+            metadata: { name: "season_prices", description: "Read a season's prices" },
+            coverage: "One live example and the planned cases.",
+          }),
+        ],
+      ],
+    });
+
+    const ran = toolResult(requests[2], "live_tests") as {
+      readonly status: string;
+      readonly cases: readonly Readonly<Record<string, unknown>>[];
+    };
+    expect(ran.status).toBe("ran");
+    const byId = new Map(ran.cases.map((entry) => [entry["id"], entry]));
+    expect(byId.get("answered")).toMatchObject({ status: "pass", answered: ["season"] });
+    expect(String(byId.get("answered")?.["excerpt"])).toContain("lamp winter");
+    // A question the case gives no answer for is still asked of nobody.
+    expect(byId.get("unanswered")).toMatchObject({ status: "inconclusive", got: "asked" });
+    expect(byId.get("unanswered")).not.toHaveProperty("answered");
+
+    // Guardian's review of the batch read each case's answers beside its input.
+    const batch = executions(guardian.reviews).filter(
+      (review) => currentOf(review)?.["input"] === "agent_chosen_batch",
+    );
+    const submitted = batch[0]?.input["submitted_call"] as { readonly input: string };
+    expect(JSON.parse(submitted.input)).toEqual({
+      cases: [
+        { id: "answered", input: { query: "lamp" }, answers: { season: "o2" } },
+        { id: "unanswered", input: { query: "lamp" } },
+      ],
+    });
+
+    // The publication review reads the answers and the questions they answered.
+    expect(built.build).toBe("published");
+    const review = guardian.reviews.find((entry) => entry.kind === "publication");
+    const record = JSON.parse(readOf(review, "publication/tests.json") ?? "{}") as {
+      readonly cases: readonly Readonly<Record<string, unknown>>[];
+    };
+    expect(record.cases.find((entry) => entry["id"] === "answered")).toMatchObject({
+      answers: { season: "o2" },
+      results: { playwright: { status: "pass", answered: ["season"] } },
+    });
+  } finally {
+    await site.close();
+  }
+});
+
 /**
  * A site that trusts a browser session: a page shows a challenge until the browser holds its trust
  * cookie, and its data request answers a JSON challenge unless the cookie and the trust token the
