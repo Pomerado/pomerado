@@ -304,7 +304,8 @@ export const matchOption = (
  * too.
  *
  * With `{ query: true }`, `shown` is a site's echo of a search query, `wanted`, such as its results
- * heading or search box: double quotation marks leave both texts, so a query the site echoes only
+ * heading or search box: double quotation marks leave both texts, and single letters split by
+ * periods alone, as in A.B., also match the letters joined, AB, so a query the site echoes only
  * in its own format matches. Use it only for a query's echo, since a name or value a tool checks
  * before acting stays exact on these marks.
  *
@@ -379,14 +380,22 @@ export const sameText = (
     const kept = fraction.replace(/0+$/u, "");
     return kept === "" ? whole : `${whole}.${kept}`;
   };
-  const fold = (text: string) => {
+  // `joinInitials` reads single letters split by periods alone, as in A.B., as the letters
+  // joined, AB.
+  const fold = (text: string, joinInitials = false) => {
     const raw = String(text ?? "").replace(/[\u00AD\u200B\u200E\u200F\u2060\uFEFF]/gu, "");
-    const read =
+    const quoted =
       options?.query === true
         ? raw
             .normalize("NFKD")
             .replace(/["\u00AB\u00BB\u2039\u203A\u201C-\u201F\u301D-\u301F]/gu, " ")
         : raw;
+    const read = joinInitials
+      ? quoted.replace(
+          /(?<![\p{L}\p{M}\p{N}.])\p{L}\p{M}*(?:\.\p{L}\p{M}*)+\.?(?![\p{L}\p{M}\p{N}])/gu,
+          (initials) => initials.replace(/\./gu, ""),
+        )
+      : quoted;
     const folded = read
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/gu, "")
@@ -429,8 +438,8 @@ export const sameText = (
   // separators alone continues it, `joined`, and so does each group of three or more split by
   // periods alone, as in 555.123.4567. `plus` marks a number written after a plus sign.
   type Part = { text: string; number: boolean; mixed: boolean; joined: boolean; plus: boolean };
-  const parts = (text: string) => {
-    const folded = fold(text);
+  const parts = (text: string, joinInitials: boolean) => {
+    const folded = fold(text, joinInitials);
     const found: Part[] = [];
     let end = 0;
     for (const match of folded.matchAll(
@@ -547,18 +556,22 @@ export const sameText = (
       (extra.length === 1 && postal && extra[0]?.joined === true && /^\p{N}+$/u.test(extra[0].text))
     );
   };
-  if (options?.rewrite === true && !literal) {
-    const given = parts(wanted);
-    if (given.length > 0) return kept(parts(shown), given);
-  }
-  const a = groupDigits(fold(shown)).split(" ");
-  const b = groupDigits(fold(wanted)).split(" ");
-  return (
-    a.length === b.length &&
-    a.every(
-      (word, index) => word === b[index] || (!literal && shortens(word, b[index] ?? "", true)),
-    )
-  );
+  const compare = (joinInitials: boolean) => {
+    if (options?.rewrite === true && !literal) {
+      const given = parts(wanted, joinInitials);
+      if (given.length > 0) return kept(parts(shown, joinInitials), given);
+    }
+    const a = groupDigits(fold(shown, joinInitials)).split(" ");
+    const b = groupDigits(fold(wanted, joinInitials)).split(" ");
+    return (
+      a.length === b.length &&
+      a.every(
+        (word, index) => word === b[index] || (!literal && shortens(word, b[index] ?? "", true)),
+      )
+    );
+  };
+  // A query's echo may also join letters the query split by periods, or split letters it joined.
+  return compare(false) || (options?.query === true && compare(true));
 };
 
 /**
