@@ -362,14 +362,19 @@ export interface KernelOperation<Input, EncodedInput, Output, EncodedOutput> {
 
 const WaitResult = Schema.Struct({ cleared: Schema.Boolean, waitedMs: Schema.Number });
 
-/** The solver wait as one call on Kernel's page, polling the script's own readiness check. */
+/**
+ * The solver wait as one call on Kernel's page, polling the script's own readiness check. A host
+ * may hold a call's page actions back, as one does while it loads the site's start page first; the
+ * errors of held actions carry `Symbol.for("pomerado.callHeld")`, and the wait ends on one at once
+ * rather than checking again until its limit, so the host can answer the call held.
+ */
 const waitPastChallengeCode = (ready: string, limitMs: number) =>
   `const started = Date.now();
 const ready = async () => {
 ${ready}
 };
 while (true) {
-  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch {}
+  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch (error) { if (error?.[Symbol.for("pomerado.callHeld")] === true) throw error; }
   if (Date.now() - started >= ${limitMs}) return { cleared: false, waitedMs: Date.now() - started };
   await new Promise((resolve) => setTimeout(resolve, 250));
 }`;
