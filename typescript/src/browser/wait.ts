@@ -1144,6 +1144,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     let signature;
     let pageSignature;
     let quietBefore = false;
+    // A page load the action set off holds a url or check outcome up to the wait's end, never later
+    // than outcomeWaitCallRoomMs before the call's own end.
+    const loadHoldEnds = Math.min(until, typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds - outcomeWaitCallRoomMs : Infinity);
     while (true) {
       // A request the action started that was in flight as the look began counts as in flight for
       // that look's matches, even when it ends while the look runs.
@@ -1167,16 +1170,19 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // While a navigation the action set off is on its way, the elements shown are the old
       // document's, about to be replaced: a locator or invalid fields count only on the new one. An
       // address or check counts only once the new one has loaded, since the page may still move on,
-      // such as an in-between page that sends itself on, and once the new one shows, only until the
-      // deadline.
+      // such as an in-between page that sends itself on, up to loadHoldEnds.
       const navigating = key === undefined ? undefined : events.navigating(state.actedAt);
       const replacing = navigating === "replacing";
-      const loading = replacing || (navigating === "loading" && now < until);
+      const loading = navigating !== undefined && now < loadHoldEnds;
       const shows = (candidate, staleNow = stale) =>
         blocked ? ["response", "dialog", "popup"].includes(candidate.kind) && events.hit(candidate.name) !== undefined
           : !(replacing && (candidate.kind === "locator" || candidate.kind === "invalid")) &&
             !(loading && (candidate.kind === "url" || candidate.kind === "check")) &&
             outcomeWaitShows(candidate, observations?.[candidate.name], state, staleNow, now);
+      // A url or check the page load holds back still shows: the page is not quiet, and a check or
+      // URL function that throws meanwhile fails nothing.
+      const heldBack = !blocked && loading && candidates.some((candidate) =>
+        (candidate.kind === "url" || candidate.kind === "check") && observations?.[candidate.name]?.matched === true);
       // This look's progress sample. A look that decides nothing takes it after deciding.
       const current = JSON.stringify(observations ?? null);
       const reads = outcomeWaitPageReads(observations);
@@ -1291,7 +1297,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       }
       // A check or URL function that threw a third time in a row at a look no outcome other than a
       // pending one shows at fails the wait.
-      if (state.checkFailed !== undefined) throw state.checkFailed;
+      if (state.checkFailed !== undefined && !heldBack) throw state.checkFailed;
       // A look that decides nothing samples the page's progress, unless the early release above did.
       if (!sampled) {
         await sampleProgress();
@@ -1350,7 +1356,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // between this look's outcomes and its progress sample.
       const anyShown = candidates.some((candidate) =>
         state.gaveUp ? shows(candidate) : outcomeWaitShowsAny(candidate, observations?.[candidate.name]));
-      const quiet = !anyShown && held === undefined && progress.quietMs() >= noProgressMs;
+      const quiet = !anyShown && !heldBack && held === undefined && progress.quietMs() >= noProgressMs;
       if (quiet && !quietBefore) quietBefore = true;
       else if (quiet) {
         const seen = last ?? {};
@@ -1883,7 +1889,7 @@ const waitForChange = async (fields, options = {}) => {
  * at once, so a look costs one round trip to the browser however many it names, and it never
  * clicks, types or navigates itself. It answers at the first look that shows an outcome.
  * `timeout` (default `answerCap`, 30 s) is the hard cap, reached only while the page keeps
- * progressing. `action` is the step itself, such as `() => apply.click()`, which it runs exactly
+ * progressing or a page load holds a `url` or `check` (below). `action` is the step itself, such as `() => apply.click()`, which it runs exactly
  * once, after noting what each outcome showed: a match that was visible before it, with the same
  * text, counts only once it has stayed so for `unchangedMs` (default 2000) and no request the
  * action started is still in flight, or was as the look began. Such a request holds it back for
@@ -1955,9 +1961,9 @@ const waitForChange = async (fields, options = {}) => {
  *   RegExp or a function of the `URL`. After an `action` it counts only once the page navigated,
  *   by a document load or a route change, so an edit page whose URL already matched waits. While
  *   a page load the action set off is on its way, it counts only once the new page has loaded,
- *   so an in-between page that sends itself on before then holds it too; once the new page shows,
- *   the hold ends at the wait's end. A function that throws reads as not matched at that look, as
- *   a `check` that throws does.
+ *   so an in-between page that sends itself on before then holds it too, up to the wait's end,
+ *   never later than 5 s before the call's own end. A function that throws reads as not matched
+ *   at that look, as a `check` that throws does.
  * - `{ response }`: a response arrived, from before the action, that a function of the Playwright
  *   `Response` accepts, or that matches `{ method, url, status, navigation }` (`status` a number,
  *   `[low, high]` or a function). It races the page's answers, so a request the site batches,

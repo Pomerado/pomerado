@@ -480,10 +480,11 @@ const outcomeWaitShows = (candidate, observation, state, stale, now) => {
     return observation.matched && now - state.goneSince.get(candidate.name) >= (candidate.stableMs ?? 300);
   return observation.matched;
 };
-// Whether an outcome shows anything at all, even an answer from before the action or an address or
-// check a page load holds back: a page showing one is not quiet.
+// Whether an outcome shows anything at all, even an answer from before the action: a page showing
+// one is not quiet.
 const outcomeWaitShowsAny = (candidate, observation) =>
-  observation !== undefined && (candidate.kind === "locator" ? observation.visible > 0 : observation.matched);
+  observation !== undefined &&
+  (candidate.kind === "locator" ? observation.visible > 0 : candidate.kind !== "url" && candidate.kind !== "check" && observation.matched);
 // Whether a locator's visible matches, two to 20, all read the same text, spacing aside. A form
 // control has no text here, and matches with no text never read the same.
 const outcomeWaitSameText = (locator) =>

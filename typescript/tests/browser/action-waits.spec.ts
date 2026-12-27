@@ -264,6 +264,55 @@ test.describe("outcome race after an action", () => {
     expect(answer.ms).toBeLessThan(3000);
   });
 
+  test("a url outcome on an in-between page that sends itself on before it loads names the page it went on to", async ({
+    page,
+  }) => {
+    await site(
+      page,
+      {
+        "/": recordForm(`location.href = "/records/new";`),
+        "/records/new": `<p>Creating</p><img src="/records/new/wait.png" alt="">
+          <script>setTimeout(() => location.replace("/records/42"), 300);</script>`,
+        "/records/42": `<h1>Record 42</h1>`,
+      },
+      (_request, path) => (path.endsWith(".png") ? { contentType: "image/png", delayMs: 2000 } : undefined),
+    );
+    expect(await race(page, `opened: { url: /\\/records\\/\\w+$/ },`)).toMatchObject({
+      outcome: "opened",
+      evidence: { url: `${origin}/records/42` },
+    });
+  });
+
+  test("a check that throws while a page load holds a url outcome fails nothing", async ({ page }) => {
+    await opensRecord(page, 1500);
+    const answer = await race(
+      page,
+      `opened: { url: /\\/records\\/42$/ },
+      failed: { check: () => page.evaluate(() => document.querySelector("#save").textContent === "Failed") },`,
+    );
+    expect(answer).toMatchObject({ outcome: "opened", kind: "url" });
+  });
+
+  test("a check already true while the page a click loads is slow to answer counts at the wait's end", async ({ page }) => {
+    await site(
+      page,
+      {
+        "/": `<form id="record" aria-label="Edit record" action="/api/records" method="post">
+            <input name="title" value="x"><button id="save">Save</button></form>`,
+      },
+      (request) => (request.method() === "POST" ? { contentType: "text/html", body: "<p>Saved</p>", delayMs: 6000 } : undefined),
+    );
+    // True once the form's POST is on its way, while the page it loads has not answered.
+    const sent = `sent: (() => {
+      let posted = false;
+      page.on("request", (request) => { if (request.method() === "POST") posted = true; });
+      return { check: () => posted };
+    })(),`;
+    const answer = await race(page, sent, "action: () => save.click({ noWaitAfter: true }), timeout: 1500,");
+    expect(answer).toMatchObject({ outcome: "sent", kind: "check" });
+    expect(answer.ms).toBeLessThan(3000);
+  });
+
   test("an SPA route change with no document load is a url outcome", async ({ page }) => {
     await site(page, {
       "/": recordForm(`setTimeout(() => {
