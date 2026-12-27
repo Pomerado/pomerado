@@ -235,9 +235,11 @@ username or any other login: the host asks for a login itself and signs in. Neve
 for something the page shows, for permission to proceed with the operation the caller
 already asked for, or to solve a CAPTCHA.
 
-In a write, give each choice or text question that passes no `order`, whose answer the
-caller could know before the run, an optional input too: when the caller sends it, use it
-and don't ask; when they leave it out, ask as before.
+In a write, give each `choice`, `multi_choice` or `text` question that passes no `order`,
+whose answer the caller could know before the run, an optional free-form input too. When the
+caller sends it, use it and don't ask, matching each option it names as step 3 of "Declare,
+read, ask" matches a saved entry; when they leave it out, or a name in it matches no option
+or several, ask as before.
 
 ## Declare, read, ask
 
