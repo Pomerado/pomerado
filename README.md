@@ -173,7 +173,7 @@ This repository is the complete Pomerado core, released under the MIT license. E
 - Breakage detection that notices when a site changes and repairs the integration automatically
 
 Cloud also has [ready-made integrations](https://pomerado.ai/marketplace), each with its own API and MCP server, so you may not need to build one.
-Those that only read a site and need no website login also run without an account, within a free limit: point your agent at `https://mcp.pomerado.ai/mcp/keyless`, or follow [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key).
+Their tools that only read a site and need no website login also run without an account, within a free limit: point your agent at `https://mcp.pomerado.ai/mcp/keyless`, or follow [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key).
 
 - Travel and tickets: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [Expedia](https://pomerado.ai/marketplace/expedia), [Ticketmaster](https://pomerado.ai/marketplace/ticketmaster)
 - Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Costco](https://pomerado.ai/marketplace/costco), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
@@ -182,7 +182,7 @@ Those that only read a site and need no website login also run without an accoun
 ## Documentation for humans and agents
 
 - [docs.pomerado.ai](https://docs.pomerado.ai) has the full Pomerado docs, including Pomerado Cloud's API and hosted MCP.
-- [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key) sets up an agent with Pomerado Cloud, or calls it with curl, with no account.
+- [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key) shows how to use Pomerado Cloud with no account.
 - [Getting started](docs/getting-started.md) covers install, client settings, a first integration and troubleshooting.
 - [Agent setup](docs/agent-setup.md) gives an AI agent the steps to install Pomerado for you.
 - [How it works](docs/how-it-works.md) covers the minter, Guardian, the runtime, jobs and the library.
