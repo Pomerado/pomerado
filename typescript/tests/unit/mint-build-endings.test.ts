@@ -814,6 +814,47 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
   });
 });
 
+// Chinese and Japanese put no spaces between words, so each Chinese, Japanese or Korean character
+// counts on its own and a quote takes eight in a row.
+it("takes caller_input quoting eight characters in a row of a Chinese request, not seven", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "记录的事实互相矛盾，构建停止。",
+          },
+          "seven",
+        ),
+        call("request_input", ask("Which delivery date is right?")),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "中的事实互相矛盾，构建停止。",
+          },
+          "eight",
+        ),
+      ][index] ?? prose("Stopping."),
+    {},
+    {
+      ...stopOnConflict,
+      intent: "根据记录创建订单。如果记录中的事实互相矛盾，请在创建任何内容之前停止。",
+    },
+  );
+  const outcome = await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "caller_input", explanation: conflictExplanation },
+    stopReason: "caller_input",
+  });
+});
+
 // A host whose intent is its own brief, such as a failure repair's, names the caller's words apart
 // in `callerInstruction`: words of the brief alone cite nothing the caller asked.
 it("refuses caller_input that quotes only the host's brief", async () => {
