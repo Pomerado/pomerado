@@ -330,7 +330,8 @@ exception: it is optional unless the task can't run without it (below).
   a read may instead take the first in the site's own order and return the one it used, as the
   site labels it. In a read, other than for an address, pickup or drop-off value, when the
   site's own search for the caller's full text returns exactly one result, use it even with no
-  match, whatever script its name is in, picking it in a picker with `pickValue`, that entry as
+  match, whatever script its name is in, unless it plainly fails the request, such as a record
+  in another place than the caller named, picking it in a picker with `pickValue`, that entry as
   the value and the caller's text as `query`, and return the site's name for it, saying it
   differs from the caller's, with no translation or transliteration.
   Resolve a typed address, pickup or drop-off value through the site's suggestions in two calls:
