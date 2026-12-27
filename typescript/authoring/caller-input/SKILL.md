@@ -235,6 +235,10 @@ username or any other login: the host asks for a login itself and signs in. Neve
 for something the page shows, for permission to proceed with the operation the caller
 already asked for, or to solve a CAPTCHA.
 
+In a write, give each choice or text question that passes no `order`, whose answer the
+caller could know before the run, an optional input too: when the caller sends it, use it
+and don't ask; when they leave it out, ask as before.
+
 ## Declare, read, ask
 
 1. Declare every question the run may ask in the contract,
