@@ -173,7 +173,7 @@ This repository is the complete Pomerado core, released under the MIT license. E
 - Breakage detection that notices when a site changes and repairs the integration automatically
 
 Cloud also has [ready-made integrations](https://pomerado.ai/marketplace), each with its own API and MCP server, so you may not need to build one.
-Those that only read a site and need no website login also run without an account, within a daily limit: point your agent at `https://mcp.pomerado.ai/mcp/keyless`, or follow [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key).
+Those that only read a site and need no website login also run without an account, within a free limit: point your agent at `https://mcp.pomerado.ai/mcp/keyless`, or follow [Try without a key](https://docs.pomerado.ai/quickstart/try-without-a-key).
 
 - Travel and tickets: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [Expedia](https://pomerado.ai/marketplace/expedia), [Ticketmaster](https://pomerado.ai/marketplace/ticketmaster)
 - Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Costco](https://pomerado.ai/marketplace/costco), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
