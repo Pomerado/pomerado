@@ -1147,6 +1147,8 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     // A page load the action set off holds a url or check outcome up to the wait's end, never later
     // than outcomeWaitCallRoomMs before the call's own end.
     const loadHoldEnds = Math.min(until, typeof __pomeradoCallEnds === "number" ? __pomeradoCallEnds - outcomeWaitCallRoomMs : Infinity);
+    // The url or check the page load last held back, as it was at that look.
+    let lastHeld;
     while (true) {
       // A request the action started that was in flight as the look began counts as in flight for
       // that look's matches, even when it ends while the look runs.
@@ -1179,10 +1181,14 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           : !(replacing && (candidate.kind === "locator" || candidate.kind === "invalid")) &&
             !(loading && (candidate.kind === "url" || candidate.kind === "check")) &&
             outcomeWaitShows(candidate, observations?.[candidate.name], state, staleNow, now);
-      // A url or check the page load holds back still shows: the page is not quiet, and a check or
-      // URL function that throws meanwhile fails nothing.
-      const heldBack = !blocked && loading && candidates.some((candidate) =>
+      // A url or check the page load holds back is kept, even once the page moves on, so a look the
+      // page drops forgets nothing: until the hold ends the page is not quiet, and a check or URL
+      // function that throws meanwhile fails nothing.
+      const heldNow = blocked || !loading ? undefined : candidates.find((candidate) =>
         (candidate.kind === "url" || candidate.kind === "check") && observations?.[candidate.name]?.matched === true);
+      if (heldNow !== undefined)
+        lastHeld = { candidate: heldNow, observations, evidence: await outcomeWaitEvidence(heldNow, observations[heldNow.name], state, events, now) };
+      const heldBack = !blocked && loading && lastHeld !== undefined;
       // This look's progress sample. A look that decides nothing takes it after deciding.
       const current = JSON.stringify(observations ?? null);
       const reads = outcomeWaitPageReads(observations);
@@ -1278,6 +1284,9 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           !outcomeWaitShows(shown, observation, state, true, now);
         return result(shown, observations ?? last ?? {}, evidence, early);
       }
+      // Once the hold ends with no outcome showing, as when the page moved on to an address that
+      // doesn't match, the url or check it last held back is the answer.
+      if (lastHeld !== undefined && !loading) return result(lastHeld.candidate, lastHeld.observations, lastHeld.evidence);
       if (events.unnamedDialog() !== undefined) {
         const opened = events.unnamedDialog();
         // After a commit's click, one that says the write failed is the site's refusal, as
@@ -1889,7 +1898,8 @@ const waitForChange = async (fields, options = {}) => {
  * at once, so a look costs one round trip to the browser however many it names, and it never
  * clicks, types or navigates itself. It answers at the first look that shows an outcome.
  * `timeout` (default `answerCap`, 30 s) is the hard cap, reached only while the page keeps
- * progressing or a page load holds a `url` or `check` (below). `action` is the step itself, such as `() => apply.click()`, which it runs exactly
+ * progressing or a page load holds a `url` or `check` (below).
+ * `action` is the step itself, such as `() => apply.click()`, which it runs exactly
  * once, after noting what each outcome showed: a match that was visible before it, with the same
  * text, counts only once it has stayed so for `unchangedMs` (default 2000) and no request the
  * action started is still in flight, or was as the look began. Such a request holds it back for
@@ -1962,8 +1972,9 @@ const waitForChange = async (fields, options = {}) => {
  *   by a document load or a route change, so an edit page whose URL already matched waits. While
  *   a page load the action set off is on its way, it counts only once the new page has loaded,
  *   so an in-between page that sends itself on before then holds it too, up to the wait's end,
- *   never later than 5 s before the call's own end. A function that throws reads as not matched
- *   at that look, as a `check` that throws does.
+ *   never later than 5 s before the call's own end. One the hold kept back counts when the hold
+ *   ends with no outcome showing, as when the page moved on to an address that doesn't match. A
+ *   function that throws reads as not matched at that look, as a `check` that throws does.
  * - `{ response }`: a response arrived, from before the action, that a function of the Playwright
  *   `Response` accepts, or that matches `{ method, url, status, navigation }` (`status` a number,
  *   `[low, high]` or a function). It races the page's answers, so a request the site batches,

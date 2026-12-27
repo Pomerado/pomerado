@@ -283,6 +283,26 @@ test.describe("outcome race after an action", () => {
     });
   });
 
+  test("a url outcome on a page that moves on to an address that doesn't match before it loads still counts", async ({
+    page,
+  }) => {
+    await site(
+      page,
+      {
+        "/": recordForm(`location.href = "/records/42/saved";`),
+        "/records/42/saved": `<p>Saved</p><img src="/records/42/saved.png" alt="">
+          <script>setTimeout(() => location.replace("/records"), 800);</script>`,
+        "/records": `<h1>Records</h1>`,
+      },
+      (_request, path) => (path.endsWith(".png") ? { contentType: "image/png", delayMs: 3000 } : undefined),
+    );
+    expect(await race(page, `saved: { url: /\\/saved$/ },`)).toMatchObject({
+      outcome: "saved",
+      kind: "url",
+      evidence: { url: `${origin}/records/42/saved` },
+    });
+  });
+
   test("a check that throws while a page load holds a url outcome fails nothing", async ({ page }) => {
     await opensRecord(page, 1500);
     const answer = await race(
