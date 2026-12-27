@@ -303,6 +303,23 @@ test.describe("outcome race after an action", () => {
     });
   });
 
+  test("an in-between url outcome named in pending on the page a click opened still waits for the final one", async ({
+    page,
+  }) => {
+    await site(
+      page,
+      {
+        "/": recordForm(`location.href = "/orders/processing";`),
+        "/orders/processing": `<p>Processing</p><img src="/orders/processing.png" alt="">
+          <script>addEventListener("load", () => setTimeout(() => location.replace("/orders/thanks"), 800));</script>`,
+        "/orders/thanks": `<h1>Thank you</h1>`,
+      },
+      (_request, path) => (path.endsWith(".png") ? { contentType: "image/png", delayMs: 500 } : undefined),
+    );
+    const answer = await race(page, `placed: { url: /\\/thanks$/ }, verifying: { url: /\\/processing$/ },`, `pending: "verifying",`);
+    expect(answer).toMatchObject({ outcome: "placed", kind: "url" });
+  });
+
   test("a check that throws while a page load holds a url outcome fails nothing", async ({ page }) => {
     await opensRecord(page, 1500);
     const answer = await race(
