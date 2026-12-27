@@ -270,6 +270,8 @@ describe("payment frame origins", () => {
     [stripeFrame, true],
     ["https://web.squarecdn.com/1.0/card.html", true],
     ["https://checkout.pci.shopifyinc.com/build/0000000/number-ltr.html", true],
+    ["https://hpc.freedompay.com/api/v1.5/controls/payment", true],
+    ["https://hpc.uat.freedompay.com/api/v1.5/controls/payment", false],
     ["https://m.stripe.network/inner.html", false],
     ["https://pay.google.com/gp/p/ui/pay", false],
     ["https://evil.js.stripe.com/v3/elements.html", false],

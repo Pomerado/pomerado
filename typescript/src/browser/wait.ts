@@ -135,6 +135,9 @@ const waitSeconds = (ms) => (Math.max(0, ms) / 1000).toFixed(1) + " s";
 // How many reads in a row the running wait lost to a closed target. waitProgress sets it to 0 as a
 // wait starts, and again at the sample after a look that lost none.
 let waitClosedLosses = 0;
+// How many waits are running, from waitProgress to its stop: a plain check outside them takes the
+// look for declared screens an action takes (optionalScreens), while one inside leaves it to the wait.
+let waitsRunning = 0;
 // A read the page cut short by replacing or removing what it read, so the next look reads again.
 // A cross-site frame runs as a target of its own, and a read of one that went reports a closed
 // target. While the call's page is open, that target was a frame of it, which goes once. A page
@@ -287,6 +290,8 @@ const waitProgress = (options = {}) => {
   const noProgressMs = options.noProgressMs ?? waitLimits.answer;
   const key = "pomerado.waitProgress." + Date.now() + "." + Math.random();
   waitClosedLosses = 0;
+  waitsRunning += 1;
+  let running = true;
   let closedAtSample = 0;
   let started = Date.now();
   // Requests that start before this are the action's: from the baseline look, taken just before
@@ -571,6 +576,8 @@ const waitProgress = (options = {}) => {
       return seen + (ignoredRepeats > 0 ? "; ignored " + ignoredRepeats + " repeating requests" : "");
     },
     stop: async (inPage = true) => {
+      if (running) waitsRunning -= 1;
+      running = false;
       heldReturn();
       page.off("request", onRequest);
       page.off("requestfinished", onFinished);
@@ -1395,14 +1402,11 @@ const waitForOutcome = async (outcomes, options = {}) => (await waitForOutcomeRe
 `;
 
 /**
- * `waitForRows`, `waitForValues` and `waitForChange`: wait for the values a tool returns to be
- * filled in and to read the same on two looks.
+ * The page function `waitForRows` and `waitForValues` read values with, as source. `valueCode`
+ * declares it as `waitReadInPage`, and the pager runs it inside its own look, so one read of the
+ * page gives a step's rows with the controls around them.
  */
-const valueCode = String.raw`
-// Runs in the page: reads each element's value, or says it is absent or still loading. A value is
-// still loading when it is empty, reads as a loading word or only dots, matches the author's
-// placeholder, or sits in an aria-busy, skeleton or shimmer element (up to its row).
-const waitReadInPage = (elements, spec) => {
+export const waitReadInPageCode = String.raw`(elements, spec) => {
   const loadingWords = /^(?:loading|updating|calculating|fetching|searching|please wait)\b/i;
   const visible = (element) =>
     typeof element.checkVisibility === "function" ? element.checkVisibility()
@@ -1479,7 +1483,17 @@ const waitReadInPage = (elements, spec) => {
   }
   if (candidates.length > 1) return { state: "ambiguous", count: candidates.length };
   return read(candidates[0], field, undefined, false);
-};
+}`;
+
+/**
+ * `waitForRows`, `waitForValues` and `waitForChange`: wait for the values a tool returns to be
+ * filled in and to read the same on two looks.
+ */
+const valueCode = String.raw`
+// Runs in the page: reads each element's value, or says it is absent or still loading. A value is
+// still loading when it is empty, reads as a loading word or only dots, matches the author's
+// placeholder, or sits in an aria-busy, skeleton or shimmer element (up to its row).
+const waitReadInPage = ${waitReadInPageCode};
 // A field as the page code reads it: a CSS selector inside the row (or the row itself), or for
 // waitForValues a Playwright locator, with an attribute to read instead of the text.
 const waitFieldSpec = (field, where) => {
@@ -2042,7 +2056,8 @@ const waitForChange = async (fields, options = {}) => {
  * names its close or decline control, each a Playwright locator on its own page, or a function of a
  * page that gives one on every page of the browser context, new tabs included. Wherever one shows,
  * the runtime closes it through that control: before each action on its page (a Playwright locator
- * handler, so before a click, a fill or a press), and while `waitForReady`, `waitForOutcome`,
+ * handler, so before a click, a fill or a press), before a locator's `count()`, `isVisible()` or
+ * `isHidden()` made outside a wait, and while `waitForReady`, `waitForOutcome`,
  * `waitForRows`, `waitForValues` or `waitForChange` is held back, which then looks again at what it
  * uncovered. Screens stacked over each other close top first. Each screen is closed at most `limit`
  * (3) times and the call at most `budget` (20) times; a screen that shows again after that while a

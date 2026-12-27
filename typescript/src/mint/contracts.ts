@@ -1220,6 +1220,9 @@ export interface LiveTestHost {
    * shows that no case passed cold. A batch marked `signedIn` belongs to a signed-in read: the
    * host runs each of its cases on the build's own signed-in browser, one at a time and warm,
    * never on a new browser, which would hold no session. `runLiveTestCase` runs a case and its next page. A
+   * host that answers questions in a test gives a case's script only the answers Guardian reviewed
+   * with it (`batchReviewInput`), only to questions the script declares that are no secret, login
+   * or browser hand-off, and reports them in each case run's `answered`. A
    * case a host problem, a challenge, a site block or the deadline stopped is `inconclusive`; a
    * case not run by `batch.deadlineAt` (epoch milliseconds), or by the end a host that runs the
    * batch one case at a time gave it (`batch.latestDeadlineAt`), is `inconclusive` with reason
@@ -2264,7 +2267,7 @@ export const AgentRequest = Schema.Struct({
       ProposedMultiChoiceQuestion,
       TextQuestion.omit("signIn"),
       ProposedConfirmQuestion,
-      SecretQuestion.omit("signIn"),
+      SecretQuestion.omit("signIn", "allowDecline"),
       FileQuestion,
     ),
   ).pipe(Schema.minItems(1), Schema.maxItems(8)),
@@ -3456,9 +3459,11 @@ export interface MintDependencies {
   readonly siteMoveRefusal?: (origin: string) => string | undefined;
   /**
    * The host can't switch this build's login to another now: `applyTaskUpdate` would refuse a
-   * `login` `different_login` change. The harness reads it at each update review, which reads it
-   * as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new build the minter
-   * recommends for another login needs no refused update first. Absent, as before.
+   * `login` `different_login` change. The harness reads it at each update review with such a
+   * change, which reads it as a host fact (`PendingTaskUpdate.loginSwitchUnsupported`), so the new
+   * build the minter recommends for another login needs no refused update first. An update whose
+   * `login` change is `sign_in` or `signed_out` trades no login, so its review never reads it.
+   * Absent, as before.
    */
   readonly loginSwitchUnsupported?: true;
   /**

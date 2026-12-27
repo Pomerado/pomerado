@@ -15,7 +15,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "auth",
   ],
   [
-    "b4f955fb619580f8f089800bce4dfc5ca873437560e6048a95ecd19f9906a2c0",
+    "96da44104536eec6cb891cdb4f7119a816eed1fdcfe8d523cf6048e04b3bd9fa",
     "testing",
   ],
   [
@@ -23,7 +23,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "pagination",
   ],
   [
-    "ba2ad80a89178ec456c8b4b53e0842ff017919b64ff8b41ef55e8d518d59fb02",
+    "a27bef5ee6f5c2b3a815f1af037bc23858d7d1201a95407a6f42202023eb05b1",
     "forms",
   ],
   [
@@ -31,11 +31,11 @@ exports[`renders the pinned standalone authoring 1`] = `
     "writes",
   ],
   [
-    "fea77808ca879f1d03fc7ca154913abad4308feaeb48774b44ebce295df2ab0b",
+    "8a53e7f62a93482cb041bee0a7e3023e55c79db4c4dc8343dfd8ba3cbb7bb675",
     "cart",
   ],
   [
-    "9760164d8a962b1c391d97d6e71fa9adaeac54c59aa1c6c600bd086546888139",
+    "ca43b74dca8660f13bf4c2a01c6580efe81b903cb5155504f550889679661206",
     "caller-input",
   ],
   [

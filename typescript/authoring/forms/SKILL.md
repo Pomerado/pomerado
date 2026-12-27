@@ -234,11 +234,12 @@ the file and puts it there, and never anywhere else. When the site states a file
 declaring it on the input, as `fileInputWithin({ maxBytes: 5_242_880, extensions: [".pdf"] })`,
 and passing it to `files.place`, rather than checking the file in code. Return a download as a
 `FileOutput` from `files.collect(trigger)`, where `trigger` makes the execute call that starts
-it, and a screenshot of the page, or of one element, from `files.screenshot({ selector })`; you
-see only its name, type, size and sha256. While the tool is being built, the file has
-no download_url or expires_at; the published tool's runs add them. Prefer returning the file as
-collected, and never require those fields in code. When one call starts several downloads,
-such as one per listed item, possibly in several pages, use `files.collectAll(trigger)`, which
+it, a screenshot of the page, or of one element, from `files.screenshot({ selector })`, and the
+page saved as a PDF from `files.pdf()`; you see only its name, type, size and sha256. While the
+tool is being built, the file has no download_url or expires_at; the published tool's runs add
+them. Prefer returning the file as collected, and never require those fields in code. When one
+call starts several downloads, such as one per listed item, possibly in several pages, use
+`files.collectAll(trigger)`, which
 returns each download in the order they began, with its `file` or why it has none, and its
 address `url` for telling which item started it. The host refuses a result whose `$file`
 differs from the file it collected: `download_url` and `expires_at` are the host's own link to
@@ -259,7 +260,7 @@ something, as a form's submit, a link that issues the document or the page a sub
 reopen the finished record and use its own link to the file. The run's page fetches it with its own
 session, so the address must be on the page's site or on a site that lets the page read it; when it
 is not, call `files.fetch` while the page shows the document's own site. Never return a screenshot
-of the viewer as the document. The host refuses a document whose bytes show no file of the type its
+or PDF of the viewer as the document. The host refuses a document whose bytes show no file of the type its
 server or name claims, an empty one included; the site then sent another page, usually a sign-in or
 error page, so fix what made it send that.
 
@@ -275,9 +276,11 @@ site's label, so a repair can add an optional input for it.
 
 Some sites' Download or Share button only prints the page, through `window.print` or a print
 frame in the site's code, and offers no file. Prefer checking the site's code or page before
-clicking such a button live, since its print dialog can stop the page from answering. When the
-site offers no file, prefer returning the details the page shows and saying the site offers no
-downloadable file, over asking the owner to change how it's delivered.
+clicking such a button live, since its print dialog can stop the page from answering. Prefer
+returning that document from `files.pdf()` on the page the button prints, without clicking it,
+going to that page first when the button prints another, such as a print view. When that can't
+save it, prefer returning the details the page shows and saying the site offers no downloadable
+file, over asking the owner to change how it's delivered.
 
 ## Multi-step forms
 
