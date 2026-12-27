@@ -814,8 +814,8 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
   });
 });
 
-// Chinese, Japanese and Korean put no spaces between words, so each character counts on its own
-// and a quote takes eight in a row.
+// Chinese and Japanese put no spaces between words, so each Chinese, Japanese or Korean character
+// counts on its own and a quote takes eight in a row.
 it("takes caller_input quoting eight characters in a row of a Chinese request, not seven", async () => {
   const f = await fixture(
     (_request, index) =>
@@ -835,7 +835,7 @@ it("takes caller_input quoting eight characters in a row of a Chinese request, n
           {
             reason: "caller_input",
             explanation: conflictExplanation,
-            intent: "请求说：如果记录中的事实互相矛盾，请在创建任何内容之前停止。",
+            intent: "中的事实互相矛盾，构建停止。",
           },
           "eight",
         ),

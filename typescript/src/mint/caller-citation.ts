@@ -6,8 +6,9 @@ import type { ReviewedTaskUpdate } from "../guardian/task-update.js";
  */
 const quotedWords = 4;
 /**
- * A Chinese, Japanese or Korean character. These scripts put no spaces between words, so each
- * character is its own word and counts as half of one: a quote needs eight in a row.
+ * A Chinese, Japanese or Korean character. Chinese and Japanese put no spaces between words, and a
+ * Korean word holds several syllables, so each character is its own word and counts as half of
+ * one: a quote needs eight in a row.
  */
 const cjk = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 const halves = (word: string) => (cjk.test(word) ? 1 : 2);
