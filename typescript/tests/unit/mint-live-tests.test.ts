@@ -1085,6 +1085,31 @@ it("excuses a failure only by a case passing its input and expectation after the
   ]);
 });
 
+it("does not excuse a failure with answers by a pass of the same input with other answers", async () => {
+  const [storeCase] = (JSON.parse(otherStore("result")) as { cases: object[] }).cases;
+  const withSeason = (id: string, season: string) =>
+    JSON.stringify({ cases: [{ ...storeCase, id, answers: { season } }] });
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withSeason("other-store", "o2") },
+      {
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
+        "test/cases.json": withSeason("second-store", "o1"),
+      },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "deleted from the cases file",
+      answers: { season: "o2" },
+      testRetired: true,
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+});
+
 it("keeps a failure that passed when run again on the same code as flaky", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
@@ -2873,6 +2898,90 @@ it("counts a signed-in read's inputs as its cases file names them", async () => 
   await f.run();
   expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
   expect(batches).toEqual([]);
+});
+
+/** Five cases on one input, each with another answer to the tool's season question. */
+const seasonCases = ["o1", "o2", "o3", "o4", "o5"].map((season, index) => ({
+  id: `season-${index}`,
+  purpose: "Lamps for one season.",
+  input: { query: "lamp" },
+  answers: { season },
+  expect: "result",
+}));
+const signedInFiles = (cases: readonly object[]) => ({
+  "src/tool.ts": toolSource,
+  "src/sign-in.ts": toolSource,
+  "test/cases.json": JSON.stringify({ cases }),
+});
+
+it("counts a signed-in read's cases with other answers as inputs of their own", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, signedInFiles(seasonCases));
+  await f.run();
+  expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
+  expect(batches).toEqual([]);
+});
+
+it("keeps counting a signed-in read's answered inputs in its later batches", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", { ...runAll, cases: seasonCases.slice(0, 4).map(({ id }) => id) }, "four"),
+        call("live_tests", { ...runAll, cases: ["season-4"] }, "fifth"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, signedInFiles(seasonCases));
+  await f.run();
+  expect(batches).toHaveLength(1);
+  expect(resultOf(f.requests[4], "fifth")).toMatchObject({ status: "limit" });
+});
+
+it("runs a signed-in read's answered cases again before review once its source changed", async () => {
+  const { host, batches } = liveTestHost({});
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 3) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "fixed";\n` });
+      return (
+        [
+          call("execute", signInStep, "sign_in"),
+          call("execute", example, "example"),
+          call("live_tests", runAll, "run"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: signingIn,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, signedInFiles(seasonCases.slice(0, 2)));
+  await f.run();
+  expect(batches.map((batch) => batch.cases.map(({ id }) => id))).toEqual([
+    ["season-0", "season-1"],
+    ["season-0", "season-1"],
+  ]);
 });
 
 it("counts a signed-in read's test inputs across live_tests and execute", async () => {

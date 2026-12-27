@@ -156,6 +156,7 @@ import {
   caseDigest,
   caseStatus,
   caseView,
+  countedTestInput,
   cursorPairOf,
   decodeCasesFile,
   judgeCase,
@@ -6906,7 +6907,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // Fixed for the batch: a sign-in cannot start while it holds the execution permit.
           const signedInBatch = signedIn();
           const overLimit = signedInBatch
-            ? signedInTestInputRefusal(signedInTestInputs, named.map(runInput))
+            ? signedInTestInputRefusal(signedInTestInputs, named.map(countedTestInput))
             : undefined;
           if (overLimit !== undefined)
             return JSON.stringify({
@@ -7048,6 +7049,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (testCase.expect === "invalid_input" || testCase.expect === "error")
                 ? { picks: true as const }
                 : {}),
+              ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
             })),
             workers,
             deadlineAt,
@@ -7095,7 +7097,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           if (signedInBatch)
             signedInTestInputs.push(
-              ...uncountedTestInputs(signedInTestInputs, selected.map(runInput)),
+              ...uncountedTestInputs(signedInTestInputs, selected.map(countedTestInput)),
             );
           // A batch its host ran one case at a time past `deadlineAt`, toward the attempt's end,
           // spent the attempt's time when no case can start before that end any more, read now,
@@ -7336,7 +7338,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               durationMs: Math.max(0, Math.round(run.durationMs)),
               ...(run.lane === undefined ? {} : { lane: run.lane }),
               ...(run.start === undefined ? {} : { start: run.start }),
+              ...(run.answered === undefined || run.answered.length === 0
+                ? {}
+                : { answered: run.answered }),
               input: testCase.input,
+              ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
               ...(runInput(testCase) === testCase.input ? {} : { screenedInput: true as const }),
               purpose: testCase.purpose,
               expect: testCase.expect,
@@ -7597,7 +7603,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
                 !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
                 (testCase.next_page !== true || pages) &&
-                (!signedInRead || signedInTestInputs.includes(testInputKey(runInput(testCase)))),
+                (!signedInRead ||
+                  signedInTestInputs.includes(testInputKey(countedTestInput(testCase)))),
             );
             // Cases that last ran with the same longer limit share a batch, which asks for it.
             const byLimit = new Map<number | null, LiveTestCase[]>();
