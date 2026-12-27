@@ -174,8 +174,9 @@ separately are both applied as given, even when they're far apart.
 
    Never pick another value for the caller, such as a near match, the page's default, the first
    option or one part of several, except a value that matches several site entries equally, where
-   a read may take the first and return the one it used, or a read's looser match, returning the
-   option it used, but never for an address, pickup or drop-off value (core skill). Never report
+   a read may take the first and return the one it used, or a read's looser match or the one
+   result the site's own search returns for the caller's full text, returning the option it
+   used, but never for an address, pickup or drop-off value (core skill). Never report
    a refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
    flag or a "best-effort" or "lookup-only" description. The cases above that return results
    with what applied, and a declared refusal, are the only exceptions.

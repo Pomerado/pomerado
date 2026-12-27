@@ -1524,7 +1524,7 @@ describe("the publication policy", () => {
         publicationOutputPolicy.indexOf("Applied without readback:"),
       ),
     ).toContain(
-      "So is a read that returns a price, stock or delivery the captures show the site setting by place, such as for a ZIP, postcode or store the page shows, with no input for that place.",
+      "So is a read that returns a price, stock or delivery the captures show the site setting by a place a visitor can set, such as a ZIP, postcode or store the page shows, with no input for that place.",
     );
   });
 
