@@ -1165,11 +1165,17 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
       // or popup outcome listed before it already matched, and that one wins with the dialog held.
       const blocked = events.dialogOpen() || (observations === undefined && events.anyHit());
       // While a navigation the action set off is on its way, the elements shown are the old
-      // document's, about to be replaced: a locator or invalid fields count only on the new one.
-      const replacing = key !== undefined && events.navigating(state.actedAt);
+      // document's, about to be replaced: a locator or invalid fields count only on the new one. An
+      // address or check counts only once the new one has loaded, since the page may still move on,
+      // such as an in-between page that sends itself on, and once the new one shows, only until the
+      // deadline.
+      const navigating = key === undefined ? undefined : events.navigating(state.actedAt);
+      const replacing = navigating === "replacing";
+      const loading = replacing || (navigating === "loading" && now < until);
       const shows = (candidate, staleNow = stale) =>
         blocked ? ["response", "dialog", "popup"].includes(candidate.kind) && events.hit(candidate.name) !== undefined
           : !(replacing && (candidate.kind === "locator" || candidate.kind === "invalid")) &&
+            !(loading && (candidate.kind === "url" || candidate.kind === "check")) &&
             outcomeWaitShows(candidate, observations?.[candidate.name], state, staleNow, now);
       // This look's progress sample. A look that decides nothing takes it after deciding.
       const current = JSON.stringify(observations ?? null);
@@ -1947,8 +1953,11 @@ const waitForChange = async (fields, options = {}) => {
  *   action, and unchanged, follow the same `unchangedMs` rule as a locator.
  * - `{ url }`: the page's URL matches a string (the whole URL, its path, or path and query), a
  *   RegExp or a function of the `URL`. After an `action` it counts only once the page navigated,
- *   by a document load or a route change, so an edit page whose URL already matched waits. A
- *   function that throws reads as not matched at that look, as a `check` that throws does.
+ *   by a document load or a route change, so an edit page whose URL already matched waits. While
+ *   a page load the action set off is on its way, it counts only once the new page has loaded,
+ *   so an in-between page that sends itself on before then holds it too; once the new page shows,
+ *   the hold ends at the wait's end. A function that throws reads as not matched at that look, as
+ *   a `check` that throws does.
  * - `{ response }`: a response arrived, from before the action, that a function of the Playwright
  *   `Response` accepts, or that matches `{ method, url, status, navigation }` (`status` a number,
  *   `[low, high]` or a function). It races the page's answers, so a request the site batches,
@@ -1971,7 +1980,8 @@ const waitForChange = async (fields, options = {}) => {
  *   `log` or `alertdialog`) announced matching text after the action, as a screen reader hears
  *   it. A toast that comes and goes between two looks still counts.
  * - `{ check: async () => value }`: a condition of your own, true once it returns a truthy value.
- *   It has no stale rule: one already true before the action wins at the first look. A look at
+ *   It has no stale rule: one already true before the action wins at the first look, unless a
+ *   page load the action set off holds it, as it holds a `url`. A look at
  *   which it throws reads it as not true. From its third throw in a row, a look at which no
  *   outcome other than a `pending` one shows fails the wait with that error; a wait that ends as
  *   `outcome_timeout`, `outcome_unknown` or `outcome_refused` names the last error it threw.

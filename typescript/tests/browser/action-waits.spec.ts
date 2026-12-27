@@ -229,6 +229,41 @@ test.describe("outcome race after an action", () => {
     });
   });
 
+  /** A Save that opens the record page, whose photo answers after `photoMs`. */
+  const opensRecord = (page: Page, photoMs: number) =>
+    site(
+      page,
+      {
+        "/": recordForm(`location.href = "/records/42";`),
+        "/records/42": `<h1>Record 42</h1><img src="/records/42/photo.png" alt="">`,
+      },
+      (_request, path) => (path.endsWith(".png") ? { contentType: "image/png", delayMs: photoMs } : undefined),
+    );
+  const readyState = `await page.evaluate(() => document.readyState)`;
+
+  for (const [kind, outcome] of [
+    ["url", `opened: { url: /\\/records\\/42$/ },`],
+    ["check", `opened: { check: () => page.url().endsWith("/records/42") },`],
+  ] as const)
+    test(`a ${kind} outcome true on the page a click opened counts only once that page has loaded`, async ({ page }) => {
+      await opensRecord(page, 1000);
+      expect(await race(page, outcome, "", readyState)).toMatchObject({ outcome: "opened", kind, extra: "complete" });
+    });
+
+  test("an element on the page a click opened counts before that page has loaded", async ({ page }) => {
+    await opensRecord(page, 1000);
+    const answer = await race(page, `opened: page.getByRole("heading", { name: "Record 42" }),`, "", readyState);
+    expect(answer).toMatchObject({ outcome: "opened", extra: "interactive" });
+  });
+
+  test("a url outcome on a page a click opened that never finishes loading counts at the wait's end", async ({ page }) => {
+    await opensRecord(page, 6000);
+    const answer = await race(page, `opened: { url: /\\/records\\/42$/ },`, "timeout: 1000,", readyState);
+    expect(answer).toMatchObject({ outcome: "opened", kind: "url", extra: "interactive" });
+    expect(answer.ms).toBeGreaterThanOrEqual(900);
+    expect(answer.ms).toBeLessThan(3000);
+  });
+
   test("an SPA route change with no document load is a url outcome", async ({ page }) => {
     await site(page, {
       "/": recordForm(`setTimeout(() => {
