@@ -13,6 +13,8 @@ import {
   operationErrors,
 } from "../../src/runtime/kernel-operation.js";
 import { offlineKernel } from "../support/offline-kernel.js";
+import { makeLocalKernel } from "../../src/testing/local-kernel.js";
+import type { Page } from "playwright";
 import { executeKernelOperation } from "../../src/runtime/kernel-operation-run.js";
 import { defineOperation } from "../../src/runtime/operation.js";
 import { ScriptInput, ScriptInputFailure, makeScriptInput } from "../../src/runtime/script-input.js";
@@ -230,6 +232,38 @@ return { title: await page.title() };`,
     expect(kernel.requests).toHaveLength(1);
     expect(kernel.requests[0]?.body.code).toContain("getByRole('button')");
     expect(kernel.requests[0]?.body.timeout_sec).toBe(40);
+  });
+
+  it("ends its wait at once on a page action its host holds back", async () => {
+    const waiting = defineOperation(
+      { input: Schema.Struct({}), output: Schema.Null },
+      async ({ waitPastChallenge }) => {
+        await waitPastChallenge({ ready: "return await page.getByRole('button').isVisible();" });
+        return null;
+      },
+    );
+    // The host holds every page action of the call back, and its error says so.
+    const held = Object.assign(new Error("Held by the host"), {
+      [Symbol.for("pomerado.callHeld")]: true,
+    });
+    const page = {
+      context: () => ({ browser: () => null }),
+      getByRole: () => ({ isVisible: () => Promise.reject(held) }),
+    };
+    const { exit } = await run(
+      executeKernelOperation(
+        waiting,
+        {},
+        { kernel: makeLocalKernel(page as unknown as Page), sessionId: "session-1" },
+      ),
+      Deadline.after(2_000, () => 0),
+    );
+    expect(failureOf(exit)).toMatchObject(
+      Option.some({
+        _tag: "OperationFailure",
+        message: "waitPastChallenge failed: Held by the host",
+      }),
+    );
   });
 
   it("is how the runner tells a Kernel script from an Effect operation", () => {
