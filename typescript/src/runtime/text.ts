@@ -392,7 +392,7 @@ export const sameText = (
         : raw;
     const read = joinInitials
       ? quoted.replace(
-          /(?<![\p{L}\p{M}\p{N}.])\p{L}\p{M}*(?:\.\p{L}\p{M}*)+\.?(?![\p{L}\p{M}\p{N}])/gu,
+          /(?<![\p{L}\p{M}\p{N}.])\p{L}\p{M}*(?:\.\p{L}\p{M}*)+\.?(?!\.?[\p{L}\p{M}\p{N}])/gu,
           (initials) => initials.replace(/\./gu, ""),
         )
       : quoted;
@@ -438,8 +438,8 @@ export const sameText = (
   // separators alone continues it, `joined`, and so does each group of three or more split by
   // periods alone, as in 555.123.4567. `plus` marks a number written after a plus sign.
   type Part = { text: string; number: boolean; mixed: boolean; joined: boolean; plus: boolean };
-  const parts = (text: string, joinInitials: boolean) => {
-    const folded = fold(text, joinInitials);
+  const parts = (text: string) => {
+    const folded = fold(text);
     const found: Part[] = [];
     let end = 0;
     for (const match of folded.matchAll(
@@ -557,21 +557,23 @@ export const sameText = (
     );
   };
   const compare = (joinInitials: boolean) => {
-    if (options?.rewrite === true && !literal) {
-      const given = parts(wanted, joinInitials);
-      if (given.length > 0) return kept(parts(shown, joinInitials), given);
+    if (options?.rewrite === true && !literal && !joinInitials) {
+      const given = parts(wanted);
+      if (given.length > 0) return kept(parts(shown), given);
     }
     const a = groupDigits(fold(shown, joinInitials)).split(" ");
     const b = groupDigits(fold(wanted, joinInitials)).split(" ");
     return (
       a.length === b.length &&
       a.every(
-        (word, index) => word === b[index] || (!literal && shortens(word, b[index] ?? "", true)),
+        (word, index) =>
+          word === b[index] || (!literal && !joinInitials && shortens(word, b[index] ?? "", true)),
       )
     );
   };
-  // A query's echo may also join letters the query split by periods, or split letters it joined.
-  return compare(false) || (options?.query === true && compare(true));
+  // A query's echo may also join letters the query split by periods, or split letters it joined,
+  // when every word is then the same.
+  return compare(false) || (options?.query === true && !literal && compare(true));
 };
 
 /**

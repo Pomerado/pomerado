@@ -597,6 +597,10 @@ it("still tells a different search from a query's echo with letters split by per
     ["R.T. Linen shirts", "R.T. Wool shirts"],
     ["RT Linen shirts", "R T Linen shirts"],
     ["RT Linen shirts", "R.T.S. Linen shirts"],
+    ["RK Linen shirts", "R.T.S.K. Linen shirts"],
+    ["R.T. Linen shirts", "Root Linen shirts"],
+    ["AB C1 shirts", "A.B.C1 shirts"],
+    ["ab.com", "a.b.com"],
   ] as const) {
     expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(false);
     expect(sameText(wanted, shown, { query: true }), `${wanted} | ${shown}`).toBe(false);
