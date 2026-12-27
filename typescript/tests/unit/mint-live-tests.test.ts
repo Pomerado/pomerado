@@ -1085,6 +1085,31 @@ it("excuses a failure only by a case passing its input and expectation after the
   ]);
 });
 
+it("excuses a failure with answers by no case passing the same input with other answers", async () => {
+  const [storeCase] = (JSON.parse(otherStore("result")) as { cases: object[] }).cases;
+  const withSeason = (id: string, season: string) =>
+    JSON.stringify({ cases: [{ ...storeCase, id, answers: { season } }] });
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withSeason("other-store", "o2") },
+      {
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
+        "test/cases.json": withSeason("second-store", "o1"),
+      },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "deleted from the cases file",
+      answers: { season: "o2" },
+      testRetired: true,
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+});
+
 it("keeps a failure that passed when run again on the same code as flaky", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
@@ -2863,6 +2888,36 @@ it("counts a signed-in read's inputs as its cases file names them", async () => 
     id: `case-${index}`,
     purpose: "One record by its id.",
     input: { query: "lamp", session_id },
+    expect: "result",
+  }));
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ cases }),
+  });
+  await f.run();
+  expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
+  expect(batches).toEqual([]);
+});
+
+it("counts a signed-in read's cases with other answers as inputs of their own", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  const cases = ["o1", "o2", "o3", "o4", "o5"].map((season, index) => ({
+    id: `season-${index}`,
+    purpose: "Lamps for one season.",
+    input: { query: "lamp" },
+    answers: { season },
     expect: "result",
   }));
   await writeWorkspace(root, {
