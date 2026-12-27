@@ -141,13 +141,17 @@ test("runs a read's planned cases on reset pages after one review, and hands pub
   }
 });
 
-/** A price lookup that asks its caller which of the page's seasons to read when none is given. */
+/**
+ * A price lookup that asks its caller which of the page's seasons to read when none is given, and
+ * for a private detail when told the page wants one.
+ */
 const seasonTool = `import { Schema } from "effect";
 import { defineOperation } from "../runtime/index.js";
-export default defineOperation({name:"season_prices",input:Schema.Struct({query:Schema.String,season:Schema.optional(Schema.String)}),output:Schema.Struct({results:Schema.Array(Schema.String)}),questions:{season:{type:"choice",prompt:"Which season's prices should I read?"}}},
+export default defineOperation({name:"season_prices",input:Schema.Struct({query:Schema.String,season:Schema.optional(Schema.String),detail_needed:Schema.optional(Schema.Boolean)}),output:Schema.Struct({results:Schema.Array(Schema.String)}),questions:{season:{type:"choice",prompt:"Which season's prices should I read?"},detail:{type:"secret",prompt:"What detail does the page ask for?",secretKind:"private_text"}}},
 async ({kernel,sessionId,input,ask}) => {
   const response = await kernel.browsers.playwright.execute(sessionId,{code:"return ['summer','winter']",timeout_sec:5});
   if(!response.success) throw new Error(String(response.error));
+  if (input.detail_needed === true) await ask("detail");
   const season = input.season ?? (await ask({season:{options:response.result.map((value) => ({value,label:value}))}})).season;
   return {results:[input.query + " " + season]};
 });`;
@@ -170,6 +174,13 @@ test("hands a case's answers to the questions its script asks, and records which
           expect: "result",
         },
         { id: "unanswered", purpose: "No season, and no answer.", input: { query: "lamp" }, expect: "result" },
+        {
+          id: "secret",
+          purpose: "A private detail, which a case never answers.",
+          input: { query: "lamp", season: "summer", detail_needed: true },
+          answers: { detail: "made-up" },
+          expect: "result",
+        },
       ],
     };
     const { built, requests } = await mint({
@@ -221,6 +232,8 @@ test("hands a case's answers to the questions its script asks, and records which
     // A question the case gives no answer for is still asked of nobody.
     expect(byId.get("unanswered")).toMatchObject({ status: "inconclusive", got: "asked" });
     expect(byId.get("unanswered")).not.toHaveProperty("answered");
+    expect(byId.get("secret")).toMatchObject({ status: "inconclusive", got: "asked" });
+    expect(byId.get("secret")).not.toHaveProperty("answered");
 
     // Guardian's review of the batch read each case's answers beside its input.
     const batch = executions(guardian.reviews).filter(
@@ -231,6 +244,11 @@ test("hands a case's answers to the questions its script asks, and records which
       cases: [
         { id: "answered", input: { query: "lamp" }, answers: { season: "o2" } },
         { id: "unanswered", input: { query: "lamp" } },
+        {
+          id: "secret",
+          input: { query: "lamp", season: "summer", detail_needed: true },
+          answers: { detail: "made-up" },
+        },
       ],
     });
 

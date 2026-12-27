@@ -1054,6 +1054,13 @@ export const withWrittenInput = (
 export const runInput = (testCase: LiveTestCase) => testCase[writtenInput] ?? testCase.input;
 
 /**
+ * What a case counts as toward the signed-in limit (`testInputKey`): its input, with its answers
+ * when it gives them, since they choose what its run opens.
+ */
+export const countedTestInput = (testCase: LiveTestCase): unknown =>
+  testCase.answers === undefined ? runInput(testCase) : [runInput(testCase), testCase.answers];
+
+/**
  * A digest of what a case runs and expects, so an edited case's earlier result is stale. Its
  * purpose is a description: rewording it leaves the result standing. Its answers count only when
  * it has them, so a case without them keeps the digest it had before cases took answers.
@@ -1127,6 +1134,8 @@ export interface LiveTestRecord {
   readonly answered?: readonly string[];
   /** The case as it ran, so a result outlives the case's removal or edit. */
   readonly input?: Input;
+  /** The case's answers as it ran (`LiveTestCase.answers`). */
+  readonly answers?: Input;
   /**
    * The case ran on its input as its cases file holds it, which `input` shows screened
    * (`runInput`), so no other result is matched to it by `input`.
@@ -1202,6 +1211,9 @@ export const LiveTestRecord: Schema.Schema<LiveTestRecord> = Schema.Struct({
   start: Schema.optionalWith(LiveTestStart, { exact: true }),
   answered: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   input: Schema.optionalWith(Schema.Record({ key: Schema.String, value: Schema.Unknown }), {
+    exact: true,
+  }),
+  answers: Schema.optionalWith(Schema.Record({ key: Schema.String, value: Schema.Unknown }), {
     exact: true,
   }),
   screenedInput: Schema.optionalWith(Schema.Literal(true), { exact: true }),
@@ -1562,6 +1574,9 @@ const retiredViews = (
     canonical([input, expect, nextPage]);
   const shownAsRun = (record: LiveTestRecord) =>
     record.screenedInput === true ? undefined : record.input;
+  // Answers choose what a run opens, so a run with answers matches only a run with the same ones.
+  const withAnswers = (input: unknown, answers: unknown) =>
+    answers === undefined ? input : [input, answers];
   const passing = file.cases.flatMap((testCase) => {
     const record = records.get(testCase.id);
     return record !== undefined &&
@@ -1570,8 +1585,15 @@ const retiredViews = (
       ? [
           {
             id: testCase.id,
-            runs: runs(testCase.input, testCase.expect, testCase.next_page === true),
-            input: canonical([testCase.input, testCase.next_page === true]),
+            runs: runs(
+              withAnswers(testCase.input, testCase.answers),
+              testCase.expect,
+              testCase.next_page === true,
+            ),
+            input: canonical([
+              withAnswers(testCase.input, testCase.answers),
+              testCase.next_page === true,
+            ]),
             expect: testCase.expect,
             noMatch: testCase.noMatch === true,
             record,
@@ -1588,11 +1610,11 @@ const retiredViews = (
   const excusedBy = (record: LiveTestRecord) => {
     const ranInput = shownAsRun(record);
     if (record.sourceDigest === sourceDigest || ranInput === undefined) return undefined;
-    const ran = runs(ranInput, record.expect, record.nextPage === true);
+    const ran = runs(withAnswers(ranInput, record.answers), record.expect, record.nextPage === true);
     const same = passing.find((entry) => entry.runs === ran);
     if (same !== undefined || record.expect === undefined) return same?.id;
     const { expect: expectation } = record;
-    const input = canonical([ranInput, record.nextPage === true]);
+    const input = canonical([withAnswers(ranInput, record.answers), record.nextPage === true]);
     return passing.find(
       (entry) => entry.input === input && refusalSatisfies(expectation, entry.record),
     )?.id;
@@ -1606,7 +1628,7 @@ const retiredViews = (
   const changedExpectationBy = (record: LiveTestRecord) => {
     const ranInput = shownAsRun(record);
     if (ranInput === undefined || record.expect === undefined) return undefined;
-    const input = canonical([ranInput, record.nextPage === true]);
+    const input = canonical([withAnswers(ranInput, record.answers), record.nextPage === true]);
     return passing.find((entry) => entry.input === input && entry.expect !== record.expect);
   };
   return [
@@ -1655,6 +1677,7 @@ const retiredViews = (
       ...(record.purpose === undefined ? {} : { purpose: record.purpose }),
       ...(record.expect === undefined ? {} : { expect: record.expect }),
       ...(record.input === undefined ? {} : { input: record.input }),
+      ...(record.answers === undefined ? {} : { answers: record.answers }),
       lastVerdict: record.verdict,
       onPublishedSource: record.sourceDigest === sourceDigest,
       got: record.got,
@@ -1832,7 +1855,7 @@ export const liveTestsEvidence = (options: {
       kind: "host_live_tests",
       note: nothing
         ? "Written by the host, never by the minter. The minter designed and ran no live test case, so beyond the example nothing was tested live."
-        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. answers, on a case that gives them, are its answers to the tool's declared questions, by question id, and a result's answered names those its run asked. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, also hostRetried when the host itself ran it again right after that batch, or siteBlocked when the site blocked or challenged a browser in the batch it failed in; hostRetried and siteBlocked count neither way), with their last result. A retired failure stops counting when the host marks it hostRetried, siteBlocked, testRetired or outsideSchema or names its excusedBy. testRetired means no case runs its input, expectation and next page any longer. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
+        : "Written by the host from its own runs, never by the minter. The same cases run on each version of the tool: playwright, the Kernel script, and http, the HTTP version, for each version that ships: a version that does not ship, such as an HTTP version the minter ruled out, is not listed. versions names each version's entrypoint, the source digest its results are judged against, and its counts. Each case's results hold its result on each version, from that version's own batches: one version's run never counts for the other. Each case ran in a fresh script process on a page reset to the site's origin, after one Guardian review of its batch; purpose is the minter's account of what the case establishes. noMatch marks the case the minter gives as the tool's no-match case although it expects a result: its input matches nothing, and the tool, a count or total, answers it with 0. answers, on a case that gives them, are its answers to the tool's declared questions, by question id, and a result's answered names those the host answered. A result's start says how its browser started: cold, first on a new browser with an empty profile, as a caller the site remembers nothing about meets it; warm, on a browser that kept the site data earlier steps left. versions counts each version's coldPasses, the cases that passed cold; a host with one browser runs no case cold. status is against that version's source being published: stale means the source or the case changed after the case ran, and not_run means no batch ran it on that version. outputChecks lists the host's output check findings on a case's output. notTested lists what the minter chose not to test, and why. retired lists, by version, cases the minter deleted, failures it replaced by changing the case, and failures that passed when the unchanged case ran again on the same source (flaky, also hostRetried when the host itself ran it again right after that batch, or siteBlocked when the site blocked or challenged a browser in the batch it failed in; hostRetried and siteBlocked count neither way), with their last result. A retired failure stops counting when the host marks it hostRetried, siteBlocked, testRetired or outsideSchema or names its excusedBy. testRetired means no case runs its input, expectation and next page any longer. outsideSchema means that version's published input schema bounds a value the failure's input supplied, at path (a JSON pointer into the input) by keyword (the JSON Schema rule it breaks), so the tool no longer claims that input; a field the schema newly requires never marks it. excusedBy names a case that passes the same input on that version's published source after the source changed, with the same expectation or with a refusal the failure's own expectation accepts, such as InvalidInput for a case that expected error. changedExpectationBy names a case that passes the same input with another expectation on that version's published source, for a failure on any source; it excuses nothing by itself. clearedBy, on each retired failure that still counts, says what can clear it: ways, the ways open to it; siteAnswer, when it has a changedExpectationBy, the site's own answer for that input a capture must show (results, no_results or refusal), with refusalStatuses for a refusal; and a note.",
       ...(signedIn
         ? {
             signedIn: true,
