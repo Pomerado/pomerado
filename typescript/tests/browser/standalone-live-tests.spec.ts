@@ -175,6 +175,13 @@ test("hands a case's answers to the questions its script asks, and records which
         },
         { id: "unanswered", purpose: "No season, and no answer.", input: { query: "lamp" }, expect: "result" },
         {
+          id: "unoffered",
+          purpose: "An answer naming no option the question offers.",
+          input: { query: "lamp" },
+          answers: { season: "o9" },
+          expect: "result",
+        },
+        {
           id: "secret",
           purpose: "A private detail, which a case never answers.",
           input: { query: "lamp", season: "summer", detail_needed: true },
@@ -232,6 +239,8 @@ test("hands a case's answers to the questions its script asks, and records which
     // A question the case gives no answer for is still asked of nobody.
     expect(byId.get("unanswered")).toMatchObject({ status: "inconclusive", got: "asked" });
     expect(byId.get("unanswered")).not.toHaveProperty("answered");
+    expect(byId.get("unoffered")).toMatchObject({ status: "inconclusive", got: "asked" });
+    expect(byId.get("unoffered")).not.toHaveProperty("answered");
     expect(byId.get("secret")).toMatchObject({ status: "inconclusive", got: "asked" });
     expect(byId.get("secret")).not.toHaveProperty("answered");
 
@@ -244,6 +253,7 @@ test("hands a case's answers to the questions its script asks, and records which
       cases: [
         { id: "answered", input: { query: "lamp" }, answers: { season: "o2" } },
         { id: "unanswered", input: { query: "lamp" } },
+        { id: "unoffered", input: { query: "lamp" }, answers: { season: "o9" } },
         {
           id: "secret",
           input: { query: "lamp", season: "summer", detail_needed: true },
