@@ -1453,6 +1453,7 @@ const fillRow = (
     if (typeof typing.right === "object") {
       noteReached(progress, boxes.slice(0, typing.right.keys));
       progress.typedIn = answer.document;
+      if (typing.right.partial === "focus_moved") return "untyped";
       progress.statuses.push("failed");
       const refusal = untypedRefusal(input, progress, first, answer, typing.right.partial);
       return filledReport(input.step, progress, "not_attempted", answer.url, refusal);
