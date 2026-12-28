@@ -9,6 +9,7 @@ import {
   type LiveTestOutcome,
 } from "../mint/live-tests.js";
 import { draftQuestionDeclarations } from "../mint/draft-questions.js";
+import { contractExtractionNote } from "../mint/review-context.js";
 import {
   InputRequestFailure,
   isProtectedQuestion,
@@ -93,7 +94,7 @@ const caseAnswers =
  * anti-bot handling, which is a hosted concern, and keeps no output past the batch.
  */
 export const localLiveTests = (state: MintState): LiveTestHost => {
-  const { workspace, context, start } = state;
+  const { workspace, context } = state;
   const { browser } = state.session;
   const sourcesNow = workspace.snapshot.pipe(
     Effect.map((snapshot) => snapshot.filter(([path]) => authoredSource.test(path))),
@@ -106,10 +107,21 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
     bindBatches: context.bindLiveTests,
     schemas: (entrypoint) =>
       Effect.gen(function* () {
+        const sources = yield* sourcesNow;
+        yield* context.review(
+          {
+            entrypoint: `operation/${entrypoint}`,
+            sources: new Map(sources.map(([path, text]) => [`operation/${path}`, text])),
+            input: {},
+            currentExecution: { purpose: "contract", target: "pureFiles" },
+            note: contractExtractionNote,
+          },
+          "not_sent",
+        );
         const result = yield* runLocalOperation({
           workspace,
           entrypoint,
-          sources: yield* sourcesNow,
+          sources,
           input: {},
           browser,
           mode: "contract",
@@ -161,7 +173,7 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
             const admission = admitListCursor(input, listScope());
             if (!admission.ok) return outcomeOf(Either.left(refusedCursor(admission)));
             const reset = yield* Effect.either(
-              start.before({ purpose: "test", target: "liveBrowser" }),
+              state.start.before({ purpose: "test", target: "liveBrowser" }),
             );
             if (Either.isLeft(reset)) return { status: "inconclusive", reason: "host" } as const;
             const executed = yield* Effect.either(

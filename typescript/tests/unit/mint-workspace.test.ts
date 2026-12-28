@@ -53,6 +53,19 @@ const editorWorkspace = (
     editAction,
   );
 
+it("does not let authored files use the installed dependency directory name", async () => {
+  const workspace = await portableJobSession({});
+  cleanup.push(workspace.close);
+  const modelWorkspace = editorWorkspace(workspace, (original) => original);
+  const editor = modelWorkspace.createEditor?.();
+  if (!editor) throw new Error("Expected a model editor");
+  const path = "src/Node_Modules/note.txt";
+  expect(await editor.createFile({ type: "create_file", path, diff: "+note\n" })).toMatchObject({
+    status: "failed",
+  });
+  expect(await workspace.pathExists?.(path)).toBe(false);
+});
+
 // The local host hands the mint the local workspace session itself, not a test wrapper.
 it("reads a source file through the local workspace and refuses one past 8 MiB", async () => {
   const scope = await Effect.runPromise(Scope.make());
