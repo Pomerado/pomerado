@@ -16,13 +16,15 @@ interface ScreenElement {
 
 /**
  * The screen page's origin when the selector is a plain one and the origin is the site's or a
- * configured sign-in origin; undefined otherwise, which reads nothing.
+ * configured sign-in origin; undefined otherwise, which reads nothing. A page with no web origin,
+ * such as about:blank or a data: page, has the origin "null" and reads nothing.
  */
 const allowedScreenOrigin = (input: ScreenElement) => {
   if (input.selector.includes(">>") || input.selector.includes("internal:")) return undefined;
   const expected = URL.parse(input.screenPage)?.origin;
   const allowed =
     expected !== undefined &&
+    expected !== "null" &&
     (input.authenticationOrigins.includes(expected) ||
       sameSite(input.siteOrigin, new URL(expected)));
   return allowed ? expected : undefined;
