@@ -6771,6 +6771,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         return `${liveTestVersion(entrypoint)}\n${caseDigest(signedIn ? sent : testCase)}`;
       };
       /**
+       * The keys that hold a case back: on a signed-in read, a denial of it as sent there or as a
+       * batch signed out sent it, with its country; else the latter.
+       */
+      const deniedCaseKeys = (entrypoint: string, testCase: LiveTestCase, signedIn: boolean) =>
+        signedIn
+          ? [deniedCaseKey(entrypoint, testCase, true), deniedCaseKey(entrypoint, testCase, false)]
+          : [deniedCaseKey(entrypoint, testCase, false)];
+      /**
        * Whether a batch ending at `deadlineAt` has time for one case on `host`, as long as one case
        * may take there (`LiveTestHost.caseTimeoutMs`). A host that caps its batches raises that
        * limit past any deadline once its last batch ran, so no batch fits from then on.
@@ -7099,7 +7107,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           // Guardian allowed these cases as written, so a denial of them before stands no longer.
           for (const testCase of selected)
-            deniedLiveTestCases.delete(deniedCaseKey(request.entrypoint, testCase, signedInBatch));
+            for (const key of deniedCaseKeys(request.entrypoint, testCase, signedInBatch))
+              deniedLiveTestCases.delete(key);
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
           if (rerun === undefined) {
             readStepDenied = false;
@@ -7616,7 +7625,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const unsettled = file.cases.filter(
               (testCase) =>
                 (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
-                !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase, signedInRead)) &&
+                !deniedCaseKeys(versionEntrypoint, testCase, signedInRead).some((key) =>
+                  deniedLiveTestCases.has(key),
+                ) &&
                 (testCase.next_page !== true || pages) &&
                 (!signedInRead ||
                   signedInTestInputs.includes(testInputKey(countedTestInput(testCase)))),
