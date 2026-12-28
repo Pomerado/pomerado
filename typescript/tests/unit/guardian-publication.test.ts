@@ -1215,10 +1215,10 @@ describe("the publication policy", () => {
   // Every live case passes on any non-empty output, so the example's values against the captures
   // are the only check that a returned value is right. Judged by its code alone, a field read from
   // each record's own element passed while every record held the wrong value.
-  it("checks the example's first record field by field against the captures", () => {
+  it("judges an output field by the example's values against the captures", () => {
     expect(guardianPublicationPolicy).not.toContain("not only by the example's values");
     expect(guardianPublicationPolicy).toContain(
-      "Check the first record of the example, and of each passing case shown in full, field by field against the captures:",
+      "Judge an output field by the example's values against the captures and by the code that fills it:",
     );
   });
 
