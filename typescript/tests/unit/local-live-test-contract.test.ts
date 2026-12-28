@@ -57,6 +57,25 @@ it("reads schemas from the source snapshot Guardian allowed", async () => {
   expect(result.schemas.input).toMatchObject({ required: ["reviewedName"] });
 });
 
+it("uses the installed runtime with an authored package manifest", async () => {
+  const schemas = await Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workspace = yield* createLocalWorkspace();
+        yield* workspace.write("src/package.json", '{"name":"pomerado","private":true,"type":"module"}');
+        yield* workspace.write(entrypoint, source("name"));
+        const state = {
+          workspace,
+          context: { review: () => Effect.void },
+          session: { browser },
+        } as unknown as MintState;
+        return yield* localLiveTests(state).schemas(entrypoint);
+      }),
+    ),
+  );
+  expect(schemas.input).toMatchObject({ required: ["name"] });
+});
+
 it("runs cases using the start controller for the rebound site", async () => {
   const result = await Effect.runPromise(
     Effect.scoped(

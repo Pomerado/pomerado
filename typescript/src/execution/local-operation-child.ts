@@ -10,18 +10,19 @@ import type { InputRefusalDetail } from "../runtime/operation-failure.js";
 import type { ScriptInput as ScriptInputTag } from "../runtime/script-input.js";
 import type { SiteHttp as SiteHttpTag } from "../runtime/site-http.js";
 
-// Source-mode entry follows the existing lease/screening workers; compiled packages need no hook.
-if (import.meta.url.endsWith(".ts"))
-  registerHooks({
-    resolve: (specifier, context, nextResolve) => {
-      if (context.parentURL?.startsWith("file:") && /^\.\.?\/.*\.js$/.test(specifier)) {
-        const source = new URL(`${specifier.slice(0, -3)}.ts`, context.parentURL);
-        if (existsSync(fileURLToPath(source))) return nextResolve(source.href, context);
-      }
-      return nextResolve(specifier, context);
-    },
-    load: (url, context, nextLoad) =>
-      url.startsWith("file:") && url.endsWith(".ts")
+const sourceMode = import.meta.url.endsWith(".ts");
+const runtimeEntry = new URL(sourceMode ? "../browser/index.ts" : "../browser/index.js", import.meta.url);
+registerHooks({
+  resolve: (specifier, context, nextResolve) => {
+    if (specifier === "pomerado/runtime") return nextResolve(runtimeEntry.href, context);
+    if (sourceMode && context.parentURL?.startsWith("file:") && /^\.\.?\/.*\.js$/.test(specifier)) {
+      const source = new URL(`${specifier.slice(0, -3)}.ts`, context.parentURL);
+      if (existsSync(fileURLToPath(source))) return nextResolve(source.href, context);
+    }
+    return nextResolve(specifier, context);
+  },
+  load: (url, context, nextLoad) =>
+    sourceMode && url.startsWith("file:") && url.endsWith(".ts")
         ? {
             format: "module",
             shortCircuit: true,
@@ -30,8 +31,8 @@ if (import.meta.url.endsWith(".ts"))
               sourceUrl: url,
             }),
           }
-        : nextLoad(url, context),
-  });
+      : nextLoad(url, context),
+});
 const { LocalHttpAnswer, LocalOperationStart, LocalOperationReply } =
   await import("./local-operation-protocol.js");
 const { localError, localOutputLimit } = await import("./local-path.js");

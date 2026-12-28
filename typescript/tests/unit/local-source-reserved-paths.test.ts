@@ -6,7 +6,6 @@ import { createLocalWorkspace } from "../../src/execution/local-workspace.js";
 it.each([
   ["src/node_modules/pomerado/note.txt", "note"],
   ["src/NODE_MODULES/POMERADO/note.txt", "note"],
-  ["src/package.json", '{"name":"pomerado","private":true}'],
 ])("reserves the installed runtime identity in %s", async (path, contents) => {
   const entrypoint = "src/tool.mjs";
   const result = await Effect.runPromise(
