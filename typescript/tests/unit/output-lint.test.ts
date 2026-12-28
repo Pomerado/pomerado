@@ -1175,6 +1175,32 @@ describe("output notation checks", () => {
     expect(checksOf({ tags: ["urgent", "Urgent"] })).toEqual(["tags[] duplicate_entries"]);
   });
 
+  it("flags a label that shows a number its record's number fields left null", () => {
+    const money = { anyOf: [{ type: "integer" }, { type: "null" }] };
+    const text = { anyOf: [{ type: "string" }, { type: "null" }] };
+    const outputSchema = {
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { price_label: text, price_minor: money, fee_label: text, fee_minor: money },
+          },
+        },
+      },
+    };
+    const results = [
+      { price_label: "$ 2,100", price_minor: null, fee_label: "Precio a consultar", fee_minor: null },
+      { price_label: "$ 950", price_minor: 95000, fee_label: "$ 40", fee_minor: 4000 },
+    ];
+    expect(lintOutput({ results }, { outputSchema, samples: true })).toEqual([
+      { path: "results[].price_label", check: "unread_number", count: 1, sample: "$ 2,100", blocking: false },
+    ]);
+    // A label with no number names no read, and a field the schema doesn't type as a number is not one.
+    expect(checksOf({ results })).toEqual([]);
+  });
+
   it("leaves values in one notation, and long text, alone", () => {
     const rows = [
       { status: "paid", memo: "Paid in full by card on arrival at the front desk" },
