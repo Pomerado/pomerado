@@ -3,6 +3,7 @@ import {
   billingOptionPick,
   type ListedOption,
   pickOption,
+  typedBillingDetail,
 } from "../../src/destinations/billing-options.js";
 import type { BillingSlot } from "../../src/destinations/payment-frames.js";
 
@@ -391,6 +392,98 @@ describe("a billing select's option", () => {
     expect(
       pickOption(world, pick("billing_region", { billing_region: "GA", billing_country: "US" })),
     ).toEqual({ refusal: "not_region_list" });
+  });
+
+  it("chooses a country by another name lists give it, in a list keyed by its own numbers", () => {
+    // ISO's and CLDR's other names, each in a full list that keys countries by numbers and spells
+    // every country it can that way.
+    const names = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+    const codes = `AE AU BR CA CD CG CI CZ DE FR GB GE IN IR JP KP KR LA MX RU SY TR TW TZ US VE VN`.split(
+      /\s+/u,
+    );
+    const spelled: Readonly<Record<string, string>> = {
+      CD: "Congo, The Democratic Republic of the",
+      CG: "Congo",
+      CI: "Ivory Coast",
+      CZ: "Czech Republic",
+      GB: "UK",
+      IR: "Iran, Islamic Republic of",
+      KP: "Korea, Democratic People's Republic of",
+      KR: "Korea, Republic of",
+      LA: "Lao People's Democratic Republic",
+      RU: "Russian Federation",
+      SY: "Syrian Arab Republic",
+      TR: "Turkey",
+      TW: "Taiwan, Province of China",
+      TZ: "Tanzania, United Republic of",
+      US: "United States of America",
+      VE: "Venezuela, Bolivarian Republic of",
+      VN: "Viet Nam",
+    };
+    const iso = [
+      option("0", "Select a country"),
+      ...codes.map((code, place) => option(String(place + 1), spelled[code] ?? names.of(code) ?? code)),
+    ];
+    for (const code of codes)
+      expect(pickOption(iso, pick("billing_country", { billing_country: code }))).toEqual({
+        at: codes.indexOf(code) + 1,
+      });
+    for (const label of ["USA", "U.S.A.", "United States of America"]) {
+      const us = [option("", "Country"), option("1", "Canada"), option("2", label), option("3", "Mexico")];
+      expect(pickOption(us, pick("billing_country", { billing_country: "US" }))).toEqual({ at: 2 });
+    }
+  });
+
+  it("chooses a region held as its ISO 3166-2 code within its own country's list", () => {
+    const australian = [
+      option("", "State"),
+      ...[
+        ["NSW", "New South Wales"],
+        ["NT", "Northern Territory"],
+        ["QLD", "Queensland"],
+        ["VIC", "Victoria"],
+        ["WA", "Western Australia"],
+      ].map(([value = "", label = ""]) => option(value, label)),
+    ];
+    const coded = australian.map((state) => (state.value === "" ? state : option(state.value, state.value)));
+    const iso = australian.map((state) => (state.value === "" ? state : option(`AU-${state.value}`, state.label)));
+    // Abroad, the code takes an option whose value or label is the code, or the ISO code itself.
+    for (const list of [australian, coded, iso])
+      for (const region of ["AU-WA", "au-wa", " AU-WA "])
+        expect(
+          pickOption(list, pick("billing_region", { billing_country: "AU", billing_region: region })),
+        ).toEqual({ at: at(australian, "WA") });
+    // Never in a US list, never with no country field, and never another country's code.
+    const usStates = [option("", "State"), option("MI", "Michigan"), option("NY", "New York"), option("WA", "Washington")];
+    expect(
+      pickOption(usStates, pick("billing_region", { billing_country: "AU", billing_region: "AU-WA" })),
+    ).toEqual({ refusal: "not_region_list" });
+    expect(
+      pickOption(australian, pick("billing_region", { billing_country: "AU", billing_region: "AU-WA" }, false)),
+    ).toEqual({ refusal: "not_region_list" });
+    expect(
+      pickOption(australian, pick("billing_region", { billing_country: "AU", billing_region: "US-WA" })),
+    ).toEqual({ refusal: "unmatched" });
+    // A US or Canadian region by its ISO code takes its state's code and names, and a list whose
+    // values are ISO codes takes its state held either way.
+    expect(
+      pickOption(states, pick("billing_region", { billing_country: "US", billing_region: "US-NY" })),
+    ).toEqual({ at: at(states, "NY") });
+    const isoStates = states.map((state) => (state.value === "" ? state : option(`US-${state.value}`, state.label)));
+    for (const region of ["US-WA", "WA", "Washington"])
+      expect(
+        pickOption(isoStates, pick("billing_region", { billing_country: "US", billing_region: region })),
+      ).toEqual({ at: at(states, "WA") });
+  });
+
+  it("types a region held as its ISO 3166-2 code as its part after the country's", () => {
+    const typed = (held: { readonly [Slot in BillingSlot]?: string }, slot: BillingSlot = "billing_region") =>
+      typedBillingDetail(slot, details(held));
+    expect(typed({ billing_country: "AU", billing_region: "AU-WA" })).toBe("WA");
+    expect(typed({ billing_country: "us", billing_region: "us-ny" })).toBe("NY");
+    expect(typed({ billing_country: "US", billing_region: "AU-WA" })).toBe("AU-WA");
+    expect(typed({ billing_country: "AU", billing_region: "Western Australia" })).toBe("Western Australia");
+    expect(typed({ billing_country: "AU", billing_city: "AU-WA" }, "billing_city")).toBe("AU-WA");
   });
 
   it("takes an option only for a country, region or postal code", () => {

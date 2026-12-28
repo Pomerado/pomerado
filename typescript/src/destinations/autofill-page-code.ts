@@ -1232,18 +1232,111 @@ const listOptionsCode = `(element) => {
   return { options, selected: element.selectedIndex, digest: digest.toString(16) + ":" + options.length };
 }`;
 
-/** The `option` call's body: a listing, or the choice of the option at `at` with its read-back. */
+/** How long the host waits for a custom dropdown's list to show once it opened it. */
+const dropdownOpenMs = 2_000;
+/** How long the host waits for a custom dropdown to show the option it chose. */
+const dropdownShowMs = 2_000;
+
+/**
+ * Page code for an `option` call on a custom dropdown, an ARIA combobox (`formControlShape`):
+ * `dropdownList` finds its list, opening it with a click when it isn't open (`aria-expanded`), as
+ * `formControlListbox` finds it, and `dropdownListed` reads the list's options as a native select's
+ * are listed: each one's value (its `data-value` or `value`, else its label), its label (its
+ * `aria-label`, else its text) and whether a person could choose it (`aria-disabled`), the place
+ * of the one marked selected (`aria-selected`), and their digest. No option is pressed and nothing
+ * is typed, so a dropdown that lists nothing until something is typed has no list (null).
+ */
+const dropdownCode = `const dropdownList = async (control) => {
+  const frame = await formControlFrame(control, { timeout: 5000 });
+  if ((await control.getAttribute("aria-expanded", { timeout: ${elementReadMs} })) !== "true")
+    await control.click({ timeout: 5000 });
+  return formControlListbox(control, frame, Date.now() + ${dropdownOpenMs}, 5000).catch((error) => {
+    if (error.name !== "FormControlFailure") throw error;
+    return null;
+  });
+};
+const dropdownListed = (list) => list.locator("[role=option]").evaluateAll((elements, [maximum, textMax]) => {
+  const options = elements.slice(0, maximum).map((element) => {
+    const label = (element.getAttribute("aria-label") || element.textContent || "").replace(/\\s+/g, " ").trim().slice(0, textMax);
+    return {
+      value: (element.getAttribute("data-value") ?? element.getAttribute("value") ?? label).slice(0, textMax),
+      label,
+      disabled: element.getAttribute("aria-disabled") === "true",
+    };
+  });
+  const text = JSON.stringify(options);
+  let digest = 2166136261;
+  for (let at = 0; at < text.length; at++) digest = Math.imul(digest ^ text.charCodeAt(at), 16777619) >>> 0;
+  const selected = elements.slice(0, maximum).findIndex((element) => element.getAttribute("aria-selected") === "true");
+  return { options, selected, digest: digest.toString(16) + ":" + options.length };
+}, [${maximumOptions}, ${optionTextMax}], { timeout: ${elementReadMs} });`;
+
+/**
+ * The `option` call's choice in a custom dropdown (`dropdownCode`): only while its options' digest
+ * is still `digest`, it presses the option at `at` and waits up to `dropdownShowMs` for the control
+ * to show that option's label, alone or as whole words of its text, or for the option to be marked
+ * selected (`chosen`), else `reverted`, as `chooseOption` reads a custom dropdown back.
+ */
+const dropdownChoiceCode = (at: number, digest: string | undefined) => `const list = await dropdownList(select);
+if (list === null) return { option: "unselectable", url: primary.url() };
+const before = await dropdownListed(list);
+if (before.digest !== ${JSON.stringify(digest ?? "")}) return { option: "changed", listed: before, url: primary.url() };
+const chosen = before.options[${at}];
+if (chosen === undefined || chosen.disabled) return { option: "unselectable", url: primary.url() };
+const option = list.locator("[role=option]").nth(${at});
+try {
+  await option.scrollIntoViewIfNeeded({ timeout: 5000 });
+  await option.click({ timeout: 5000 });
+} catch {
+  // The press threw: the page may hold the choice, or part of what it fired.
+  return { option: "failed", url: primary.url() };
+}
+const phrase = (text) => " " + formControlText(text).split(/[^\\p{L}\\p{N}]+/u).filter(Boolean).join(" ") + " ";
+const name = phrase(chosen.label);
+for (const until = Date.now() + ${dropdownShowMs}; ; ) {
+  const shown = await select.evaluate((element) =>
+    element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.textContent,
+    undefined,
+    { timeout: ${elementReadMs} },
+  ).catch(() => "");
+  const selected = await option.getAttribute("aria-selected", { timeout: 100 }).catch(() => null);
+  if ((name.trim() !== "" && phrase(shown ?? "").includes(name)) || selected === "true")
+    return { option: "chosen", url: primary.url(), document: await documentStart() };
+  if (Date.now() >= until) return { option: "reverted", url: primary.url() };
+  await new Promise((resolve) => setTimeout(resolve, 50));
+}`;
+
+/**
+ * The `option` call's body: a listing, or the choice of the option at `at` with its read-back. A
+ * custom dropdown (`dropdownCode`) is listed and chosen in as a native select is.
+ */
 const optionCode = (index: number, at: number | undefined, digest: string | undefined) => {
   const listed = `const select = fields[${index}].locator;
-const listed = () => select.evaluate(${listOptionsCode}, undefined, { timeout: ${elementReadMs} });`;
+const listed = () => select.evaluate(${listOptionsCode}, undefined, { timeout: ${elementReadMs} });
+${dropdownCode}
+const dropdown = async () => (await formControlShape(select, { timeout: ${elementReadMs} })) === "combobox";`;
   if (at === undefined)
     return `${listed}
 try {
+  if (await dropdown()) {
+    const list = await dropdownList(select);
+    return { listed: list === null ? null : await dropdownListed(list), url: primary.url() };
+  }
   return { listed: await listed(), url: primary.url() };
 } catch {
   return { listed: null, url: primary.url() };
 }`;
   return `${listed}
+try {
+  if (await dropdown()) {
+${dropdownChoiceCode(at, digest)
+  .split("\n")
+  .map((line) => `    ${line}`)
+  .join("\n")}
+  }
+} catch {
+  return { option: "unselectable", url: primary.url() };
+}
 let before;
 try {
   before = await listed();

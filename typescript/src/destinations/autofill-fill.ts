@@ -48,7 +48,12 @@ import {
   type InsertionRefusal,
 } from "./credential-keyboard.js";
 import { choicePicks, DateOfBirthFormat, IdentifierKinds, phoneSlots } from "./autofill-contracts.js";
-import { type OptionPick, type OptionRefusal, pickOption } from "./billing-options.js";
+import {
+  dropdownBillingSlots,
+  type OptionPick,
+  type OptionRefusal,
+  pickOption,
+} from "./billing-options.js";
 import { PageControls } from "./page-controls.js";
 import { PageNavigation, reportedNavigation } from "./sign-in-redirect.js";
 
@@ -959,12 +964,19 @@ const fillField = (
   Effect.gen(function* () {
     const field = input.step.fields[index];
     const pick = input.picks?.[index];
-    const select = progress.judged.fields[index]?.control === "select";
+    const control = progress.judged.fields[index]?.control;
+    const select = control === "select";
     if (input.recheck === true)
       return pick !== undefined && select
         ? yield* recheckOption(input, progress, index, pick)
         : unchosen(input, progress, index, "reverted", input.inspection.url ?? "", false);
-    if (pick !== undefined && select) return yield* chooseOption(input, progress, index, pick);
+    // A billing country or region in a custom dropdown takes its option as a select does; one that
+    // shows no list until something is typed, as a typeahead does, takes typing as before.
+    const dropdown = control === "combobox" && dropdownBillingSlots.has(field?.slot);
+    if (pick !== undefined && (select || dropdown)) {
+      const chose = yield* chooseOption(input, progress, index, pick, dropdown);
+      if (chose !== "unlisted") return chose;
+    }
     const value = input.values[index] ?? "";
     const bindingKey = `__pomerado_autofill_${randomUUID()}`;
     const format =
@@ -1069,19 +1081,26 @@ const unchosen = (
  * once, as does a pick that refuses whatever the list (`OptionPick.refusal`). A choice the page
  * puts back fails the field too (`reverted`). No call's code holds the value: the pick stays with
  * the host, and only the option's place goes to the page.
+ *
+ * A `dropdown`, a billing country or region in a custom dropdown, is listed and chosen in the same
+ * way: the call opens it to list its options and presses the one at the place the host matched.
+ * One that shows no list when opened, as a typeahead that lists nothing until something is typed,
+ * answers `unlisted` at its first listing, and the field takes typing as it did before.
  */
 const chooseOption = (
   input: FillInput,
   progress: FillProgress,
   index: number,
   pick: OptionPick,
-): Effect.Effect<AutofillStepReport | undefined> =>
+  dropdown: boolean,
+): Effect.Effect<AutofillStepReport | undefined | "unlisted"> =>
   Effect.gen(function* () {
     const slot = input.step.fields[index]?.slot;
     const changes = { count: 0 };
     const started = Date.now();
     const call = fillCall(input, progress, changes);
     let relists = 0;
+    let first = true;
     let listing = yield* call({ kind: "option", index });
     for (;;) {
       if (listing._tag === "Left")
@@ -1092,6 +1111,9 @@ const chooseOption = (
       if (!("listed" in listed) || "option" in listed) return refused("page_unavailable");
       progress.check = [];
       const options = listed.listed;
+      // A dropdown that shows no list at its first listing takes typing instead.
+      if (dropdown && options === null && first) return "unlisted" as const;
+      first = false;
       const picked =
         options === null ? { refusal: "not_select" as const } : pickOption(options.options, pick);
       if ("refusal" in picked || options === null) {
@@ -1126,7 +1148,8 @@ const chooseOption = (
       progress.typed = true;
       progress.typedIn = answer.document;
       progress.statuses.push("filled");
-      progress.check = [index];
+      // A dropdown holds no value a later call can read, as a select holds its option's.
+      progress.check = dropdown ? [] : [index];
       return undefined;
     }
   });

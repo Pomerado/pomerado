@@ -34,7 +34,7 @@ import {
 import { sameSite, siteDomain } from "../runtime/same-site.js";
 import { trustableSignInUrl, trustedUrl } from "../runtime/sign-in-origins.js";
 import { type CardSlot, isBillingSlot, isCardSlot, onPaymentFrameOrigin } from "./payment-frames.js";
-import { selectableBillingSlots } from "./billing-options.js";
+import { dropdownBillingSlots, selectableBillingSlots } from "./billing-options.js";
 import type { PageControls } from "./page-controls.js";
 import { redirectCandidate, type SiteNavigation } from "./sign-in-redirect.js";
 import type {
@@ -972,14 +972,18 @@ export const untrustedTarget = (
     // A date also goes into an enabled select or dropdown, which takes a choice, not typing, and a
     // code into the named choices it is picked from (`choices`). A split card expiry's month or year
     // goes into an enabled select too, which a host's card fill picks by its option's value, and so
-    // does a billing country, region or postal code, whose option core picks (`OptionPick`).
+    // does a billing country, region or postal code, whose option core picks (`OptionPick`), and a
+    // billing country or region into a dropdown as well.
     const slot = step.fields[index]?.slot;
+    const select = target.control === "select";
+    const dropdown = target.control === "combobox";
     const choosable =
-      (slot === "date_of_birth" && (target.control === "select" || target.control === "combobox")) ||
+      (slot === "date_of_birth" && (select || dropdown)) ||
+      (dropdownBillingSlots.has(slot) && dropdown) ||
       ((slot === "card_expiry_month" ||
         slot === "card_expiry_year" ||
         selectableBillingSlots.has(slot)) &&
-        target.control === "select");
+        select);
     const toType = splitCode ? index === from : index >= from;
     const later =
       trust.postalCodeAfterCard === true && step.fields[index]?.slot === "billing_postal_code";
