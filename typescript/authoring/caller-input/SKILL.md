@@ -151,9 +151,10 @@ separately are both applied as given, even when they're far apart.
      `OperationFailure`, never `InvalidInput` or `InputNotApplied`.
    - When the site answers that it has no such item for an id, key or URL in a form the tool
      accepts, prefer returning that answer as a declared refusal with `reason` `not_found` and
-     `site_message` over `InvalidInput`, before any commit mark (writes skill); in a read over
-     several identifiers, list it as missing instead (core skill, Partial results). Wait for that
-     answer beside the item's page, so the run ends on it rather than on a timeout. This holds for
+     `site_message` over `InvalidInput`, before any commit mark (writes skill); one thrown as
+     `InvalidInput` passes `kind` `not_found`. In a read over several identifiers, list it as
+     missing instead (core skill, Partial results). Name that answer among the answers of every
+     wait on the item's page, so the run ends on it rather than on a timeout. This holds for
      signed-in tools and writes too.
 
    **Choices the site offers.** Whenever the site offers a set of choices for something the

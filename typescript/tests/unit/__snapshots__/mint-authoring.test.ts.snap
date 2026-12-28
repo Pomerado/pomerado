@@ -15,7 +15,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "auth",
   ],
   [
-    "68969a952d705838dd53b3401ea37580c316988877c8d9ac5646b0f72a5519e8",
+    "43a808a81ab65691dccbc22c825fca5c78169563b2197ca22d5aea60dabdb7d1",
     "testing",
   ],
   [
@@ -35,7 +35,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "cart",
   ],
   [
-    "071421b0475a382c62654658d94bcd030e7f48533c168f1d90f79b492cef3b8d",
+    "8547246ce8196d554e4d2f7f1df1eaacf9635c1c544a9693662c3aa2fe1602f5",
     "caller-input",
   ],
   [
