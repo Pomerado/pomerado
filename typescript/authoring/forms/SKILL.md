@@ -126,7 +126,9 @@ typed field is the site's own search, when `pickValue` returns `option_missing` 
 `available`, prefer a person's fallback: type the caller's own text into the field again, then
 run the search as after a pick, with the site's Search button or Enter, and read the results
 page as any search's. Prefer refusing on the site's own words that it found nothing for that text
-over `pickRefusal`. Never use this fallback in a write. Handle a site's quirk with the helper's options, such as `query`,
+over `pickRefusal`. When its `available` holds only one entry, a read takes it as the core skill
+says for a read's one search result, other than for an address, pickup or drop-off value: pick
+that entry with `pickValue`, the caller's text as `query`. Never use this fallback in a write. Handle a site's quirk with the helper's options, such as `query`,
 `answered`, `committed`, `commit: "keyboard"` or `blur: "tab"`, never with a picker of your own.
 Pass a control that lists more results, or a function that opens them, as `more`, never click it
 in `type`: the picker opens them only when the list the site shows for the typed text has no clean

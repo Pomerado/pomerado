@@ -953,7 +953,13 @@ it("has a write take the site's rewrite of a typed value and note whether it cha
     "- Read each typed value back once its field settles, before the step's commit. When the site rewrote it as it was typed or on leaving the field, such as an address it standardized, or offered exactly one suggestion for it that matches it cleanly (for an address, pickup or drop-off value, one the address matcher accepted), take the site's version, as you would a picked option: later read-backs, such as a review page, summary or confirmation, compare against it, and the output returns it for that field. Ask about any other lone suggestion as about a looser match (core skill). The one suggestion counts only for a free-text value the caller typed, such as an address or a name in a text box the site completes, never for a picker that selects a record, such as a person, assignee, customer, linked record, store or account, which keeps the reference rules in \"Check the read-back\" and the caller-input skill's. Add an optional output field `<input>_note`, such as `address_note`, that reports the rewrite with what the caller sent and what the site kept. Check it once with `sameText(shown, typed, { rewrite: true })`, which only decides what the note says: when it holds, the site only reformatted the value, and the note says so; when it fails, the site dropped or changed part of what the caller gave, and the note says it changed. The write goes on either way: never throw `InputNotApplied` for such a rewrite. A value cut short by the field's length limit, digits an input mask dropped, or a field that cleared is a failed fill, not a rewrite: fill it again in the field's format, or refuse as today. A value the site replaces only when a step saves follows the read-back before committing, above.",
   );
   expect(text("core")).toContain(
-    "With no match, throw its `pickRefusal`, an `InvalidInput` with `field` and `available`, the entries the site showed, even when the site offered only one.",
+    "With no match, throw its `pickRefusal`, an `InvalidInput` with `field` and `available`, the entries the site showed, even when the site offered only one, except in a read whose search found only that one (below).",
+  );
+  expect(text("core")).toContain(
+    "In a read, other than for an address, pickup or drop-off value, when the site's own search for the caller's full text returns exactly one result, use it even with no match, whatever script its name is in, unless it plainly fails the request, such as a record in another place than the caller named, picking it in a picker with `pickValue`, that entry as the value and the caller's text as `query`, and return the site's name for it, saying it differs from the caller's, with no translation or transliteration.",
+  );
+  expect(text("core")).toContain(
+    "- A read that returns a price, stock or delivery the site sets by place takes an optional input for that place, a ZIP or postcode where the site takes one, and returns the place it read them for, the caller's or the site's own.",
   );
   expect(text("core")).toContain(
     "`wanted` being the option the tool picked from the site's list when it picked one, the site's version of a value a write typed and the site rewrote (writes skill), and the caller's value otherwise. It ignores case, accents, spacing, apostrophes, periods, commas and hyphens between letters, reads a space, hyphen, slash or parentheses between digits as one separator while the groups still count, so 29 59 matches 29-59 but never 2959 or 2 959, and accepts a word the page shortened, such as St for Saint.",
@@ -991,7 +997,7 @@ it("never takes the first or a looser match for an address, pickup or drop-off v
     "With several, except for an address, pickup or drop-off value, which only the address helpers below choose, list those matches as the site labels them for the caller to choose one, each selecting exactly one, with a declared choice question (.agents/caller-input/SKILL.md) or `pickRefusal`, which lists them as `available`; a read may instead take the first in the site's own order",
   );
   expect(text("caller-input")).toContain(
-    "or a read's looser match, returning the option it used, but never for an address, pickup or drop-off value (core skill)",
+    "or a read's looser match or the one result the site's own search returns for the caller's full text, returning the option it used, but never for an address, pickup or drop-off value (core skill)",
   );
   expect(text("caller-input")).toContain(
     "when the tool asks rather than refusing with them or, in a read, rather than taking the first in the site's order; no tool takes the first for an address, pickup or drop-off value (core skill).",
