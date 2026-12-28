@@ -25,8 +25,9 @@ export interface ListedOption {
 export interface OptionPick {
   readonly texts: readonly string[];
   /**
-   * An `abroad` region's codes, its ISO 3166-2 code and the part after its country's (AU-WA, WA):
-   * an option whose value or label is one of them, in any case, names it (`pickOption`).
+   * An `abroad` region's codes, its ISO 3166-2 code and the part after its country's when that
+   * holds a letter (AU-WA, WA; JP-13 alone): an option whose value or label is one of them, in any
+   * case, names it (`pickOption`).
    */
   readonly codes?: readonly string[] | undefined;
   readonly list?: "country" | "region" | undefined;
@@ -98,7 +99,6 @@ const countryAliases: Readonly<Record<string, readonly string[]>> = {
     "DR Congo",
   ],
   CG: [
-    "Congo",
     "Congo (Republic)",
     "Congo (Brazzaville)",
     "Congo, Republic of the",
@@ -156,9 +156,9 @@ const countryNames: ReadonlySet<string> = new Set(
 );
 
 /**
- * The billing details whose field may be a native select or a custom dropdown, whose option the
- * host picks (`billingOptionPick`): the country, by code or name, the region and the postal code.
- * Every other takes typing.
+ * The billing details whose field may be a native select, whose option the host picks
+ * (`billingOptionPick`): the country, by code or name, the region and the postal code. Every other
+ * takes typing.
  */
 export const selectableBillingSlots: ReadonlySet<string | undefined> = new Set<BillingSlot>([
   "billing_country",
@@ -375,7 +375,7 @@ const listKind = (usable: readonly ListedOption[]): "country" | "region" | undef
  * those, and only an option's full name matches the payer's full name, never a code (`codeLike`)
  * in either, and never an option's value, but for a region the payer's details give as its ISO
  * 3166-2 code: an option whose value or label is that code, or its part after the country's
- * (`codes`), names it.
+ * when that holds a letter (`codes`), names it.
  */
 export const pickOption = (
   options: readonly ListedOption[],
@@ -437,6 +437,14 @@ const subdivisionOf = (region: string, country: string | undefined) => {
 };
 
 /**
+ * The codes an option may name a region held as its ISO 3166-2 code by: that code, and its part
+ * after the country's when that holds a letter. A part of digits alone (JP-13, PL-14) is no option's
+ * own code, as a list may key its regions by numbers of its own.
+ */
+const subdivisionCodes = (qualified: string, code: string) =>
+  /[A-Z]/u.test(code) ? [qualified, code] : [qualified];
+
+/**
  * A billing detail as the host types it into a field that takes typing: a region given as its
  * ISO 3166-2 code by its part after the country's (WA for AU-WA), as a person writes it; any other
  * as held.
@@ -457,7 +465,7 @@ export const typedBillingDetail = (
  * the US and Canada by its code, its ISO 3166-2 code and its names, all found from any in the
  * country's table and nothing when the table holds none, elsewhere by its full name as held
  * (`abroad`), or, when held as its ISO 3166-2 code (AU-WA), by that code or its part after the
- * country's (`codes`); a postal code as held. Undefined for any other slot, which only takes
+ * country's that holds a letter (`codes`); a postal code as held. Undefined for any other slot, which only takes
  * typing.
  *
  * Abroad, a list of another country's regions may name a region of the same name (Limburg is a
@@ -489,7 +497,7 @@ export const billingOptionPick = (
     if (country === undefined || forms === undefined)
       return {
         texts: code === undefined ? held(region) : [],
-        ...(code === undefined ? {} : { codes: [`${country}-${code}`, code] }),
+        ...(code === undefined ? {} : { codes: subdivisionCodes(`${country}-${code}`, code) }),
         list: "region",
         abroad: true,
         ...(countrySet ? {} : { refusal: "not_region_list" as const }),

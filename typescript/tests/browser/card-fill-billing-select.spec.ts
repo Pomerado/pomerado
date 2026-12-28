@@ -313,6 +313,36 @@ test("types into a combobox that lists nothing until something is typed, as befo
   expect(await page.locator("#state").inputValue()).toBe("QLD");
 });
 
+test("types into a combobox whose open list names no option until something is typed, as before", async ({
+  page,
+}) => {
+  await ownPage(
+    page,
+    `${select("country", "Country", [["AU", "Australia"], ...countries])}
+<label for="state">State</label><input id="state" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="state-list">
+<ul id="state-list" role="listbox" hidden><li>Type to search</li></ul>
+<script>
+const state = document.getElementById("state");
+state.addEventListener("click", () => {
+  state.setAttribute("aria-expanded", "true");
+  document.getElementById("state-list").hidden = false;
+});
+</script>`,
+  );
+  const { outcome } = await fillBilling(
+    page,
+    [
+      { selector: "#country", slot: "billing_country" },
+      { selector: "#state", slot: "billing_region" },
+    ],
+    { billing_country: "AU", billing_region: "AU-QLD" },
+  );
+  expect(outcome.status).toBe("filled");
+  expect(await page.locator("#state-list").isVisible()).toBe(true);
+  expect(await page.locator("#country").inputValue()).toBe("AU");
+  expect(await page.locator("#state").inputValue()).toBe("QLD");
+});
+
 test("leaves a billing select as it is when no one option names the payer's detail", async ({ page }) => {
   await ownPage(
     page,

@@ -1274,8 +1274,9 @@ const dropdownListed = (list) => list.locator("[role=option]").evaluateAll((elem
 /**
  * The `option` call's choice in a custom dropdown (`dropdownCode`): only while its options' digest
  * is still `digest`, it presses the option at `at` and waits up to `dropdownShowMs` for the control
- * to show that option's label, alone or as whole words of its text, or for the option to be marked
- * selected (`chosen`), else `reverted`, as `chooseOption` reads a custom dropdown back.
+ * to show that option's label, alone or as whole words of its text outside any list or select it
+ * holds, or for the option to be marked selected (`chosen`), else `reverted`, as `chooseOption`
+ * reads a custom dropdown back.
  */
 const dropdownChoiceCode = (at: number, digest: string | undefined) => `const list = await dropdownList(select);
 if (list === null) return { option: "unselectable", url: primary.url() };
@@ -1294,11 +1295,13 @@ try {
 const phrase = (text) => " " + formControlText(text).split(/[^\\p{L}\\p{N}]+/u).filter(Boolean).join(" ") + " ";
 const name = phrase(chosen.label);
 for (const until = Date.now() + ${dropdownShowMs}; ; ) {
-  const shown = await select.evaluate((element) =>
-    element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : element.textContent,
-    undefined,
-    { timeout: ${elementReadMs} },
-  ).catch(() => "");
+  const shown = await select.evaluate((element) => {
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) return element.value;
+    // A box that holds its own list, or a select, shows only what lies outside them.
+    const shownPart = element.cloneNode(true);
+    for (const inner of shownPart.querySelectorAll("[role=listbox], [role=option], select")) inner.remove();
+    return shownPart.textContent;
+  }, undefined, { timeout: ${elementReadMs} }).catch(() => "");
   const selected = await option.getAttribute("aria-selected", { timeout: 100 }).catch(() => null);
   if ((name.trim() !== "" && phrase(shown ?? "").includes(name)) || selected === "true")
     return { option: "chosen", url: primary.url(), document: await documentStart() };

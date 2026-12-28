@@ -70,7 +70,10 @@ export interface TypedBox {
   readonly mark: string;
 }
 
-/** A native select's options as an `option` call lists them, the place of the one chosen and their digest. */
+/**
+ * A native select's or custom dropdown's options as an `option` call lists them, the place of the
+ * one chosen and their digest.
+ */
 const ListedOptions = Schema.NullOr(
   Schema.Struct({
     options: Schema.Array(
@@ -526,9 +529,10 @@ interface FillInput extends CallInput {
   readonly keyboard: CredentialKeyboard;
   /**
    * For each field, by index, how the host picks its option when the inspection found a native
-   * select there (`OptionPick`), in place of typing its value: the select lists its options, the
-   * host matches the pick against them, and the page chooses the one it names by its place
-   * (`chooseOption`). A field with none, or one that is no select, takes typing as before.
+   * select there, or a custom dropdown for a billing country or region (`OptionPick`), in place of
+   * typing its value: it lists its options, the host matches the pick against them, and the page
+   * chooses the one it names by its place (`chooseOption`). A field with none, or one that is
+   * neither, takes typing as before.
    */
   readonly picks?: readonly (OptionPick | undefined)[];
   /**
@@ -971,10 +975,12 @@ const fillField = (
         ? yield* recheckOption(input, progress, index, pick)
         : unchosen(input, progress, index, "reverted", input.inspection.url ?? "", false);
     // A billing country or region in a custom dropdown takes its option as a select does; one that
-    // shows no list until something is typed, as a typeahead does, takes typing as before.
+    // takes typing too, as a typeahead does, takes typing as before when it names no option to
+    // choose at once.
     const dropdown = control === "combobox" && dropdownBillingSlots.has(field?.slot);
+    const typeable = dropdown && progress.judged.fields[index]?.editable === true;
     if (pick !== undefined && (select || dropdown)) {
-      const chose = yield* chooseOption(input, progress, index, pick, dropdown);
+      const chose = yield* chooseOption(input, progress, index, pick, dropdown, typeable);
       if (chose !== "unlisted") return chose;
     }
     const value = input.values[index] ?? "";
@@ -1084,8 +1090,10 @@ const unchosen = (
  *
  * A `dropdown`, a billing country or region in a custom dropdown, is listed and chosen in the same
  * way: the call opens it to list its options and presses the one at the place the host matched.
- * One that shows no list when opened, as a typeahead that lists nothing until something is typed,
- * answers `unlisted` at its first listing, and the field takes typing as it did before.
+ * One with a pick that refuses whatever it lists is never opened. One that takes typing too
+ * (`typeable`), as a typeahead that lists nothing until something is typed, answers `unlisted`
+ * when its first listing names no one option, or its pick refuses, and the field takes typing as it
+ * did before.
  */
 const chooseOption = (
   input: FillInput,
@@ -1093,9 +1101,14 @@ const chooseOption = (
   index: number,
   pick: OptionPick,
   dropdown: boolean,
+  typeable: boolean,
 ): Effect.Effect<AutofillStepReport | undefined | "unlisted"> =>
   Effect.gen(function* () {
     const slot = input.step.fields[index]?.slot;
+    if (dropdown && pick.refusal !== undefined)
+      return typeable
+        ? ("unlisted" as const)
+        : unchosen(input, progress, index, pick.refusal, input.inspection.url ?? "", false);
     const changes = { count: 0 };
     const started = Date.now();
     const call = fillCall(input, progress, changes);
@@ -1111,11 +1124,11 @@ const chooseOption = (
       if (!("listed" in listed) || "option" in listed) return refused("page_unavailable");
       progress.check = [];
       const options = listed.listed;
-      // A dropdown that shows no list at its first listing takes typing instead.
-      if (dropdown && options === null && first) return "unlisted" as const;
-      first = false;
       const picked =
         options === null ? { refusal: "not_select" as const } : pickOption(options.options, pick);
+      // A dropdown that takes typing too and names no one option at its first listing takes typing.
+      if (typeable && first && "refusal" in picked) return "unlisted" as const;
+      first = false;
       if ("refusal" in picked || options === null) {
         const reason = "refusal" in picked ? picked.refusal : "not_select";
         const final = reason === "ambiguous" || pick.refusal !== undefined;

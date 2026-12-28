@@ -403,7 +403,7 @@ describe("a billing select's option", () => {
     );
     const spelled: Readonly<Record<string, string>> = {
       CD: "Congo, The Democratic Republic of the",
-      CG: "Congo",
+      CG: "Congo, Republic of the",
       CI: "Ivory Coast",
       CZ: "Czech Republic",
       GB: "UK",
@@ -432,6 +432,14 @@ describe("a billing select's option", () => {
       const us = [option("", "Country"), option("1", "Canada"), option("2", label), option("3", "Mexico")];
       expect(pickOption(us, pick("billing_country", { billing_country: "US" }))).toEqual({ at: 2 });
     }
+    // Congo alone may name either Congo, so it names neither.
+    const central = ["Angola", "Cameroon", "Chad", "Congo", "Gabon", "Nigeria"].map((name, place) =>
+      option(String(place + 1), name),
+    );
+    for (const code of ["CG", "CD"])
+      expect(pickOption(central, pick("billing_country", { billing_country: code }))).toEqual({
+        refusal: "unmatched",
+      });
   });
 
   it("chooses a region held as its ISO 3166-2 code within its own country's list", () => {
@@ -474,6 +482,23 @@ describe("a billing select's option", () => {
       expect(
         pickOption(isoStates, pick("billing_region", { billing_country: "US", billing_region: region })),
       ).toEqual({ at: at(states, "WA") });
+  });
+
+  it("never takes a region's ISO 3166-2 part of digits alone as a list's own number", () => {
+    // A list keyed by numbers of its own: 13 is Kanagawa there, while JP-13 is Tokyo.
+    const prefectures = [
+      option("", "Prefecture"),
+      ...["Saitama", "Chiba", "Tokyo", "Kanagawa", "Niigata"].map((name, place) => option(String(place + 10), name)),
+    ];
+    expect(
+      pickOption(prefectures, pick("billing_region", { billing_country: "JP", billing_region: "JP-13" })),
+    ).toEqual({ refusal: "unmatched" });
+    const iso = prefectures.map((prefecture, place) =>
+      prefecture.value === "" ? prefecture : option(`JP-${String(place + 10)}`, prefecture.label),
+    );
+    expect(
+      pickOption(iso, pick("billing_region", { billing_country: "JP", billing_region: "JP-13" })),
+    ).toEqual({ at: at(iso, "JP-13") });
   });
 
   it("types a region held as its ISO 3166-2 code as its part after the country's", () => {
