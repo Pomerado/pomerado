@@ -500,7 +500,7 @@ describe("decodeCasesFile", () => {
     expect(decodeCasesFile(JSON.stringify({ cases: [abroad] }))).toEqual(
       Either.right({ cases: [abroad] }),
     );
-    for (const country of ["mx", "Mexico", "MEX"])
+    for (const country of ["mx", "Mexico", "MEX", "UK", "ZZ"])
       expect(
         Either.isLeft(decodeCasesFile(JSON.stringify({ cases: [{ ...abroad, country }] }))),
       ).toBe(true);
