@@ -615,6 +615,41 @@ test("after a commit's click, a native dialog no outcome names that says the ord
   }
 });
 
+for (const matchResponse of [false, true]) {
+  test(`a notice after a created-record response ${matchResponse ? "does not hide a matched save" : "does not establish that a save was refused"}`, async ({ page }) => {
+    await page.route("https://records.example-api.test/**", (route) =>
+      route.fulfill({
+        status: 201,
+        headers: { location: "/records/1", "access-control-allow-origin": "*" },
+      }),
+    );
+    await site(page, `
+      <button id="save">Save record</button><section id="status"></section>
+      <script>document.querySelector("#save").onclick = async () => {
+        await fetch("https://records.example-api.test/records", { method: "POST" });
+        document.querySelector("#status").innerHTML = '<div role="alert">Sending the confirmation email failed.</div>';
+      };</script>
+    `);
+    const answer = await call(
+      page,
+      `try {
+        return await waitForOutcome({ ${matchResponse
+          ? 'notice: page.getByRole("alert"), saved: { response: { method: "POST", status: 201 } }'
+          : 'saved: page.locator(".saved")'} }, {
+          action: async () => {
+            await page.locator("#save").click();
+            await page.getByRole("alert").waitFor();
+          }, noProgressMs: 300, timeout: 2000,
+        });
+      } catch (error) {
+        return error.reason;
+      }`,
+      `${commitCall}${waitCode}`,
+    );
+    expect(answer.result).toBe(matchResponse ? "saved" : "outcome_unknown");
+  });
+}
+
 // The commit's answer came with the call's first wait, whether its click was the wait's action or
 // came before it. A later wait's click, such as one that opens the receipt, shows errors of its own,
 // never the commit's.
