@@ -162,6 +162,7 @@ export type DownloadCap = typeof DownloadCap.Type;
  * - `invalid_download`: the server or the name claims a type with a signature, and the download is
  *   empty, its bytes prove no file type (an HTML page sent as a PDF), or it is a PDF cut short.
  * - `not_collected`: an output names a file this run did not collect.
+ * - `printing`: the page already started its own print, so its browser refuses to save it as a PDF.
  */
 export const FileRefusalReason = Schema.Literal(
   "unknown_reference",
@@ -177,6 +178,7 @@ export const FileRefusalReason = Schema.Literal(
   "no_download",
   "invalid_download",
   "not_collected",
+  "printing",
 );
 export type FileRefusalReason = typeof FileRefusalReason.Type;
 
@@ -318,6 +320,11 @@ export interface FileChannel {
     request: ScreenshotTarget & { readonly timeoutMs: number },
   ) => Effect.Effect<FileObject, FileRefused>;
   /**
+   * Saves the run's page as a PDF with its print styles and keeps it for the caller as `collect`
+   * keeps a download. Optional: a host without it refuses `files.pdf`.
+   */
+  readonly pdf?: (request: { readonly timeoutMs: number }) => Effect.Effect<FileObject, FileRefused>;
+  /**
    * The host's per-file cap in bytes (`FileLimits.fileBytes`), past which `files.fetch` stops
    * reading an answer, which `collect` then refuses as it refuses any download over the cap.
    * Optional: without it, `files.fetch` reads the whole answer first.
@@ -393,7 +400,8 @@ export interface ScriptFiles {
    * `timeoutMs` (30 s by default). An answer other than 2xx, a web page sent without `attachment`,
    * an address the page cannot read, or a file whose transfer was cut off or did not finish in time
    * throws an `OperationFailure` that says which; so does a file `collect` would refuse, and an
-   * answer over the host's per-file cap fails as soon as its bytes pass the cap.
+   * answer over the host's per-file cap fails as soon as its bytes pass the cap. The site's 403
+   * also carries its answer in the failure's `http`, with the transport `files.fetch`.
    */
   readonly fetch: (url: string, options?: { readonly timeoutMs?: number }) => Promise<FileObject>;
   /**
@@ -407,6 +415,16 @@ export interface ScriptFiles {
   readonly screenshot: (
     options?: ScreenshotTarget & { readonly timeoutMs?: number },
   ) => Promise<FileObject>;
+  /**
+   * Has the host save the page as a PDF with the page's print styles, as the browser's own print
+   * would, and returns it for the output as `collect` returns a download, named `page.pdf`. Use it
+   * for a document the site offers only to print: call it on the page the site's print button
+   * prints, without clicking that button. It waits up to `timeoutMs` (30 s by default). A page that
+   * already started its own print, which a browser may let no other print of that tab follow, and a
+   * PDF over the host's caps, which it names, throw an `OperationFailure`. Saving one sends nothing
+   * to the site. The bytes stay with the host.
+   */
+  readonly pdf: (options?: { readonly timeoutMs?: number }) => Promise<FileObject>;
 }
 
 /** Whether `value` is shaped like a `FileOutput`, the only shape an output file takes. */

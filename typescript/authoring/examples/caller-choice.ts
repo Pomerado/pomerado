@@ -16,8 +16,10 @@ const Booked = Schema.Union(
 
 // Observed contract: choosing a flight renders that flight's open seats and the account's saved
 // travelers; "Book" submits the checked choices and shows a confirmation with its reference. The
-// seats depend on the flight the caller chose, so they cannot be a published input: the script
-// asks for them once the page offers them. Adapt from site evidence.
+// seats depend on the flight the caller chose, so their options exist only once the page offers
+// them. A published tool also takes an optional input that answers each question ahead
+// (caller-input skill); this example leaves them out to show the questions alone. Adapt from site
+// evidence.
 export default defineOperation(
   {
     name: "book_flight_seat",

@@ -195,7 +195,7 @@ const screensCheck = async (step, options = {}) => {
   await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, where);
   for (const entry of screenSet.failing) {
     const located = screenLocator(entry, p);
-    if (located === undefined || (await located.filter({ visible: true }).count().catch(() => 0)) === 0) continue;
+    if (located === undefined || (await optionalScreenCheck(located.filter({ visible: true }), "count").catch(() => 0)) === 0) continue;
     screenRecord("failed", entry.handler.reason, entry.name, where, "its recognizer fails the step (" + entry.handler.reason + ")");
     throw screenFailure("screen_failed", '"' + entry.name + '" showed ' + where, { screen: entry.name, cause: entry.handler.reason });
   }

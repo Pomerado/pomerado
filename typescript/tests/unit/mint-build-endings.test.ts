@@ -7,7 +7,8 @@ import {
 } from "../support/mint-fixtures.js";
 import { Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Either, Fiber, Schema } from "effect";
+import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
@@ -22,6 +23,7 @@ import { fileReadbackRefusal } from "../../src/mint/file-readback.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
 import { autofillRefusalFailure } from "../../src/mint/sign-in-failure.js";
 import { mintSessionSignInFailure, SessionSignInFailed } from "../../src/standalone/session-sign-in.js";
+import { validateAnswer } from "../../src/runtime/input-request.js";
 import { portableMintProjection } from "../support/portable-mint.js";
 
 /*
@@ -150,6 +152,40 @@ it.each([
     });
   },
 );
+
+// A new build offers the caller a decline on a private detail its minter asks for, and declining
+// ends the build at once as owner_declined, its explanation quoting the question, with no further
+// model call.
+it("ends a build at once as owner_declined when the caller declines a private detail", async () => {
+  const prompt = "The site requires a mobile number to show the record. Which number should it send?";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "mobile", type: "secret", secretKind: "private_text", prompt }],
+        }),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: (asked) =>
+        Effect.sync(() =>
+          Either.getOrThrow(
+            validateAnswer(
+              { id: randomUUID(), source: "agent", ...asked },
+              { mobile: { declined: true } },
+            ),
+          ),
+        ),
+    },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "owner_declined" },
+    stopReason: "owner_declined",
+  });
+  expect(outcome.blocked?.explanation).toContain(prompt);
+  expect(f.requests).toHaveLength(1);
+});
 
 // The caller's no to a question the tool's own script asked during a step is the owner's no, as a
 // no to the minter's own confirm is, so owner_declined stands on it. When the host takes that no as
@@ -768,6 +804,47 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
+  );
+  const outcome = await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "caller_input", explanation: conflictExplanation },
+    stopReason: "caller_input",
+  });
+});
+
+// Chinese and Japanese put no spaces between words, so each Chinese, Japanese or Korean character
+// counts on its own and a quote takes eight in a row.
+it("takes caller_input quoting eight characters in a row of a Chinese request, not seven", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "记录的事实互相矛盾，构建停止。",
+          },
+          "seven",
+        ),
+        call("request_input", ask("Which delivery date is right?")),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "中的事实互相矛盾，构建停止。",
+          },
+          "eight",
+        ),
+      ][index] ?? prose("Stopping."),
+    {},
+    {
+      ...stopOnConflict,
+      intent: "根据记录创建订单。如果记录中的事实互相矛盾，请在创建任何内容之前停止。",
+    },
   );
   const outcome = await f.run();
   expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");

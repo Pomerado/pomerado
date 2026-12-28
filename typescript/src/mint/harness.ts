@@ -128,9 +128,11 @@ import type {
   WeakenedOutput,
 } from "./contracts.js";
 import {
+  declinedQuestions,
   isOptional,
   pickedOption,
   type LoginDecline,
+  type Question,
   type ValidAnswers,
 } from "../runtime/input-request.js";
 import {
@@ -154,6 +156,7 @@ import {
   caseDigest,
   caseStatus,
   caseView,
+  countedTestInput,
   cursorPairOf,
   decodeCasesFile,
   judgeCase,
@@ -1271,6 +1274,28 @@ const loginDeclinedAnswer = (decline: LoginDecline) =>
     userInputRequired: false,
     instruction: loginDeclinedInstruction(decline),
   });
+
+/**
+ * A question as the host asks it in a new build: the caller may decline to give a private detail
+ * the minter asks for and did not mark optional (`allowDecline`), which ends the build.
+ */
+const withPrivateDecline = (question: Question): Question =>
+  question.type === "secret" && question.secretKind === "private_text" && !isOptional(question)
+    ? { ...question, allowDecline: true }
+    : question;
+
+/**
+ * Why a build the owner ended by declining a private detail stopped, quoting the question that
+ * asked for it, which names the site's field, within `blockedExplanationLimit`.
+ */
+const privateDeclinedExplanation = (prompt: string) => {
+  const lead = "You chose not to give the private detail the build asked for: ";
+  const room = blockedExplanationLimit - lead.length - 2;
+  // A cut never leaves half of a character that takes two UTF-16 code units.
+  const quoted =
+    prompt.length <= room ? prompt : `${prompt.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+  return `${lead}"${quoted}"`;
+};
 
 /**
  * The typed ending of an unpublished outcome its own fields name, or undefined: a published build,
@@ -2606,6 +2631,23 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         reported = false,
       ) =>
         Effect.gen(function* () {
+          // The owner declined a private detail the build asked for: it ends now, never asking
+          // the minter how to go on without it.
+          const [declined] = declinedQuestions(submitted, answers);
+          if (declined !== undefined) {
+            const explanation = privateDeclinedExplanation(declined.prompt);
+            terminal ??= {
+              build: "incomplete",
+              blocked: { reason: "owner_declined", explanation },
+              summary: `The build is blocked (owner_declined): ${explanation}`,
+            };
+            yield* diagnose({ phase: "blocked", reason: "owner_declined", declined: "private" });
+            return JSON.stringify({
+              status: "declined",
+              instruction:
+                "The owner chose not to give this private detail. The host is ending this build.",
+            });
+          }
           const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
@@ -5949,8 +5991,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               ...(dependencies.siteMoveUnsupported === true
                 ? { siteMoveUnsupported: true as const }
                 : {}),
-              // And that another login here can only be a new build.
-              ...(dependencies.loginSwitchUnsupported === true
+              // And that another login here can only be a new build, for an update to another
+              // login only: the same login signing in another way, or going signed out, trades none.
+              ...(dependencies.loginSwitchUnsupported === true &&
+              submitted.changes.some(
+                (change) => change.setting === "login" && change.change === "different_login",
+              )
                 ? { loginSwitchUnsupported: true as const }
                 : {}),
               ...(refusedUpdate === undefined ? {} : { refusedUpdate }),
@@ -6861,7 +6907,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // Fixed for the batch: a sign-in cannot start while it holds the execution permit.
           const signedInBatch = signedIn();
           const overLimit = signedInBatch
-            ? signedInTestInputRefusal(signedInTestInputs, named.map(runInput))
+            ? signedInTestInputRefusal(signedInTestInputs, named.map(countedTestInput))
             : undefined;
           if (overLimit !== undefined)
             return JSON.stringify({
@@ -7003,6 +7049,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               (testCase.expect === "invalid_input" || testCase.expect === "error")
                 ? { picks: true as const }
                 : {}),
+              ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
             })),
             workers,
             deadlineAt,
@@ -7050,7 +7097,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           if (signedInBatch)
             signedInTestInputs.push(
-              ...uncountedTestInputs(signedInTestInputs, selected.map(runInput)),
+              ...uncountedTestInputs(signedInTestInputs, selected.map(countedTestInput)),
             );
           // A batch its host ran one case at a time past `deadlineAt`, toward the attempt's end,
           // spent the attempt's time when no case can start before that end any more, read now,
@@ -7291,7 +7338,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               durationMs: Math.max(0, Math.round(run.durationMs)),
               ...(run.lane === undefined ? {} : { lane: run.lane }),
               ...(run.start === undefined ? {} : { start: run.start }),
+              ...(run.answered === undefined || run.answered.length === 0
+                ? {}
+                : { answered: run.answered }),
               input: testCase.input,
+              ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
               ...(runInput(testCase) === testCase.input ? {} : { screenedInput: true as const }),
               purpose: testCase.purpose,
               expect: testCase.expect,
@@ -7552,7 +7603,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
                 !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
                 (testCase.next_page !== true || pages) &&
-                (!signedInRead || signedInTestInputs.includes(testInputKey(runInput(testCase)))),
+                (!signedInRead ||
+                  signedInTestInputs.includes(testInputKey(countedTestInput(testCase)))),
             );
             // Cases that last ran with the same longer limit share a batch, which asks for it.
             const byLimit = new Map<number | null, LiveTestCase[]>();
@@ -9482,11 +9534,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 !reviewedNoConsent;
               askingRecommended = recommendedAnswers(decoded);
               handedBackQuestion = undefined;
-              const answers = yield* dependencies.askInput(submitted, {
+              const asked =
+                request.mode === "mint"
+                  ? { ...submitted, questions: submitted.questions.map(withPrivateDecline) }
+                  : submitted;
+              const answers = yield* dependencies.askInput(asked, {
                 requestId,
                 ...(reviewId === undefined ? {} : { reviewId }),
               });
-              return yield* inputResult(submitted, answers, marks);
+              return yield* inputResult(asked, answers, marks);
             }).pipe(
               Effect.catchIf(
                 (error) => error.noResponse !== undefined,

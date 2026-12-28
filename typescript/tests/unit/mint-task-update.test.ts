@@ -1271,6 +1271,41 @@ it("shows Guardian that the host can't switch the build's login", async () => {
   expect(updates.applied).toEqual([]);
 });
 
+// The same login signing in another way, or the build going on signed out, trades no login, so
+// Guardian doesn't read the host's refusal to switch logins as a reason for a new build.
+it("shows Guardian that the host can't switch the login only for an update to another login", async () => {
+  const updates = updateHost(["allow", "allow"]);
+  const login = (change: "sign_in" | "signed_out", summary: string) => ({
+    summary,
+    changes: [{ setting: "login", change }],
+    confirmedBy: ["how"],
+    recommend: "update",
+  });
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "how", type: "text", prompt: "How should this build sign in?" }],
+        }),
+        call("mint_update", login("sign_in", "Sign the same login in on its username tab."), "tab"),
+        call("mint_update", login("signed_out", "Read the public view signed out."), "out"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      loginSwitchUnsupported: true,
+      askInput: answering([{ how: "the username tab, or the public view" }]),
+    },
+    { siteOrigin: site },
+  );
+  await f.run();
+  expect(updates.reviews.map((review) => review.update.changes)).toEqual([
+    [{ setting: "login", change: "sign_in" }],
+    [{ setting: "login", change: "signed_out" }],
+  ]);
+  for (const review of updates.reviews)
+    expect(review.update).not.toHaveProperty("loginSwitchUnsupported");
+});
+
 it("asks for the caller's confirmation before a change that widens what the build may do", async () => {
   const updates = updateHost(["allow"]);
   const f = await fixture(
