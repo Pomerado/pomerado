@@ -6530,10 +6530,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const known = liveTestSchemas.get(key);
           const schemas =
             known === undefined ? yield* Effect.either(host.schemas(entrypoint)) : Either.right(known);
-          if (Either.isLeft(schemas))
+          if (Either.isLeft(schemas)) {
+            if (schemas.left.code === "ReviewDenied" || schemas.left.code === "ReviewUnavailable")
+              return { reviewFailure: schemas.left };
             return {
               problem: `The host could not read ${entrypoint}'s input and output schemas offline, so it judged each result as a single record and can run no next page. Make the source import cleanly and declare both schemas, then run the cases again.`,
             };
+          }
           liveTestSchemas.set(key, schemas.right);
           const { input, output } = schemas.right;
           return {
@@ -6918,6 +6921,33 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               instruction: overLimit,
             });
           const shape = yield* liveTestShape(request.entrypoint, file.resultsList);
+          if (shape.reviewFailure !== undefined) {
+            const failure = shape.reviewFailure;
+            if (failure.code === "ReviewUnavailable")
+              return JSON.stringify({
+                kind: "host_live_tests",
+                status: "review_unavailable",
+                instruction: "Guardian could not review the draft's schemas. Nothing ran.",
+              });
+            if (rerun !== undefined)
+              return JSON.stringify({ kind: "host_live_tests", status: "review_denied" });
+            const reviewId = failure.review?.reviewId;
+            const rationale = yield* screenRationale(
+              failure.review?.rationale ?? "Guardian denied the schema read.",
+            );
+            yield* recordDenial({
+              review: "live_tests",
+              ...(reviewId === undefined ? {} : { reviewId }),
+              rationale,
+            });
+            return JSON.stringify({
+              kind: "host_live_tests",
+              status: "review_denied",
+              ...(reviewId === undefined ? {} : { reviewId }),
+              rationale,
+              instruction: "Guardian denied the draft's schema read. Fix what the rationale names, then run the cases again.",
+            });
+          }
           const cursor = "cursor" in shape ? shape.cursor : undefined;
           if (named.some((testCase) => testCase.next_page === true) && cursor === undefined)
             return JSON.stringify({
@@ -7464,14 +7494,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const read = yield* readCasesFile;
           const published = liveTestVersion(entrypoint);
           // The input schema each version publishes, which marks a retired input it rejects.
-          const inputSchemaOf = (path: string) =>
-            Effect.map(liveTestShape(path), (shape) =>
-              "inputSchema" in shape ? { inputSchema: shape.inputSchema } : {},
-            );
           const replacedOf = (version: LiveTestVersion) =>
             liveTestReplaced.filter(
               (record) => liveTestVersion(record.entrypoint) === version && counted(record),
             );
+          const inputSchemaOf = (path: string, version: LiveTestVersion) =>
+            recordsOf(version).size === 0 && replacedOf(version).length === 0
+              ? Effect.succeed({})
+              : Effect.map(liveTestShape(path), (shape) =>
+                  "inputSchema" in shape ? { inputSchema: shape.inputSchema } : {},
+                );
           const versions: LiveTestVersionResults[] = [
             {
               version: published,
@@ -7479,7 +7511,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               sourceDigest: yield* stepDigest(entrypoint),
               records: recordsOf(published),
               replaced: replacedOf(published),
-              ...(yield* inputSchemaOf(entrypoint)),
+              ...(yield* inputSchemaOf(entrypoint, published)),
             },
           ];
           if (published === "playwright" && !httpRuledOut) {
@@ -7506,7 +7538,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 sourceDigest: yield* stepDigest(httpEntrypoint),
                 records: recordsOf("http"),
                 replaced: replacedOf("http"),
-                ...(yield* inputSchemaOf(httpEntrypoint)),
+                ...(yield* inputSchemaOf(httpEntrypoint, "http")),
               });
           }
           // Whether the host's batch cap, not time, leaves no batch to run: once time ran out, the
@@ -7578,6 +7610,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const read = yield* readCasesFile;
           if (evidence === undefined || Either.isLeft(read)) return undefined;
           const file = read.right;
+          if (file.cases.length === 0) return undefined;
           const now = yield* Clock.currentTimeMillis;
           const attemptLeft = dependencies.deadline?.remainingMs() ?? Number.POSITIVE_INFINITY;
           const deadlineAt = Math.min(

@@ -9,7 +9,6 @@ import {
   type LiveTestOutcome,
 } from "../mint/live-tests.js";
 import { draftQuestionDeclarations } from "../mint/draft-questions.js";
-import { contractExtractionNote } from "../mint/review-context.js";
 import {
   InputRequestFailure,
   isProtectedQuestion,
@@ -114,7 +113,7 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
             sources: new Map(sources.map(([path, text]) => [`operation/${path}`, text])),
             input: {},
             currentExecution: { purpose: "contract", target: "pureFiles" },
-            note: contractExtractionNote,
+            note: "The host loads the module offline, including its top-level code, to read the declared input and output schemas. It does not call the operation or provide a browser.",
           },
           "not_sent",
         );

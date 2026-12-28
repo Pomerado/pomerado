@@ -53,17 +53,22 @@ const editorWorkspace = (
     editAction,
   );
 
-it("does not let authored files use the installed dependency directory name", async () => {
+it("reserves the installed runtime name without refusing other authored dependencies", async () => {
   const workspace = await portableJobSession({});
   cleanup.push(workspace.close);
   const modelWorkspace = editorWorkspace(workspace, (original) => original);
   const editor = modelWorkspace.createEditor?.();
   if (!editor) throw new Error("Expected a model editor");
-  const path = "src/Node_Modules/note.txt";
+  const path = "src/Node_Modules/Pomerado/note.txt";
   expect(await editor.createFile({ type: "create_file", path, diff: "+note\n" })).toMatchObject({
     status: "failed",
   });
   expect(await workspace.pathExists?.(path)).toBe(false);
+  expect(await editor.createFile({
+    type: "create_file",
+    path: "src/node_modules/sample/note.txt",
+    diff: "+note\n",
+  })).toMatchObject({ status: "completed" });
 });
 
 // The local host hands the mint the local workspace session itself, not a test wrapper.

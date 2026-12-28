@@ -1,5 +1,6 @@
 import { Effect } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as localOperation from "../../src/execution/local-operation.js";
 import { createLocalWorkspace } from "../../src/execution/local-workspace.js";
 import { MintFailure } from "../../src/mint/contracts.js";
 import { localLiveTests } from "../../src/standalone/mint-live-tests.js";
@@ -17,6 +18,7 @@ export default defineOperation(
 `;
 
 it("does not return schemas for a draft Guardian refused", async () => {
+  using run = vi.spyOn(localOperation, "runLocalOperation");
   const result = await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -32,6 +34,7 @@ it("does not return schemas for a draft Guardian refused", async () => {
     ),
   );
   expect(result).toMatchObject({ _tag: "Left", left: { code: "ReviewDenied" } });
+  expect(run).not.toHaveBeenCalled();
 });
 
 it("reads schemas from the source snapshot Guardian allowed", async () => {

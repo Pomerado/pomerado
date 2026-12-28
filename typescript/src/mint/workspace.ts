@@ -157,7 +157,7 @@ export const makeMintWorkspace = (
     const relative = relativeSourcePath(path);
     if (
       (!authoredPath.test(relative) && !/^(NOTES|MINT-SUMMARY)\.md$/.test(relative)) ||
-      relative.split("/").some((part) => part.toLowerCase() === "node_modules")
+      /(?:^|\/)node_modules\/pomerado(?:\/|$)/iu.test(relative)
     )
       throw new MintFailure({ code: "ScopeDenied" });
     return relative;

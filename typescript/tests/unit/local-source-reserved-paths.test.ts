@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { stageSources } from "../../src/execution/local-operation-stage.js";
 import { createLocalWorkspace } from "../../src/execution/local-workspace.js";
 
-it.each(["node_modules", "NODE_MODULES"])("reserves %s in authored subdirectories", async (segment) => {
+it.each(["node_modules/pomerado", "NODE_MODULES/POMERADO"])("reserves %s in authored subdirectories", async (segment) => {
   const entrypoint = "src/tool.mjs";
   const result = await Effect.runPromise(
     Effect.scoped(
