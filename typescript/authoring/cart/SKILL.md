@@ -138,7 +138,9 @@ Open the cart through the site's own cart link in its header or menu, and on to 
 when that link opens a preview panel, never a cart address written into the code: a site can serve more than one cart page, and only its own link opens the
 one the account uses. Return a notice the cart shows about the cart or a line, such as a quantity
 it adjusted, in the site's own words. Return whether each line is one-time or recurring where
-the page shows it.
+the page shows it. Return each threshold the cart shows, such as a store's order minimum, as its
+own entry with what it gates, the amount, how much more the cart needs and whether it blocks
+checkout.
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
 confirm the add or quantity change from the site's reply to the request that made it, as the

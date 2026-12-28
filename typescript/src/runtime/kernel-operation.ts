@@ -340,9 +340,9 @@ export interface KernelOperationContext<
   /**
    * The run's files: `place` puts a caller's file into a file input on the site, `collect` captures
    * a download the page starts, `collectAll` every download a trigger starts, `fetch` a file at an
-   * address the page can read and `screenshot` a picture of the page. The bytes stay with the host.
-   * A run without the host's file service, such as an offline run, throws `OperationFailure` on
-   * each.
+   * address the page can read, `screenshot` a picture of the page and `pdf` the page as a PDF. The
+   * bytes stay with the host. A run without the host's file service, such as an offline run, throws
+   * `OperationFailure` on each.
    */
   readonly files: ScriptFiles;
   readonly errors: typeof operationErrors;
@@ -362,14 +362,19 @@ export interface KernelOperation<Input, EncodedInput, Output, EncodedOutput> {
 
 const WaitResult = Schema.Struct({ cleared: Schema.Boolean, waitedMs: Schema.Number });
 
-/** The solver wait as one call on Kernel's page, polling the script's own readiness check. */
+/**
+ * The solver wait as one call on Kernel's page, polling the script's own readiness check. A host
+ * may hold a call's page actions back, as one does while it loads the site's start page first; the
+ * errors of held actions carry `Symbol.for("pomerado.callHeld")`, and the wait ends on one at once
+ * rather than checking again until its limit, so the host can answer the call held.
+ */
 const waitPastChallengeCode = (ready: string, limitMs: number) =>
   `const started = Date.now();
 const ready = async () => {
 ${ready}
 };
 while (true) {
-  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch {}
+  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch (error) { if (error?.[Symbol.for("pomerado.callHeld")] === true) throw error; }
   if (Date.now() - started >= ${limitMs}) return { cleared: false, waitedMs: Date.now() - started };
   await new Promise((resolve) => setTimeout(resolve, 250));
 }`;
@@ -587,6 +592,20 @@ const fileFailure = (error: unknown, afterCalls = false) => {
 };
 
 /**
+ * A failed screenshot or PDF of the page, as the script's failure: one over the caps is the host's
+ * limit, as a download's is, named for `what` it was; it sent nothing.
+ */
+const pageFileFailure = (error: unknown, what: string) => {
+  const overCap = error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
+  return overCap === undefined
+    ? fileFailure(error)
+    : new OperationFailure(overCap.replace("downloaded file", what), {
+        cause: error,
+        dispatch: "not_sent",
+      });
+};
+
+/**
  * A failed take of a trigger's downloads, by `files.collect` or `files.collectAll`: a download
  * over the host's caps fails with the cap's own wording, which a build's host reads as its file
  * cap; any other refusal as `fileFailure` after the trigger's calls.
@@ -616,7 +635,12 @@ async function fetchFileInPage(request: {
 }): Promise<
   | { readonly started: true }
   | { readonly failed: "unreachable" | "page" | "cut_off" | "timed_out" }
-  | { readonly failed: "status"; readonly status: number }
+  | {
+      readonly failed: "status";
+      readonly status: number;
+      readonly contentType: string;
+      readonly bytes: number;
+    }
 > {
   const signal = AbortSignal.timeout(request.timeoutMs);
   let response: Response;
@@ -632,7 +656,15 @@ async function fetchFileInPage(request: {
       return { failed: "unreachable" };
     }
   }
-  if (!response.ok) return { failed: "status", status: response.status };
+  if (!response.ok) {
+    const length = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+    return {
+      failed: "status",
+      status: response.status,
+      contentType: response.headers.get("content-type") ?? "",
+      bytes: Number.isSafeInteger(length) && length >= 0 ? length : 0,
+    };
+  }
   const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const disposition = response.headers.get("content-disposition") ?? "";
   if ((type === "text/html" || type === "application/xhtml+xml") && !/^\s*attachment/iu.test(disposition))
@@ -686,7 +718,12 @@ async function fetchFileInPage(request: {
 const FetchedInPage = Schema.Union(
   Schema.Struct({ started: Schema.Literal(true) }),
   Schema.Struct({ failed: Schema.Literal("unreachable", "page", "cut_off", "timed_out") }),
-  Schema.Struct({ failed: Schema.Literal("status"), status: Schema.Number }),
+  Schema.Struct({
+    failed: Schema.Literal("status"),
+    status: Schema.Number,
+    contentType: Schema.String,
+    bytes: Schema.Number,
+  }),
 );
 
 /** What a caller's script reads when `files.fetch` took no file from the address. */
@@ -865,7 +902,24 @@ const scriptFiles = (
           fetched.failed === "status"
             ? `files.fetch got HTTP ${fetched.status} from the address, not a file`
             : fetchFailureMessages[fetched.failed],
-          { dispatch: "unknown" },
+          {
+            dispatch: "unknown",
+            // The site's 403 to the file carries its answer as `readText`'s does, with the
+            // transport `files.fetch`, so a host can tell the site refused this file even
+            // when a script wraps the failure.
+            ...(fetched.failed === "status" && fetched.status === 403
+              ? {
+                  http: {
+                    class: "destination_status",
+                    request: { method: "GET", url: address.href },
+                    status: fetched.status,
+                    contentType: fetched.contentType,
+                    transport: "files.fetch",
+                    bytes: fetched.bytes,
+                  },
+                }
+              : {}),
+          },
         );
       }
       try {
@@ -898,15 +952,26 @@ const scriptFiles = (
           }),
         );
       } catch (error) {
-        // A picture over the caps is the host's limit, as a download's is; it sent nothing.
-        const overCap =
-          error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
-        if (overCap !== undefined)
-          throw new OperationFailure(overCap.replace("downloaded file", "screenshot"), {
-            cause: error,
-            dispatch: "not_sent",
-          });
-        throw fileFailure(error);
+        throw pageFileFailure(error, "screenshot");
+      }
+    },
+    pdf: async (pdfOptions) => {
+      const files = channel();
+      if (files.pdf === undefined)
+        throw new OperationFailure("This run's host saves no PDFs of the page", {
+          dispatch: "not_sent",
+        });
+      try {
+        return await settle(
+          files.pdf({
+            timeoutMs: Math.min(
+              pdfOptions?.timeoutMs ?? downloadWaitMs,
+              Math.max(0, options.deadline.remainingMs()),
+            ),
+          }),
+        );
+      } catch (error) {
+        throw pageFileFailure(error, "PDF of the page");
       }
     },
   };

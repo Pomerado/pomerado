@@ -21,8 +21,9 @@ class KernelCallStack extends Error {
 
 /**
  * What a site's answer was when code could not use it: the destination's own status or a body
- * that did not parse. `readText` and `readJson` attach it, so the agent's result says whether the
- * site answered and how, apart from a relay or provider failure.
+ * that did not parse. `readText` and `readJson` attach it, and `files.fetch` attaches the site's
+ * 403 with the transport `files.fetch`, so the agent's result says whether the site answered and
+ * how, apart from a relay or provider failure.
  */
 export interface HttpAnswerFailure {
   readonly class: "destination_status" | "parsing";

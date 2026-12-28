@@ -438,6 +438,8 @@ const pagerScanInPage = (rowElements, args) => {
     lists: named("list")?.length ?? 0,
     namedMissing,
     read,
+    // A row the query found that has left the page since: the page redrew its rows in between.
+    stale: rowElements.some((row) => !row.isConnected),
   };
 };
 `;
@@ -447,6 +449,9 @@ const pagerScanInPage = (rowElements, args) => {
  * itself.
  */
 const pagerCode = String.raw`
+// Playwright's own check of a locator, such as count(), past the look a call's optional screens take
+// before a tool's own (optionalScreens in waitCode).
+const pagerCheck = (locator, name) => (locator[name][Symbol.for("pomerado.optionalScreens.ownCheck")] ?? locator[name]).call(locator);
 // Reads a results summary: a range and its total ("Showing 1 to 25 of 312", "1–25 of 312"), a
 // count ("312 results", "Total 85 items"), a shown count ("Showing 20 of 57") or a page count
 // ("Page 2 of 10"). A total that is approximate ("about", "over", "more than", "1,000+", "many")
@@ -602,18 +607,26 @@ const listPager = (spec) => {
     signs: { all: waitLoadingSigns + ", " + waitLoadingClasses, signs: waitLoadingSigns },
   });
   // withRows: the same pass also reads the rows' fields, as read.
+  // A look whose rows the page redrew between Playwright's query and the scan's read judged rows
+  // no longer on the page, such as no list and so no controls: it is no look, and is taken again.
+  // The third such look in a row is judged as it reads.
   const look = async (withRows = false) => {
-    for (const [name, locator] of namedLocators)
-      await locator.evaluateAll((elements, [key, slot]) => {
-        (globalThis[Symbol.for(key)] ??= {})[slot] = elements;
-      }, [token, "named." + name]);
-    const seen = await spec.rows.evaluateAll(pagerScanInPage, {
-      token,
-      key: keySpec,
-      reach,
-      named: namedLocators.map(([name]) => name),
-      ...(withRows ? { read: rowsSpec() } : {}),
-    });
+    let seen;
+    for (let tries = 1; ; tries += 1) {
+      for (const [name, locator] of namedLocators)
+        await locator.evaluateAll((elements, [key, slot]) => {
+          (globalThis[Symbol.for(key)] ??= {})[slot] = elements;
+        }, [token, "named." + name]);
+      const { stale, ...scanned } = await spec.rows.evaluateAll(pagerScanInPage, {
+        token,
+        key: keySpec,
+        reach,
+        named: namedLocators.map(([name]) => name),
+        ...(withRows ? { read: rowsSpec() } : {}),
+      });
+      seen = scanned;
+      if (!stale || tries === 3) break;
+    }
     if (seen.reach !== null) reach = { ...reach, ...seen.reach };
     const result = { ...seen, url: page.url() };
     if (result.urlPage !== null && Number(result.urlPage.value) === 0) urlBase = 1;
@@ -648,7 +661,7 @@ const listPager = (spec) => {
       if (name === "numbers") return store.numbers?.find((entry) => entry.n === number)?.element ?? null;
       return store[name] ?? null;
     };
-    const anchor = (await spec.rows.count()) > 0 ? spec.rows.first() : spec.list;
+    const anchor = (await pagerCheck(spec.rows, "count")) > 0 ? spec.rows.first() : spec.list;
     const handle = anchor === undefined
       ? await page.evaluateHandle(reach, [token, slot, n ?? null])
       : await anchor.evaluateHandle((_, args) => {
@@ -679,7 +692,7 @@ const listPager = (spec) => {
   };
   const scrollStep = async () => {
     const element = await chosen("scroller").catch(() => null);
-    const last = (await spec.rows.count()) > 0 ? spec.rows.last() : undefined;
+    const last = (await pagerCheck(spec.rows, "count")) > 0 ? spec.rows.last() : undefined;
     await last?.scrollIntoViewIfNeeded({ timeout: waitLimits.action }).catch(() => undefined);
     if (element !== null) {
       await element.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));

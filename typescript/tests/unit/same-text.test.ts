@@ -578,6 +578,35 @@ it("reads a search query's echo with its quotation marks dropped, only with { qu
   expect(sameText('"desk lamp"', "desk", { query: true })).toBe(false);
 });
 
+it("reads letters split by periods in a search query's echo as the letters joined, only with { query: true }", () => {
+  for (const [shown, wanted] of [
+    ["RT Linen shirts", "R.T. Linen shirts"],
+    ["R.T. Linen shirts", "RT Linen shirts"],
+    ["abc kids", "A.B.C. Kids"],
+    ["R.T. Linen shirts", "R T Linen shirts"],
+  ] as const) {
+    expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(true);
+    expect(sameText(wanted, shown, { query: true }), `${wanted} | ${shown}`).toBe(true);
+  }
+  expect(sameText("RT Linen shirts", "R.T. Linen shirts")).toBe(false);
+});
+
+it("still tells a different search from a query's echo with letters split by periods", () => {
+  for (const [shown, wanted] of [
+    ["RK Linen shirts", "R.T. Linen shirts"],
+    ["R.T. Linen shirts", "R.T. Wool shirts"],
+    ["RT Linen shirts", "R T Linen shirts"],
+    ["RT Linen shirts", "R.T.S. Linen shirts"],
+    ["RK Linen shirts", "R.T.S.K. Linen shirts"],
+    ["R.T. Linen shirts", "Root Linen shirts"],
+    ["AB C1 shirts", "A.B.C1 shirts"],
+    ["ab.com", "a.b.com"],
+  ] as const) {
+    expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(false);
+    expect(sameText(wanted, shown, { query: true }), `${wanted} | ${shown}`).toBe(false);
+  }
+});
+
 it("embeds as self-contained source, so page code can use it", () => {
   const embedded = new Function(`return ${String(sameText)};`)() as typeof sameText;
   expect(embedded("St-Jean", "Saint Jean")).toBe(true);

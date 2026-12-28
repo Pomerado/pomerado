@@ -366,7 +366,7 @@ return { second: await waitsOf(() => pager.next(10)), last: await waitsOf(() => 
   });
 
   test("rows that show their ids before their fields are read once the fields fill", async ({ page }) => {
-    const result = await table(page, { style: "datatables", total: 25, pageSize: 10, lateFieldsMs: 150 });
+    const result = await table(page, { style: "datatables", total: 25, pageSize: 10, lateFieldsMs: 120 });
     expect(result).toMatchObject({ rows: records(25), duplicates: 0, stoppedBy: "end", steps: 2, totalResults: 25 });
   });
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Effect, Either } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,8 +7,10 @@ import {
 } from "../../src/guardian/execution-policy.js";
 import {
   type LiveTestOutcome,
+  type LiveTestRecord,
   batchReviewInput,
   caseDigest,
+  countedTestInput,
   cursorPairOf,
   decodeCasesFile,
   failingCasesRefusal,
@@ -21,6 +24,7 @@ import {
   signedInTestInputRefusal,
   testInputKey,
   uncountedTestInputs,
+  writtenInput,
 } from "../../src/mint/live-tests.js";
 
 // What the runner reads from a tool's schemas, and the verdicts, are pure and full of edge cases:
@@ -272,6 +276,90 @@ describe("judgeCase", () => {
     expect(verdict("rooms", ["1 Bed"])).toBe("pass");
   });
 
+  // Callers build sample requests from the fields' examples, so a tool that refuses one fails them.
+  it("fails a refusal of the input schema's own sample of examples", () => {
+    const inputSchema = {
+      $ref: "#/$defs/Input",
+      $defs: {
+        Input: {
+          type: "object",
+          properties: {
+            city: { type: "string", examples: ["Springfield"] },
+            cabin: { $ref: "#/$defs/Cabin" },
+            dates: { anyOf: [{ type: "array", items: { type: "string" }, examples: [["2030-01-02"]] }, { type: "null" }] },
+            tags: { type: "array", items: { type: "string", examples: ["quiet"] } },
+            note: { type: "string" },
+          },
+        },
+        Cabin: { type: "string", enum: ["economy", "first"], examples: ["economy"] },
+      },
+    };
+    const judged = (
+      input: Record<string, unknown>,
+      field: string | undefined,
+      expectation: "invalid_input" | "error" = "invalid_input",
+      kind?: string,
+    ) =>
+      judgeCase(
+        { expect: expectation, input },
+        {
+          id: "case",
+          outcome: {
+            status: "invalid_input",
+            ...(field === undefined ? {} : { field }),
+            available: [],
+            ...(kind === undefined ? {} : { kind }),
+          },
+          durationMs: 1,
+        },
+        undefined,
+        false,
+        inputSchema,
+      );
+    expect(judged({ city: "Springfield" }, "city").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "error").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "invalid_input", "closed").verdict).toBe("fail");
+    // Read through local references, a nullable branch and an array's items, compared as values.
+    expect(judged({ city: "Springfield", cabin: "economy" }, "cabin").verdict).toBe("fail");
+    expect(judged({ dates: ["2030-01-02"] }, "dates").verdict).toBe("fail");
+    expect(judged({ tags: ["quiet"] }, "tags").verdict).toBe("fail");
+    // Another value anywhere, which may be what the tool refused, or a refusal that names no field.
+    expect(judged({ city: "Ogdenville" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", cabin: "first" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", note: "late" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield" }, undefined).verdict).toBe("pass");
+    // The value the case ran is judged, not a masked view of it.
+    const masked = { expect: "invalid_input" as const, input: { city: "••••" }, [writtenInput]: { city: "Springfield" } };
+    expect(
+      judgeCase(
+        masked,
+        { id: "case", outcome: { status: "invalid_input", field: "city", available: [] }, durationMs: 1 },
+        undefined,
+        false,
+        inputSchema,
+      ).verdict,
+    ).toBe("fail");
+  });
+
+  // An empty list can be honest, so it still passes, with a detail the publication review checks.
+  it("marks a passing refusal that lists no choices for the field it names", () => {
+    const detail = (outcome: Omit<Extract<LiveTestOutcome, { status: "invalid_input" }>, "status">) => {
+      const judged = judgeCase(
+        { expect: "invalid_input" },
+        { id: "case", outcome: { status: "invalid_input", ...outcome }, durationMs: 1 },
+        undefined,
+      );
+      expect(judged.verdict).toBe("pass");
+      return judged.detail;
+    };
+    expect(detail({ field: "city", available: [] })).toBeDefined();
+    expect(detail({ field: "city", message: "Caller input error: no such city." })).toBeDefined();
+    // Choices listed, no field to list them for, or a refusal of another kind, as a cursor's.
+    expect(detail({ field: "city", available: ["Springfield"] })).toBeUndefined();
+    expect(detail({ available: [] })).toBeUndefined();
+    expect(detail({ field: "cursor", available: [], kind: "expired" })).toBeUndefined();
+  });
+
   // A caller who picks a refusal's choice sends it back: a tool that refuses it then, or throws,
   // breaks that caller's run.
   it("runs a refusal's closest choice again, and fails a case whose tool refuses it or throws", () => {
@@ -371,6 +459,20 @@ describe("caseDigest", () => {
     expect(caseDigest({ ...testCase, noMatch: true })).toBe(caseDigest(testCase));
     expect(caseDigest({ ...testCase, expect: "empty" })).not.toBe(caseDigest(testCase));
   });
+
+  // Answers change what runs, but a case without them keeps the digest it had before cases took
+  // answers, so its earlier result stands.
+  it("counts a case's answers only when it gives them", () => {
+    const testCase = { id: "a", purpose: "One.", input: { query: "lamp" }, expect: "result" as const };
+    const earlier = createHash("sha256")
+      .update(JSON.stringify([{ query: "lamp" }, "result", false]))
+      .digest("hex")
+      .slice(0, 16);
+    expect(caseDigest(testCase)).toBe(earlier);
+    const first = caseDigest({ ...testCase, answers: { season: "o1" } });
+    expect(first).not.toBe(earlier);
+    expect(caseDigest({ ...testCase, answers: { season: "o2" } })).not.toBe(first);
+  });
 });
 
 describe("decodeCasesFile", () => {
@@ -430,6 +532,15 @@ describe("the signed-in test input bound", () => {
       { query: "lamp", filters: combined.filters },
     ].map(testInputKey);
     expect(new Set(keys).size).toBe(4);
+  });
+
+  it("counts a case's input with its answers when it gives them", () => {
+    const testCase = { id: "a", purpose: "One.", input: combined, expect: "result" as const };
+    expect(testInputKey(countedTestInput(testCase))).toBe(testInputKey(combined));
+    const answered = [{ season: "o1" }, { season: "o2" }].map((answers) =>
+      countedTestInput({ ...testCase, answers }),
+    );
+    expect(uncountedTestInputs([testInputKey(combined)], answered)).toHaveLength(2);
   });
 
   it("counts an input named by several cases of one batch once", () => {
@@ -558,6 +669,60 @@ describe("liveTestsEvidence", () => {
     expect(leadOf(false, "invalid_input")).toMatchObject({
       clearedBy: { siteAnswer: "refusal", refusalStatuses: [400, 413, 414, 422] },
     });
+  });
+
+  // A deleted case's failure on one answer is excused only by a passing case that ran the same
+  // answers: one that ran another answer, or none, tested another branch.
+  it("matches a retired failure's answers to a passing case's", () => {
+    const branch = {
+      id: "second-season",
+      purpose: "The second season, as a caller who picks it.",
+      input: { query: "lamp" },
+      expect: "result" as const,
+    };
+    const failed = (answers: Readonly<Record<string, unknown>>) => ({
+      id: "old-second-season",
+      caseDigest: caseDigest({ ...branch, answers }),
+      sourceDigest: "earlier",
+      verdict: "fail" as const,
+      got: "TimeoutError",
+      durationMs: 1,
+      input: branch.input,
+      answers,
+      expect: "result" as const,
+    });
+    const retiredWith = (answers: Readonly<Record<string, unknown>> | undefined) => {
+      const testCase = answers === undefined ? branch : { ...branch, answers };
+      const passing = {
+        id: branch.id,
+        caseDigest: caseDigest(testCase),
+        sourceDigest: "published",
+        verdict: "pass" as const,
+        got: "results (2)",
+        durationMs: 1,
+      };
+      return liveTestsEvidence({
+        file: { cases: [testCase] },
+        versions: [
+          {
+            version: "playwright",
+            sourceDigest: "published",
+            records: new Map<string, LiveTestRecord>([
+              [branch.id, passing],
+              ["old-second-season", failed({ season: "o2" })],
+            ]),
+          },
+        ],
+      }).record.retired[0];
+    };
+    expect(retiredWith({ season: "o2" })).toMatchObject({
+      excusedBy: branch.id,
+      answers: { season: "o2" },
+    });
+    for (const other of [{ season: "o1" }, undefined]) {
+      expect(retiredWith(other)).not.toHaveProperty("excusedBy");
+      expect(retiredWith(other)).toMatchObject({ testRetired: true });
+    }
   });
 
   // A cases file the host could not read shows no case, so it retires no test.
