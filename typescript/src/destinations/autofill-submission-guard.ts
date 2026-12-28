@@ -28,9 +28,9 @@ import { isCardSlot } from "./payment-frames.js";
  *   each hold one character are one code, their values joined in field order, so a code split into
  *   one-character boxes is found whole and never one character at a time; a longer code field is a
  *   code of its own. Both ignore case, since a URL's host is lowercased as it is parsed.
- * - On a sign-in step's submit (`scriptSubmit`), a submission by GET whose action is a script that
+ * - On a sign-in step's submit (`scriptSubmit`), a submission whose action is a script that
  *   does nothing, or one of the React toolkit's placeholders, which only throw (`noOpScriptCode`),
- *   is not refused for its method: navigating to such an action puts no entry in an address and
+ *   is not refused for its method or destination origin: such an action puts no entry in an address and
  *   sends nothing. Any other script action is refused by GET as before, its action may still not
  *   carry a filled secret, and a card-fill step's submit has no such exception.
  * - A refused submit event is canceled. `form.submit()` fires no submit event, but its entry
@@ -130,13 +130,13 @@ export const submissionGuardCode = `(field, { key, call, actions, actionOrigins,
     // A sign-in's submission to a script that does nothing navigates to the script alone, with no
     // entry in it.
     const noOpScript = ${noOpScriptCode};
-    const refused = ({ method, action }, held) =>
-      method === "get" && held && !(guard.scriptSubmit && noOpScript(action, true))
-        ? "method"
-        : (method === "post" && held && !guard.actionOrigins.includes(originOf(action))) ||
-          (method !== "dialog" && inUrl(action))
-          ? "action"
-          : null;
+    const refused = ({ method, action }, held) => {
+      if (held && !(guard.scriptSubmit && noOpScript(action, true))) {
+        if (method === "get") return "method";
+        if (method === "post" && !guard.actionOrigins.includes(originOf(action))) return "action";
+      }
+      return method !== "dialog" && inUrl(action) ? "action" : null;
+    };
     const record = (changed, { method, action }) => {
       guard.refused = { changed, method, actionOrigin: originOf(action) };
     };

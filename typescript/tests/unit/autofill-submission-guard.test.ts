@@ -49,6 +49,7 @@ const arm = (
     submitInForm: false,
     submitGet: false,
     fieldGet: false,
+    scriptSubmit: true,
   });
   const form = Object.assign(Object.create(HTMLFormElement.prototype), {
     _method: "post",
@@ -76,6 +77,10 @@ it("refuses an action on another origin that carries a secret only another origi
 it("lets a guarded POST use a judged action origin", () => {
   const action = "https://account.example.test/continue";
   expect(arm([action], action)).toEqual({ prevented: false, refused: null });
+});
+
+it("does not block the page's own submission handler when the native action sends nothing", () => {
+  expect(arm([], "javascript:void(0)")).toEqual({ prevented: false, refused: null });
 });
 
 it("refuses a guarded POST whose effective action origin was not judged", () => {
