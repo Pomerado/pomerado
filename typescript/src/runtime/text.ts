@@ -1039,7 +1039,8 @@ export const matchState = (
       readonly available: readonly string[];
       readonly matches: readonly string[];
     } => {
-  const key = (text: string) => foldChoiceText(text).replace(/&/gu, " and ").replace(/[^\p{L}\p{N}]/gu, "");
+  // The ʻokina, as in Hawaiʻi, is a letter to Unicode, so it is dropped here as an apostrophe is.
+  const key = (text: string) => foldChoiceText(text).replace(/&/gu, " and ").replace(/[^\p{L}\p{N}]|\u02bb/gu, "");
   // A text's own key and, for a lone US state or Canadian province, its code's and names' keys: the
   // forms `spellingsOf` adds for a place and for nothing else.
   const names = (text: string) => {
