@@ -1212,6 +1212,16 @@ describe("the publication policy", () => {
     expect(guardianPublicationPolicy).toContain(`\n${publicationLiveTestsPolicy}\n`);
   });
 
+  // Every live case passes on any non-empty output, so the example's values against the captures
+  // are the only check that a returned value is right. Judged by its code alone, a field read from
+  // each record's own element passed while every record held the wrong value.
+  it("judges an output field by the example's values against the captures", () => {
+    expect(guardianPublicationPolicy).not.toContain("not only by the example's values");
+    expect(guardianPublicationPolicy).toContain(
+      "Judge an output field by the example's values against the captures and by the code that fills it:",
+    );
+  });
+
   // One case that uses an input covers it, so the review asks for no case per option value.
   // Hosts with their own publication policy get it with the live tests.
   it("counts an input as tested by one case that uses it, not one per value", () => {
@@ -1513,6 +1523,21 @@ describe("the publication policy", () => {
       "The fix is pickValue or pickValues, with their options for the site's quirks, such as query, answered, committed, commit or blur; for an address, pickup or drop-off value the caller typed, it is pickerTypeAddress and pickerAddressRows in one call, matchAddressRows in the script, then pickerMatchAddress in the next call, clicking the row it returns.",
     );
     expect(guardianPublicationPolicy).toContain(publicationOutputPolicy);
+  });
+
+  // A product page's price, stock and delivery can differ by place, and a read that can't be told
+  // the caller's place reads them for whatever place the site picked for its browser. A repair runs
+  // while a caller waits, so there it is only a note, never a denial over a place input unrelated
+  // to what broke.
+  it("finds a read of a price, stock or delivery the site sets by place with no input for that place, noting it only in a repair", () => {
+    expect(
+      publicationOutputPolicy.slice(
+        publicationOutputPolicy.indexOf("Unapplied input:"),
+        publicationOutputPolicy.indexOf("Applied without readback:"),
+      ),
+    ).toContain(
+      "So is a read that returns a price, stock or delivery the captures show the site setting by a place a visitor can set, such as a ZIP, postcode or store the page shows, with no input for that place. A place fixed by the record the read opens, such as an order's ship-to address, is not one a visitor can set. In a repair, note a read with no input for a place a visitor can set in the rationale only, never as a finding.",
+    );
   });
 
   // Matching a record by today's date, or turning the site's "Tomorrow" into a date, picks the

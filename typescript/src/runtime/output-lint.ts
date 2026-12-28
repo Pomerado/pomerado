@@ -10,7 +10,8 @@
  * repeated entries, records or item IDs, very long strings, text read in the wrong character set,
  * one field restating its siblings (a whole card's text), a date or timestamp not in the form its
  * field declares, a timestamp with no offset or a clock time in a record that names no zone, and
- * one value written in two letter cases in one list. Every finding is a lead,
+ * one value written in two letter cases in one list, and a `*_label` or `*_text` field that shows a
+ * number while the number fields named for it are null. Every finding is a lead,
  * never a verdict: when a flagged value is correct as returned, such as code on a tool that
  * returns code or page text that only resembles code, the minter names its path and check with
  * the reason as an override, and the reviewer sees both.
@@ -40,6 +41,7 @@ export const outputChecks = [
   "empty_field",
   "format_mismatch",
   "case_variant",
+  "unread_number",
   "cut_choices",
   "loose_text",
   "looser_than_input",
@@ -797,6 +799,33 @@ const endsWithExpandPhrase = (text: string) => {
   return match !== null && /\S/u.test(tail.slice(0, match.index));
 };
 
+const numberTypes: ReadonlySet<unknown> = new Set(["number", "integer"]);
+
+/**
+ * The `*_label` and `*_text` fields of one record that show a number while every number field
+ * named for them, the label's name less `_label` or `_text`, alone or followed by `_` and more, is
+ * null in the record: a sign the read never took the number from the label's text.
+ */
+const unreadNumbers = (
+  record: Json,
+  node: Json | undefined,
+  schema: ReturnType<typeof schemaResolver>,
+) =>
+  Object.entries(record).flatMap(([key, label]) => {
+    const stem = /^(.+)_(?:label|text)$/u.exec(key)?.[1];
+    if (stem === undefined || typeof label !== "string" || !/\p{Nd}/u.test(label)) return [];
+    const numbers = Object.keys(record).filter(
+      (other) =>
+        (other === stem || other.startsWith(`${stem}_`)) &&
+        schema
+          .branches(schema.property(node, other))
+          .some((branch) => [branch["type"]].flat().some((type) => numberTypes.has(type))),
+    );
+    return numbers.length > 0 && numbers.every((other) => record[other] === null)
+      ? [[key, label] as const]
+      : [];
+  });
+
 /**
  * Every finding in `output`. Paths fold array positions to `[]`, so one finding covers a field in
  * every record. Field checks (constant, empty, duplicate records, whole-card text) need a list of
@@ -1083,6 +1112,8 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
         (child) =>
           typeof child === "string" && (isoDateTime.test(child) || zonelessDateTime.test(child)),
       );
+      for (const [key, label] of unreadNumbers(value, node, schema))
+        flag(fieldPath(path, key), "unread_number", label);
       for (const [key, child] of Object.entries(value))
         visit(
           child,
@@ -1610,6 +1641,8 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
     "is not in the form its field declares: a format date that is not YYYY-MM-DD, such as a timestamp or the site's own wording, a format date-time that is not ISO 8601 with an offset, a value in another notation than its description names (YYYY-MM-DD, ISO 8601 or ISO 4217), a currency field that is not a three-letter ISO 4217 code, or a timestamp with no offset, or a clock time such as 7:45 PM, alone or within the text of a field about a time such as \"Arrives 8:11-8:26 PM\", or 19:45 in a field named for a time of day, in a record that names no time_zone (a duration such as cook_time 1:30 is not one)",
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
+  unread_number:
+    "holds a number while the same record's number fields whose names begin with its own name less _label or _text are null, so that number's read may have failed",
   cut_choices:
     "lists exactly 50 choices, or 20 or more in A to Z order that stop before N, so it may be only part of the site's list, such as its first page: read the whole list before refusing a value",
   looser_than_input:
@@ -1637,5 +1670,5 @@ export const outputChecksNotice = (findings: readonly OutputFinding[]) =>
           meaning: outputCheckMeaning[finding.check],
         })),
         instruction:
-          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format, optional_field, empty_field, fixed_field and a true or false field's constant_field or a number's 0 until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. required_item_field names a list item's field a site might not show on every item: make it nullable and keep an item that lacks it (core skill, list items). optional_field names a top-level field the output may leave out: declare it required, and nullable where the page may not show it. The publication reviewer reads every finding and every override with its reason.",
+          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format, optional_field, empty_field, fixed_field, unread_number and a true or false field's constant_field or a number's 0 until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. required_item_field names a list item's field a site might not show on every item: make it nullable and keep an item that lacks it (core skill, list items). optional_field names a top-level field the output may leave out: declare it required, and nullable where the page may not show it. The publication reviewer reads every finding and every override with its reason.",
       };

@@ -120,7 +120,7 @@ describe("public content scan file names", () => {
     ["config/.env.local", "env-file"],
     [".env.production", "env-file"],
     [".envrc", "env-file"],
-    ["deploy/prod.env", "env-file"],
+    ["settings/prod.env", "env-file"],
     ["id_ed25519", "private-key-file"],
     ["home/.ssh/id_rsa", "private-key-file"],
     ["certs/server.pem", "private-key-file"],
