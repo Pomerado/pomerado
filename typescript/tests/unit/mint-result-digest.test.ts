@@ -256,7 +256,7 @@ it("never returns more than the hard cap for a 12 MB result without a save hook"
 });
 
 it("masks what screening masks in both the digest and the saved file", async () => {
-  const canary = "synthetic-credential-canary-0123456789";
+  const canary = "synthetic-masked-value-0123456789";
   const observations = {
     output: { items: rows(400), token: canary },
     stderr: `Error: request refused for ${canary}`,
