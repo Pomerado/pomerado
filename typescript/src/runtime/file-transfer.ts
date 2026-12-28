@@ -26,6 +26,7 @@ import {
   type FileChannel,
   type FileLimits,
   type FileObject,
+  type FilePlacementStage,
   type FileRefusalReason,
   type PlacedFile,
 } from "./files.js";
@@ -187,6 +188,8 @@ export interface RunFiles extends FileChannel {
 
 /** A refusal before any page call: nothing reached the page. */
 const refuse = (reason: FileRefusalReason) => Effect.fail(new FileRefused({ reason }));
+/** The host's own fault at `stage` of placing a file. */
+const placeFault = (stage: FilePlacementStage) => new FileRefused({ reason: "unavailable", stage });
 
 /**
  * Why a file breaks the limits its site states, else undefined: more bytes than `maxBytes` is
@@ -550,7 +553,7 @@ export const makeRunFiles = (options: {
         if (siteOrigin === undefined) return yield* refuse("other_site");
         const source = yield* options.hook
           .open(resolved)
-          .pipe(Effect.mapError(() => new FileRefused({ reason: "unavailable" })));
+          .pipe(Effect.mapError(() => placeFault("open")));
         // The site's own limits, when the script names them, refuse the file before a byte is read.
         const outside = siteFileRefusal(
           {
@@ -562,19 +565,17 @@ export const makeRunFiles = (options: {
         if (outside !== undefined) return yield* refuse(outside);
         if (source.size > limits.fileBytes) return yield* refuse("too_large");
         if (!(yield* fits(source.size))) return yield* refuse("run_limit");
-        const bytes = yield* source.read.pipe(
-          Effect.mapError(() => new FileRefused({ reason: "unavailable" })),
-        );
-        if (bytes.byteLength !== source.size) return yield* refuse("unavailable");
+        const bytes = yield* source.read.pipe(Effect.mapError(() => placeFault("read")));
+        if (bytes.byteLength !== source.size) return yield* Effect.fail(placeFault("read"));
         const name = safeName(source.name, "file");
         if (isProgram(bytes, name)) return yield* refuse("executable");
         if (!bytesMatchType(bytes, source.media_type)) return yield* refuse("type_mismatch");
         const path = yield* options.hook
           .writeToBrowser({ name, bytes })
-          .pipe(Effect.mapError(() => new FileRefused({ reason: "unavailable" })));
+          .pipe(Effect.mapError(() => placeFault("copy")));
         // From here the page call may set the input, so a failure may have started an upload.
-        const sent = (reason: FileRefusalReason, detail: string) =>
-          Effect.fail(new FileRefused({ reason, dispatched: true, detail }));
+        const sent = (stage: "set" | "check", detail: string) =>
+          Effect.fail(new FileRefused({ reason: "unavailable", stage, dispatched: true, detail }));
         const placement = yield* run(
           placeCode({
             field,
@@ -588,7 +589,7 @@ export const makeRunFiles = (options: {
           timeoutSec * 2 + 5,
         ).pipe(
           Effect.flatMap(Schema.decodeUnknown(Placement)),
-          Effect.catchAll(() => sent("unavailable", "The page call that sets the input failed.")),
+          Effect.catchAll(() => sent("set", "The page call that sets the input failed.")),
         );
         // A check that failed in the page refused before the input was set.
         if ("refused" in placement) return yield* refuse(placement.refused);
@@ -597,7 +598,7 @@ export const makeRunFiles = (options: {
         // The input's change event saw the file even when the page then took it and emptied it.
         if (!lists(placement.chosen) && !lists(placement.seen))
           return yield* sent(
-            "unavailable",
+            "check",
             placement.chosen.length === 0
               ? "The input held no file once set."
               : "The input held other files once set.",

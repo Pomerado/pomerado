@@ -183,15 +183,26 @@ export const FileRefusalReason = Schema.Literal(
 export type FileRefusalReason = typeof FileRefusalReason.Type;
 
 /**
+ * Where placing a file failed as the host's own fault (`unavailable`): opening the stored file
+ * (`open`), reading its bytes (`read`), copying it to the browser's machine (`copy`), the page call
+ * that sets the input (`set`), or the check that the input then held it (`check`). Only `set` and
+ * `check` reached the page.
+ */
+export const FilePlacementStage = Schema.Literal("open", "read", "copy", "set", "check");
+export type FilePlacementStage = typeof FilePlacementStage.Type;
+
+/**
  * The host refused a file. `dispatched` is set when the refusal came after the host set the file
  * input, or may have, so an upload may have started; every other refusal reached no page.
  * `detail` says what the host found, such as the type a download claimed and what its bytes are,
- * never the file's contents.
+ * never the file's contents. `stage` names where an `unavailable` placement failed; a refusal
+ * without it says nothing of where, so it may have reached the page.
  */
 export class FileRefused extends Data.TaggedError("FileRefused")<{
   readonly reason: FileRefusalReason;
   readonly dispatched?: true;
   readonly detail?: string;
+  readonly stage?: FilePlacementStage;
 }> {
   override get message() {
     const refused = `The host refused the file: ${this.reason}`;
