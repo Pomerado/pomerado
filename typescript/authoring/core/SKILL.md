@@ -93,10 +93,8 @@ answers `{ success, result, error, stderr }`. Throw
   empty for another caller: name the site's empty message as an answer even when the list had rows
   while you built the tool. Opening a record by its identifier or URL
   can also answer with a removed or not-found page, or an exact lookup of its key with an empty
-  result: name it, and throw `InvalidInput` with `field` and what the page shows, before any
-  commit mark, never a readiness timeout; in a read over several identifiers, list it as missing
-  instead ("Partial results"); below says when it starts "Caller input error:". The waits paragraph below shows how to
-  paste `waitCode` and call it.
+  result: name it, and return it as the caller-input skill says, not a readiness timeout. The
+  waits paragraph below shows how to paste `waitCode` and call it.
 - For a search step, wait for either the site's results or its own no-match state, and return the
   site's no-match answer with its message rather than waiting on results that may never appear.
   When the search looks up something in the signed-in account, check the account's own list before
@@ -702,7 +700,7 @@ failure: a block, a challenge, the site's rate limit and a caller's value the si
 not apply still end the call, as the rules above say, so tell a block from the record's own
 failure before listing it, as "An answer that lacks the data" says. In a call over several
 identifiers, list one the site's own answer refuses, removes or does not find as missing, and
-throw `InvalidInput` only when none was found. A part that holds a needed value makes its record
+throw `InvalidInput` only when the site refused every one. A part that holds a needed value makes its record
 missing, apart from a list's item (List items, below). List each missing record or part apart from the ones returned, in the output's top-level
 `missing` array: each entry's `key` is the record's identifier, its `part` names the part when
 only a part is missing, its `cause` is `site` only for the site's own answer about that record or

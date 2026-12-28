@@ -87,8 +87,8 @@ size from its own fields, without page decoration such as ratings or badges.
 Prefer opening a product by its ID at the site's own page for that ID over the site's search,
 which can hide an item that is out of stock. A product identifier the site has no page for opens
 its not-found page or a search: name that page, and a search that lists no product with that
-identifier, among the answers of every wait on the product page, and refuse with `InvalidInput`
-and the site's words, `field` that input, before any commit mark (the core skill).
+identifier, among the answers of every wait on the product page, and return it as the
+caller-input skill says, before any commit mark.
 
 An item's options often come in groups whose option labels repeat, such as "None" or "Less"
 under both a sweetness group and an ice group. Match the caller's value against a group's choices
