@@ -1209,15 +1209,15 @@ it("has an add-to-cart tool take every option, read back the version and keep no
 /*
  * Cart tools given a product the site had no page for waited on the product page for an add
  * control, and timed out on the site's not-found page. The cart skill has every wait on the
- * product page name that page and refuse with the site's words.
+ * product page name that page and return the site's answer as the caller-input skill says.
  */
-it("has a cart tool refuse a product the site has no page for", async () => {
+it("has a cart tool answer at once for a product the site has no page for", async () => {
   const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
     /\s+/g,
     " ",
   );
   expect(cart).toContain(
-    "A product identifier the site has no page for opens its not-found page or a search: name that page, and a search that lists no product with that identifier, among the answers of every wait on the product page, and refuse with `InvalidInput` and the site's words, `field` that input, before any commit mark (the core skill).",
+    "A product identifier the site has no page for opens its not-found page or a search: name that page, and a search that lists no product with that identifier, among the answers of every wait on the product page, and return it as the caller-input skill says, before any commit mark.",
   );
 });
 

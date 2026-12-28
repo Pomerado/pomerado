@@ -41,10 +41,8 @@ separately are both applied as given, even when they're far apart.
    When the refusal is obvious, start the message with "Caller input error:" so the caller gets
    it. It is obvious when the input alone breaks a rule of the task, as above, checked
    before any site action. It is also obvious when the page itself refuses the value in its own
-   words, which the message quotes, or when the site's own lookup of a record's own key, such as
-   an order, ticket or item number, or the site's own link to that record, shows the site's
-   not-found or empty result. It is also obvious when the form marks an upload required and the
-   tool's input for that upload holds no file, checked before filling anything. Never use that
+   words, which the message quotes. It is also obvious when the form marks an upload required and
+   the tool's input for that upload holds no file, checked before filling anything. Never use that
    start for a breakage, which goes to repair: a URL the tool built itself, a page whose layout or
    controls the tool no longer finds, or a lookup, slider or list that hadn't loaded. Nor when a
    suggestion list or picker offered nothing, or a write finds a day disabled without the page
@@ -151,13 +149,12 @@ separately are both applied as given, even when they're far apart.
      `InvalidInput` or `InputNotApplied` to make it look untouched (writes skill).
    - A control the site has but the tool could not find, open or read, or a page that changed:
      `OperationFailure`, never `InvalidInput` or `InputNotApplied`.
-   - Prefer a fast refusal for an item the site has no record of. A tool that takes an item's
-     id, key or URL, such as a product, listing, stock or order number, treats the site's own
-     not-found or no-results page for that value as `InvalidInput`, with `field` that input and
-     the site's words quoted in the message, before any commit mark; in a read over several
-     identifiers, list it as missing instead (core skill, Partial results). It never throws another
-     error for that page and never waits out a timeout for controls the page won't show. This
-     holds for signed-in tools and writes too.
+   - When the site answers that it has no such item for an id, key or URL in a form the tool
+     accepts, prefer returning that answer as a declared refusal with `reason` `not_found` and
+     `site_message` over `InvalidInput`, before any commit mark (writes skill); in a read over
+     several identifiers, list it as missing instead (core skill, Partial results). Wait for that
+     answer beside the item's page, so the run ends on it rather than on a timeout. This holds for
+     signed-in tools and writes too.
 
    **Choices the site offers.** Whenever the site offers a set of choices for something the
    caller specified, of any kind, such as a store, region, category, variant or filter value,
