@@ -6747,8 +6747,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         };
       });
       /**
-       * Each case Guardian denied in a live test batch, by version and case digest: the host's own
-       * reruns never send it again until the case changes or a later batch Guardian allows runs it.
+       * Each case Guardian denied in a live test batch, by version and the digest of the case as
+       * sent (`deniedCaseKey`): the host's own reruns never send it again until the case changes or
+       * a later batch Guardian allows runs it.
        */
       const deniedLiveTestCases = new Set<string>();
       /** Each case the host ran again by itself (`retriesFailure`), by version, case and source. */
@@ -6761,8 +6762,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         string,
         { readonly record: LiveTestRecord; readonly output: unknown; readonly pageOne: unknown }
       >();
-      const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase) =>
-        `${liveTestVersion(entrypoint)}\n${caseDigest(testCase)}`;
+      /**
+       * A case's key by version and its digest as a batch sends it: a signed-in batch carries no
+       * country (`LiveTestBatchCase.country`), so a change of its country alone is no change there.
+       */
+      const deniedCaseKey = (entrypoint: string, testCase: LiveTestCase, signedIn: boolean) => {
+        const { country: _country, ...sent } = testCase;
+        return `${liveTestVersion(entrypoint)}\n${caseDigest(signedIn ? sent : testCase)}`;
+      };
+      /**
+       * The keys that hold a case back: on a signed-in read, a denial of it as sent there or as a
+       * batch signed out sent it, with its country; else the latter.
+       */
+      const deniedCaseKeys = (entrypoint: string, testCase: LiveTestCase, signedIn: boolean) =>
+        signedIn
+          ? [deniedCaseKey(entrypoint, testCase, true), deniedCaseKey(entrypoint, testCase, false)]
+          : [deniedCaseKey(entrypoint, testCase, false)];
       /**
        * Whether a batch ending at `deadlineAt` has time for one case on `host`, as long as one case
        * may take there (`LiveTestHost.caseTimeoutMs`). A host that caps its batches raises that
@@ -7072,7 +7087,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           if (result.status === "review_denied") {
             // A case Guardian denied as written is not sent to it again until the case changes.
             for (const testCase of selected)
-              deniedLiveTestCases.add(deniedCaseKey(request.entrypoint, testCase));
+              deniedLiveTestCases.add(deniedCaseKey(request.entrypoint, testCase, signedInBatch));
             if (rerun !== undefined)
               return JSON.stringify({ kind: "host_live_tests", status: "review_denied" });
             const rationale = yield* screenRationale(result.rationale);
@@ -7092,7 +7107,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           }
           // Guardian allowed these cases as written, so a denial of them before stands no longer.
           for (const testCase of selected)
-            deniedLiveTestCases.delete(deniedCaseKey(request.entrypoint, testCase));
+            for (const key of deniedCaseKeys(request.entrypoint, testCase, signedInBatch))
+              deniedLiveTestCases.delete(key);
           // The batch Guardian allowed ran, so a correctable denial before it stands no longer.
           if (rerun === undefined) {
             readStepDenied = false;
@@ -7407,11 +7423,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               !blockedBatch &&
               sourceDigest === digest &&
               judged.verdict === "fail" &&
-              !hostRetriedCases.has(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`) &&
+              !hostRetriedCases.has(
+                `${deniedCaseKey(request.entrypoint, testCase, signedInBatch)}\n${digest}`,
+              ) &&
               host.retriesFailure?.({ input: runInput(testCase) }) === true,
           );
           for (const { testCase } of retried)
-            hostRetriedCases.add(`${deniedCaseKey(request.entrypoint, testCase)}\n${digest}`);
+            hostRetriedCases.add(
+              `${deniedCaseKey(request.entrypoint, testCase, signedInBatch)}\n${digest}`,
+            );
           if (retried.length > 0)
             yield* Effect.ignore(
               runLiveTests(
@@ -7605,7 +7625,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             const unsettled = file.cases.filter(
               (testCase) =>
                 (statusOf(testCase.id) === "stale" || statusOf(testCase.id) === "not_run") &&
-                !deniedLiveTestCases.has(deniedCaseKey(versionEntrypoint, testCase)) &&
+                !deniedCaseKeys(versionEntrypoint, testCase, signedInRead).some((key) =>
+                  deniedLiveTestCases.has(key),
+                ) &&
                 (testCase.next_page !== true || pages) &&
                 (!signedInRead ||
                   signedInTestInputs.includes(testInputKey(countedTestInput(testCase)))),
