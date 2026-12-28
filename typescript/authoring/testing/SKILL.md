@@ -171,8 +171,8 @@ little time. Root some cases in the inputs and some in your own code, as below. 
   apply, never another throw. Skip it for an input that takes a person's or account's name,
   number or code. For one that takes a record's own key, such as an order or ticket number, use
   one made-up key in the site's own format, with a serial past any the site lists, and expect
-  `empty` when the tool returns a list, else `result` (caller-input skill). For a read with no
-  results list whose answer is a count or total, the
+  `empty` when the tool returns a list, else `result` with `noMatch: true` (caller-input skill).
+  For a read with no results list whose answer is a count or total, the
   no-results case expects `result`, sets `noMatch: true` and returns the count or total as 0:
   prefer an input the site matches nothing for, and name in its `purpose` the capture where the
   site applied that input and showed zero. Without a no-results answer, move on: it needs no
