@@ -16,17 +16,27 @@ const site = "https://site.example.test";
 const login = { username: "owner@site.example.test", password: "synthetic-password" };
 test.describe.configure({ timeout: 60_000 });
 
-/** The page: its Continue, by `id`, drawn `lateMs` after the box takes its first input. */
-const signInPage = (id: string, lateMs: number, more = "") => `<main><form id="form" method="post" action="/session">
+/**
+ * The page: its Continue, by `id`, drawn `lateMs` after the box takes its first input, `more` in its
+ * form and `button` the control drawn. It posts the email itself `pingMs` after its last input, if given.
+ */
+const signInPage = (
+  id: string,
+  lateMs: number,
+  { more = "", button = `<button id="${id}">Continue</button>`, pingMs }: { more?: string; button?: string; pingMs?: number } = {},
+) => `<main><form id="form" method="post" action="/session">
 <input id="email" name="email" type="email" aria-label="Email">${more}</form></main>
 <script>
 window.sends = [];
 const form = document.getElementById("form");
 let drawn = false;
+let ping;
 document.getElementById("email").addEventListener("input", () => {
+  ${pingMs === undefined ? "" : `clearTimeout(ping);
+  ping = setTimeout(() => fetch("/api/look-up", { method: "POST", body: JSON.stringify({ email: document.getElementById("email").value }) }), ${pingMs});`}
   if (drawn) return;
   drawn = true;
-  setTimeout(() => form.insertAdjacentHTML("beforeend", '<button id="${id}">Continue</button>'), ${lateMs});
+  setTimeout(() => form.insertAdjacentHTML("beforeend", '${button}'), ${lateMs});
 });
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -37,8 +47,11 @@ form.addEventListener("submit", (event) => {
 
 class TestFailure extends Data.TaggedError("TestFailure")<{ readonly code: string }> {}
 
-/** Replays the box recorded with no submit and, after it, the same box with `#continue`. */
-const run = async (page: Page, html: string) => {
+/**
+ * Replays the box recorded with no submit and, after it, the same box with `#continue`; `submits`
+ * for a page whose form shows a submit all along, recorded so.
+ */
+const run = async (page: Page, html: string, submits = false) => {
   await page.route(`${site}/**`, (route) => route.fulfill({ contentType: "text/html", body: html }));
   const browser = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
@@ -46,21 +59,27 @@ const run = async (page: Page, html: string) => {
   const alone = {
     top: site,
     boxes: [{ frame: site, kind: "identifier" as const, takes: "email" as const }],
-    submit: false,
+    submit: submits,
   };
   const step = { page: `${site}/sign-in`, fields: [{ selector: "#email", accepts: ["email" as const] }] };
   const recorded = appendSignInStates(signInStatesOf({}, []), {
     states: [
       { fingerprint: alone, step },
-      { fingerprint: { ...alone, submit: true }, step: { ...step, submit: "#continue" } },
+      ...(submits ? [] : [{ fingerprint: { ...alone, submit: true }, step: { ...step, submit: "#continue" } }]),
     ],
     signedIn: { selector: "#account" },
   });
   if ("refused" in recorded) throw new Error(recorded.refused);
+  const requests: { readonly at: number; readonly body: string }[] = [];
+  page.on("request", (request) => requests.push({ at: Date.now(), body: request.postData() ?? "" }));
+  const codeSent = (typed: { readonly since: number; readonly code: string }) =>
+    Effect.succeed(requests.some(({ at, body }) => at >= typed.since && body.includes(JSON.stringify(typed.code))));
   const failed = (code: string) => () => new TestFailure({ code });
   const hooks: AutofillHooks<TestFailure> = {
     inspect: signIn.inspect,
     fill: (input) => signIn.fill({ ...input, values: typedValues(input.step, input.values) }),
+    checksCodeSent: true,
+    codeSent,
     ...(signIn.resubmit === undefined ? {} : { resubmit: signIn.resubmit }),
     check: (indicator, screens, challengeScreens) => signIn.confirm(indicator, screens, challengeScreens ?? screens),
     confirm: (indicator, _identifiers, screens, challengeScreens) =>
@@ -108,10 +127,35 @@ test("Enter sends an identifier whose new Continue the recording doesn't know", 
   expect(events).toContainEqual({ stage: "retried", reason: "enter_after_typing" });
 });
 
-test("Enter doesn't send an identifier beside a hidden password the browser filled", async ({ page }) => {
-  const hidden = '<input type="password" style="display:none" value="kept-by-the-browser">';
-  const { ended, sends, events } = await run(page, signInPage("renamed", 0, hidden));
+const hidden = '<input type="password" name="password" style="display:none" value="kept-by-the-browser">';
+for (const [shown, button] of [
+  ["a submit", undefined],
+  ["a button that is no submit", '<button type="button">Continue</button>'],
+  ["an element with a button's role", '<div role="button">Continue</div>'],
+  ["no button", ""],
+] as const)
+  test(`Enter doesn't send an identifier beside a hidden password the browser filled, in a form that shows ${shown}`, async ({
+    page,
+  }) => {
+    const { ended, sends, events } = await run(
+      page,
+      signInPage("renamed", 0, { more: hidden, ...(button === undefined ? {} : { button }) }),
+    );
+    expect(ended).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
+    expect(sends).toEqual([]);
+    expect(events).toContainEqual({ stage: "key_skipped", key: "Enter", reason: "other_field_filled" });
+  });
+
+test("Enter doesn't send again an identifier the page posted by itself with nothing to show for it", async ({ page }) => {
+  const { ended, sends, events } = await run(page, signInPage("renamed", 0, { pingMs: 900 }));
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+  expect(sends).toEqual([]);
+  expect(events).toContainEqual({ stage: "key_skipped", key: "Enter", reason: "page_sent" });
+});
+
+test("Enter doesn't go in a form that shows another submit before its Continue", async ({ page }) => {
+  const { ended, sends, events } = await run(page, signInPage("renamed", 0, { more: "<button>Forgot password?</button>" }), true);
   expect(ended).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
   expect(sends).toEqual([]);
-  expect(events).toContainEqual({ stage: "key_skipped", key: "Enter", reason: "other_field_filled" });
+  expect(events).toContainEqual({ stage: "key_skipped", key: "Enter", reason: "several_submits" });
 });

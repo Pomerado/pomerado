@@ -169,10 +169,12 @@ export interface PressAt<E> {
    */
   readonly still: Effect.Effect<boolean | "taken", E>;
   /**
-   * Why Enter does not go in a form that shows a submit control, on that reading, or undefined
-   * where it may; absent, it never does (`submit_control`).
+   * Why Enter does not go, on that reading, or undefined where it may, asked before any Enter;
+   * absent, it never goes in a form that shows a submit control (`submit_control`).
    */
-  readonly overSubmit?: (inspection: AutofillInspection) => Effect.Effect<string | undefined, E>;
+  readonly refusesEnter?: (inspection: AutofillInspection) => Effect.Effect<string | undefined, E>;
+  /** Why Enter does not go, asked last, right before it, in a form that shows a submit control. */
+  readonly unsentCheck?: Effect.Effect<string | undefined, E>;
   /** The press's controls found and admitted where the screen was typed, or why not. */
   readonly shown: (step: AutofillStep) => Effect.Effect<AutofillInspection | string, E>;
   /** Whether a press on that reading could send what was typed by GET or elsewhere (`submitsChanged`). */
@@ -194,7 +196,7 @@ export interface PressAt<E> {
  * none; nor does one whose code the page sent itself since the typing began, as the host's reading
  * of the tab's requests right before the press tells (`pageSentCode`); nor does a page that moved,
  * or could not be read, at once. Never where the host refuses the key, nor where the field's form
- * shows a submit control, unless the caller lets it (`overSubmit`), nor on a host with no click
+ * shows a submit control, unless the caller lets it (`refusesEnter`), nor on a host with no click
  * again. On a host that tells a code the page sent itself (`checksCodeSent`), a step whose every field takes a code gets its Enter even in a
  * box in no form, whose page's own script may listen for it (`codeKey`), and when no request left
  * the page from that Enter until it settled (`requestSent`) and the page then held once more, Tab
@@ -248,8 +250,10 @@ export const pressAfterTyping = <E extends YieldableError, V extends string, L e
         };
     const here = yield* at.shown(keyed);
     if (typeof here === "string") return yield* skipped(own ? "submit" : "Enter", here);
-    if (!own && (here.screen.submitKey?.submitControls ?? 0) > 0) {
-      const why = at.overSubmit === undefined ? "submit_control" : yield* at.overSubmit(here);
+    const overSubmit = !own && (here.screen.submitKey?.submitControls ?? 0) > 0;
+    if (!own) {
+      const why =
+        at.refusesEnter !== undefined ? yield* at.refusesEnter(here) : overSubmit ? "submit_control" : undefined;
       if (why !== undefined) return yield* skipped("Enter", why);
     }
     // Nothing else shows that a page sent its code itself, or that a box in no form did: a host
@@ -260,6 +264,9 @@ export const pressAfterTyping = <E extends YieldableError, V extends string, L e
     if (yield* at.changed(keyed, here)) return "credential_target_refused" as const;
     if (yield* pageSentCode(input.hooks, at.since, replay.state.filled.get("code")))
       return yield* skipped(own ? "submit" : "Enter", "page_sent");
+    const sentAlready = overSubmit ? yield* at.unsentCheck ?? Effect.succeed(undefined) : undefined;
+    if (sentAlready !== undefined) return yield* skipped("Enter", sentAlready);
+    if (keyed.submitKey !== undefined) replay.progress.entered = true;
     const pressed = yield* resubmit({ step: keyed, inspection: here });
     const sent = maySend(pressed);
     if (sent) yield* input.emit({ stage: "retried", reason: own ? "submit_after_typing" : "enter_after_typing" });

@@ -177,6 +177,9 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
    * right before each press after typing a code its fill did not see the page send, so a page that
    * sends the code a few seconds after its last digit gets no second send. A host that has it keeps
    * reading the tab's requests from a fill's start until that press. One that fails says no.
+   * Before an Enter in an identifier box whose form shows a submit, it asks the same of the
+   * identifier it typed, given as `code`: any typed text, matched whole. There, one that fails
+   * can't tell, and nothing is pressed.
    */
   readonly codeSent?: (typed: {
     readonly since: number;

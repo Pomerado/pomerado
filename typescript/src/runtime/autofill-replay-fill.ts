@@ -393,6 +393,7 @@ export const runReplayStep = <E extends YieldableError, V extends string, L exte
     });
     progress.ran.push(step);
     progress.ranMaySend = maySend(stepReport);
+    if (step.submitKey !== undefined && maySend(stepReport)) progress.entered = true;
     // A step run after a screen's wait ended in place, such as a code retried, leaves that page.
     progress.landedInPlace = false;
     return fillFailure(stepReport);

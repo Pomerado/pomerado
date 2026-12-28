@@ -407,7 +407,7 @@ ${phoneFieldsCode(phoneReads)}return {
   submit: submit === null ? null : { target: submit.target, described: submit.described },
   located,
   buttons,
-  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, ...(submit.filled > fields.filter(({ target }) => target.empty === false).length ? { otherFilled: true } : {}) } }),
+  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, otherFilled: submit.filled > fields.filter(({ target }) => target.empty === false && target.documentOrigin === submit.target.documentOrigin).length } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
   ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),
@@ -1876,15 +1876,47 @@ return {
  * key: the field's own place and destinations (its form's action and method, every form action and
  * method its controls could submit with), described for Guardian as that form, by its own name,
  * id and label and its method, never a value; how many submit controls the form shows; and how
- * many boxes of its document that take typing hold a value, shown or not (`filled`). A
+ * many fields hold a value, shown or not (`filled`), in the outermost document its page can read
+ * and each frame and open shadow root in it: a box that takes typing, an editable element with text,
+ * or a select whose choice is not the page's own default. A
  * field in no form submits nothing (`submitMethod` null), which the host refuses but for a
  * replay's key in a code box (`codeKey`).
  */
 const keySubmitCode = `const keySubmit = async (field) => {
-  const form = await field.locator.evaluate((element) => {
+  const { filled, form } = await field.locator.evaluate((element) => {
+    let outer = element.ownerDocument.defaultView;
+    while (outer.parent !== outer) {
+      try { if (!outer.parent.document) break; } catch { break; }
+      outer = outer.parent;
+    }
+    const untyped = ["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset", "range", "color"];
+    const changed = (select) => {
+      const options = [...select.options];
+      const marked = options.filter((option) => option.defaultSelected);
+      const first = options.find((option) => !option.disabled && option.parentElement?.disabled !== true);
+      const usual = select.multiple ? marked : marked.length > 0 ? marked.slice(-1) : select.size > 1 || !first ? [] : [first];
+      const chosen = options.filter((option) => option.selected);
+      return chosen.some((option) => !usual.includes(option));
+    };
+    const holds = (box) => {
+      if (box.localName === "select") return changed(box);
+      if (box.localName === "input" || box.localName === "textarea")
+        return !untyped.includes(box.type) && (box.value !== "" || box.matches(":autofill"));
+      const edited = box.hasAttribute("contenteditable") ||
+        (box.localName === "body" && box.ownerDocument.designMode === "on");
+      return edited && box.isContentEditable && box.textContent.trim() !== "";
+    };
+    let filled = 0;
+    const roots = [outer.document];
+    for (const root of roots)
+      for (const box of root.querySelectorAll("*")) {
+        if (holds(box)) filled += 1;
+        if (box.shadowRoot) roots.push(box.shadowRoot);
+        if ((box.localName === "iframe" || box.localName === "frame") && box.contentDocument) roots.push(box.contentDocument);
+      }
     const associated =
       "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form");
-    if (associated === null) return null;
+    if (associated === null) return { filled, form: null };
     const controls = Array.from(
       Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(associated),
     );
@@ -1895,22 +1927,17 @@ const keySubmitCode = `const keySubmit = async (field) => {
       const box = control.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && control.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     };
-    const roots = new Set([document, element.getRootNode()]);
-    const boxes = new Set([...roots].flatMap((root) => [...root.querySelectorAll("input, textarea")]));
-    const untyped = ["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset", "range", "color"];
-    const holds = (box) => !untyped.includes(box.type) && (box.value !== "" || box.matches(":autofill"));
-    return {
-      filled: [...boxes].filter(holds).length,
+    return { filled, form: {
       name: associated.getAttribute("name"),
       id: associated.getAttribute("id"),
       ariaLabel: associated.getAttribute("aria-label"),
       submitControls: controls.filter((control) => submitter(control) && shows(control)).length,
-    };
+    } };
   }, undefined, { timeout: ${elementReadMs} });
   return {
     ...field,
     submitControls: form?.submitControls ?? 0,
-    filled: form?.filled ?? 0,
+    filled,
     described: {
       tag: "form",
       role: null,
