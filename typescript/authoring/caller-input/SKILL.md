@@ -138,9 +138,12 @@ separately are both applied as given, even when they're far apart.
      skill says one completes the run, such as before its first mark: any other output a write
      returns without `verified()` reports a possible change.
    - A read whose search for the caller's name or place opens one record whose name or place
-     differs from the caller's value: prefer `InvalidInput`, with `field` that input and
-     `available` that record as the input takes it, over `InputNotApplied`, which is for a valid
-     value the page didn't apply. Don't return that record's data as the caller's answer.
+     differs from the caller's value, other than the one result the site's own search returns
+     for the caller's full text, which a read uses unless it plainly fails the request, such as
+     a record in another place than the caller named (core skill): prefer `InvalidInput`, with
+     `field` that input and `available` that record as the input takes it, over
+     `InputNotApplied`, which is for a valid value the page didn't apply. Don't return that
+     record's data as the caller's answer.
    - When the site itself says no to a valid request, such as an item out of stock, return the
      writes skill's refusal quoting the site.
    - A write whose steps may have changed the site and then failed or could not confirm the
@@ -174,8 +177,9 @@ separately are both applied as given, even when they're far apart.
 
    Never pick another value for the caller, such as a near match, the page's default, the first
    option or one part of several, except a value that matches several site entries equally, where
-   a read may take the first and return the one it used, or a read's looser match, returning the
-   option it used, but never for an address, pickup or drop-off value (core skill). Never report
+   a read may take the first and return the one it used, or a read's looser match or the one
+   result the site's own search returns for the caller's full text, returning the option it
+   used, but never for an address, pickup or drop-off value (core skill). Never report
    a refused or unapplied value in the output instead of throwing, such as a `sort_applied: false`
    flag or a "best-effort" or "lookup-only" description. The cases above that return results
    with what applied, and a declared refusal, are the only exceptions.
@@ -377,19 +381,22 @@ or several, ask as before.
      `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
      checkout requires: a step that names one the payer's profile lacks fills nothing.
      A billing country, state or postal code that is a native `<select>` takes its slot
-     too, in the payment processor's frame as on the page: the host chooses the one
-     option that names the payer's detail, a country only in a list of countries and a
-     state only in its own country's list of states, and the fill fails naming the field
-     when no one option does. A billing country or state that is a combobox or another
-     custom dropdown takes no slot, and neither does a billing address field outside the
-     card form: set those in the tool's own code before the card fill, from the tool's
-     own input for that detail (on a host that fills inputs from the payer's profile, a
-     payer input). Such a dropdown inside the payment processor's frame is set the same
-     way, through the frame with a frame chain, from the tool's own input; throw
-     `OperationFailure` naming it only when the tool's code can't set it. Use a slot for
-     each billing field in the card form that takes typing or is a native select, and the
-     tool's own input only for the rest, never both for one field: the host fills its
-     slots after the tool's code and replaces what that code set.
+     too, and so does a billing country or state that is a combobox: a box marked
+     `role="combobox"` or `aria-haspopup="listbox"` whose list marks its options
+     `role="option"`. Name the box a person clicks to open the list, never the list. In
+     the payment processor's frame as on the page, the host chooses the one option that
+     names the payer's detail, a country only in a list of countries and a state only in
+     its own country's list of states, and the fill fails naming the field when no one
+     option does. A billing country or state in any other custom dropdown takes no slot,
+     and neither does a billing address field outside the card form: set those in the
+     tool's own code before the card fill, from the tool's own input for that detail (on a
+     host that fills inputs from the payer's profile, a payer input). Such a dropdown
+     inside the payment processor's frame is set the same way, through the frame with a
+     frame chain, from the tool's own input; throw `OperationFailure` naming it only when
+     the tool's code can't set it. Use a slot for each billing field in the card form that
+     takes typing, is a native select or is such a combobox, and the tool's own input only
+     for the rest, never both for one field: the host fills its slots after the tool's
+     code and replaces what that code set.
    - From any tool that reaches a checkout's payment step, whether it fills the card,
      asks for it or stops there, prefer returning `card_on_file`: whether the account
      already has a card saved on the site, as a boolean; and `card_form_fields`: the

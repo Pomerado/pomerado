@@ -173,7 +173,7 @@ const judged = (
   const decide = makeRunDialogDecision({
     readOnly: options.readOnly ?? false,
     expectedConfirms: [recorded],
-    input: { documentId: "DOC-2002" },
+    input: { documentId: "FORM-2002" },
     ...(options.ask === false
       ? {}
       : {
@@ -197,7 +197,7 @@ const judged = (
   });
   return { decide, incidents, asked, seen };
 };
-const novel = { message: "Permanently submit DOC-2002?", pageUrl: "https://controlled.test/page" };
+const novel = { message: "Permanently submit FORM-2002?", pageUrl: "https://controlled.test/page" };
 
 it("accepts a write's new confirm the host judges, with this run's values slotted, before asking", async () => {
   const run = judged(() => Effect.succeed("accept"));
@@ -207,7 +207,7 @@ it("accepts a write's new confirm the host judges, with this run's values slotte
   expect(run.asked).toEqual([]);
   expect(run.seen).toEqual([
     {
-      message: "Permanently submit DOC-2002?",
+      message: "Permanently submit FORM-2002?",
       origin: "https://controlled.test",
       step: "action_1",
       template: ["Permanently submit ", ["input/documentId"], "?"],

@@ -252,6 +252,97 @@ document.querySelector("#country").addEventListener("change", (event) => {
   expect(await page.locator("#province").inputValue()).toBe("LI");
 });
 
+/**
+ * A custom dropdown: a box that opens its own list of options, as ARIA's select-only combobox does,
+ * and shows the option pressed, firing a change event from the box.
+ */
+const dropdown = (id: string, label: string, pairs: readonly (readonly [string, string])[]) =>
+  `<span id="${id}-label">${label}</span><div id="${id}" role="combobox" tabindex="0" aria-labelledby="${id}-label" aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}-list">${label}</div><ul id="${id}-list" role="listbox" hidden>${pairs.map(([value, name]) => `<li role="option" data-value="${value}" aria-selected="false">${name}</li>`).join("")}</ul>`;
+const dropdowns = `<script>
+for (const box of document.querySelectorAll("div[role=combobox]")) {
+  const list = document.getElementById(box.getAttribute("aria-controls"));
+  const show = (open) => { box.setAttribute("aria-expanded", String(open)); list.hidden = !open; };
+  box.addEventListener("click", () => show(box.getAttribute("aria-expanded") !== "true"));
+  list.addEventListener("click", (event) => {
+    const option = event.target.closest("[role=option]");
+    for (const other of list.querySelectorAll("[role=option]")) other.setAttribute("aria-selected", String(other === option));
+    box.textContent = option.textContent;
+    show(false);
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+</script>`;
+
+test("chooses a billing country and a state held as its ISO code in custom dropdowns", async ({ page }) => {
+  // The site keys its countries by numbers of its own and its states by their codes.
+  const numbered = [["AU", "Australia"], ...countries].map(([, name], place) => [String(100 + place), name] as const);
+  const australian = [
+    ["NSW", "New South Wales"],
+    ["NT", "Northern Territory"],
+    ["QLD", "Queensland"],
+    ["VIC", "Victoria"],
+    ["WA", "Western Australia"],
+  ] as const;
+  await ownPage(page, `${dropdown("country", "Country", numbered)}${dropdown("state", "State", australian)}${dropdowns}`);
+  const { outcome, calls } = await fillBilling(
+    page,
+    [
+      { selector: "#country", slot: "billing_country" },
+      { selector: "#state", slot: "billing_region" },
+    ],
+    { billing_country: "AU", billing_country_name: "Australia", billing_region: "AU-WA" },
+  );
+  expect(outcome.status).toBe("filled");
+  expect(await page.locator("#country").textContent()).toBe("Australia");
+  expect(await page.locator("#state").textContent()).toBe("Western Australia");
+  expect(await page.locator("#state-list").isHidden()).toBe(true);
+  expect(await changed(page)).toEqual(["country", "state"]);
+  expectNoScriptHolds(calls, "Australia");
+});
+
+test("types into a combobox that lists nothing until something is typed, as before", async ({ page }) => {
+  await ownPage(
+    page,
+    `<label for="state">State</label><input id="state" role="combobox" aria-autocomplete="list" aria-expanded="false">`,
+  );
+  const { outcome } = await fillBilling(page, [{ selector: "#state", slot: "billing_region" }], {
+    billing_country: "AU",
+    billing_region: "AU-QLD",
+  });
+  expect(outcome.status).toBe("filled");
+  expect(await page.locator("#state").inputValue()).toBe("QLD");
+});
+
+test("types into a combobox whose open list names no option until something is typed, as before", async ({
+  page,
+}) => {
+  await ownPage(
+    page,
+    `${select("country", "Country", [["AU", "Australia"], ...countries])}
+<label for="state">State</label><input id="state" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="state-list">
+<ul id="state-list" role="listbox" hidden><li>Type to search</li></ul>
+<script>
+const state = document.getElementById("state");
+state.addEventListener("click", () => {
+  state.setAttribute("aria-expanded", "true");
+  document.getElementById("state-list").hidden = false;
+});
+</script>`,
+  );
+  const { outcome } = await fillBilling(
+    page,
+    [
+      { selector: "#country", slot: "billing_country" },
+      { selector: "#state", slot: "billing_region" },
+    ],
+    { billing_country: "AU", billing_region: "AU-QLD" },
+  );
+  expect(outcome.status).toBe("filled");
+  expect(await page.locator("#state-list").isVisible()).toBe(true);
+  expect(await page.locator("#country").inputValue()).toBe("AU");
+  expect(await page.locator("#state").inputValue()).toBe("QLD");
+});
+
 test("leaves a billing select as it is when no one option names the payer's detail", async ({ page }) => {
   await ownPage(
     page,

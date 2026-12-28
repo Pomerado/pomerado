@@ -303,7 +303,7 @@ describe("the card branch of the typing guard", () => {
     ).toMatchObject({ outcome: "refused", reason: "credential_target_refused" });
   });
 
-  it("takes a select only for a split expiry's month or year, or a billing country, region or postal code", () => {
+  it("takes a select only for a split expiry's month or year, or a billing country, region or postal code, and a dropdown only for a billing country or region", () => {
     const select = { ...target(stripeFrame), editable: false, control: "select" as "select" | "combobox" };
     const judged = (slot: FillSlot, control = select) =>
       untrustedTarget({ fields: [control], submit: null }, step(slot), trust, 0);
@@ -318,9 +318,12 @@ describe("the card branch of the typing guard", () => {
       expect(judged(slot)).toBeUndefined();
     for (const slot of ["card_expiry", "cardholder_name", "billing_city", "billing_address_line1"] as const)
       expect(judged(slot)).toMatchObject({ outcome: "refused", reason: "not_editable" });
-    // A custom dropdown takes no option from core.
+    // A custom dropdown takes an option from core only for a billing country or region.
     const combobox = { ...select, control: "combobox" as const };
-    expect(judged("billing_region", combobox)).toMatchObject({ outcome: "refused", reason: "not_editable" });
+    for (const slot of ["billing_country", "billing_country_name", "billing_region"] as const)
+      expect(judged(slot, combobox)).toBeUndefined();
+    for (const slot of ["billing_postal_code", "card_expiry_month", "billing_city"] as const)
+      expect(judged(slot, combobox)).toMatchObject({ outcome: "refused", reason: "not_editable" });
   });
 
   it("refuses a card step whose page's top document is off the site", async () => {
