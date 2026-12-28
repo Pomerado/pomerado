@@ -12,6 +12,78 @@ const inspection: AutofillInspection = {
   screen: { origin: "https://member.example.com", fields: [], submit: null, buttons: [] },
 };
 
+it("does not type a card value when the focus reply is off the approved checkout", async () => {
+  const typed: string[] = [];
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step: { fields: [{ slot: "card_number", selector: "#card" }] },
+      values: ["synthetic-card"],
+      inspection,
+      page: {
+        targetId: "primary",
+        execute: () => Effect.succeed({ focused: true, url: "https://unapproved.example.org/" }),
+      },
+      keyboard: {
+        insertText: (_target, value) =>
+          Effect.sync(() => {
+            typed.push(value);
+            return "inserted" as const;
+          }),
+      },
+      settleMs: 0,
+    }),
+  );
+  expect(typed).toEqual([]);
+  expect(report).toMatchObject({
+    outcome: "refused",
+    reason: "credential_target_refused",
+    failureDetail: { context: { check: "top_document" } },
+  });
+});
+
+const fieldTarget = {
+  ownerUrl: inspection.screen.origin,
+  documentOrigin: inspection.screen.origin,
+  editable: true,
+  control: "text" as const,
+  actions: [],
+  methods: [],
+};
+
+it.each([
+  ["owner", { ownerUrl: "https://other.example.com" }],
+  ["document", { documentOrigin: "https://other.example.com" }],
+  ["ancestor", { ancestors: ["https://other.example.com"] }],
+] as const)("does not type a credential when a control's %s origin changes after inspection", async (_kind, changes) => {
+  const typed: string[] = [];
+  let changed = true;
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step: { fields: [{ slot: "password", selector: "#password" }] },
+      values: ["synthetic-value"],
+      inspection: { ...inspection, lockOrigins: true, targets: { fields: [fieldTarget], submit: null } },
+      page: {
+        targetId: "primary",
+        execute: () => Effect.sync(() => {
+          if (!changed) return { focused: true, url: inspection.page };
+          changed = false;
+          return { changed: { fields: [{ ...fieldTarget, ...changes }], submit: null }, url: inspection.page };
+        }),
+      },
+      keyboard: {
+        insertText: (_target, value) =>
+          Effect.sync(() => {
+            typed.push(value);
+            return "inserted" as const;
+          }),
+      },
+      settleMs: 0,
+    }),
+  );
+  expect(typed).toEqual([]);
+  expect(report).toMatchObject({ outcome: "refused", reason: "credential_target_refused", target: 0 });
+});
+
 const lostReply = (step: AutofillStep, values: readonly string[], siteMutation: () => void) =>
   Effect.runPromise(
     fillAutofillStep({
@@ -220,6 +292,83 @@ it("types nothing when a host's binding world fails", async () => {
   );
   expect(await Effect.runPromise(keyboard.insertText(target, "s3cret"))).toBe("binding_unresolved");
   expect(sent.map(({ method }) => method)).toEqual(["DOM.getDocument"]);
+});
+
+it.each([0, 1])("reports whether an interrupted field received any keys (%i)", async (ready) => {
+  const { cdp } = recordingCdp();
+  let checks = 0;
+  const keyboard = makeCredentialKeyboard({
+    ...cdp,
+    send: (method, params) => {
+      if (method !== "Runtime.callFunctionOn") return cdp.send(method, params);
+      return Promise.resolve({
+        result: params["returnByValue"] === false
+          ? { objectId: "guard" }
+          : { value: checks++ < ready ? "ready" : "focus_moved" },
+      });
+    },
+  });
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step: { fields: [{ slot: "username", selector: "#name" }] },
+      values: ["sample"],
+      inspection: { ...inspection, targets: { fields: [fieldTarget], submit: null } },
+      page: {
+        targetId: "primary",
+        execute: () => Effect.succeed({ focused: true, url: inspection.page }),
+      },
+      keyboard: { insertText: (_target, value, options) => keyboard.insertText(target, value, options) },
+      typing: "keyboard",
+      settleMs: 0,
+    }),
+  );
+  if (ready === 0) expect(report).toMatchObject({ outcome: "refused", reason: "credential_target_refused" });
+  else expect(report).toMatchObject({
+    outcome: "filled",
+    typed: true,
+    submit: "not_attempted",
+    fields: [{ status: "failed" }],
+  });
+});
+
+it("keeps per-field delivery evidence when a second fill ends early", async () => {
+  const replies = [
+    { dismiss: "not_shown" },
+    { focused: true },
+    { focused: true },
+    { submit: "blocked", blockedBy: { tag: "div", role: "dialog" } },
+    { closed: false },
+    { dismiss: "clicked", emptied: true },
+    { focused: false },
+  ];
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step: {
+        fields: [
+          { slot: "username", selector: "#name" },
+          { slot: "recovery_code", selector: "#code" },
+        ],
+        submit: "#continue",
+        dismiss: "#dismiss",
+      },
+      values: ["sample", "placeholder"],
+      inspection: { ...inspection, targets: { fields: [fieldTarget, fieldTarget], submit: null } },
+      page: {
+        targetId: "primary",
+        execute: () => Effect.sync(() => ({ ...replies.shift(), url: inspection.page })),
+      },
+      keyboard: { insertText: () => Effect.succeed("inserted" as const) },
+      settleMs: 0,
+    }),
+  );
+  expect(report).toMatchObject({
+    outcome: "filled",
+    submit: "not_attempted",
+    fields: [
+      { slot: "username", status: "failed", reached: true },
+      { slot: "recovery_code", status: "not_attempted", reached: true },
+    ],
+  });
 });
 
 // A page that keeps changing a control while the host waits for it to enable the submit is

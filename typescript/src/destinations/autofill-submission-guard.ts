@@ -15,8 +15,9 @@ import { isCardSlot } from "./payment-frames.js";
  *   judged in no form (`submitInForm` false), in whatever frame, the field's own form's judgment
  *   decides (`fieldGet`). A field in another form or another frame (`submit` null) than a submit in
  *   a form is guarded whatever the submit's method.
- * - It refuses a submission by GET from a form that holds a guarded field, or whose controls or
- *   entries carry a filled secret, and one to an action URL that carries a filled secret no action
+ * - It refuses a submission from a form that holds a guarded field, or whose controls or entries
+ *   carry a filled secret, when it submits by GET or by POST to an origin that wasn't judged. It
+ *   also refuses an action URL that carries a filled secret no action
  *   on its origin carried at inspection (`actions`, as the page kept them, never through the host;
  *   once the page was typed into before that inspection, only the site's and configured sign-in
  *   origins themselves, since page code may have put a typed value in any path or query). A secret
@@ -44,7 +45,7 @@ import { isCardSlot } from "./payment-frames.js";
  * `HTMLFormElement.prototype.submit` would not. The guard records only the refusal's method and
  * action origin, as found; the host names that origin only when no typed value can be in it.
  */
-export const submissionGuardCode = `(field, { key, call, actions, match, submit, submitInForm, submitGet, fieldGet, scriptSubmit }) => {
+export const submissionGuardCode = `(field, { key, call, actions, actionOrigins, match, submit, submitInForm, submitGet, fieldGet, scriptSubmit }) => {
   const view = field.ownerDocument.defaultView;
   let guard = view[key];
   if (guard === undefined) {
@@ -132,7 +133,8 @@ export const submissionGuardCode = `(field, { key, call, actions, match, submit,
     const refused = ({ method, action }, held) =>
       method === "get" && held && !(guard.scriptSubmit && noOpScript(action, true))
         ? "method"
-        : method !== "dialog" && inUrl(action)
+        : (method === "post" && held && !guard.actionOrigins.includes(originOf(action))) ||
+          (method !== "dialog" && inUrl(action))
           ? "action"
           : null;
     const record = (changed, { method, action }) => {
@@ -180,6 +182,7 @@ export const submissionGuardCode = `(field, { key, call, actions, match, submit,
       fields: [],
       secrets: [],
       actions,
+      actionOrigins,
       scriptSubmit: scriptSubmit === true,
     });
   // The form a control belongs to, as inspection read it.
@@ -279,7 +282,7 @@ export const GuardRefusal = Schema.Struct({
 
 /**
  * A submission the page turned, after the last recheck, into one that would put a filled value in a
- * URL, which the submit call's guard refused as it fired: the pre-click switch's own refusal, so
+ * URL or deliver it to an unjudged action origin. The guard refused it as it fired, so
  * the minter and the step event treat both alike. The guard records the action's origin as it
  * found it, and the host names it only when `named` holds it, the page's too.
  */

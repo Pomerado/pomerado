@@ -38,6 +38,22 @@ test("the host chooses a date of birth in custom dropdowns", async ({ page }) =>
   ]);
 });
 
+test("a date fill does not write to a replacement field", async ({ page }) => {
+  const received = await serve(page, `<label>Date of birth <input id="birth" name="birth"></label>
+    <script>
+      const birth = document.getElementById("birth");
+      birth.addEventListener("input", () => {
+        const replacement = birth.cloneNode();
+        replacement.value = "";
+        birth.replaceWith(replacement);
+      }, { once: true });
+    </script>`);
+  const { report } = await signIn(page, dateStep([["#birth", "YYYY-MM-DD"]]));
+  expect(report).toMatchObject({ outcome: "filled", submit: "not_attempted" });
+  expect(await page.locator("#birth").inputValue()).toBe("");
+  expect(received).toEqual([]);
+});
+
 test("a select is no place for an identifier or a password", async ({ page }) => {
   // Only a date of birth takes a choice; any other field still needs a box that takes typing.
   await serve(

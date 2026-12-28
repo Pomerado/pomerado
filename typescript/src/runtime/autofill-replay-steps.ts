@@ -358,7 +358,7 @@ export const retryStillAdmitted = (
 export const fillReachedField = (report: AutofillStepReport, index: number) => {
   if (report.outcome !== "filled") return report.outcome === "uncertain";
   const field = report.fields[index];
-  if (field !== undefined && "reached" in field) return field.reached === true;
+  if (field?.reached !== undefined) return field.reached;
   return field?.status !== "not_attempted" &&
     (field?.status === "filled" || field?.status === "changed" || report.typed === true);
 };

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { consentControls, consentCovers } from "../browser/consent-banners.js";
+import { consentBanners, consentControls, consentCovers } from "../browser/consent-banners.js";
 import { formControlsCode } from "../browser/form-controls.js";
 import { accessibleNames } from "./accessible-name.js";
 import {
@@ -18,7 +18,7 @@ import {
 } from "./autofill-locate-code.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
 import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
-import { hostOnSiteSource } from "../runtime/same-site.js";
+import { hostOnSiteSource, siteDomain } from "../runtime/same-site.js";
 import { submissionGuardCode } from "./autofill-submission-guard.js";
 import { holdsFocusCode } from "./field-focus-code.js";
 import {
@@ -89,7 +89,7 @@ export const codeRowCode = `(element, script, mostBoxes, off = false) => {
     return { boxes, limit: "maxlength" };
   }
   if (element.maxLength >= 0 || !script || element.parentNode === null) return null;
-  let boxes = Array.from(element.parentNode.children).filter(editable);
+  let boxes = Array.from(element.parentNode.children).filter((control) => editable(control));
   const wrapper = element.parentElement;
   if (boxes.length === 1 && wrapper?.parentNode) {
     boxes = shownChildren(wrapper.parentNode).map((child) => {
@@ -645,6 +645,7 @@ const fillCallCode = (
   judgedId: string | undefined,
   check: readonly number[],
   typedAt: string,
+  card: boolean,
 ) => `const judgment = await kept(${JSON.stringify(judgedId ?? null)});
 const judged = judgment?.targets ?? null;
 const questions = fields.map(({ described }) => described.questionText ?? null);
@@ -708,7 +709,35 @@ for (const check of ${JSON.stringify(check)}) {
   }
 }
 ${call.kind === "submit" && call.look !== true ? codeBoxesHoldCode(call.codeBoxes ?? []) : ""}
+${card ? `const beforeFill = checkCardTop();
+if (beforeFill !== null) return beforeFill;` : ""}
+${call.kind === "date" || call.kind === "choose" || call.kind === "untick" ? boundChoiceFieldCode : ""}
 ${fillCallBody(call)}`;
+
+const boundChoiceFieldCode = `const boundChoiceField = async (index) => {
+  const field = foundFields[index].handle;
+  const origin = fields[index].target.documentOrigin;
+  const check = async (node) => {
+    if (node === null || !(await node.evaluate((element, { field, origin }) =>
+      element.isConnected && field.isConnected && element.ownerDocument === document &&
+      field.ownerDocument === document && self.origin === origin, { field, origin })))
+      throw new Error("The field or its document changed");
+  };
+  const bound = async (node) => {
+    await check(node);
+    return new Proxy(node, { get(target, name) {
+      const method = Reflect.get(target, name);
+      if (typeof method !== "function") return method;
+      if (!["fill", "press", "selectOption", "click", "scrollIntoViewIfNeeded", "evaluate", "evaluateHandle", "getAttribute", "inputValue"].includes(name))
+        return method.bind(target);
+      return async (...args) => {
+        await check(target);
+        return Reflect.apply(method, target, args);
+      };
+    } });
+  };
+  return { field: await bound(field), bound, origin };
+};`;
 
 /**
  * Page code for the submit call of a step the host submits, whose code the host typed across
@@ -910,14 +939,23 @@ const behindConsentCode = `(element) => {
     for (const node of nodes) if (test(node)) return true;
     return false;
   };
-  const modals = [...inside(page, false)].filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
   const seen = (node) => {
     const area = node.getBoundingClientRect();
     return area.width > 0 && area.height > 0 && node.checkVisibility({ visibilityProperty: true });
   };
+  const bannerSelector = ${JSON.stringify(consentBanners.map(({ banner }) => banner).join(", "))};
+  const controlSelector = ${JSON.stringify(consentControls.join(", "))};
+  const confirmed = (node) => any(own(node), (control) => control.matches(controlSelector) && seen(control));
+  const nodes = [...inside(page, false)];
+  const banners = nodes.filter((node) => node.matches(bannerSelector) && confirmed(node));
+  if (banners.length === 0 || over.some((node) => {
+    const cover = known(node);
+    return cover.matches(bannerSelector) && !banners.includes(cover);
+  })) return null;
+  const modals = nodes.filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
   const asks = (modal) => {
-    if (within(element, (at) => at === modal) !== null || known(modal) === modal) return false;
-    if (known(modal) !== null && any(own(modal), (node) => node.matches(${JSON.stringify(consentControls.join(", "))}))) return false;
+    if (within(element, (at) => at === modal) !== null) return false;
+    if (banners.some((banner) => within(modal, (at) => at === banner) !== null) && confirmed(modal)) return false;
     return seen(modal) || any(own(modal), seen);
   };
   if (modals.some(asks)) return null;
@@ -1485,7 +1523,8 @@ ${
   // an overlay, hidden from the accessibility tree or disabled. One still ticked is clicked through
   // its label, as a person clicks the picture over a hidden box, else clicked in the page, which no
   // overlay catches, and a disabled box is unticked in place with the events a click fires.
-  const boxes = await fields[0].locator.evaluateHandle(${choiceBoxesCode}, ${JSON.stringify(call.choices)}, { timeout: ${elementReadMs} });
+  const { field, bound, origin } = await boundChoiceField(0);
+  const boxes = await field.evaluateHandle(${choiceBoxesCode}, ${JSON.stringify(call.choices)});
   const ticked = () => boxes.evaluate((all) => all.map((box) => box instanceof HTMLInputElement ? box.checked : box.getAttribute("aria-checked") === "true"));
   for (const [place, on] of (await ticked()).entries()) {
     if (!on) continue;
@@ -1493,15 +1532,17 @@ ${
       const box = all[place];
       return box instanceof HTMLInputElement && !box.disabled && box.labels?.length ? box.labels[0] : null;
     }, place)).asElement();
-    if (label !== null) await label.click({ timeout: 1000 }).catch(() => undefined);
-    await boxes.evaluate((all, place) => {
+    if (label !== null) await (await bound(label)).click({ timeout: 1000 }).catch(() => undefined);
+    await boxes.evaluate((all, { place, origin }) => {
       const box = all[place];
+      if (!box.isConnected || box.ownerDocument !== document || self.origin !== origin)
+        throw new Error("The choice or its document changed");
       if (box instanceof HTMLInputElement ? !box.checked : box.getAttribute("aria-checked") !== "true") return;
       if (!(box instanceof HTMLInputElement && box.disabled)) return box.click();
       box.checked = false;
       box.dispatchEvent(new Event("input", { bubbles: true }));
       box.dispatchEvent(new Event("change", { bubbles: true }));
-    }, place);
+    }, { place, origin });
   }
   return (await ticked()).some((on) => on)
     ? { chosen: false, url: primary.url() }
@@ -1515,7 +1556,8 @@ ${
   // picks nothing. Each ends ticked when the code names it and unticked otherwise. One with a label
   // is clicked through it, as a person clicks the picture over a hidden box. Its failure says
   // nothing more.
-  const found = await fields[${call.index}].locator.evaluateHandle(${choicesCode}, undefined, { timeout: ${elementReadMs} });
+  const { field, bound } = await boundChoiceField(${call.index});
+  const found = await field.evaluateHandle(${choicesCode});
   const names = await found.evaluate((read) => read?.names ?? null);
   const picked = ${JSON.stringify(call.names)};
   const at = picked.map((pick) => (names?.indexOf(pick) === names?.lastIndexOf(pick) ? (names?.indexOf(pick) ?? -1) : -1));
@@ -1528,7 +1570,7 @@ ${
       const choice = read.choices[place];
       return choice instanceof HTMLInputElement && choice.labels?.length ? choice.labels[0] : choice;
     }, place);
-    await target.asElement().click({ timeout: 5000 });
+    await (await bound(target.asElement())).click({ timeout: 5000 });
   }
   const after = await ticked();
   if (after.some((on, place) => on !== wanted[place])) return { chosen: false, url: primary.url() };
@@ -1540,7 +1582,11 @@ ${
   if (call.kind === "date")
     return `try {
   // A date goes into whatever date control the page has, in the format the field takes.
-  await fillDate(fields[${call.index}].locator, ${JSON.stringify(call.iso)}, ${JSON.stringify(call.format)}, { timeout: 5000 });
+  const { field, bound } = await boundChoiceField(${call.index});
+  await fillDate(field, ${JSON.stringify(call.iso)}, ${JSON.stringify(call.format)}, {
+    timeout: 5000,
+    bindOption: async (option) => bound(await option.elementHandle({ timeout: 5000 })),
+  });
   return { dated: true, url: primary.url(), document: await documentStart() };
 } catch {
   return { dated: false, url: primary.url() };
@@ -1558,6 +1604,12 @@ const fieldGet = ${JSON.stringify(call.fieldGet)};
 const exempt = ${JSON.stringify(call.exempt)};
 const inspected =
   exempt ?? (await kept(${JSON.stringify(call.inspection ?? null)}))?.destinations ?? [];
+const actionOrigins = [judged.submit, ...judged.fields].flatMap((target) =>
+  (target?.actions ?? []).flatMap((action) => {
+    const origin = URL.parse(action)?.origin;
+    return origin === undefined || origin === "null" ? [] : [origin];
+  }),
+);
 const submitHandle = await submit.locator.elementHandle({ timeout: 5000 });
 const submitFrame = await submitHandle.ownerFrame();
 const guarded = [];
@@ -1569,6 +1621,7 @@ for (const [index, field] of fields.entries()) {
     key: guardKey,
     call: guardCall,
     actions: inspected,
+    actionOrigins,
     match: secretMatch[index] ?? null,
     submit: (await handle.ownerFrame()) === submitFrame ? submitHandle : null,
     submitInForm: ${JSON.stringify(call.submitInForm)},
@@ -2016,6 +2069,30 @@ for (const frame of primary.frames()) {
 const hostFillUnsupported = cssFields.find((_, at) => editableMatches[at] !== 1);
 `;
 
+const cardTopCode = ({ siteOrigin, checkoutOrigins }: {
+  readonly siteOrigin: string;
+  readonly checkoutOrigins: readonly string[];
+}) => {
+  const domain = siteDomain(siteOrigin);
+  const site = URL.parse(siteOrigin);
+  const siteHost = site?.protocol === "https:" && site.origin === siteOrigin ? site.hostname : undefined;
+  const onSite = domain === undefined
+    ? `(host) => host === ${JSON.stringify(siteHost)}`
+    : hostOnSiteSource(domain);
+  return `const cardOnSite = ${onSite};
+const checkCardTop = () => {
+  const url = primary.url();
+  const top = URL.parse(url);
+  if (top !== null && (
+    (top.protocol === "https:" && cardOnSite(top.hostname.replace(/\\.+$/, ""))) ||
+    ${JSON.stringify(checkoutOrigins)}.includes(top.origin)
+  )) return null;
+  return { topDocumentRefused: true, url };
+};
+const beforeLocate = checkCardTop();
+if (beforeLocate !== null) return beforeLocate;`;
+};
+
 /**
  * One host call for a step: its inspection, or with `fill`, one call of its fill. What it finds,
  * the page keeps under `observed`; a fill call compares against what it kept under `judged`. An
@@ -2047,6 +2124,10 @@ export const autofillStepCode = (
     readonly check: readonly number[];
     /** The fill's id for where the page was as each field was typed. */
     readonly typedAt: string;
+    readonly cardTop?: {
+      readonly siteOrigin: string;
+      readonly checkoutOrigins: readonly string[];
+    } | undefined;
   },
   hostFilled: readonly number[] = [],
   requiredLeftOf?: number,
@@ -2063,6 +2144,7 @@ ${fill === undefined ? "" : `if (popupTargetId !== ${JSON.stringify(fill.popupTa
 ${formControlsCode}
 ${locateCode}
 ${documentStartCode}
+${fill?.cardTop === undefined ? "" : cardTopCode(fill.cardTop)}
 const observed = ${JSON.stringify(observed)};
 const selectors = ${JSON.stringify(step.fields.map((field) => field.selector))};
 const questionSelectors = ${JSON.stringify(step.fields.map((field) => questionRead(field, fill === undefined)))};
@@ -2123,7 +2205,7 @@ if (
 )
   return { error: "not_found", target: "submit", located: submit.located, url: primary.url() };
 const located = { fields: fields.map((field) => field.located), submit: submit === null ? null : submit.located };
-${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, step.fields.map(takesPhone), requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt)}`;
+${fill === undefined ? `${hostFillSelectorsCode(hostFilled)}${inspectCode(hostFilled.length > 0, step.fields.map(takesPhone), requiredLeftOf)}` : fillCallCode(fill.call, fill.judged, fill.check, fill.typedAt, fill.cardTop !== undefined)}`;
 
 /** What named a control when the host inspected it, each as `clip` keeps it. */
 export interface ControlIdentity {
