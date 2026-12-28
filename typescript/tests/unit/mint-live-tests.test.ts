@@ -4938,6 +4938,64 @@ it("reruns a stale case Guardian denied once and allowed when run again unchange
   expect(published.seen[0]?.coverage).toContain("4 pass, 0 fail, 0 inconclusive;");
 });
 
+// A signed-in batch carries no country, so a denied signed-in case whose country alone changed
+// would reach Guardian exactly as it was denied.
+it("keeps a denied signed-in case from the host's reruns when only its country changed", async () => {
+  const inner = liveTestHost({});
+  const sent: string[][] = [];
+  const host: LiveTestHost = {
+    ...inner.host,
+    run: (batch) => {
+      sent.push(batch.cases.map(({ id }) => id));
+      return sent.length === 1
+        ? inner.host.run(batch)
+        : Effect.succeed({ status: "review_denied" as const, rationale: "Denied." });
+    },
+  };
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 3) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      if (index === 4)
+        await writeWorkspace(root, {
+          "test/cases.json": JSON.stringify({
+            ...combined,
+            cases: combined.cases.map((testCase) => ({ ...testCase, country: "MX" })),
+          }),
+        });
+      return (
+        [
+          call("execute", signInStep, "sign_in"),
+          call("execute", example, "example"),
+          call("live_tests", runAll, "allowed"),
+          call("live_tests", runAll, "denied"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: signingIn,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify(combined),
+  });
+  await f.run();
+  // The allowed batch and the denied one; the host's reruns send neither case again.
+  expect(sent).toEqual([
+    ["every-filter", "other-sort"],
+    ["every-filter", "other-sort"],
+  ]);
+});
+
 /**
  * Two cases that last ran with a longer limit, two with the host's own, all stale after an edit,
  * reran by the host before the review: `deny` lists the rerun batches Guardian denies, by their
