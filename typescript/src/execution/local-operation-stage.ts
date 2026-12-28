@@ -80,6 +80,17 @@ const reserved = new Set([
   "node_modules",
 ]);
 
+const claimsRuntimeName = (path: string, text: string) => {
+  if (!/(?:^|\/)package\.json$/iu.test(path)) return false;
+  try {
+    const manifest: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+    return typeof manifest === "object" && manifest !== null &&
+      "name" in manifest && manifest.name === "pomerado";
+  } catch {
+    return false;
+  }
+};
+
 export const stageSources = (options: LocalOperationOptions) =>
   Effect.gen(function* () {
     const directory = yield* localPromise(() => mkdtemp(join(tmpdir(), "pomerado-operation-")));
@@ -97,7 +108,8 @@ export const stageSources = (options: LocalOperationOptions) =>
       const parts = path.split("/");
       if (
         reserved.has(parts[0] ?? path) ||
-        /(?:^|\/)node_modules\/pomerado(?:\/|$)/iu.test(path)
+        /(?:^|\/)node_modules\/pomerado(?:\/|$)/iu.test(path) ||
+        claimsRuntimeName(path, text)
       )
         return yield* Effect.fail(new Error(`Reviewed source cannot replace trusted SDK: ${path}`));
       total += Buffer.byteLength(text);
