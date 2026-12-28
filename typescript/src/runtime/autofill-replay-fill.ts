@@ -38,6 +38,7 @@ import {
   refillRefused,
   noteMaySent,
   fillFailure,
+  fillReachedField,
   retryStillAdmitted,
   settleFilled,
   stepDiagnostic,
@@ -361,7 +362,10 @@ export const runReplayStep = <E extends YieldableError, V extends string, L exte
         session.firstCause.submitted();
         const sentBefore = new Set(sent.maySent);
         filling = true;
-        report = yield* hooks.fill({ step, values: filled, inspection, typedBoxes: progress.typedBoxes });
+        const locked = { ...inspection, lockOrigins: true as const };
+        report = yield* hooks.fill({
+          step, values: filled, inspection: locked, typedBoxes: progress.typedBoxes,
+        });
         return { resolved, sentBefore, report };
       })).pipe(
         Effect.ensuring(Effect.suspend(() => timeExecutionStage(
@@ -381,8 +385,9 @@ export const runReplayStep = <E extends YieldableError, V extends string, L exte
       report,
       next,
     );
-    if (recordStep(state, step, stepReport))
-      for (const field of step.fields) if (isExtraSecret(field.slot)) sent.maySent.add(field.slot);
+    recordStep(state, step, stepReport);
+    for (const [index, field] of step.fields.entries())
+      if (isExtraSecret(field.slot) && fillReachedField(stepReport, index)) sent.maySent.add(field.slot);
     // A click, or a lost answer, sent every filled value, a fieldless submit's carried ones too.
     if (maySend(stepReport)) {
       submitFilled(state);

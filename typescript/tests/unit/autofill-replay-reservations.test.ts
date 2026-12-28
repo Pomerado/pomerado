@@ -136,6 +136,7 @@ it("releases an unattempted recovery code when an earlier field reaches the page
     Effect.succeed({ step, values: ["synthetic-password", code.code], recoveryCodes: [code] }),
   ));
   expect(settled).toEqual([{ taken: 1, reached: false }]);
+  expect(replay.sent.maySent.has("recovery_code")).toBe(false);
 });
 
 it("does not give back a recovery code that reached the page before a stopped retype", async () => {

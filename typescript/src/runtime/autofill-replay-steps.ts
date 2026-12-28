@@ -355,6 +355,14 @@ export const retryStillAdmitted = (
       : same(admitted.targets.submit ?? undefined, inspected.targets.submit));
 };
 
+export const fillReachedField = (report: AutofillStepReport, index: number) => {
+  if (report.outcome !== "filled") return report.outcome === "uncertain";
+  const field = report.fields[index];
+  if (field !== undefined && "reached" in field) return field.reached === true;
+  return field?.status !== "not_attempted" &&
+    (field?.status === "filled" || field?.status === "changed" || report.typed === true);
+};
+
 /** Settles each reservation using that field's result, or conservatively if the fill lost its answer. */
 export const settleFilled = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -370,15 +378,9 @@ export const settleFilled = <E extends YieldableError, V extends string, L exten
     const used: TakenRecoveryCode[] = [];
     const unused: TakenRecoveryCode[] = [];
     for (const code of taken) {
-      const reached = filling &&
-        (report === undefined || report.outcome === "uncertain" ||
-          (report.outcome === "filled" && step.fields.some((field, index) => {
-            if (field.slot !== "recovery_code" || values[index] !== code.code) return false;
-            const result = report.fields[index];
-            if (result !== undefined && "reached" in result) return result.reached === true;
-            return result?.status !== "not_attempted" &&
-              (result?.status === "filled" || result?.status === "changed" || report.typed === true);
-          })));
+      const reached = filling && (report === undefined || step.fields.some((field, index) =>
+        field.slot === "recovery_code" && values[index] === code.code && fillReachedField(report, index),
+      ));
       (reached ? used : unused).push(code);
     }
     if (used.length > 0) yield* settle(used, true);

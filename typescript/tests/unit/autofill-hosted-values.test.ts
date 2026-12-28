@@ -14,6 +14,7 @@ import {
   makeAutofillValues,
 } from "../../src/runtime/autofill-values.js";
 import type { InputAsker, InputRequest } from "../../src/runtime/input-request.js";
+import { Unanswered } from "../../src/runtime/login-field-asks.js";
 
 // What a host gives from what it keeps besides the login's record (`hosted`), and what the shared
 // sign-in code tells a host's record of the security answers it types.
@@ -106,6 +107,23 @@ it("gives a recovery code back if a later field is interrupted while resolving",
     return recovered;
   }));
   expect(recovered).toEqual(["synthetic-recovery-code"]);
+});
+
+it("does not repeat recovery-code cleanup if returning it fails", async () => {
+  let calls = 0;
+  const recoveryCode = { code: "synthetic-recovery-code", remaining: 1 };
+  const autofill = values({
+    recoveryCode: () => Effect.succeed({ slot: "recovery_code", value: recoveryCode.code, recoveryCode }),
+    code: () => Effect.succeed(new Unanswered("fixture")),
+    giveBack: () => Effect.sync(() => {
+      calls += 1;
+      throw new Error("Ledger unavailable");
+    }),
+  });
+  await Effect.runPromiseExit(autofill.valuesFor({
+    fields: [{ selector: "#recovery", slot: "recovery_code" }, { selector: "#code", slot: "code" }],
+  }, login(neverAsked)));
+  expect(calls).toBe(1);
 });
 
 it("asks the host once for a screen of several code fields, naming how many it fills", async () => {
