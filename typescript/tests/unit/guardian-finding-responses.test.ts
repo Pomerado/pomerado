@@ -196,6 +196,7 @@ describe("a minter's answers to the prior round's findings", () => {
           ],
         }),
       ],
+      [message({ ...firstDenial, findings: [filterFinding] })],
     ]);
     const second = await Effect.runPromise(
       review.review(pendingFor({ findingResponses: [answer] }), reader),
@@ -205,6 +206,13 @@ describe("a minter's answers to the prior round's findings", () => {
       outcome: "deny",
       findings: [{ category: "unsupported_claim" }],
       responseRulings: [{ finding: ids.rating, ruling: "accepted" }],
+    });
+    // The accepted finding is overturned, so a later round never sees it as an earlier finding.
+    await Effect.runPromise(review.review(pendingFor(), reader));
+    expect(reviewRequest(later[1])).toMatchObject({
+      publication_delta: {
+        earlierFindings: [{ path: definitionPath, explanation: filterFinding.explanation }],
+      },
     });
   });
 

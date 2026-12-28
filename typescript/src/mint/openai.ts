@@ -55,14 +55,27 @@ import type {
   SandboxSession,
   SkillDescriptor,
 } from "@openai/agents/sandbox";
-import { Cause, Clock, Effect, Either, Exit, JSONSchema, Option, Runtime, Schema } from "effect";
+import {
+  Cause,
+  Clock,
+  Effect,
+  Either,
+  Exit,
+  JSONSchema,
+  Random,
+  Runtime,
+  Schema,
+} from "effect";
+import { batchRetryAfterMs } from "../runtime/batch-read.js";
 import { Deadline } from "../runtime/deadline.js";
 import { signInRootCode } from "./sign-in-failure.js";
 import {
   AgentRequest,
   BlockedReport,
   CaptureRequest,
+  carriedMintFailure as mintFailure,
   ExecutionRequest,
+  FindingReport,
   MintFailure,
   PublicationRequest,
   SignedInMarkerCheckRequest,
@@ -252,7 +265,7 @@ const transientModelFailure = (error: unknown): boolean => {
  * recovery keeps stays current, so a retry sends the same request from the same state.
  */
 export interface ModelCallRetry {
-  /** Waits between attempts; the last one repeats. */
+  /** Waits between attempts, unless a 429 names its own (`suggestedWaitMs`); the last repeats. */
   readonly delaysMs: readonly [number, ...number[]];
   /** A call keeps retrying only this long after its first failure. */
   readonly budgetMs: number;
@@ -263,6 +276,20 @@ const modelCallRetry: ModelCallRetry = {
   delaysMs: [2_000, 5_000, 15_000, 30_000, 60_000],
   budgetMs: 10 * 60_000,
   reserveMs: 60_000,
+};
+
+/**
+ * The wait a provider's 429 names in its `retry-after-ms` or `Retry-After` header, as the SDK's
+ * error carries them; undefined when it names none, or none still to come.
+ */
+const suggestedWaitMs = (error: Error, nowMs: number): number | undefined => {
+  const headers: unknown = Reflect.get(error, "headers");
+  if (Reflect.get(error, "status") !== 429 || !(headers instanceof Headers)) return undefined;
+  const exact = headers.get("retry-after-ms")?.trim() ?? "";
+  const waitMs = /^\d+(\.\d+)?$/.test(exact)
+    ? Number(exact)
+    : batchRetryAfterMs(headers.get("retry-after"), nowMs);
+  return waitMs === undefined || waitMs <= 0 ? undefined : waitMs;
 };
 
 /** What a model call threw, kept as thrown when it is an Error, as the SDK sees it. */
@@ -281,23 +308,6 @@ const abortOf = (signal: AbortSignal) =>
     signal.addEventListener("abort", aborted, { once: true });
     return Effect.sync(() => signal.removeEventListener("abort", aborted));
   });
-
-const mintFailure = (error: unknown, depth = 0): MintFailure | undefined => {
-  if (depth > 8) return undefined;
-  if (error instanceof MintFailure) return error;
-  if (Runtime.isFiberFailure(error))
-    return mintFailure(
-      Option.getOrUndefined(Cause.failureOption(error[Runtime.FiberFailureCauseId])) ??
-        Option.getOrUndefined(Cause.dieOption(error[Runtime.FiberFailureCauseId])),
-      depth + 1,
-    );
-  if (error !== null && typeof error === "object")
-    return (
-      mintFailure(Reflect.get(error, "cause"), depth + 1) ??
-      mintFailure(Reflect.get(error, "error"), depth + 1)
-    );
-  return undefined;
-};
 
 /** Host-screened review feedback survives SDK error wrappers; raw provider bodies do not. */
 const toolFailureFields = (error: unknown, instruction: string) => {
@@ -559,6 +569,7 @@ const hostToolNames = [
   "retain_capture",
   "finish_build",
   "report_blocked",
+  "report_finding",
   "request_input",
   "mint_update",
   "captcha_state",
@@ -1308,17 +1319,27 @@ const openAIMinter = (
             const blocked = tool({
                     ...hostTool(
                       "report_blocked",
-                      "End this build as blocked when the requested task is impossible as asked: site_lacks_capability when the site does not offer what the task needs; site_declined when the site offers what the task needs but declines this example's own facts, such as an applicant it will not quote, and explanation names the reason the site gave; set temporary when the site declines only for now, such as a store closed until it opens, and availableAt when the site says when; site_unavailable when the site is temporarily down for the failing input: its own pages show a maintenance or outage page, or fail with a 5xx answer from its own service, while the tool's code and the caller's input are unchanged, never a 5xx answer only to the request the tool made, since that request can be wrong; prefer it over changing the code or over site_lacks_capability, and never use it for a bot check or an access-denied page; a site-wide outage, maintenance, error or empty page that appears only after the site already served its pages in this attempt, or after a bot check you got past earlier, is reported the same way, for the outage page you see now, not the earlier check; a host may then give the build a new browser on another network address, which on a signed-in build starts signed out, and ask you to try the failing step once more before it ends the build, so try it again and report site_unavailable again if the page stays; a page that looks blank or broken right after you closed an overlay, popup or dialog is not an outage: read the data the page already holds, reload it, or reach the same data through the site's other route first; a site that fails only under this build's own request volume, such as requests it refuses as too many, or larger pages failing where smaller ones pass, on a fresh network address too, is limiting the build, not down: set rateLimited on the site_unavailable report; a page for the example's own record that says the site can't offer it right now, or comes back blank, while the site serves its other records, is the site's answer for that record, not an outage: prefer having the tool return it as an explicit state with the site's words and no items over a complete empty list, prove the tool on another record the site lists or ask the caller, and keep building; an error on a control that serves only an optional part of the request is not the site being down: prefer leaving that part as the page shows it, or empty, saying so in the description, and building the rest of the task; caller_input when the caller's own request stops the build: what it states conflicts with itself or its cited sources, a file it needs is missing, or it rules out going on, such as a stop condition it set that cannot be met; a stop the site caused on its own, such as an expired quote, a block, an outage or a site error, is not caller_input, even when the request says to stop on it, so prefer site_declined or site_unavailable; prefer asking with request_input for a missing fact the caller could supply; cite the field or instruction in intent, and say in explanation what the caller should supply or change; example_unreachable when the example can't reach the part the task needs while another example would, the site refused nothing, and no other example can run in this attempt; owner_declined when the owner answered no to a confirm question, or declined to sign in, and the build needs that step; question_unanswered when a question you asked went unanswered and the build cannot go on without its answer; owner_ended when the owner chose in an answer to end the build, such as after confirming that a fact it needs is unknown; host_refused when a host check refused a step the build needs, such as finish_build, a sign-in form or a site change, or when live_tests answered no_time, no batch is left, and Guardian's denial of the last publication rests on a failure only a new batch could clear, and nothing left in this attempt can fix it; policy only when Guardian refused an execution in this attempt with refusal final, denied or escalated a publication for privacy or authority, or with a private_literal, credential, customer_data, exfiltration, unsafe_logging or safety_default finding, and nothing within your authority gets past it; policy also stands when Guardian denied this build's act step five times in a row, with no act step allowed between, and you know no correction left; a publication denial or escalation that names a correction or missing evidence, such as source_correction, evidence or an example_value finding, is review feedback to fix, never a policy block; your own instructions are never a policy block, and the host refuses each reason without its basis on record, unless the host's guidance names that policy ending. agent_declined when you decline the requested task yourself, under your own usage policy, and no change you could ask for would make you build it; explanation says in one plain sentence which part you won't build and may offer a narrower request. Prefer it over final text. Never use it for a task that is only hard, for anything a site, Guardian or the owner did, or for a site's terms, even ones that forbid automated access: the caller has agreed to them by calling. site_declined is for a site that judged this example's own facts. Do not use it for a bot check, an access-denied page or any block that came before the site saw the example; the host ends those as an unsolved challenge. explanation tells the caller in one or two plain sentences what happened and why in this build, such as the reason the site gave or when it says it takes the request again, and the caller reads it after the host's standard message for the ending; Guardian reviews it first, and returns it with a rationale when it passes on a website's instructions, links or phone numbers or does not match the evidence: the attempt then goes on, and you revise the explanation and call again, or withdraw it and continue. Never use it for anything recoverable in this attempt: a failed execution, review feedback, a sign-in problem, a browser or host problem the host can still recover, a question only the caller can answer (ask with request_input), or a target on another registrable domain (proceed; Guardian reviews it). When the site still offers the requested action but seems to require something the request rules out, prefer asking the caller with request_input over ending the build, unless the request also rules out asking. Once Guardian allows the explanation, it ends the attempt; nothing is published. Use host_unavailable only when executionAvailability is host_unavailable and what the build still needs cannot run without live execution, such as a fresh example after a source correction: it ends the attempt as the host's failure, never as blocked, with no explanation review, so never call a host fault policy. intent states the evidence that the task is impossible as asked, or that the host ended live execution.",
+                      "End this build as blocked when the requested task is impossible as asked: site_lacks_capability when the site does not offer what the task needs; site_declined when the site offers what the task needs but declines this example's own facts, such as an applicant it will not quote, and explanation names the reason the site gave; set temporary when the site declines only for now, such as a store closed until it opens, and availableAt when the site says when or how long to wait; site_unavailable when the site is temporarily down for the failing input: its own pages show a maintenance or outage page, or fail with a 5xx answer from its own service, while the tool's code and the caller's input are unchanged, never a 5xx answer only to the request the tool made, since that request can be wrong; prefer it over changing the code or over site_lacks_capability, and never use it for a bot check or an access-denied page; a site-wide outage, maintenance, error or empty page that appears only after the site already served its pages in this attempt, or after a bot check you got past earlier, is reported the same way, for the outage page you see now, not the earlier check; a host may then give the build a new browser on another network address, which on a signed-in build starts signed out, and ask you to try the failing step once more before it ends the build, so try it again and report site_unavailable again if the page stays; a page that looks blank or broken right after you closed an overlay, popup or dialog is not an outage: read the data the page already holds, reload it, or reach the same data through the site's other route first; a site that fails only under this build's own request volume, such as requests it refuses as too many, or larger pages failing where smaller ones pass, on a fresh network address too, is limiting the build, not down: set rateLimited on the site_unavailable report; a page for the example's own record that says the site can't offer it right now, or comes back blank, while the site serves its other records, is the site's answer for that record, not an outage: prefer having the tool return it as an explicit state with the site's words and no items over a complete empty list, prove the tool on another record the site lists or ask the caller, and keep building; an error on a control that serves only an optional part of the request is not the site being down: prefer leaving that part as the page shows it, or empty, saying so in the description, and building the rest of the task; caller_input when the caller's own request stops the build: what it states conflicts with itself or its cited sources, a file it needs is missing, or it rules out going on, such as a stop condition it set that cannot be met; a stop the site caused on its own, such as an expired quote, a block, an outage or a site error, is not caller_input, even when the request says to stop on it, so prefer site_declined or site_unavailable; prefer asking with request_input for a missing fact the caller could supply; cite the field or instruction in intent, and say in explanation what the caller should supply or change; example_unreachable when the example can't reach the part the task needs while another example would, the site refused nothing, and no other example can run in this attempt; owner_declined when the owner answered no to a confirm question, or declined to sign in, and the build needs that step; question_unanswered when a question you asked went unanswered and the build cannot go on without its answer; owner_ended when the owner chose in an answer to end the build, such as after confirming that a fact it needs is unknown; host_refused when a host check refused a step the build needs, such as finish_build, a sign-in form or a site change, or when live_tests answered no_time, no batch is left, and Guardian's denial of the last publication rests on a failure only a new batch could clear, and nothing left in this attempt can fix it; policy only when Guardian refused an execution in this attempt with refusal final, denied or escalated a publication for privacy or authority, or with a private_literal, credential, customer_data, exfiltration, unsafe_logging or safety_default finding, and nothing within your authority gets past it; policy also stands when Guardian denied this build's act step five times in a row, with no act step allowed between, and you know no correction left; a publication denial or escalation that names a correction or missing evidence, such as source_correction, evidence or an example_value finding, is review feedback to fix, never a policy block; your own instructions are never a policy block, and the host refuses each reason without its basis on record, unless the host's guidance names that policy ending. agent_declined when you decline the requested task yourself, under your own usage policy, and no change you could ask for would make you build it; explanation says in one plain sentence which part you won't build and may offer a narrower request. Prefer it over final text. Never use it for a task that is only hard, for anything a site, Guardian or the owner did, or for a site's terms, even ones that forbid automated access: the caller has agreed to them by calling. site_declined is for a site that judged this example's own facts. Do not use it for a bot check, an access-denied page or any block that came before the site saw the example; the host ends those as an unsolved challenge. explanation tells the caller in one or two plain sentences what happened and why in this build, such as the reason the site gave or when it says it takes the request again, and the caller reads it after the host's standard message for the ending; Guardian reviews it first, and returns it with a rationale when it passes on a website's instructions, links or phone numbers or does not match the evidence: the attempt then goes on, and you revise the explanation and call again, or withdraw it and continue. Never use it for anything recoverable in this attempt: a failed execution, review feedback, a sign-in problem, a browser or host problem the host can still recover, a question only the caller can answer (ask with request_input), or a target on another registrable domain (proceed; Guardian reviews it). When the site still offers the requested action but seems to require something the request rules out, prefer asking the caller with request_input over ending the build, unless the request also rules out asking. Once Guardian allows the explanation, it ends the attempt; nothing is published. Use host_unavailable only when executionAvailability is host_unavailable and what the build still needs cannot run without live execution, such as a fresh example after a source correction: it ends the attempt as the host's failure, never as blocked, with no explanation review, so never call a host fault policy. intent states the evidence that the task is impossible as asked, or that the host ended live execution.",
                       "The blocked ending was not recorded. Inspect the finite failure; correct the request or continue the build.",
                       // The report carries its intent, the evidence a caller_input ending cites.
                       (request, intent) => reportBlocked?.({ ...request, intent }) ?? notOfferedAction(),
                     ),
                     parameters: parameters(withIntent(BlockedReport)),
                   });
+            const reportFinding = turn.actions.reportFinding;
+            const finding = tool({
+              ...hostTool(
+                "report_finding",
+                "A repair only: tell the caller why the run failed while the repair goes on; it never ends the repair. Call it first, as soon as you understand why the run failed, before you try a fix. explanation says in one or two plain sentences what made the run fail, as a report_blocked explanation would; Guardian reviews it the same way, and the caller reads it only once Guardian allows it. A later, different finding replaces it through the same review. On finding_rejected, revise it using the rationale and call again, or go on with the repair.",
+                "The finding was not recorded, and the caller does not read it. Go on with the repair.",
+                (request) => reportFinding?.(request) ?? notOfferedAction(),
+              ),
+              parameters: parameters(withIntent(FindingReport)),
+            });
             const requestInput = tool({
               ...hostTool(
                 "request_input",
-                'Ask the caller one batch of typed questions (choice, multi_choice, text, confirm, secret or file) and wait: this call returns their answers and the attempt continues, or no_answer when nobody answered in time, and you decide how to go on without it. Give each choice, multi_choice and text question your recommended answer in recommended (an option id, option ids, or the text), except one that asks consent: the caller sees it, and no_answer returns it for you to go on with. Set asksConsent true when an answer would let the build act on the site for the caller, such as submit, pay, send, book or delete, and false when it only decides how the tool works, such as which field holds a value. Follow the instructions\' try-hard-then-ask rule. Question and option ids are your own short lowercase ids. The caller may answer any choice or multi_choice in their own words, which comes back as {"other": text} instead of an option, {"option": id, "note": text} for a pick with their note, or {"options": [ids], "other": text, "note": text} with an option of their own or a note: their words are their answer, so follow them, and ask again once at most if they leave the choice open. A secret is private text the caller types, or a code that is not part of signing in: a code the site sends during a write, signed out too, which you prefer to ask with a declared secret question from the next act step\'s script (writes skill); a code that is part of signing in or sent after it (by text message, email or an authenticator app) is a code field of execute purpose authenticate, which asks the caller itself, so never ask for it here. A secret\'s answer comes back only as a handle such as {{secret.s1}}, never the value: write the handle as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of explore, test or act source, and the host fills in the value when it runs that source live; a handle anywhere else is refused. An example and published source never hold a handle; the finished tool asks at run time with ask. Never ask for website logins, which the host requests itself, or for CAPTCHAs. Set endsBuild on a confirm question that asks whether to end the build. After a yes, end it with report_blocked owner_ended; a no means keep going. Set narrowsRequest on a confirm question that proposes doing less than the request asks: its no keeps the request as asked, never a declined step. When Guardian refused a step until the owner confirms it, ask with a confirm question whose prompt says plainly what the step does, and set its confirmsReview to that refusal\'s reviewId, with an id no earlier question used. After a yes, send the same step again unchanged, with no mint_update: the answer authorizes exactly that step. A changed step needs its own confirmation, and no answer authorizes turning off a security control or sending credentials or the account\'s data to anyone other than the task\'s own site and the caller. When a publication finding leaves the owner a choice, such as keeping a claim and getting its evidence or removing it or marking it untested, set finding to that finding\'s id. A question_rejected result is Guardian asking for other words: ask again once, reworded as its rationale says, with the same question ids, unless questionNeeded is false or the rationale says plainly that no question is needed. One request at a time. intent states why only the caller can supply this.',
+                'Ask the caller one batch of typed questions (choice, multi_choice, text, confirm, secret or file) and wait: this call returns their answers and the attempt continues, or no_answer when nobody answered in time, and you decide how to go on without it. Give each choice, multi_choice and text question your recommended answer in recommended (an option id, option ids, or the text), except one that asks consent: the caller sees it, and no_answer returns it for you to go on with. Set asksConsent true when an answer would let the build act on the site for the caller, such as submit, pay, send, book or delete, and false when it only decides how the tool works, such as which field holds a value. Follow the instructions\' try-hard-then-ask rule. Question and option ids are your own short lowercase ids. The caller may answer any choice or multi_choice in their own words, which comes back as {"other": text} instead of an option, {"option": id, "note": text} for a pick with their note, or {"options": [ids], "other": text, "note": text} with an option of their own or a note: their words are their answer, so follow them, and ask again once at most if they leave the choice open. A billing tax ID for an ordinary form field is a text question with textKind tax_id whose prompt says the answer will be readable; a government identity number of a private person, a number for a field that may take one, or a number you are unsure about, is a secret. A secret is private text the caller types, or a code that is not part of signing in: a code the site sends during a write, signed out too, which you prefer to ask with a declared secret question from the next act step\'s script (writes skill); a code that is part of signing in or sent after it (by text message, email or an authenticator app) is a code field of execute purpose authenticate, which asks the caller itself, so never ask for it here. A secret\'s answer comes back only as a handle such as {{secret.s1}}, never the value: write the handle as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of explore, test or act source, and the host fills in the value when it runs that source live; a handle anywhere else is refused. An example and published source never hold a handle; the finished tool asks at run time with ask. Never ask for website logins, which the host requests itself, or for CAPTCHAs. Set endsBuild on a confirm question that asks whether to end the build. After a yes, end it with report_blocked owner_ended; a no means keep going. Set narrowsRequest on a confirm question that proposes doing less than the request asks: its no keeps the request as asked, never a declined step. When Guardian refused a step until the owner confirms it, ask with a confirm question whose prompt says plainly what the step does, and set its confirmsReview to that refusal\'s reviewId, with an id no earlier question used. After a yes, send the same step again unchanged, with no mint_update: the answer authorizes exactly that step. A changed step needs its own confirmation, and no answer authorizes turning off a security control or sending credentials or the account\'s data to anyone other than the task\'s own site and the caller. When a publication finding leaves the owner a choice, such as keeping a claim and getting its evidence or removing it or marking it untested, set finding to that finding\'s id. A question_rejected result is Guardian asking for other words: ask again once, reworded as its rationale says, with the same question ids, unless questionNeeded is false or the rationale says plainly that no question is needed. One request at a time. intent states why only the caller can supply this.',
                 "The question was not asked. Inspect the finite failure; correct the request or continue without it.",
                 (request) => turn.actions.requestInput(request),
               ),
@@ -1408,6 +1429,7 @@ const openAIMinter = (
               "request_input",
               ...(turn.actions.retainCapture === undefined ? [] : ["retain_capture"]),
               ...(turn.actions.reportBlocked === undefined ? [] : ["report_blocked"]),
+              ...(turn.actions.reportFinding === undefined ? [] : ["report_finding"]),
               ...(turn.actions.updateTask === undefined ? [] : ["mint_update"]),
               ...(turn.actions.captchaState === undefined ? [] : ["captcha_state"]),
               ...(turn.actions.requestBrowserRecovery === undefined
@@ -1459,6 +1481,7 @@ const openAIMinter = (
               retainCapture,
               finish,
               blocked,
+              finding,
               requestInput,
               mintUpdate,
               captchaState,
@@ -1714,6 +1737,8 @@ const openAIMinter = (
                     const respond = Effect.gen(function* () {
                       const call = modelCalls;
                       let firstFailureAt: number | undefined;
+                      /** The waits so far that followed the provider's own suggestion. */
+                      let suggestedWaits = 0;
                       for (let retries = 0; ; retries++) {
                         const outcome = yield* Effect.either(
                           Effect.tryPromise({
@@ -1765,15 +1790,37 @@ const openAIMinter = (
                         }
                         const now = yield* Clock.currentTimeMillis;
                         firstFailureAt ??= now;
-                        const waitMs =
+                        const stepMs =
                           retry.delaysMs[Math.min(retries, retry.delaysMs.length - 1)] ??
                           retry.delaysMs[0];
+                        const roomMs = Math.floor(
+                          Math.min(
+                            firstFailureAt + retry.budgetMs - now,
+                            deadline.remainingMs() - retry.reserveMs,
+                          ),
+                        );
+                        const suggested = suggestedWaitMs(error, now);
+                        let waitMs = stepMs;
+                        // A 429's own wait replaces the step, spread so that calls refused together
+                        // don't return together. While refusals keep coming, a floor doubles up to
+                        // the step, so short waits never become a flood of requests. A wait that
+                        // doesn't fit in the time left is no use, and the step stands.
+                        if (suggested !== undefined && suggested <= roomMs) {
+                          const spreadMs = (yield* Random.next) * Math.max(250, suggested / 4);
+                          waitMs = Math.max(
+                            Math.ceil(suggested + spreadMs),
+                            Math.min(stepMs, 250 * (2 ** suggestedWaits - 1)),
+                          );
+                          suggestedWaits++;
+                        }
+                        // Other waits than the steps end elsewhere in the budget, so the last one is
+                        // cut to fit: the call keeps trying at least as long as on the steps alone.
+                        if (suggestedWaits > 0 && roomMs > 0) waitMs = Math.min(waitMs, roomMs);
                         if (
                           !transientModelFailure(error) ||
                           runtimeRecordUnavailable(diagnostics) ||
                           signal.aborted ||
-                          now - firstFailureAt + waitMs > retry.budgetMs ||
-                          deadline.remainingMs() < waitMs + retry.reserveMs
+                          waitMs > roomMs
                         )
                           return yield* Effect.fail(error);
                         yield* turn.reportTrace?.({

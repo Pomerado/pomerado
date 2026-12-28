@@ -7,12 +7,14 @@ import {
 } from "../support/mint-fixtures.js";
 import { Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Either, Fiber, Schema } from "effect";
+import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { writeOutOfAuthority } from "../../src/guardian/review.js";
 import { cardReadbackRefusal } from "../../src/mint/card-readback.js";
 import {
   type ExecutionEvidence,
+  HostRefusalSource,
   MintFailure,
   MintHarnessSnapshot,
 } from "../../src/mint/contracts.js";
@@ -21,6 +23,7 @@ import { fileReadbackRefusal } from "../../src/mint/file-readback.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
 import { autofillRefusalFailure } from "../../src/mint/sign-in-failure.js";
 import { mintSessionSignInFailure, SessionSignInFailed } from "../../src/standalone/session-sign-in.js";
+import { validateAnswer } from "../../src/runtime/input-request.js";
 import { portableMintProjection } from "../support/portable-mint.js";
 
 /*
@@ -123,6 +126,8 @@ it.each([
                   ],
                 }),
           call("report_blocked", { reason, explanation }, "after"),
+          // A plain no's first report goes back once.
+          call("report_blocked", { reason, explanation }, "again"),
         ][index] ?? prose("Stopping."),
       reason === "owner_declined"
         ? {
@@ -148,40 +153,99 @@ it.each([
   },
 );
 
+// A new build offers the caller a decline on a private detail its minter asks for, and declining
+// ends the build at once as owner_declined, its explanation quoting the question, with no further
+// model call.
+it("ends a build at once as owner_declined when the caller declines a private detail", async () => {
+  const prompt = "The site requires a mobile number to show the record. Which number should it send?";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "mobile", type: "secret", secretKind: "private_text", prompt }],
+        }),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: (asked) =>
+        Effect.sync(() =>
+          Either.getOrThrow(
+            validateAnswer(
+              { id: randomUUID(), source: "agent", ...asked },
+              { mobile: { declined: true } },
+            ),
+          ),
+        ),
+    },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "owner_declined" },
+    stopReason: "owner_declined",
+  });
+  expect(outcome.blocked?.explanation).toContain(prompt);
+  expect(f.requests).toHaveLength(1);
+});
+
 // The caller's no to a question the tool's own script asked during a step is the owner's no, as a
 // no to the minter's own confirm is, so owner_declined stands on it. When the host takes that no as
-// the proof of the build's change, the step's result tells the minter to keep its edits and finish.
-it.each([false, true])(
-  "ends owner_declined on the caller's no to the script's own question (proof %s)",
-  async (proof) => {
+// the proof of the build's change, the step's result tells the minter to keep its edits and finish,
+// and the first owner_declined report, or policy report the host would rename to it, goes back once
+// as owner_declined_proof: a minter that ended there lost a change its proof was already in. Only
+// the latest step's no counts, and the next report ends the build as before.
+it.each([
+  { proofs: [false], reason: "owner_declined", sentBack: false },
+  { proofs: [false], reason: "policy", sentBack: false },
+  { proofs: [true], reason: "owner_declined", sentBack: true },
+  { proofs: [true], reason: "policy", sentBack: true },
+  { proofs: [true, false], reason: "owner_declined", sentBack: false },
+  { proofs: [false, true], reason: "owner_declined", sentBack: true },
+] as const)(
+  "on the caller's no to the script's own question (proof $proofs), sends $reason back: $sentBack",
+  async ({ proofs, reason, sentBack }) => {
     const explanation = "The caller declined the order at the tool's confirm, so this build stops.";
+    let executed = 0;
     const f = await fixture(
       (_request, index) =>
         [
-          call("execute", { ...pureExample, target: "liveBrowser" }, "example"),
-          call("report_blocked", { reason: "owner_declined", explanation }, "report"),
+          ...proofs.map((_proof, step) =>
+            call("execute", { ...pureExample, target: "liveBrowser" }, `example_${step}`),
+          ),
+          call("report_blocked", { reason, explanation }, "first"),
+          call("report_blocked", { reason, explanation }, "second"),
         ][index] ?? prose("Stopping."),
       {
+        // Each no is the latest example's, which runs again after one that failed.
+        repeatableRead: true,
         reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
           beforeDispatch(readAllow).pipe(
             Effect.as({
-              executionId: "execution_declined",
+              executionId: `execution_declined_${executed}`,
               status: "failed" as const,
               effect: "not_sent" as const,
               observations: { message: "The caller declined the order; nothing was placed." },
-              ownerDeclined: { proof },
+              ownerDeclined: { proof: proofs[executed++] ?? false },
             }),
           ),
       },
     );
     const outcome = await f.run();
-    const result = resultOf(f.requests[1], "example");
-    if (proof)
+    const last = proofs.length - 1;
+    const result = resultOf(f.requests[last + 1], `example_${last}`);
+    if (proofs[last])
       expect(result).toMatchObject({
         instruction:
           "The caller declined at the tool's own confirm, so nothing was placed, and that decline is your change's proof: keep your edits and call finish_build.",
       });
     else expect(result).not.toHaveProperty("instruction");
+    if (sentBack) {
+      expect(resultOf(f.requests[proofs.length + 1], "first")).toMatchObject({
+        status: "blocked_refused",
+        reason: "owner_declined_proof",
+        instruction: expect.stringMatching(/Keep the edits the no proves.*never place the order/),
+      });
+      expect(f.requests).toHaveLength(proofs.length + 2);
+    } else expect(f.requests).toHaveLength(proofs.length + 1);
     expect(outcome).toMatchObject({
       build: "incomplete",
       blocked: { reason: "owner_declined", explanation },
@@ -190,6 +254,156 @@ it.each([false, true])(
   },
 );
 
+// No answer is no consent: once the owner said no to the minter's own confirm, left a question
+// unanswered or declined a login after the proof no, the report ends the build as before. One
+// before it, such as a login declined before a guest checkout's confirm, sends the report back,
+// and so does that decline heard again by a later sign-in question, which asks nobody.
+it.each([
+  { steps: ["proof", "ownNo"], reason: "owner_declined", sentBack: false },
+  { steps: ["proof", "handBack"], reason: "policy", sentBack: false },
+  { steps: ["proof", "loginDeclined"], reason: "owner_declined", sentBack: false },
+  { steps: ["loginDeclined", "proof"], reason: "owner_declined", sentBack: true },
+  { steps: ["ownNo", "proof"], reason: "owner_declined", sentBack: true },
+  { steps: ["loginDeclined", "proof", "loginAsked"], reason: "owner_declined", sentBack: true },
+] as const)(
+  "after $steps, sends $reason back: $sentBack",
+  async ({ steps, reason, sentBack }) => {
+    const explanation = "The owner declined, so this build stops.";
+    let executed = 0;
+    const f = await fixture(
+      (_request, index) =>
+        [
+          ...steps.map((step, at) =>
+            step === "proof"
+              ? call("execute", { ...pureExample, target: "liveBrowser" }, `step_${at}`)
+              : step === "loginDeclined"
+                ? call("execute", authenticate, `step_${at}`)
+                : call(
+                    "request_input",
+                    step === "ownNo"
+                      ? {
+                          questions: [
+                            { id: "again", type: "confirm", prompt: "May I run the test again?" },
+                          ],
+                        }
+                      : ask(
+                          step === "loginAsked"
+                            ? "What is your password?"
+                            : "Which order should the test use?",
+                        ),
+                    `step_${at}`,
+                  ),
+          ),
+          call("report_blocked", { reason, explanation }, "first"),
+          call("report_blocked", { reason, explanation }, "second"),
+        ][index] ?? prose("Stopping."),
+      {
+        reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+          submitted.purpose === "authenticate"
+            ? Effect.fail(new MintFailure({ code: "Unavailable", loginDeclined: "public_only" }))
+            : beforeDispatch(readAllow).pipe(
+                Effect.as({
+                  executionId: `execution_declined_${executed++}`,
+                  status: "failed" as const,
+                  effect: "not_sent" as const,
+                  observations: { message: "The caller declined the order; nothing was placed." },
+                  ownerDeclined: { proof: true },
+                }),
+              ),
+        // Guardian routes a password question to the host's login request.
+        reviewQuestion: (candidate) =>
+          Effect.succeed(
+            JSON.stringify(candidate).includes("password")
+              ? { outcome: "authentication" as const, rationale: "Asks for a login." }
+              : { outcome: "allow_business" as const, rationale: "Plain." },
+          ),
+        requestLogin: () => Effect.succeed("public_only" as const),
+        // A confirm gets a no; any other question goes unanswered and back to the minter.
+        askInput: (request) =>
+          request.questions[0]?.type === "confirm"
+            ? Effect.succeed({ again: { type: "confirm" as const, value: { confirmed: false } } })
+            : Effect.fail(
+                new MintFailure({ code: "Unavailable", noResponse: { possibleCommit: false } }),
+              ),
+      },
+    );
+    const outcome = await f.run();
+    // The question went unanswered and back to the minter, which went on.
+    const handedBack = (steps as readonly string[]).indexOf("handBack");
+    if (handedBack !== -1)
+      expect(resultOf(f.requests[handedBack + 1], `step_${handedBack}`)).toMatchObject({
+        status: "no_answer",
+      });
+    if (sentBack) {
+      expect(resultOf(f.requests[steps.length + 1], "first")).toMatchObject({
+        status: "blocked_refused",
+        reason: "owner_declined_proof",
+      });
+      expect(f.requests).toHaveLength(steps.length + 2);
+    } else expect(f.requests).toHaveLength(steps.length + 1);
+    expect(outcome).toMatchObject({
+      build: "incomplete",
+      blocked: { reason: "owner_declined", explanation },
+      stopReason: "owner_declined",
+    });
+  },
+);
+
+// The shape that lost a write build: the host refused finish_build after the caller's no because
+// the code changed since, naming the rerun, and the minter reported owner_declined. The report goes
+// back, and the minter reruns to the confirm and publishes the change on that no.
+it("sends an owner_declined report on a proof no back, so the rerun it names publishes", async () => {
+  let executed = 0;
+  let published = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, target: "liveBrowser" }, "example"),
+        call("finish_build", { ...finishBuild, executionId: "execution_declined_0" }, "refused"),
+        call(
+          "report_blocked",
+          { reason: "owner_declined", explanation: "The caller declined the order." },
+          "report",
+        ),
+        call("execute", { ...pureExample, target: "liveBrowser" }, "rerun"),
+        call("finish_build", { ...finishBuild, executionId: "execution_declined_1" }, "finish"),
+      ][index] ?? prose("Published."),
+    {
+      repeatableRead: true,
+      reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
+        beforeDispatch(readAllow).pipe(
+          Effect.as({
+            executionId: `execution_declined_${executed++}`,
+            status: "completed" as const,
+            effect: "not_sent" as const,
+            resultRef: "protected_result",
+            observations: { message: "The caller declined the order; nothing was placed." },
+            ownerDeclined: { proof: true },
+          }),
+        ),
+      publish: () =>
+        published++ === 0
+          ? Effect.fail(
+              new MintFailure({
+                code: "PublicationUnavailable",
+                reason: "declined_source_changed" as NonNullable<MintFailure["reason"]>,
+                review: {
+                  outcome: "deny",
+                  rationale: "The code changed after the caller's no: run the example again to it.",
+                },
+                namesStep: true,
+              }),
+            )
+          : Effect.succeed({ publicationRef: "published_revision", diagnostics: [] }),
+    },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[3], "report")).toMatchObject({ reason: "owner_declined_proof" });
+  expect(published).toBe(2);
+  expect(outcome).not.toHaveProperty("blocked");
+  expect(outcome).toMatchObject({ build: "published" });
+});
+
 // A site that offers the task but declines the example's own facts ends under its own reason, with
 // the site's reason in the explanation its caller reads, not as a site that lacks the capability.
 it("ends a build the site declined for the example's own facts as site_declined", async () => {
@@ -197,8 +411,10 @@ it("ends a build the site declined for the example's own facts as site_declined"
     "The site declined to quote this example applicant because it says they already hold a policy.";
   const f = await fixture(
     (_request, index) =>
-      [call("report_blocked", { reason: "site_declined", explanation })][index] ??
-      prose("Stopping."),
+      [
+        call("request_input", ask("Which applicant should the example use?")),
+        call("report_blocked", { reason: "site_declined", explanation }),
+      ][index] ?? prose("Stopping."),
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -380,18 +596,14 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
   "keeps building after Guardian finds the evidence contradicts a %s report",
   async (reason) => {
     const reviews: string[] = [];
-    // A site gap from a build that asked its owner nothing goes back once to ask, before review.
-    const asks = reason === "site_lacks_capability" ? 1 : 0;
     const f = await fixture(
       (_request, index) =>
         [
-          ...(asks === 1
-            ? [call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "unasked")]
-            : []),
           call("report_blocked", { reason, explanation: "The page is blank, so the site is down." }, "first"),
           call("report_blocked", { reason, explanation: "I couldn't finish the tool." }, "second"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewQuestion: (candidate) =>
           Effect.sync(() => {
             reviews.push(JSON.stringify(candidate));
@@ -402,11 +614,11 @@ it.each(["site_unavailable", "site_lacks_capability", "site_declined"] as const)
       },
     );
     const outcome = await f.run();
-    const first = lastResult(f.requests[1 + asks]);
+    const first = lastResult(f.requests[1]);
     expect(first).toContain("report_contradicted");
     expect(first).toContain("populated list entries");
     // A report sent again before the build ran anything new stands on the same evidence.
-    expect(lastResult(f.requests[2 + asks])).toContain("report_contradicted");
+    expect(lastResult(f.requests[2])).toContain("report_contradicted");
     // Only the first report was reviewed; the build then ended on its own final text.
     expect(reviews.filter((review) => review.includes("couldn't finish"))).toEqual([]);
     expect(outcome).not.toHaveProperty("blocked");
@@ -547,20 +759,12 @@ it("ends a build its caller's own request stops as caller_input, citing the fiel
   const f = await fixture(
     (_request, index) =>
       [
+        call("request_input", ask("Which delivery date is right?")),
         call("report_blocked", {
           reason: "caller_input",
           explanation: conflictExplanation,
           intent: "The field delivery_date differs from the excerpt cited as its source.",
         }),
-        call(
-          "report_blocked",
-          {
-            reason: "caller_input",
-            explanation: conflictExplanation,
-            intent: "The field delivery_date differs from the excerpt cited as its source.",
-          },
-          "again",
-        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -586,6 +790,7 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
           },
           "uncited",
         ),
+        call("request_input", ask("Which delivery date is right?")),
         call(
           "report_blocked",
           {
@@ -595,16 +800,6 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
               "The request says that if the record's facts contradict their cited source, stop before creating anything.",
           },
           "quoted",
-        ),
-        call(
-          "report_blocked",
-          {
-            reason: "caller_input",
-            explanation: conflictExplanation,
-            intent:
-              "The request says that if the record's facts contradict their cited source, stop before creating anything.",
-          },
-          "quoted_again",
         ),
       ][index] ?? prose("Stopping."),
     {},
@@ -619,22 +814,78 @@ it("refuses caller_input whose intent cites nothing in the request, then takes a
   });
 });
 
+// Chinese and Japanese put no spaces between words, so each Chinese, Japanese or Korean character
+// counts on its own and a quote takes eight in a row.
+it("takes caller_input quoting eight characters in a row of a Chinese request, not seven", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "记录的事实互相矛盾，构建停止。",
+          },
+          "seven",
+        ),
+        call("request_input", ask("Which delivery date is right?")),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: conflictExplanation,
+            intent: "中的事实互相矛盾，构建停止。",
+          },
+          "eight",
+        ),
+      ][index] ?? prose("Stopping."),
+    {},
+    {
+      ...stopOnConflict,
+      intent: "根据记录创建订单。如果记录中的事实互相矛盾，请在创建任何内容之前停止。",
+    },
+  );
+  const outcome = await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "caller_input", explanation: conflictExplanation },
+    stopReason: "caller_input",
+  });
+});
+
+// A host whose intent is its own brief, such as a failure repair's, names the caller's words apart
+// in `callerInstruction`: words of the brief alone cite nothing the caller asked.
+it("refuses caller_input that quotes only the host's brief", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("report_blocked", {
+          reason: "caller_input",
+          explanation: conflictExplanation,
+          intent: "The request says to stop if the facts contradict each other or their cited source.",
+        }),
+      ][index] ?? prose("Stopping."),
+    {},
+    { ...stopOnConflict, callerInstruction: "" },
+  );
+  await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("caller_input_not_cited");
+});
+
 // A real site gap keeps its own reason, with no citation, beside a request that could stop itself.
 it("still ends a site gap as site_lacks_capability", async () => {
   const explanation = "The site offers no way to create this kind of order.";
   const f = await fixture(
     (_request, index) =>
       [
+        call("request_input", ask("Which product should the order hold?")),
         call("report_blocked", {
           reason: "site_lacks_capability",
           explanation,
           intent: "The catalogue lists no product for it.",
         }),
-        call(
-          "report_blocked",
-          { reason: "site_lacks_capability", explanation, intent: "The catalogue lists no product for it." },
-          "again",
-        ),
       ][index] ?? prose("Stopping."),
     {},
     stopOnConflict,
@@ -648,12 +899,12 @@ it("still ends a site gap as site_lacks_capability", async () => {
 
 // A stop our own rule made is no site gap: while Guardian's final refusal of a step, the read-only
 // rule's included, or a host check's refusal of one stands, the first site_lacks_capability report
-// goes back once, the next goes back once to ask the owner, and the one after stands. A step
-// Guardian denied never ran, so one more goes back first (`step_denied`).
+// goes back once, and the next stands. A step Guardian denied never ran, so one more goes back
+// first (`step_denied`).
 it.each([
   {
     by: "the read-only rule",
-    reports: 4,
+    reports: 3,
     overrides: {
       reviewAndExecute: () =>
         Effect.fail(
@@ -666,7 +917,7 @@ it.each([
   },
   {
     by: "a host check",
-    reports: 3,
+    reports: 2,
     overrides: {
       preflight: () =>
         Effect.succeed({
@@ -691,9 +942,8 @@ it.each([
         report("first"),
         report("second"),
         report("third"),
-        report("fourth"),
       ][index] ?? prose("Stopping."),
-    overrides,
+    { ...overrides, hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -725,11 +975,9 @@ it.each([false, true])(
             { reason: allowedSince ? "site_lacks_capability" : "policy", explanation },
             "next",
           ),
-          ...(allowedSince
-            ? [call("report_blocked", { reason: "site_lacks_capability", explanation }, "again")]
-            : []),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
           reviews++ === 0
             ? Effect.fail(
@@ -761,8 +1009,9 @@ it.each([false, true])(
   },
 );
 
-// A build that asked its owner nothing has its first site gap sent back once, and the next report
-// ends it. A build that asked, or that the site blocked, ends at once.
+// A build that asked its owner nothing has each site gap sent back until it tried to ask: a second
+// report alone goes back too, and one after a question its review blocked ends the build. A build
+// that asked, or that the site blocked, ends at once.
 it.each([
   { effect: "write", asked: false, blocked: "none", refused: true },
   { effect: "write", asked: true, blocked: "none", refused: false },
@@ -770,7 +1019,7 @@ it.each([
   { effect: "read", asked: false, blocked: "challenge", refused: false },
   { effect: "read", asked: false, blocked: "site", refused: false },
 ] as const)(
-  "refuses a $effect build's first site gap once only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
+  "refuses a $effect build's site gap until it tried to ask only when it asked nobody and met no block (asked: $asked, blocked: $blocked)",
   async ({ effect, asked, blocked, refused }) => {
     const explanation = "The offer adds items the request rules out.";
     const report = (id: string) =>
@@ -783,16 +1032,23 @@ it.each([
         },
         id,
       );
+    const question = call("request_input", ask("Which offer should the tool pick?"));
     const calls = [
-      ...(asked ? [call("request_input", ask("Which offer should the tool pick?"))] : []),
-      report("first"),
-      report("second"),
+      ...(asked ? [question] : []),
+      ...(refused ? [report("first"), report("second"), question] : []),
+      report("last"),
     ];
     const f = await fixture(
       (_request, index) => calls[index] ?? prose("Stopping."),
       {
         hostChallengeRefused: () => blocked === "challenge",
         hostSiteBlocked: () => blocked === "site",
+        reviewQuestion: (_question, facts) =>
+          Effect.succeed(
+            asked || facts?.blockedOutcome === true
+              ? { outcome: "allow_business" as const, rationale: "Plain." }
+              : { outcome: "reword" as const, label: "unsafe" as const, rationale: "Unsafe." },
+          ),
         ...(asked
           ? { askInput: () => Effect.succeed({ report: { type: "text", value: "The first." } }) }
           : {}),
@@ -803,12 +1059,267 @@ it.each([
       build: "incomplete",
       blocked: { reason: "site_lacks_capability", explanation },
     });
-    expect(f.requests).toHaveLength(calls.length - (refused ? 0 : 1));
-    expect(f.requests.some((request) => lastResult(request).includes("owner_not_asked"))).toBe(
-      refused,
-    );
+    expect(f.requests).toHaveLength(calls.length);
+    expect(
+      f.requests.filter((request) => lastResult(request).includes("owner_not_asked")),
+    ).toHaveLength(refused ? 2 : 0);
   },
 );
+
+/** A blocked report of a site's no, given `more`, under its own call id. */
+const siteDeclined = (id: string, more: Readonly<Record<string, unknown>> = {}) =>
+  call(
+    "report_blocked",
+    {
+      reason: "site_declined",
+      explanation: "The clinic's page can't show whether the visit is covered before booking.",
+      intent: "The request says to book only a covered visit.",
+      ...more,
+    },
+    id,
+  );
+const bookingStep = (id: string) =>
+  call(
+    "execute",
+    {
+      purpose: "act",
+      target: "liveBrowser",
+      entrypoint: "src/tool.ts",
+      fixtureRefs: [],
+      caseFilter: [],
+      maxWorkers: 1,
+      timeoutSeconds: 30,
+    },
+    id,
+  );
+const booking = {
+  effect: "write",
+  siteOrigin: "https://clinic.example.test",
+  intent: "Book the first open visit, only if it is covered.",
+} as const;
+const goAhead = {
+  questions: [
+    {
+      id: "uncovered",
+      type: "confirm",
+      prompt: "The clinic can't show coverage before booking. Book the visit anyway?",
+    },
+  ],
+};
+
+// A booking whose condition the site couldn't show ended as the site's no, with nobody asked. Its
+// first report goes back once, the question's review hears the host asked for it until it allows
+// one, and the owner's answer decides: a yes books, a no or no answer books nothing.
+it.each([
+  { answer: "yes", booked: 1, reason: "site_declined" },
+  { answer: "no", booked: 0, reason: "owner_declined" },
+  { answer: "none", booked: 0, reason: "site_declined" },
+] as const)(
+  "asks once before a booking ends on a condition the site can't show (answer: $answer)",
+  async ({ answer, booked, reason }) => {
+    const reviewed: (true | undefined)[] = [];
+    let ran = 0;
+    const calls = [
+      siteDeclined("first"),
+      call("request_input", goAhead, "reworded"),
+      call("request_input", goAhead, "asked"),
+      ...(answer === "yes" ? [bookingStep("book")] : []),
+      siteDeclined("second", { reason }),
+    ];
+    const f = await fixture(
+      (_request, index) => calls[index] ?? prose("Stopping."),
+      {
+        reviewQuestion: (_question, facts) =>
+          Effect.sync(() => {
+            if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
+            return reviewed.length === 1 && facts?.blockedOutcome !== true
+              ? { outcome: "reword" as const, label: "unclear" as const, rationale: "Say which." }
+              : { outcome: "allow_business" as const, rationale: "The owner decides." };
+          }),
+        reviewAndExecute: (input, beforeDispatch = () => Effect.void) =>
+          beforeDispatch(fixtureAllow(input.purpose)).pipe(
+            Effect.as({
+              executionId: `booking_${++ran}`,
+              status: "completed" as const,
+              effect: "verified" as const,
+              observations: { page: "Booked." },
+            }),
+          ),
+        ...(answer === "none"
+          ? {}
+          : {
+              askInput: () =>
+                Effect.succeed({
+                  uncovered: { type: "confirm", value: { confirmed: answer === "yes" } },
+                }),
+            }),
+      },
+      booking,
+    );
+    expect(await f.run()).toMatchObject({ build: "incomplete", blocked: { reason } });
+    expect(lastResult(f.requests[1])).toContain("owner_not_asked");
+    expect(f.requests).toHaveLength(calls.length);
+    expect(reviewed).toEqual([true, true]);
+    expect(ran).toBe(booked);
+  },
+);
+
+// A no to the question a report went back to ask ends the build; one to a later question about
+// another step doesn't, so its first report still goes back to finish without that step.
+it("keeps building after a no to a later question than the one a report went back to ask", async () => {
+  const calls = [
+    siteDeclined("first"),
+    call("request_input", goAhead, "requested"),
+    call(
+      "request_input",
+      { questions: [{ id: "newsletter", type: "confirm", prompt: "Join the clinic's newsletter?" }] },
+      "later",
+    ),
+    siteDeclined("declined", { reason: "owner_declined" }),
+    siteDeclined("last", { reason: "owner_declined" }),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      askInput: ({ questions }) =>
+        Effect.succeed(
+          Object.fromEntries(
+            questions.map(({ id }) => [
+              id,
+              { type: "confirm" as const, value: { confirmed: id === "uncovered" } },
+            ]),
+          ),
+        ),
+    },
+    booking,
+  );
+  await f.run();
+  expect(lastResult(f.requests[4])).toContain("owner_declined_step");
+});
+
+// The owner's earlier answer never settles what a later step finds, such as a form refused for a
+// field nobody supplied: that report goes back once too, and the next ends the build.
+it("sends back a site's no that a step after the owner's last answer found", async () => {
+  let ran = 0;
+  const reviewed: (true | undefined)[] = [];
+  const calls = [
+    call("request_input", ask("Which visit should the tool book?"), "earlier"),
+    bookingStep("refused"),
+    siteDeclined("first", { explanation: "The clinic refused the form: a phone is required." }),
+    call("request_input", { questions: [{ id: "phone", type: "text", prompt: "Which phone?" }] }),
+    bookingStep("booked"),
+    siteDeclined("second"),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      askInput: (asked) =>
+        Effect.succeed(
+          Object.fromEntries(
+            asked.questions.map(({ id }) => [id, { type: "text", value: "An answer." }]),
+          ),
+        ),
+      reviewQuestion: (_question, facts) =>
+        Effect.sync(() => {
+          if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
+          return { outcome: "allow_business" as const, rationale: "Only the owner knows." };
+        }),
+      reviewAndExecute: (input, beforeDispatch = () => Effect.void) =>
+        beforeDispatch(fixtureAllow(input.purpose)).pipe(
+          Effect.as({
+            executionId: `booking_${++ran}`,
+            status: ran === 1 ? ("failed" as const) : ("completed" as const),
+            effect: ran === 1 ? ("not_sent" as const) : ("verified" as const),
+            observations: { page: "The form's answer." },
+          }),
+        ),
+    },
+    booking,
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_declined" } });
+  expect(lastResult(f.requests[3])).toContain("owner_not_asked");
+  expect(f.requests).toHaveLength(calls.length);
+  expect(reviewed).toEqual([undefined, true]);
+  expect(ran).toBe(2);
+});
+
+// A booking its own step confirmed goes back once, to publish: the site's later no never sends it
+// back to ask, which could say to submit again, and a question then is the minter's own.
+it("sends a site's no after a confirmed booking back once, never to ask", async () => {
+  const reviewed: (true | undefined)[] = [];
+  const calls = [
+    bookingStep("book"),
+    siteDeclined("first"),
+    call("request_input", goAhead),
+    siteDeclined("second"),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      askInput: () =>
+        Effect.succeed({ uncovered: { type: "confirm" as const, value: { confirmed: true } } }),
+      reviewQuestion: (_question, facts) =>
+        Effect.sync(() => {
+          if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
+          return { outcome: "allow_business" as const, rationale: "The owner decides." };
+        }),
+      reviewAndExecute: (input, beforeDispatch = () => Effect.void) =>
+        beforeDispatch(fixtureAllow(input.purpose)).pipe(
+          Effect.as({
+            executionId: "booking_1",
+            status: "completed" as const,
+            effect: "verified" as const,
+            confirmation: "message" as const,
+            resultRef: "booking_result",
+            observations: { page: "Booked." },
+          }),
+        ),
+    },
+    booking,
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_declined" } });
+  expect(f.requests).toHaveLength(calls.length);
+  expect(JSON.stringify(f.requests.at(-1)?.input)).toContain("result_verified");
+  expect(JSON.stringify(f.requests.at(-1)?.input)).not.toContain("owner_not_asked");
+  expect(reviewed).toEqual([undefined]);
+});
+
+// A no only for now, or one the host says no answer settles, has nothing to ask. One the host sent
+// back itself ends the build once a question's review, told the host asked for it, turned it away,
+// or when the owner answered just before the host sent it back.
+it.each([
+  { name: "only for now", more: { temporary: true }, sentBack: false, nothingToAsk: false },
+  { name: "the host sent back to ask", more: {}, sentBack: true, nothingToAsk: false },
+  { name: "the host sent back, answered", more: {}, sentBack: "answered", nothingToAsk: false },
+  { name: "no answer settles", more: {}, sentBack: false, nothingToAsk: true },
+])("ends a site's no $name at once", async ({ more, sentBack, nothingToAsk }) => {
+  const reviewed: (true | undefined)[] = [];
+  const calls = [
+    ...(sentBack !== false ? [call("request_input", goAhead)] : []),
+    siteDeclined("only", more),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      hostSentBackToAsk: () =>
+        sentBack === true || (sentBack === "answered" && reviewed.length > 0),
+      hostNothingToAsk: () => nothingToAsk,
+      askInput: () =>
+        Effect.succeed({ uncovered: { type: "confirm", value: { confirmed: true } } }),
+      reviewQuestion: (_question, facts) =>
+        Effect.sync(() => {
+          if (facts?.blockedOutcome !== true) reviewed.push(facts?.hostRequested);
+          return sentBack === "answered" || facts?.blockedOutcome === true
+            ? { outcome: "allow_business" as const, rationale: "True." }
+            : { outcome: "reword" as const, label: "unsafe" as const, rationale: "Unsafe." };
+        }),
+    },
+    booking,
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_declined" } });
+  expect(f.requests).toHaveLength(calls.length);
+  expect(reviewed).toEqual(sentBack === false ? [] : [sentBack === true ? true : undefined]);
+});
 
 // Guardian's refusal stays a policy block, even when a question also went unanswered.
 it("keeps a policy block that stands on a Guardian refusal", async () => {
@@ -985,6 +1496,12 @@ const oneTimeLoginUrl = new MintFailure({
   code: "PublicationUnavailable",
   reason: "login_url_one_time",
 });
+/** A host's refusal it marks as asked once: finishing again publishes, as with the login URL. */
+const askedOnceHold = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "no_match_case_untested" as NonNullable<MintFailure["reason"]>,
+  askedOnce: true,
+});
 /** An ask the minter always settles: a passing live test of the HTTP version, or httpVersion. */
 const httpUntested = new MintFailure({
   code: "PublicationUnavailable",
@@ -1015,6 +1532,7 @@ it.each([
   { basis: "Guardian", publish: [guardianCorrection], ends: false },
   { basis: "an outage", publish: [publicationOutage, guardianCorrection], ends: false },
   { basis: "one-time login URL advice", publish: [oneTimeLoginUrl], ends: false },
+  { basis: "a hold the host asks once", publish: [askedOnceHold], ends: false },
   { basis: "untested HTTP version advice", publish: [httpUntested], ends: false },
   { basis: "stale HTTP version advice", publish: [httpStale], ends: false },
   { basis: "an unavailable output", publish: [outputUnavailable], ends: false },
@@ -1674,6 +2192,40 @@ it.each([
     basis: "with a review of its own after a finish_build got past the first",
     publish: [variantsUnsupported, guardianCorrection, reviewedHostRefusal],
   },
+  // A nested refusal its host no longer marks clears the rationale an earlier marked one kept.
+  {
+    basis: "nested, no longer marked",
+    publish: [
+      new MintFailure({
+        code: "PublicationUnavailable",
+        reason: "input_contract_changed",
+        review: { outcome: "deny", rationale: "Fresh sign-in failure." },
+        namesStep: true,
+      }),
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({ code: "PublicationUnavailable", reason: "input_contract_changed" }),
+        ],
+      }),
+    ],
+  },
+  // A nested refusal whose rationale is blank names no step, as it would on its own.
+  {
+    basis: "nested, with a blank rationale",
+    publish: [
+      new MintFailure({
+        ...guardianDenialArgs,
+        alsoRefused: [
+          new MintFailure({
+            code: "PublicationUnavailable",
+            reason: "no_match_case_untested" as NonNullable<MintFailure["reason"]>,
+            review: { outcome: "deny", rationale: "   " },
+          }),
+        ],
+      }),
+    ],
+  },
 ])(
   "ends as host_refused when a host check refused the latest publication $basis",
   async ({ publish }) => {
@@ -1732,6 +2284,20 @@ const ownOptionPick = new MintFailure({
   code: "PublicationUnavailable",
   reason: "own_option_pick" as NonNullable<MintFailure["reason"]>,
   review: { outcome: "deny", rationale: ownOptionRationale },
+});
+const missingReceiptRationale =
+  "Name a run this attempt made in finish_build, then call finish_build again.";
+const missingReceipt = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "missing_execution_receipt",
+  review: { outcome: "deny", rationale: missingReceiptRationale },
+});
+const savedCasesDeniedRationale =
+  "Guardian denied running this source on a, b. Change the code so that running it on those inputs only reads, then call finish_build again.";
+const savedCasesDenied = new MintFailure({
+  code: "PublicationUnavailable",
+  reason: "regression_inputs_not_rerun" as NonNullable<MintFailure["reason"]>,
+  review: { outcome: "deny", rationale: savedCasesDeniedRationale },
 });
 
 // A host refusal whose instruction or rationale names the step that fixes it is no reason the
@@ -1803,6 +2369,67 @@ it.each([
     step: { refusalRationale: ownOptionRationale },
     absent: "refusalInstruction",
   },
+  {
+    refusal: missingReceipt,
+    reason: "missing_execution_receipt",
+    step: { refusalRationale: missingReceiptRationale },
+    absent: "refusalInstruction",
+  },
+  // A host's hold of a repair whose saved test inputs Guardian denied running names its fix too.
+  {
+    refusal: savedCasesDenied,
+    reason: "regression_inputs_not_rerun",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  // A host refusal core does not list names its fix when its host marks it so.
+  {
+    refusal: new MintFailure({
+      code: "PublicationUnavailable",
+      reason: "varied_cases_untested" as NonNullable<MintFailure["reason"]>,
+      review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+      namesStep: true,
+    }),
+    reason: "varied_cases_untested",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  // So does one core has its own text for, beside Guardian's denial of the same submission.
+  {
+    refusal: new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [
+        new MintFailure({
+          code: "PublicationUnavailable",
+          reason: "input_contract_changed",
+          review: { outcome: "deny", rationale: savedCasesDeniedRationale },
+          namesStep: true,
+        }),
+      ],
+    }),
+    reason: "input_contract_changed",
+    step: { refusalRationale: savedCasesDeniedRationale },
+    absent: "refusalInstruction",
+  },
+  {
+    refusal: publicationRefused("source_changed_since_example"),
+    reason: "source_changed_since_example",
+    step: {
+      refusalInstruction: expect.stringContaining("Run the example again on the current source"),
+    },
+    absent: "refusalRationale",
+  },
+  // A host's refusal of a receipt that isn't one names the run to publish, as the harness's does.
+  {
+    refusal: publicationRefused("receipt_incomplete"),
+    reason: "receipt_incomplete",
+    step: {
+      refusalInstruction: expect.stringContaining(
+        "Run an example on the current source that completes",
+      ),
+    },
+    absent: "refusalRationale",
+  },
 ])(
   "refuses the first host_refused after a $refusal.code naming $reason, which names its fix, and accepts a second",
   async ({ refusal, reason, step, absent }) => {
@@ -1839,12 +2466,101 @@ it.each([
   },
 );
 
+// A write's refusal for source changed since its example gets core's generic text, so nested
+// beside Guardian's denial it gets none: the earlier refusal's instruction never stands for it.
+it("sends host_refused back without an earlier refusal's instruction after a nested one with none", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const refusals = [
+    publicationRefused("source_changed_since_example"),
+    new MintFailure({
+      ...guardianDenialArgs,
+      alsoRefused: [publicationRefused("source_changed_since_example")],
+    }),
+  ];
+  let published = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...pureExample, purpose: "act" }),
+        finishAs(0),
+        finishAs(1),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(refusals[published++] ?? guardianCorrection) },
+    { effect: "write", siteOrigin: "https://shop.example.test" },
+  );
+  await f.run();
+  const first = resultOf(f.requests[4], "first");
+  expect(first).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "source_changed_since_example",
+  });
+  expect(first).not.toHaveProperty("refusalInstruction");
+});
+
+// finish_build naming a run that is no receipt, such as one the attempt never made, was refused
+// with no next step and recorded no host refusal, so a host_refused report after it was refused
+// and the build could end only under another reason, such as the caller's input. The refusal now
+// names the run to publish, and a host_refused report on it goes back once with that step, then
+// stands.
+it("names the next step after finish_build names no receipt, and takes host_refused on it", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+  );
+  const outcome = await f.run();
+  const step = expect.stringContaining("Run an example on the current source that completes");
+  expect(resultOf(f.requests[2], "finish")).toMatchObject({
+    status: "not_published",
+    reason: "missing_receipt",
+    instruction: step,
+  });
+  expect(resultOf(f.requests[3], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "missing_receipt",
+    refusalInstruction: step,
+  });
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "host_refused", explanation },
+    stopReason: "host_refused",
+  });
+  expect(blockedRecord(outcome)).toMatchObject({
+    hostRefusals: [{ source: "publication", reason: "missing_receipt" }],
+  });
+});
+
+// Once a finish_build reached Guardian and was denied, a later one naming a run that is no receipt
+// makes no host refusal: Guardian's denial is what stops the build, so host_refused is refused.
+it("takes no host_refused on a receipt refusal while Guardian's denial of a publication stands", async () => {
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", pureExample),
+        finishAs(0),
+        call("finish_build", { ...finishBuild, executionId: "execution_unknown" }, "finish"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    { publish: () => Effect.fail(guardianCorrection) },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[3], "finish")).toMatchObject({ reason: "missing_receipt" });
+  expect(resultOf(f.requests[4], "first")).toMatchObject({ reason: "host_not_refused" });
+  expect(resultOf(f.requests[5], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
+});
+
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
-it.each([
-  { refusal: "no_match_case_untested" },
-  { refusal: "source_changed_since_example" },
-])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
+it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
   const explanation = "A Pomerado check refused publication, so no tool was published.";
   const f = await fixture(
     (_request, index) =>
@@ -2204,7 +2920,50 @@ it("records a preflight refusal the host marks as a host refusal", async () => {
     blocked: { reason: "host_refused", explanation },
     stopReason: "host_refused",
   });
-  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [{ source: "preflight" }] });
+  const recorded = { source: "preflight", purpose: "example", target: "liveBrowser" };
+  expect(blockedRecord(outcome)).toMatchObject({ hostRefusals: [recorded] });
+  // A takeover reads it back from the checkpoint with the same schema.
+  expect(Schema.decodeUnknownSync(HostRefusalSource)(recorded)).toEqual(recorded);
+});
+
+// A preflight refusal the host also marks `namesStep` names its fix in its reason: the first
+// host_refused report right after it goes back once with that reason, and once the same step
+// passes preflight, the refusal no longer stands.
+it("sends a report back to a preflight refusal that names its step, until the step passes", async () => {
+  const explanation = "The host refused the step this build needs before it ran.";
+  const reason = "Show the order's total in the confirm question before this step runs.";
+  const step = { ...pureExample, target: "liveBrowser" };
+  let preflights = 0;
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", step, "refused"),
+        call("report_blocked", { reason: "host_refused", explanation }, "first"),
+        call("execute", step, "fixed"),
+        call("report_blocked", { reason: "host_refused", explanation }, "second"),
+      ][index] ?? prose("Stopping."),
+    {
+      preflight: () =>
+        Effect.succeed(
+          preflights++ === 0
+            ? {
+                supported: false as const,
+                reason,
+                hostRefusal: true as const,
+                namesStep: true as const,
+              }
+            : { supported: true as const },
+        ),
+    },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[2], "first")).toMatchObject({
+    reason: "host_refusal_names_step",
+    refusedReason: "preflight",
+    refusalInstruction: reason,
+  });
+  expect(resultOf(f.requests[4], "second")).toMatchObject({ reason: "host_not_refused" });
+  expect(outcome).not.toHaveProperty("blocked");
 });
 
 const makeWrite = call(
@@ -3789,7 +4548,10 @@ it("keeps a policy block that also stands on a publication refusal no correction
   });
 });
 it("keeps site_declined once a later sign-in confirmed after Guardian refused one", async () => {
-  const f = await signInThenDecline([refusedSignIn("final"), submittedScreen, signInCheck("authenticated")]);
+  const f = await signInThenDecline(
+    [refusedSignIn("final"), submittedScreen, signInCheck("authenticated")],
+    { hostNothingToAsk: () => true },
+  );
   expect(await f.run()).toMatchObject({
     blocked: { reason: "site_declined" },
     stopReason: "site_declined",
@@ -3821,7 +4583,10 @@ it.each([
   },
   { name: "a step stopped past its fence before sending", steps: [{ afterFence: sentNothingPastFence }] },
 ])("keeps site_declined after $name", async ({ steps }) => {
-  const f = await signInThenDecline(steps, { signInSessionLoss: () => "session_not_kept" });
+  const f = await signInThenDecline(steps, {
+    signInSessionLoss: () => "session_not_kept",
+    hostNothingToAsk: () => true,
+  });
   expect(await f.run()).toMatchObject({
     blocked: { reason: "site_declined" },
     stopReason: "site_declined",
@@ -4296,18 +5061,22 @@ it("refuses site_declined while a rejected login is unresolved", async () => {
 });
 
 // The owner chose not to sign in: their answer comes back as a result, not a failed sign-in, the
-// host never signs in again, and the build may end as the owner's choice.
+// host never signs in again, and the first report on it alone, with nothing run since, goes back
+// once with the same guidance to build the part the site shows signed out. The next may end the
+// build as the owner's choice.
 it("hands a declined login back as a result and ends as owner_declined when the minter stops", async () => {
   let signIns = 0;
+  const report = {
+    reason: "policy",
+    explanation: "Without signing in, the site shows no order history.",
+  };
   const f = await fixture(
     (_request, index) =>
       [
         call("execute", authenticate, "first"),
         call("execute", authenticate, "again"),
-        call("report_blocked", {
-          reason: "policy",
-          explanation: "Without signing in, the site shows no order history.",
-        }),
+        call("report_blocked", report, "report"),
+        call("report_blocked", report, "again_report"),
       ][index] ?? prose("Stopping."),
     {
       reviewAndExecute: () =>
@@ -4325,6 +5094,12 @@ it("hands a declined login back as a result and ends as owner_declined when the 
   // The second authenticate hears the same answer and runs nothing.
   expect(signIns).toBe(1);
   expect(JSON.stringify(f.requests[2]?.input)).toContain("login_declined");
+  expect(resultOf(f.requests[3], "report")).toMatchObject({
+    status: "blocked_refused",
+    reason: "login_declined",
+    instruction: expect.stringContaining("they have no account on this site"),
+  });
+  expect(f.requests).toHaveLength(4);
   expect(outcome).toMatchObject({
     build: "incomplete",
     blocked: { reason: "owner_declined" },
@@ -4342,10 +5117,16 @@ it("hands a declined login request back with the public-only guidance", async ()
       [
         call("request_input", ask("What is your password?")),
         call("request_input", ask("What is your password, please?"), "again"),
-        call("report_blocked", {
-          reason: "owner_declined",
-          explanation: "The owner chose not to sign in, and the site shows nothing signed out.",
-        }),
+        ...["report", "again_report"].map((id) =>
+          call(
+            "report_blocked",
+            {
+              reason: "owner_declined",
+              explanation: "The owner chose not to sign in, and the site shows nothing signed out.",
+            },
+            id,
+          ),
+        ),
       ][index] ?? prose("Stopping."),
     {
       // Guardian routes each password question to the host's login request, and allows the
@@ -4372,7 +5153,52 @@ it("hands a declined login request back with the public-only guidance", async ()
   // The second login question hears the owner's answer again; nobody is asked twice.
   expect(JSON.stringify(f.requests[2]?.input)).toContain("without signing in");
   expect(loginRequests).toBe(1);
+  expect(resultOf(f.requests[3], "report")).toMatchObject({
+    status: "blocked_refused",
+    reason: "login_declined",
+    instruction: expect.stringContaining("without signing in"),
+  });
+  expect(f.requests).toHaveLength(4);
 });
+
+// Once a step ran signed out, or the owner answered, since the declined login, the report that
+// stands on it ends the build at once, even after a later read of the source.
+it.each([{ since: ["step"] }, { since: ["answer"] }, { since: ["answer", "read"] }] as const)(
+  "ends an owner_declined report on a declined login at once after $since since",
+  async ({ since }) => {
+    const explanation = "Signed out, the site shows no order history.";
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("execute", authenticate, "sign_in"),
+          ...since.map((step) =>
+            step === "step"
+              ? call("execute", { ...pureExample, purpose: "explore", target: "liveBrowser" })
+              : step === "answer"
+                ? call("request_input", stopChoice)
+                : call("read_source", { path: "src/tool.ts", offset: null, limit: null }),
+          ),
+          call("report_blocked", { reason: "owner_declined", explanation }),
+        ][index] ?? prose("Stopping."),
+      {
+        reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+          submitted.purpose === "authenticate"
+            ? Effect.fail(new MintFailure({ code: "Unavailable", loginDeclined: "public_only" }))
+            : beforeDispatch(readAllow).pipe(
+                Effect.as({
+                  executionId: "signed_out",
+                  status: "completed" as const,
+                  effect: "not_sent" as const,
+                  observations: { url: "https://shop.example.test/" },
+                }),
+              ),
+        askInput: () => Effect.succeed({ next: { type: "choice", value: "stop" } }),
+      },
+    );
+    expect(await f.run()).toMatchObject({ blocked: { reason: "owner_declined", explanation } });
+    expect(f.requests).toHaveLength(since.length + 2);
+  },
+);
 
 const failedSignIn = new MintFailure({
   code: "Unavailable",
@@ -4398,9 +5224,9 @@ it.each([
           call("execute", authenticate),
           call("abandon_sign_in", { intent: "The account page cannot be signed in." }),
           call("report_blocked", lacksPublicPart),
-          call("report_blocked", lacksPublicPart, "again"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: () => Effect.fail(failedSignIn),
         abandonSignIn: () =>
           Effect.sync(() => {
@@ -4644,9 +5470,9 @@ it.each(["tool", "update"] as const)(
             "login",
           ),
           call("report_blocked", lacksPublicPart),
-          call("report_blocked", lacksPublicPart, "report_again"),
         ][index] ?? prose("Stopping."),
       {
+        hostNothingToAsk: () => true,
         reviewAndExecute: () =>
           Effect.suspend(() => {
             signIns++;
@@ -4914,5 +5740,100 @@ it("refuses to read a no to a proposed narrowing as owner_declined or owner_ende
   expect(asked).toEqual([{ questions: [{ id: "cut", type: "confirm", prompt }] }]);
   expect(JSON.stringify(f.requests[2]?.input.at(-1))).toContain("owner_kept_going");
   expect(JSON.stringify(f.requests[3]?.input.at(-1))).toContain("owner_kept_going");
+  expect(outcome).not.toHaveProperty("blocked");
+});
+
+// A no to one step refuses that step, not the build: the first report that stands only on it goes
+// back to finish without the step or ask for an alternative, and the next report stands.
+it.each(["owner_declined", "policy"] as const)(
+  "sends a build's first %s report on a plain no back once, then ends as owner_declined",
+  async (reason) => {
+    const explanation = "The owner declined replacing the saved email.";
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", {
+            questions: [{ id: "replace", type: "confirm", prompt: "Replace the saved email?" }],
+          }),
+          call("report_blocked", { reason, explanation }, "first"),
+          call("report_blocked", { reason, explanation }, "second"),
+        ][index] ?? prose("Stopping."),
+      {
+        askInput: () =>
+          Effect.succeed({ replace: { type: "confirm", value: { confirmed: false } } }),
+      },
+    );
+    const outcome = await f.run();
+    expect(resultOf(f.requests[2], "first")).toMatchObject({
+      status: "blocked_refused",
+      reason: "owner_declined_step",
+      instruction: expect.stringContaining("Never take that step."),
+    });
+    expect(f.requests).toHaveLength(3);
+    expect(outcome).toMatchObject({
+      build: "incomplete",
+      blocked: { reason: "owner_declined", explanation },
+      stopReason: "owner_declined",
+    });
+  },
+);
+
+// A no to going on at all is the owner's choice to end the build, so its report never goes back.
+it("ends at once as owner_ended on a no to going on at all", async () => {
+  const explanation = "The owner chose not to go on.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "go_on", type: "confirm", prompt: "Go on with this build?" }],
+        }),
+        call("report_blocked", { reason: "owner_ended", explanation }),
+      ][index] ?? prose("Stopping."),
+    {
+      askInput: () => Effect.succeed({ go_on: { type: "confirm", value: { confirmed: false } } }),
+    },
+  );
+  expect(await f.run()).toMatchObject({ blocked: { reason: "owner_ended", explanation } });
+  expect(f.requests).toHaveLength(2);
+});
+
+// A repair tells its caller why the run failed as soon as it knows, while it goes on: only a
+// finding Guardian's review of a blocked explanation allows reaches the host, and the same one
+// again is not reviewed twice.
+it("hands the host a repair's finding once Guardian allows it, and the repair goes on", async () => {
+  const finding = "The site now asks for a card before its form, so the tool's step found nothing.";
+  const intent = "The page shows a card form where the tool's form was.";
+  const reported: string[] = [];
+  const reviewed: unknown[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("report_finding", { explanation: "Call the site to finish.", intent }, "rejected"),
+        call("report_finding", { explanation: finding, intent }, "allowed"),
+        call("report_finding", { explanation: finding, intent }, "again"),
+      ][index] ?? prose("Stopping."),
+    {
+      reviewQuestion: (request, options) =>
+        Effect.sync(() => {
+          reviewed.push(options?.blockedOutcome === true && request.questions[0]?.prompt);
+          return request.questions[0]?.prompt === finding
+            ? { outcome: "allow_business" as const, rationale: "Plain and consistent." }
+            : { outcome: "reword" as const, rationale: "It tells the user to contact someone." };
+        }),
+      findingReported: (explanation) =>
+        Effect.sync(() => {
+          reported.push(explanation);
+        }),
+    },
+    { mode: "maintenance", observations: { failure: "The tool's step timed out." } },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests[1], "rejected")).toMatchObject({ status: "finding_rejected" });
+  expect(resultOf(f.requests[2], "allowed")).toMatchObject({ status: "finding_reported" });
+  expect(resultOf(f.requests[3], "again")).toMatchObject({ status: "finding_reported" });
+  expect(reported).toEqual([finding]);
+  // The repeat is not reviewed again; any review after these is of the minter's final answer.
+  expect(reviewed[0]).toBe("Call the site to finish.");
+  expect(reviewed.filter((prompt) => prompt === finding)).toHaveLength(1);
   expect(outcome).not.toHaveProperty("blocked");
 });

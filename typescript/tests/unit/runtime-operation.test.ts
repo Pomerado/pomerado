@@ -57,6 +57,29 @@ describe("operation host", () => {
     expect(lifecycle).toEqual([]);
   });
 
+  it("lists a refusal's choices closest to the caller's value first, before cutting them", async () => {
+    const services = [...Array.from({ length: 120 }, (_, at) => `Service ${at}`), "Roofing"];
+    const operation = defineOperation({
+      name: "pick_service",
+      input: Schema.Struct({ service: Schema.String }),
+      output: Schema.String,
+      run: () =>
+        Effect.fail(
+          new operationErrors.InvalidInput("Not offered", { field: "service", available: services }),
+        ),
+    });
+    const context = await Effect.runPromise(makeContext());
+    const result = await Effect.runPromise(
+      Effect.scoped(executeOperation(operation, { service: "roofers" })).pipe(
+        Effect.provide(Layer.succeed(ExecutionContext, context)),
+        Effect.either,
+      ),
+    );
+    const refusal = leftOf(result) as { available?: readonly string[] };
+    expect(refusal.available?.[0]).toBe("Roofing");
+    expect(refusal.available).toHaveLength(100);
+  });
+
   it("keeps verified website outcome when output validation fails and closes capture", async () => {
     const lifecycle: string[] = [];
     const context = await Effect.runPromise(makeContext(lifecycle));

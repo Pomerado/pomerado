@@ -95,18 +95,29 @@ const ProposedOptions = Schema.Array(ProposedOption).pipe(
 );
 
 const base = { id: QuestionId, prompt: Prompt };
+/** A question its asker lets the caller skip: an answer may leave it out (`validateAnswer`). */
+const skippable = {
+  optional: Schema.optional(
+    Schema.Boolean.annotations({ description: "true when the caller may skip this question." }),
+  ),
+};
+/** Whether the caller may skip the question, leaving it out of their answer. */
+export const isOptional = (question: Question) =>
+  "optional" in question && question.optional === true;
 /**
  * The answer its asker recommends: the caller sees it, and an asker that goes on without an
  * answer takes it. It is never the caller's answer, so it consents to nothing.
  */
 const choiceFields = {
   ...base,
+  ...skippable,
   type: Schema.Literal("choice"),
   options: Options,
   recommended: Schema.optional(OptionId),
 };
 const multiChoiceFields = {
   ...base,
+  ...skippable,
   type: Schema.Literal("multi_choice"),
   options: Options,
   minSelections: Schema.Int.pipe(Schema.between(0, maximumOptions)),
@@ -158,7 +169,61 @@ const ownWords = {
   /** The caller may add `note`, their own clarification, beside the options they pick. */
   allowNote: Schema.optional(Schema.Boolean),
 };
-const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords });
+/**
+ * What a sign-in question asks for, so a program that answers questions can tell them apart:
+ * - `verification_code`: a code the site sent, or an authenticator app's code.
+ * - `approve_on_another_device`: an approval the person gives outside the job, such as in the
+ *   site's app or by opening an emailed link.
+ * - `choose_sign_in_method`: how the site should confirm it's the person, such as text or email.
+ * - `corrected_password`: the password again, after the site refused it.
+ * - `corrected_username`: the email, phone, username or other identifier again, after the site
+ *   refused it.
+ * - `other`: any other sign-in question, such as a first login, a security answer or a link.
+ */
+export const SignInPurpose = Schema.Literal(
+  "verification_code",
+  "approve_on_another_device",
+  "choose_sign_in_method",
+  "corrected_password",
+  "corrected_username",
+  "other",
+);
+export type SignInPurpose = typeof SignInPurpose.Type;
+/**
+ * Where the site sent what a sign-in question asks for: a text message, an email, an
+ * authenticator app, a notification in the site's app or on a device signed in to it, a WhatsApp
+ * message or a voice call.
+ */
+export const SignInChannel = Schema.Literal(
+  "text",
+  "email",
+  "authenticator",
+  "app",
+  "whatsapp",
+  "voice",
+);
+export type SignInChannel = typeof SignInChannel.Type;
+/** The longest destination a sign-in question names, as the site masked it. */
+export const longestSignInDestination = 80;
+/**
+ * A host's sign-in question's purpose, and where known, its channel and the destination the site
+ * showed, only in the masked form the site itself showed, such as `(•••) •••-1234`, on one line.
+ * Only the host marks a question so, never the minting agent (`AgentRequest`) or a script
+ * (`asksAsDeclared`).
+ */
+export const SignInAsk = Schema.Struct({
+  purpose: SignInPurpose,
+  channel: Schema.optional(SignInChannel),
+  destination: Schema.optional(
+    Schema.String.pipe(
+      Schema.pattern(/^[^\r\n]*\S[^\r\n]*$/u),
+      Schema.maxLength(longestSignInDestination),
+    ),
+  ),
+});
+export type SignInAsk = typeof SignInAsk.Type;
+const signInField = { signIn: Schema.optional(SignInAsk) };
+const ChoiceFields = Schema.Struct({ ...choiceFields, ...ownWords, ...signInField });
 export const ChoiceQuestion = ChoiceFields.pipe(Schema.filter((question) => recommendationOffered(question), recommendationMessage));
 const MultiChoiceFields = Schema.Struct({ ...multiChoiceFields, ...ownWords });
 export const MultiChoiceQuestion = MultiChoiceFields.pipe(
@@ -181,13 +246,26 @@ export const ProposedMultiChoiceQuestion = ProposedMultiChoiceFields.pipe(
 );
 export const TextQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("text"),
   maxLength: Schema.optional(Length),
   /** The text its asker recommends (see `choiceFields`). */
   recommended: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(maximumAnswerLength))),
+  /**
+   * What the text is, where a host treats it as it treats a username: a billing tax ID, which the
+   * model and the site read as typed and a host keeps out of published files and saved records. A
+   * number that also identifies a private person to a government is a `secret` question instead.
+   */
+  textKind: Schema.optional(
+    Schema.Literal("tax_id").annotations({
+      description: "Set tax_id when the answer is a billing tax ID.",
+    }),
+  ),
+  ...signInField,
 });
 export const ConfirmQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("confirm"),
   /** A native prompt dialog's text, sent only when the caller confirms. */
   followUp: Schema.optional(
@@ -201,6 +279,7 @@ export const ConfirmQuestion = Schema.Struct({
    * approval's once the page shows it landed. Until then the caller's answer counts as ever.
    */
   closesOnItsOwn: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 /**
  * A one-time code, a TOTP code, other private text or a part of a payment card; masked everywhere
@@ -208,6 +287,7 @@ export const ConfirmQuestion = Schema.Struct({
  */
 export const SecretQuestion = Schema.Struct({
   ...base,
+  ...skippable,
   type: Schema.Literal("secret"),
   secretKind: Schema.Literal(
     "one_time_code",
@@ -219,6 +299,12 @@ export const SecretQuestion = Schema.Struct({
     "billing_postal_code",
   ),
   maxLength: Schema.optional(Length),
+  /**
+   * The caller may decline to give it (`{ declined: true }`), such as a private detail of their own
+   * the site asks for. Only the host offers it, and a decline ends the build.
+   */
+  allowDecline: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 export type SecretKind = typeof SecretQuestion.Type.secretKind;
 /** A website login. Only the host raises it, and its answer goes only to the credential store. */
@@ -258,6 +344,7 @@ export const CredentialQuestion = Schema.Struct({
    * the site, or want only what it shows signed out. Absent, a login is the only answer.
    */
   allowDecline: Schema.optional(Schema.Boolean),
+  ...signInField,
 });
 
 /**
@@ -299,13 +386,14 @@ export const BrowserHandoffQuestion = Schema.Struct({
   ...base,
   type: Schema.Literal("browser_handoff"),
   show_inputs: ShownInputs,
+  ...signInField,
 });
 
 /**
  * A file the person attaches, which only a build asks for, on a host that takes file answers. The
  * answer is a reference the host resolves, such as an upload's id; the host keeps the bytes.
  */
-export const FileQuestion = Schema.Struct({ ...base, type: Schema.Literal("file") });
+export const FileQuestion = Schema.Struct({ ...base, ...skippable, type: Schema.Literal("file") });
 
 export const Question = Schema.Union(
   ChoiceQuestion,
@@ -320,10 +408,12 @@ export const Question = Schema.Union(
 export type Question = typeof Question.Type;
 
 /** An amount as the checkout shows it, in the order's currency, never a long number. */
-const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
+export const Amount = Schema.String.pipe(Schema.pattern(/^\d{1,9}(?:\.\d{1,3})?$/u));
 /** The longest item name an order shows, in UTF-16 code units. */
 export const longestItemName = 200;
 const ItemName = Schema.String.pipe(Schema.pattern(/\S/u), Schema.maxLength(longestItemName));
+/** The most labels an order's `selected` or `unticked` lists. */
+export const mostOrderLabels = 10;
 /**
  * One line of an order: the item as the checkout names it, how many, its price each and the
  * line's total, as the checkout shows them. An item sold by weight or measure gives its `unit`,
@@ -360,20 +450,21 @@ export const OrderItem = Schema.Struct({
       "yd",
     ),
   ),
-  /** At least one of `price` and `lineTotal` (checked in OrderFacts). */
   price: Schema.optional(Amount),
   lineTotal: Schema.optional(Amount),
 });
 /** A fee the checkout charges, by its name there. */
 export const OrderFee = Schema.Struct({ name: ItemName, amount: Amount });
+/** A destination's city and state, with no digit, so no street, unit or ZIP. */
+export const DeliveryTo = ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u));
 /**
  * How, when and where the order arrives, as the checkout shows them: a method, a date, the
- * destination's city and state (`to`), with no digit, so no street, unit or ZIP, or any of them.
+ * destination's city and state (`to`, `DeliveryTo`), or any of them.
  */
 export const OrderDelivery = Schema.Struct({
   method: Schema.optional(ItemName),
   date: Schema.optional(ItemName),
-  to: Schema.optional(ItemName.pipe(Schema.pattern(/^\P{Nd}*$/u))),
+  to: Schema.optional(DeliveryTo),
 }).pipe(
   Schema.filter(
     (delivery) =>
@@ -392,13 +483,8 @@ export const OrderFacts = Schema.Struct({
     Schema.minItems(1),
     Schema.maxItems(20),
     Schema.filter(
-      (items) =>
-        items.every(
-          (item) =>
-            (item.unit !== undefined || Number.isInteger(item.quantity)) &&
-            (item.price !== undefined || item.lineTotal !== undefined),
-        ),
-      { message: () => "each item has a price or line total, and a whole quantity unless a unit" },
+      (items) => items.every((item) => item.unit !== undefined || Number.isInteger(item.quantity)),
+      { message: () => "each item has a whole quantity unless a unit" },
     ),
   ),
   discount: Schema.optional(Amount),
@@ -419,13 +505,19 @@ export const OrderFacts = Schema.Struct({
    * the charges the page shows.
    */
   noFinalTotal: Schema.optional(Schema.Literal(true)),
+  /** The labels of the options the page served preselected that the tool left as served. */
+  selected: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
+  /** The labels of the boxes the page served ticked that the tool unticked before ordering. */
+  unticked: Schema.optional(Schema.Array(ItemName).pipe(Schema.maxItems(mostOrderLabels))),
   /**
-   * The card that pays or holds the order: one saved on the caller's account on the site, or the
-   * one the host fills (`fillCard`). The notice names it in the host's words (`orderCardLines`),
-   * so the question's prompt never does, and a host fills no card after a confirm that named the
-   * site's.
+   * The card that pays or holds the order: one saved on the caller's account on the site, the one
+   * the host fills (`fillCard`), or the one saved on the site with its security code typed from
+   * the one the host fills (`site_saved_code`), for a site that asks to confirm that code. The
+   * notice names it in the host's words (`orderCardLines`), so the question's prompt never does.
+   * A host fills no card after a confirm that named the site's, and only that code after one that
+   * named the site's with its code.
    */
-  card: Schema.optional(Schema.Literal("site_saved", "host_filled")),
+  card: Schema.optional(Schema.Literal("site_saved", "host_filled", "site_saved_code")),
 });
 export type OrderFacts = typeof OrderFacts.Type;
 
@@ -433,15 +525,19 @@ export type OrderFacts = typeof OrderFacts.Type;
 const orderCardLines = {
   site_saved: "Card: a card saved on your account on this site.",
   host_filled: "Card: the payment card you gave for this run.",
+  site_saved_code:
+    "Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.",
 } as const satisfies Record<NonNullable<OrderFacts["card"]>, string>;
 
 /**
  * An order's facts in the host's own words, as a request's notice shows them. Each item and fee
  * name, and a delivery's method, date and city and state, is quoted, so none reads as the host's
  * words. Each shipment's delivery follows the one before it after a semicolon. A line's total is
- * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. An order with none
+ * labeled, as in `(line total 14.97 USD)`, so it never reads as a price each. The options the page
+ * served preselected (`selected`) and the boxes the tool unticked (`unticked`) each get a sentence
+ * of their own right after the order line, outside any item's name. An order with none
  * of the later fields (`unit`, `lineTotal`, `discount`, `fees`, `tip`,
- * `delivery`, `noFinalTotal`, `card`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
+ * `delivery`, `noFinalTotal`, `card`, `selected`, `unticked`) reads exactly as it did before them. With `noFinalTotal`, its amount is never
  * called the total. Its card, when it names one, comes last.
  * With `unlabeledTotals: true`, a line's total reads as a tool on an earlier core wrote it,
  * `(14.97 USD)`, which a host still accepts (`asksAsDeclared`).
@@ -469,8 +565,14 @@ export const orderNotice = (
       .concat(delivery.to === undefined ? [] : [`to ${JSON.stringify(delivery.to)}`])
       .join(", "),
   );
+  const labels = (heading: string, given: ReadonlyArray<string> | undefined) =>
+    given === undefined || given.length === 0
+      ? []
+      : [`${heading}: ${given.map((label) => JSON.stringify(label)).join("; ")}.`];
   return [
     `Order: ${items.join("; ")}.`,
+    ...labels("Selected on the page", order.selected),
+    ...labels("Unticked before ordering", order.unticked),
     ...(order.discount === undefined ? [] : [`Discount: ${money(order.discount)}.`]),
     ...(fees.length === 0 ? [] : [`Fees: ${fees.join("; ")}.`]),
     ...(order.shipping === undefined ? [] : [`Shipping: ${money(order.shipping)}.`]),
@@ -790,7 +892,19 @@ const validateOne = (
   }
 };
 
-/** The one validator of an answer against its request: every question, nothing else. */
+/** The caller's answer declining a secret question that offers it (`allowDecline`). */
+const SecretDecline = Schema.Struct({ declined: Schema.Literal(true) });
+const offersDecline = (question: Question) =>
+  question.type === "secret" && question.allowDecline === true;
+const declines = (question: Question, value: unknown) =>
+  offersDecline(question) && Either.isRight(decodeAs(SecretDecline, value));
+
+/**
+ * The one validator of an answer against its request: every question but those the caller skipped
+ * (`isOptional`), nothing else. A declined secret (`allowDecline`) is left out of the valid answers,
+ * and since it ends the build, the answer may then leave out the request's other questions too,
+ * but each other secret that offers the decline is still answered or declined.
+ */
 export const validateAnswer = (
   request: InputRequest,
   answers: unknown,
@@ -803,16 +917,36 @@ export const validateAnswer = (
   );
   if (unexpected !== undefined)
     return Either.left(new InvalidAnswer({ questionId: unexpected, reason: "unexpected_answer" }));
+  const declining = request.questions.some((question) => declines(question, given[question.id]));
   const valid: Record<string, ValidAnswer> = {};
   for (const question of request.questions) {
-    if (!Object.hasOwn(given, question.id))
+    if (!Object.hasOwn(given, question.id)) {
+      if (isOptional(question) || (declining && !offersDecline(question))) continue;
       return Either.left(new InvalidAnswer({ questionId: question.id, reason: "missing_answer" }));
+    }
+    if (declines(question, given[question.id])) continue;
     const checked = validateOne(question, given[question.id]);
     if (Either.isLeft(checked)) return Either.left(checked.left);
     valid[question.id] = checked.right;
   }
   return Either.right(valid);
 };
+
+/**
+ * The secret questions the caller declined (`allowDecline`), from the answers `validateAnswer`
+ * returned: those it left out that the caller could not skip.
+ */
+export const declinedQuestions = (
+  request: Pick<InputRequest, "questions">,
+  answers: ValidAnswers,
+) =>
+  request.questions.filter(
+    (question) =>
+      question.type === "secret" &&
+      question.allowDecline === true &&
+      !isOptional(question) &&
+      !Object.hasOwn(answers, question.id),
+  );
 
 /**
  * Whether a question's answer is protected: a secret or a website login, which goes only to the
@@ -911,7 +1045,10 @@ export interface AskBounds {
 
 export class InputSuperseded extends Data.TaggedError("InputSuperseded")<{}> {}
 
-/** The one way a job asks its caller. It resolves with every question answered, or fails. */
+/**
+ * The one way a job asks its caller. It resolves with every question answered but those the caller
+ * skipped, or fails.
+ */
 export type InputAsker = ((
   request: InputRequest,
   bounds?: AskBounds,

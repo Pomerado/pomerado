@@ -7,6 +7,7 @@ import {
 import { Usage } from "@openai/agents";
 import type { AgentInputItem, ModelRequest, ModelResponse } from "@openai/agents";
 import { Clock, Effect } from "effect";
+import { APIError } from "openai";
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { MintFailure } from "../../src/mint/contracts.js";
@@ -458,8 +459,8 @@ it("ends the build blocked with its reason and explanation when the minter repor
     (_request, index) =>
       [
         call("execute", { ...execution, purpose: "explore" }),
+        call("request_input", ask("Where does the site offer this?")),
         call("report_blocked", { reason: "site_lacks_capability", explanation }),
-        call("report_blocked", { reason: "site_lacks_capability", explanation }, "again"),
       ][index] ?? prose("The site does not offer this."),
   );
   const outcome = await f.run();
@@ -1044,29 +1045,6 @@ it.each([
   expect(review.publications()).toBe(2);
 });
 
-// The owner's no is their decision, not a safety refusal: a policy report that stands only on it
-// ends as owner_declined, so the caller is never told a safety rule stopped the build.
-it("ends a policy report that stands on the owner's no as owner_declined", async () => {
-  const explanation = "The owner declined the only way to finish this task.";
-  const f = await fixture(
-    (_request, index) =>
-      [
-        call("request_input", {
-          questions: [{ id: "proceed", type: "confirm", prompt: "May the tool do this?" }],
-        }),
-        call("report_blocked", { reason: "policy", explanation }),
-      ][index] ?? prose("Stopping."),
-    {
-      askInput: () => Effect.succeed({ proceed: { type: "confirm", value: { confirmed: false } } }),
-    },
-  );
-  expect(await f.run()).toMatchObject({
-    build: "incomplete",
-    blocked: { reason: "owner_declined", explanation },
-    stopReason: "owner_declined",
-  });
-});
-
 // No answer is no consent, so a write build whose confirmation went unanswered may stop safely
 // instead of being steered on past what it asked, and nothing runs on the site. It ends as
 // question_unanswered, never as a policy block.
@@ -1099,14 +1077,14 @@ it("ends a write build as question_unanswered once its confirmation went unanswe
 it("records a blocked ending without its explanation when the review stays unavailable", async () => {
   const f = await fixture(
     (_request, index) =>
-      index <= 1
-        ? call(
-            "report_blocked",
-            { reason: "site_lacks_capability", explanation: "Call 555-0100 to finish this." },
-            `blocked_${index}`,
-          )
+      index === 0
+        ? call("report_blocked", {
+            reason: "site_lacks_capability",
+            explanation: "Call 555-0100 to finish this.",
+          })
         : prose(),
     {
+      hostNothingToAsk: () => true,
       reviewOutageBudgetMs: 0,
       reviewQuestion: () =>
         Effect.fail(new MintFailure({ code: "ReviewUnavailable", reviewFailure: "Unavailable" })),
@@ -1117,7 +1095,7 @@ it("records a blocked ending without its explanation when the review stays unava
   // The unreviewed explanation reaches no caller through the summary either.
   expect(outcome.summary).not.toContain("555-0100");
   expect(outcome.stopReason).toBe("site_lacks_capability");
-  expect(f.requests).toHaveLength(2);
+  expect(f.requests).toHaveLength(1);
 });
 
 // An unavailable review of a blocked explanation is retried like any other review, so the caller
@@ -1128,11 +1106,11 @@ it("shows a blocked explanation whose review was unavailable once, then allowed"
   const f = await fixture(
     (_request, index) =>
       [
-        call("report_blocked", { reason: "site_lacks_capability", explanation }, "unasked"),
         call("report_blocked", { reason: "site_lacks_capability", explanation }, "first"),
         call("report_blocked", { reason: "site_lacks_capability", explanation }, "again"),
       ][index] ?? prose(),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         reviews++ === 0
           ? Effect.fail(new MintFailure({ code: "ReviewUnavailable", reviewFailure: "Unavailable" }))
@@ -1140,13 +1118,13 @@ it("shows a blocked explanation whose review was unavailable once, then allowed"
     },
   );
   const outcome = await f.run();
-  expect(toolResult(f.requests[2], "first")).toMatchObject({
+  expect(toolResult(f.requests[1], "first")).toMatchObject({
     status: "review_unavailable",
     retryable: true,
   });
   expect(outcome.blocked).toEqual({ reason: "site_lacks_capability", explanation });
   expect(reviews).toBe(2);
-  expect(f.requests).toHaveLength(3);
+  expect(f.requests).toHaveLength(2);
 });
 
 /** The parsed result of the tool call `callId`, as the model read it in `request`. */
@@ -1177,11 +1155,11 @@ it("returns a reworded blocked explanation to the minter, which revises it and e
   const f = await fixture(
     (_request, index) =>
       [
-        call("report_blocked", { reason: "site_lacks_capability", explanation: first }, "unasked"),
         call("report_blocked", { reason: "site_lacks_capability", explanation: first }, "first"),
         call("report_blocked", { reason: "site_lacks_capability", explanation: revised }, "revised"),
       ][index] ?? prose(),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: (request) =>
         Effect.sync(() => {
           reviewed.push(request.questions[0]?.prompt ?? "");
@@ -1198,8 +1176,8 @@ it("returns a reworded blocked explanation to the minter, which revises it and e
   });
   expect(reviewed).toEqual([first, revised]);
   // The first report came back to the minter with Guardian's rationale, and nothing ended.
-  expect(toolResult(f.requests[2], "first")).toMatchObject({ rationale });
-  expect(f.requests).toHaveLength(3);
+  expect(toolResult(f.requests[1], "first")).toMatchObject({ rationale });
+  expect(f.requests).toHaveLength(2);
 });
 
 // Guardian judges a blocked report or a question about the inputs against the host's own record of
@@ -1655,13 +1633,15 @@ it("ends with the host's own cause when the host fails after sign-in became unav
 });
 
 it("preserves finite reconciliation errors through the actual SDK tool boundary", async () => {
-  const f = await fixture((_request, index) =>
-    index === 0
-      ? call("execute", { ...execution, purpose: "residual" })
-      : call("report_blocked", {
-          reason: "site_lacks_capability",
-          explanation: "The synthetic site offers nothing to read.",
-        }),
+  const f = await fixture(
+    (_request, index) =>
+      index === 0
+        ? call("execute", { ...execution, purpose: "residual" })
+        : call("report_blocked", {
+            reason: "site_lacks_capability",
+            explanation: "The synthetic site offers nothing to read.",
+          }),
+    { hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -2073,6 +2053,7 @@ it("keeps Guardian rationale and identity through a nested SDK error", async () 
             explanation: "The synthetic site offers nothing to read.",
           }),
     {
+      hostNothingToAsk: () => true,
       preflight: () =>
         Effect.die(
           new Error("private-password-canary", {
@@ -2205,6 +2186,132 @@ it("retries a model call whose response stream was reset mid-flight, from the st
   expect(f.requests).toHaveLength(3);
   expect(JSON.stringify(f.requests[1]?.input)).toBe(JSON.stringify(f.requests[0]?.input));
   expect(f.counts()).toEqual({ executed: 1, published: 1, asked: 0 });
+});
+
+/** The provider's 429 as the SDK throws it, with the response's own headers. */
+const refused = (headers: Readonly<Record<string, string>>, code = "rate_limit_exceeded") =>
+  APIError.generate(429, { error: { message: "Synthetic", code } }, undefined, new Headers(headers));
+
+const retryStart = Date.UTC(2030, 0, 1);
+/**
+ * Runs a build whose model call fails with each of `failures` in turn, the last one repeating when
+ * `forever`, on a clock that jumps over each retry's wait. Returns those waits.
+ */
+const retryWaits = async (
+  failures: readonly (() => Error)[],
+  { forever = false, remainingMs = 60 * 60_000 } = {},
+) => {
+  const base = Clock.make();
+  let now = retryStart;
+  let due: number | undefined;
+  const waits: number[] = [];
+  const clock: Clock.Clock = {
+    [Clock.ClockTypeId]: Clock.ClockTypeId,
+    unsafeCurrentTimeMillis: () => now,
+    unsafeCurrentTimeNanos: () => BigInt(now) * 1_000_000n,
+    currentTimeMillis: Effect.sync(() => now),
+    currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+    sleep: (duration) =>
+      Effect.suspend(() => {
+        if (due === undefined) return base.sleep(duration);
+        now += due;
+        due = undefined;
+        return Effect.void;
+      }),
+  };
+  const f = await fixture(
+    (_request, index) => {
+      const failure = failures[forever ? Math.min(index, failures.length - 1) : index];
+      if (failure !== undefined) throw failure();
+      return (
+        [call("execute", execution), call("finish_build", publication)][index - failures.length] ??
+        prose()
+      );
+    },
+    {
+      deadline: Deadline.after(remainingMs, () => now),
+      diagnostics: {
+        emit: (_name, details) =>
+          Effect.sync(() => {
+            const { phase, waitMs } = details as { phase?: string; waitMs?: number };
+            if (phase !== "model_retry" || waitMs === undefined) return;
+            waits.push(waitMs);
+            due = waitMs;
+          }),
+        retainModelTranscript: () => Effect.void,
+        retainScreenedSource: () => Effect.void,
+      },
+    },
+  );
+  const outcome = await f.run(undefined, clock);
+  return { outcome, waits, requests: f.requests.length, triedMs: now - retryStart };
+};
+const ladder = [2_000, 5_000, 15_000, 30_000, 60_000];
+
+it.each([
+  ["milliseconds", { "retry-after-ms": "130", "retry-after": "1" }, 130, 380],
+  ["seconds", { "retry-after": "20" }, 20_000, 25_000],
+  ["a date", { "retry-after": new Date(retryStart + 40_000).toUTCString() }, 40_000, 50_000],
+])("waits as long as a 429 suggests in %s, plus a small spread", async (_, headers, least, most) => {
+  const { outcome, waits } = await retryWaits([() => refused(headers)]);
+  expect(outcome).toMatchObject({ build: "published" });
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThanOrEqual(least);
+  expect(waits[0]).toBeLessThanOrEqual(most);
+});
+
+it.each([
+  ["no suggestion", () => refused({})],
+  ["one it can't read", () => refused({ "retry-after-ms": "soon", "retry-after": "soon" })],
+  ["one already past", () => refused({ "retry-after-ms": "-5", "retry-after": "0" })],
+  ["one longer than the time left", () => refused({ "retry-after": "86400" })],
+  [
+    "another status",
+    () => APIError.generate(503, {}, undefined, new Headers({ "retry-after-ms": "130" })),
+  ],
+])("keeps its own waits for a failure with %s", async (_, failure) => {
+  const { outcome, waits, triedMs } = await retryWaits([failure], { forever: true });
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits).toEqual([...ladder, ...Array<number>(8).fill(60_000)]);
+  expect(triedMs).toBe(592_000);
+});
+
+it("backs off to its own waits while tiny suggestions keep failing, for no less time", async () => {
+  const { outcome, waits, requests, triedMs } = await retryWaits(
+    [() => refused({ "retry-after-ms": "1" })],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits[0]).toBeLessThanOrEqual(251);
+  expect(waits.slice(2, 9)).toEqual([750, 1_750, 3_750, 7_750, 15_750, 31_750, 60_000]);
+  expect(triedMs).toBe(600_000);
+  expect(requests).toBeLessThan(20);
+});
+
+it("keeps trying to the end of its budget when a long suggestion no longer fits", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "400" })], {
+    forever: true,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(400_000);
+  expect(triedMs).toBe(600_000);
+});
+
+it("leaves the attempt's reserve alone when it cuts a suggested wait to fit", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "8" })], {
+    forever: true,
+    remainingMs: 70_000,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(8_000);
+  expect(triedMs).toBe(10_000);
+});
+
+it("does not retry a spent quota, whatever wait it suggests", async () => {
+  const { outcome, requests } = await retryWaits(
+    [() => refused({ "retry-after-ms": "130" }, "insufficient_quota")],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete" });
+  expect(requests).toBe(1);
 });
 
 it("does not retry a refused request", async () => {
@@ -3169,14 +3276,6 @@ it("runs no call of a response after report_blocked ends the build", async () =>
   const f = await fixture(
     (_request, index) =>
       [
-        call(
-          "report_blocked",
-          {
-            reason: "site_lacks_capability",
-            explanation: "The site offers no online form for this request.",
-          },
-          "unasked",
-        ),
         together(
           call("execute", { ...execution, purpose: "explore" }, "explore_page"),
           call("report_blocked", {
@@ -3187,13 +3286,14 @@ it("runs no call of a response after report_blocked ends the build", async () =>
           call("request_input", ask("Which store?"), "ask_store"),
         ),
       ][index] ?? prose(),
+    { hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
     blocked: { reason: "site_lacks_capability" },
   });
   expect(f.counts()).toEqual({ executed: 1, published: 0, asked: 0 });
-  expect(f.requests).toHaveLength(2);
+  expect(f.requests).toHaveLength(1);
 });
 
 it("runs no call of a response after finish_build publishes", async () => {

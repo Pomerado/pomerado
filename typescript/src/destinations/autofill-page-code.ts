@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { consentControls, consentCovers } from "../browser/consent-banners.js";
 import { formControlsCode } from "../browser/form-controls.js";
 import { accessibleNames } from "./accessible-name.js";
 import {
@@ -20,7 +21,15 @@ import { pageCode, primaryPageCode } from "../runtime/host-execute.js";
 import { hostOnSiteSource } from "../runtime/same-site.js";
 import { submissionGuardCode } from "./autofill-submission-guard.js";
 import { holdsFocusCode } from "./field-focus-code.js";
-import { pageControlsCode } from "./page-controls.js";
+import {
+  alertSelector,
+  pageAlertsLimit,
+  pageControlsCode,
+  passedAlertsLimit,
+  seenByPerson,
+  styledAsNotice,
+} from "./page-controls.js";
+import { passedUnmarkedLimit, passedUnmarkedTextLimit, watchPassingText } from "./passing-text.js";
 
 /**
  * Page code: where each code field sits among its screen's one-character boxes, as
@@ -266,22 +275,23 @@ for (const [index, field] of fields.entries())
 `;
 
 /**
- * Page code: `requiredLeft`, the words that label each control a card form requires that the step
- * names none of, for a host that refuses a card form it can't fill whole (`runCardFill`'s
- * `unfillableCheck`). The card form is the form field `at` belongs to (`ownFormCode`), else, for a
- * field in no form, its whole document when that is a frame of its own, as a payment frame is; a
- * field in no form on the tab's top document has none. A control counts when it takes text (an
- * input of a typing kind, a select or a text area), is required (`required` or
- * `aria-required="true"`), is seen, takes input and holds nothing. At most five, never a value,
- * each named by the first of its label, ARIA label, placeholder, autocomplete and name whose words
- * hold no run of four digits and no address. A check that fails names none, so the fill goes on as
- * without it.
+ * Page code: `requiredLeft`, each control a card form requires that the step names none of, for a
+ * host that refuses a card form it can't fill whole (`runCardFill`'s `unfillableCheck`). The card
+ * form is the form field `at` belongs to (`ownFormCode`), else, for a field in no form, its whole
+ * document when that is a frame of its own, as a payment frame is; a field in no form on the tab's
+ * top document has none. Every control is read once, and one counts when it takes text (an input
+ * of a typing kind, a select or a text area), is required (`required` or `aria-required="true"`),
+ * is seen, takes input and holds nothing. At most twenty, never a value: each named by the first of
+ * its label, ARIA label, placeholder, autocomplete and name whose words hold no run of four digits
+ * and no address, with its `autocomplete`, lower case and trimmed, and a selector for it alone in
+ * its document, by an id or name of at most 100 characters, else null. A check that fails names
+ * none, so the fill goes on as without it.
  */
 const requiredLeftCode = (at: number) => `const requiredLeft = await (async () => {
   const anchor = foundFields[${at}];
   if (anchor === undefined || !anchor.handle) return [];
   const named = foundFields.filter((found) => found.frame === anchor.frame && found.handle).map((found) => found.handle);
-  const words = await anchor.locator.evaluate((element, named) => {
+  const boxes = await anchor.locator.evaluate((element, named) => {
     const ownForm = ${ownFormCode};
     const form = ownForm(element);
     const controls =
@@ -314,9 +324,16 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
     // A label is page text: words holding a run of four digits, as a card's last four, or an
     // address are never named.
     const nameable = (word) => typeof word === "string" && word.trim() !== "" && !/\\d{4}|@/.test(word);
+    const attribute = (control, name) => control.getAttribute(name)?.trim().toLowerCase().slice(0, 64) ?? null;
+    const alone = (selector) => document.querySelectorAll(selector).length === 1 ? selector : null;
+    const selectorOf = (control) => {
+      const id = control.getAttribute("id");
+      const name = control.getAttribute("name");
+      return (id && id.length <= 100 ? alone("#" + CSS.escape(id)) : null) ??
+        (name && name.length <= 100 ? alone(control.tagName.toLowerCase() + '[name="' + CSS.escape(name) + '"]') : null);
+    };
     const left = [];
     for (const control of controls) {
-      if (left.length === 5) break;
       if (named.includes(control)) continue;
       const takesText =
         control instanceof HTMLInputElement
@@ -328,14 +345,17 @@ const requiredLeftCode = (at: number) => `const requiredLeft = await (async () =
       // Only whether it holds a value leaves the page, never the value.
       if (control.value !== "") continue;
       const naming = controlNaming(control);
-      left.push(
-        [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
+      left.push({
+        words:
+          [naming.label, naming.ariaLabel, naming.placeholder, naming.autocomplete, naming.name].find(nameable) ??
           control.tagName.toLowerCase(),
-      );
+        autocomplete: attribute(control, "autocomplete"),
+        selector: selectorOf(control),
+      });
     }
-    return left;
+    return left.slice(0, 20);
   }, named, { timeout: ${elementReadMs} }).catch(() => []);
-  return words.map((word) => clip(word) ?? "(unlabelled field)");
+  return boxes.map((box) => ({ ...box, words: clip(box.words) ?? "(unlabelled field)" }));
 })();
 `;
 
@@ -429,9 +449,11 @@ ${phoneFieldsCode(phoneReads)}return {
  *   submit with its name (`clickLayerCode`), on a click another element caught or first when the
  *   step says to (`submitVia`), or presses Enter on the submit itself once focus landed on it, when
  *   another element caught a click the host may press past (`pressCovered`) or the step says to
- *   (`submitVia`), waits for the page to
- *   settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
- *   before the click (`newAlerts`) when it read them, and, for a submit key, whether a request
+ *   (`submitVia`), or clicks the submit by script when a consent platform's banner alone caught the
+ *   click (`clickBehindConsent`), waits for the page to settle and reads its controls (`pageControlsCode`), with how many of their alerts did not show
+ *   before the click (`newAlerts`) and which showed only while the page settled
+ *   (`passedAlerts`, and `passedUnmarked` for text nothing marks as an alert) when it read them, and,
+ *   for a submit key, whether a request
  *   other than a navigation left the page from the press until it settled (`requestSent`). A
  *   disabled or inert submit it never clicks: it says so and does nothing, and the host calls
  *   again while the page may still enable it.
@@ -569,10 +591,39 @@ export type AutofillFillCall =
        * site's own control over the submit with its name, which any call clicks as the submit.
        */
       readonly pressCovered?: true;
+      /**
+       * Click the submit by script once a known consent platform's cookie banner, alone over it,
+       * caught its click (`behindConsentCode`).
+       */
+      readonly clickBehindConsent?: true;
     };
 
 /** How long the read of the page's alerts before a submit's click may hold the click back. */
 const alertsBeforeMs = 500;
+/** How often that host's submit call reads the alerts again while it waits for the page to settle. */
+const alertsEveryMs = 250;
+/** How many of those texts the call keeps: the reported ones, and as many that may still show. */
+const shownMeanwhileLimit = pageAlertsLimit + passedAlertsLimit;
+/**
+ * How long the call waits for a watch of unmarked text to start before it clicks, after that read. A
+ * page whose own thread is busy with the start may take the click later still.
+ */
+const passingBeforeMs = 250;
+/** How long that host's submit call waits for the text that passed unmarked, once all else is read. */
+const passedUnmarkedMs = 500;
+
+/**
+ * Page code: starts a watch of passing text (`watchPassingText`) in the frame of `submit`, or in one
+ * the submit isn't in when null, that stops itself `lifeMs` from now if the call ends without it.
+ */
+const watchPassingTextCode = (lifeMs: number) => `(submit) => (${String(watchPassingText)})(submit, {
+  alerts: ${JSON.stringify(alertSelector)},
+  seen: ${String(seenByPerson)},
+  notice: ${String(styledAsNotice)},
+  textLimit: ${passedUnmarkedTextLimit},
+  lineLimit: ${passedUnmarkedLimit},
+  lifeMs: ${lifeMs},
+})`;
 
 /**
  * Page code: when any control differs from the one the host last judged (the submit's `editable`
@@ -804,6 +855,83 @@ const coveringCode = `(element) => {
   const kept = new Set([...found.filter(first), ...found.filter((control) => !first(control))].slice(0, ${coveringControlsLimit}));
   const role = modal === null ? cover.getAttribute("role")?.slice(0, 40) ?? null : modal.matches('[role~="alertdialog"]') ? "alertdialog" : "dialog";
   return { tag: String(cover.tagName).slice(0, 40), role, controls: found.filter((control) => kept.has(control)) };
+}`;
+
+/**
+ * Page code: clicks `element`, a submit whose click another element caught, by script, when all that
+ * sits over its centre is a known consent platform's cookie banner or its layer (`consentCovers`),
+ * which asks nothing the sign-in depends on: `reached` once that click reached the submit, `stopped`
+ * when the page stopped it on its way there, and null, having clicked nothing, for any other cover.
+ * The checks and the click are one call, so no page code runs between them.
+ *
+ * Never where anything else lies over the submit too, nor where a person sees a modal dialog other
+ * than the banner's and the submit's own, such as new terms, an age question or a human check: that
+ * one is theirs to answer. Such a dialog is looked for in open shadow roots too, and shows when it or
+ * anything in it has a visible box, since a wrapper whose children are all fixed has none. One
+ * inside the banner's container is the banner's only when it holds the platform's own control
+ * (`consentControls`). Any other cover is no such banner, whatever it says.
+ *
+ * A script's click moves no focus and presses no key, so a page that also sends on Enter sends once.
+ * The listener on the submit's parent, the last to run there, sees whether the page stopped the click
+ * before the submit; a disabled submit gets none.
+ */
+const behindConsentCode = `(element) => {
+  const page = element.ownerDocument;
+  const box = element.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0 || element.getRootNode() !== page || typeof element.click !== "function") return null;
+  // The node around another as the page lays them out, through slots and open shadow roots.
+  const around = (node) => node.assignedSlot ?? (node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentElement);
+  const within = (node, test) => {
+    for (let at = node; at; at = around(at)) if (test(at)) return at;
+    return null;
+  };
+  const covers = ${JSON.stringify(consentCovers.join(", "))};
+  const known = (node) => within(node, (at) => at.matches(covers));
+  const stack = page.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  const over = stack.slice(0, Math.max(0, stack.findIndex((node) => element.contains(node))));
+  if (over.length === 0 || !over.every((node) => known(node) !== null && !known(node).contains(element))) return null;
+  // The elements in a node, through open shadow roots, and through slots when they are asked for.
+  const inside = function* (root, slotted) {
+    for (const node of root.querySelectorAll("*")) {
+      yield node;
+      if (node.shadowRoot !== null) yield* inside(node.shadowRoot, slotted);
+      if (slotted && node.localName === "slot") yield* given(node);
+    }
+  };
+  const given = function* (slot) {
+    for (const node of slot.assignedElements({ flatten: true })) {
+      yield node;
+      yield* own(node);
+    }
+  };
+  // A host's own children show only through its slots, so its shadow root alone is walked.
+  const own = (node) => inside(node.shadowRoot ?? node, true);
+  const any = (nodes, test) => {
+    for (const node of nodes) if (test(node)) return true;
+    return false;
+  };
+  const modals = [...inside(page, false)].filter((node) => node.matches('dialog[open], [role~="dialog"], [role~="alertdialog"], [aria-modal="true"]'));
+  const seen = (node) => {
+    const area = node.getBoundingClientRect();
+    return area.width > 0 && area.height > 0 && node.checkVisibility({ visibilityProperty: true });
+  };
+  const asks = (modal) => {
+    if (within(element, (at) => at === modal) !== null || known(modal) === modal) return false;
+    if (known(modal) !== null && any(own(modal), (node) => node.matches(${JSON.stringify(consentControls.join(", "))}))) return false;
+    return seen(modal) || any(own(modal), seen);
+  };
+  if (modals.some(asks)) return null;
+  let reached = false;
+  const note = (event) => {
+    if (event.target === element) reached = !event.cancelBubble;
+  };
+  element.parentElement.addEventListener("click", note, true);
+  try {
+    element.click();
+  } finally {
+    element.parentElement?.removeEventListener("click", note, true);
+  }
+  return reached ? "reached" : "stopped";
 }`;
 
 /**
@@ -1180,14 +1308,18 @@ ${
     await field.fill("", { timeout: 5000 });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
-  ${call.row === undefined ? "await field.focus({ timeout: 5000 });" : "await field.click({ timeout: 5000 });"}
+  const takeFocus = () => field.${call.row === undefined ? "focus" : "click"}({ timeout: 5000 });
+  await takeFocus();
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
   // The tag of the element that holds the focus instead, if another does: the deepest one, read
-  // through open shadow roots; a closed root shows only its host.
-  const activeTag = await field.evaluate((element, [key, questionRequired, mark]) => {
+  // through open shadow roots; a closed root shows only its host. A look \`again\` binds only the
+  // very node, in the very document, that the first look found.
+  const look = (again) => field.evaluate((element, [key, questionRequired, mark, again]) => {
     const holdsFocus = ${holdsFocusCode};
-    if (!holdsFocus(element)) {
+    const seen = key + ":seen";
+    if (!holdsFocus(element) || (again && element[seen] !== element.ownerDocument)) {
+      if (!again) Object.defineProperty(element, seen, { value: element.ownerDocument, configurable: true });
       let active = element.ownerDocument.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
       return active === null ? "none" : active.tagName.toLowerCase();
@@ -1199,7 +1331,27 @@ ${
     if (questionRequired) Object.defineProperty(element.ownerDocument.defaultView, key, { value: binding, configurable: true });
     element.setAttribute(key, "");
     return null;
-  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}], { timeout: ${elementReadMs} }, true);
+  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}, again], { timeout: ${elementReadMs} }, true);
+  let activeTag = await look(false);
+  // A field the focus did not stay in, as on a screen still moving in, is focused once more when
+  // it is editable, visible and stable, within 5 s, and checked as before: what it holds, then the
+  // focus, by that look again. Otherwise it stays refused as first found.
+  const ready = async () => {
+    const until = Date.now() + 5000;
+    const handle = await field.elementHandle({ timeout: 5000 });
+    try {
+      for (const state of ["visible", "editable", "stable"])
+        await handle.waitForElementState(state, { timeout: Math.max(1, until - Date.now()) });
+    } finally {
+      await handle.dispose().catch(() => undefined);
+    }
+  };
+  if (activeTag !== null && (await ready().then(() => true, () => false))) {
+    await takeFocus().catch(() => undefined);
+    const held = emptied === null ? false : await holding(emptied).catch(() => undefined);
+    if (held === true) return notEmptied;
+    if (held === false && (await look(true).catch(() => activeTag)) === null) activeTag = null;
+  }
   // The row's other boxes, each bound as the first was, but whether or not it holds the focus.
   if (activeTag === null)
     for (const { index, bindingKey } of ${JSON.stringify(call.row ?? [])})
@@ -1354,6 +1506,55 @@ const alertsBefore = ${
 ])`
       : "null"
   };
+// Short text nothing marks as an alert, in the main frame and the submit's own: for the same hosts,
+// and started only once that read is done, which a slow page would otherwise lose. A watch that
+// starts too late names nothing and is ended as it starts.
+let passingTexts = [];
+const endWatches = (watches) =>
+  Promise.all(watches.map((watch) => watch.evaluate((text) => text.end()).catch(() => []).finally(() => watch.dispose().catch(() => undefined))));
+// Ends the watches and returns the text that passed, waiting only so long for a frame that is slow.
+const endPassing = async () => {
+  const watches = passingTexts;
+  passingTexts = [];
+  if (watches.length === 0) return [];
+  const ended = await Promise.race([endWatches(watches), new Promise((resolve) => setTimeout(() => resolve([]), ${passedUnmarkedMs}))]);
+  return ended.flat();
+};
+${
+    call.alertsBefore === true
+      ? `if (alertsBefore !== null) {
+  const starting = Promise.all([...new Set([primary.mainFrame(), submitFrame])].map((frame) =>
+    frame.evaluateHandle(${watchPassingTextCode(3 * call.settleMs + 30_000)}, frame === submitFrame ? submitHandle : null).catch(() => null)))
+    .then((watches) => watches.filter((watch) => watch !== null));
+  const started = await Promise.race([starting, new Promise((resolve) => setTimeout(() => resolve(null), ${passingBeforeMs}))]);
+  if (started === null) void starting.then(endWatches);
+  else passingTexts = started;
+}`
+      : ""
+  }
+// The alert text the page did not show before the click and showed while the host waited for it to
+// settle, since a message may be gone again by then: read beside that wait, which it never
+// lengthens, and only for a host that counts and whose read before the click finished. Newest
+// last, and only the newest, as a progress text that keeps changing shows many.
+const shownMeanwhile = [];
+const clickedIn = alertsBefore === null ? undefined : await documentStart();
+let settling = clickedIn !== undefined;
+const watchAlerts = async () => {
+  while (settling) {
+    const found = await pageControls(true).catch(() => null);
+    if (!settling) return;
+    for (const text of found?.alerts ?? [])
+      if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
+    if (shownMeanwhile.length > ${shownMeanwhileLimit}) shownMeanwhile.splice(0, shownMeanwhile.length - ${shownMeanwhileLimit});
+    await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
+  }
+};
+const watchPassing = async () => {
+  while (settling && passingTexts.length > 0) {
+    await Promise.all(passingTexts.map((watch) => watch.evaluate((text) => text.look()).catch(() => undefined)));
+    if (settling) await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
+  }
+};
 const nextNavigation = () =>
   primary
     .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
@@ -1391,10 +1592,12 @@ const noteSent = (request) => {
       requestSent = true;
   } catch {}
 };
-// An answer the call returns before the page settled, once it stopped noting navigations.
-const unwatched = (answer) => {
+// An answer the call returns before the page settled, once it stopped noting navigations and
+// watching the page's text.
+const unwatched = async (answer) => {
   primary.off("request", noteHop);
   primary.off("request", noteSent);
+  await endPassing();
   return answer;
 };
 primary.on("request", noteRequest);
@@ -1404,7 +1607,8 @@ primary.on("framenavigated", noteCommit);
 let late = false;
 // "keyboard" once the host pressed Enter on the submit itself, which activates it as a click does
 // and which no element over it can catch; "click_layer" once it clicked the site's own control
-// over the submit as the submit.
+// over the submit as the submit; "behind_consent" once its script's click reached a submit under a
+// consent platform's banner.
 let via = null;
 // Presses the submit from the keyboard only once focus landed on that same element; false, having
 // pressed nothing, when focus went anywhere else.
@@ -1421,6 +1625,26 @@ const pressSubmit = async () => {
   via = "keyboard";
   navigated = nextNavigation();
   await submitHandle.press("Enter", { timeout: 5000 });
+  return true;
+};
+// Clicks the submit by script when a consent platform's banner alone sits over it; false, having
+// clicked nothing, otherwise (behindConsentCode). Throws for a click the page stopped before the
+// submit, or whose call lost its answer, with "scripted" set: page code may have acted on it, so the
+// submit is neither clicked nor surely unsent. Only a submit in the main frame, where the banner is.
+let scripted = false;
+const clickBehindConsent = async () => {
+  if (submitFrame !== primary.mainFrame()) return false;
+  await submitHandle.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  const navigates = nextNavigation();
+  scripted = true;
+  const clicked = await submitHandle.evaluate(${behindConsentCode});
+  if (clicked === null) {
+    scripted = false;
+    return false;
+  }
+  if (clicked === "stopped") throw new Error("The page stopped the click before the submit.");
+  via = "behind_consent";
+  navigated = navigates;
   return true;
 };
 // Clicks the submit's centre as a person's pointer does, only when the site's own control with the
@@ -1466,17 +1690,19 @@ try {
       : null;
     if (blockedBy === null) return unwatched({ submit: "failed", url: primary.url() });
     // The site's own control over the submit, with its name, in its form or dialog, is clicked as
-    // the submit on any call. Otherwise, on a click again, the covered submit is pressed from the
-    // keyboard instead, and the element over it is never clicked. Any other call reports it
-    // blocked, so a covering notice is dismissed first.
+    // the submit on any call. Otherwise, for a host that asks, one a consent platform's banner
+    // alone covers is clicked by script; and, on a click again, the covered submit is pressed from
+    // the keyboard. The element over it is never clicked. Any other call reports it blocked, so a
+    // covering notice is dismissed first.
     try {
       if (
         !(await clickLayer()) &&
+        (!${JSON.stringify(call.clickBehindConsent === true)} || !(await clickBehindConsent())) &&
         (!${JSON.stringify(call.pressCovered === true)} || !(await pressSubmit()))
       )
         return unwatched({ submit: "blocked", blockedBy, url: primary.url() });
     } catch {
-      if (!requested) return unwatched({ submit: "failed", url: primary.url() });
+      if (!requested) return unwatched({ submit: "failed", ...(scripted ? { clicked: true } : {}), url: primary.url() });
       late = true;
     }
   }
@@ -1492,18 +1718,39 @@ const lateCommit = !late
       .waitForEvent("framenavigated", { predicate: (frame) => frame === primary.mainFrame(), timeout: ${call.settleMs} })
       .then(() => true, () => false);
 let submission = await refusedSubmission();
-if (submission === null && ((await navigated) || (await lateCommit)))
+if (submission === null) {
+  void watchAlerts();
+  void watchPassing();
+}
+const moved = submission === null && ((await navigated) || (await lateCommit));
+settling = false;
+if (moved)
   await primary.waitForLoadState("domcontentloaded", { timeout: ${call.settleMs} }).catch(() => undefined);
 primary.off("request", noteHop);
 primary.off("request", noteSent);
 submission ??= await refusedSubmission();
-if (submission !== null) return { submission, url: primary.url() };
+if (submission !== null) {
+  await endPassing();
+  return { submission, url: primary.url() };
+}
 const settled = await documentStart();
 const settledTitle = await primary.title().catch(() => undefined);
 // What the page shows once the submit settled, never a value, for the minter's next step.
 const controls = await pageControls().catch(() => null);
 const newAlerts =
   controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
+// The messages that showed and went again while the main frame kept the document it had at the
+// click: a new one there, at any time before the controls were read, names none. A sign-in form in
+// an iframe may load a new document with the main frame's unchanged, so a message of the frame's
+// earlier document may still be named. A full list may leave out one that still shows, so none is named
+// beside it.
+const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
+const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
+// Kept in each document itself, so one that left names none, and neither does any beside a new main
+// document. A frame that answers late names none either, and words an alert still shows aren't gone.
+const words = (text) => text.replace(/\\s+/g, " ").trim();
+const unmarked = (await endPassing()).filter((text) => controls !== null && !controls.alerts.some((alert) => words(alert).includes(words(text))));
+const passedUnmarked = unmarked.length > 0 && (await documentStart()) === clickedIn ? unmarked.slice(-${passedUnmarkedLimit}) : [];
 return {
   submit: "clicked",
   ...(via === null ? {} : { via }),
@@ -1515,7 +1762,16 @@ return {
     ...(settled === undefined ? {} : { document: settled }),
     ...(typeof settledTitle === "string" ? { title: settledTitle } : {}),
   },
-  ...(controls === null ? {} : { controls: newAlerts === null ? controls : { ...controls, newAlerts } }),
+  ...(controls === null
+    ? {}
+    : {
+        controls: {
+          ...controls,
+          ...(newAlerts === null ? {} : { newAlerts }),
+          ...(passedAlerts.length === 0 ? {} : { passedAlerts }),
+          ...(passedUnmarked.length === 0 ? {} : { passedUnmarked }),
+        },
+      }),
 };`;
 };
 
@@ -2061,3 +2317,58 @@ return {
       ? popupOrigins.length === 0 && await visibleIn(password, formFrames)
       : await signInPasswordVisible(signInFields, formFrames),
 };`;
+
+/**
+ * Page code: which of `markers` show on the primary page now, all in one call, each as
+ * `autofillSignedInCode` reads its marker: its selector showing in a frame on the site, of the page
+ * or of a pop-up it opened on one of `popups`' origins, and its `urlPath` the page's path. It reads
+ * nothing else, so a marker that shows still takes the full check. One whose read throws counts
+ * as showing.
+ */
+export const autofillMarkersShownCode = (
+  targetId: string,
+  markers: readonly { readonly selector?: string | undefined; readonly urlPath?: string | undefined }[],
+  siteHost: string,
+  popups: readonly AutofillPopup[] = [],
+) =>
+  `${primaryPageCode(targetId)}
+const popupOrigins = ${JSON.stringify(popups.map((popup) => popup.origin))};
+const onSiteHost = ${hostOnSiteSource(siteHost)};
+const onSite = (frame) => {
+  let host = "";
+  try {
+    host = new URL(frame.url()).hostname;
+  } catch {
+    return false;
+  }
+  return onSiteHost(host);
+};
+${firstShowingCode}
+${openPopupsCode("primary", "popupOrigins", "openPopups")}
+const url = primary.url();
+const frames = [primary, ...openPopups].flatMap((page) => page.frames()).filter(onSite);
+const shows = async (selector) => {
+  const located = (frame) => frame.locator(selector);
+  return (
+    (await firstShowing(frames, async (frame) => {
+      const count = Math.min(await located(frame).count(), 100);
+      for (let index = 0; index < count; index++) if (await located(frame).nth(index).isVisible()) return true;
+      return false;
+    })) !== null
+  );
+};
+const shown = [];
+for (const marker of ${JSON.stringify(markers.map((marker) => ({ selector: marker.selector ?? null, urlPath: marker.urlPath ?? null })))}) {
+  try {
+    shown.push(
+      (marker.urlPath === null || new URL(url).pathname === marker.urlPath) &&
+        (marker.selector === null || (await shows(marker.selector))),
+    );
+  } catch {
+    shown.push(true);
+  }
+}
+return { url, shown };`;
+
+/** What `autofillMarkersShownCode` answers. */
+export const MarkersShownPage = Schema.Struct({ url: Schema.String, shown: Schema.Array(Schema.Boolean) });

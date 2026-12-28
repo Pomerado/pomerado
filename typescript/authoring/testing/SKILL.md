@@ -54,8 +54,10 @@ Design it as soon as you know the page and its inputs, and run it once the examp
   naming the case, then the file a large output's digest names) and check that every returned row satisfies every input it set, such as each
   row's status the one asked for, each date inside the range and each price under the ceiling;
   that the rows it excludes are absent, so the rows differ from the example's; and that the tool
-  read each input back as the site applied it. A row that breaks a filter, or a result no
-  different from the example's, is a bug in the tool: fix the code, never the case.
+  read each input back as the site applied it. When the tool takes a date range, one case starts
+  and ends the range on days the site shows data for, and checks that the earliest and latest
+  returned days equal its bounds. A row that breaks a filter, or a result no different from the example's,
+  is a bug in the tool: fix the code, never the case.
 - When the tool returns a list and the example did not run page two, set `next_page: true` on
   this case, so it runs page two through the cursor page one returned, under the same filters.
   Check that page two holds rows page one did not and that they still satisfy every filter. The
@@ -210,7 +212,8 @@ needs one case with each. Name the branch in the case's `purpose`.
 
 A blank or over-long value of a free-text input needs no live case: the input schema refuses it
 before the site is touched, so bound every free-text input there, non-empty and with a
-`maxLength` no longer than the site's own field takes (core skill), and
+`maxLength` no longer than the site's own field takes (core skill; an input whose one value fills
+every box the caller didn't answer takes no one box's limit and fills only the boxes it fits), and
 publication reads that schema. So does a value
 outside an enum input. An input that takes the site's URLs is the exception: keep one case
 with a URL on a host that is none of the site's, expecting `invalid_input`, even when the
@@ -261,9 +264,11 @@ Write them in `test/cases.json`, as in these four of a first batch:
 `purpose` says in a sentence what the case establishes. `expect` is `result`, `empty`,
 `invalid_input` or `error`: a loud refusal the tool throws on purpose, `InputNotApplied`; any
 other throw is a bug and fails the case. Expect `empty`, `invalid_input` or `error` only for an
-input the site really has no results for, does not offer or cannot apply; a value the input schema
-refuses, such as a blank or over-long one, needs no case, since the schema bound is its test,
-except an off-site URL on a URL input (above). An
+input the site really has no results for, does not offer or cannot apply, or `invalid_input` for
+one that matches several of the site's options equally where the tool refuses with them as
+`available` for the caller to choose one (core skill), naming in `purpose` the capture of the
+site's own list of them; a value the input schema refuses, such as a blank or over-long one, needs
+no case, since the schema bound is its test, except an off-site URL on a URL input (above). An
 input that tailors the answer and that the site won't apply expects `result`, labeled with the
 applied value, or `error` when the registered source throws `InputNotApplied` for it. Apart from a made-up value in the no-results
 case, use real values the site offers, which you saw while
@@ -310,7 +315,9 @@ loading page: for `empty`, a page that reads back the input as the site applied 
 site's no-results state; for `result`, such a page listing the site's own results for it, such as
 near matches for a query nothing matches exactly; for `invalid_input` or `error`, the site's own
 form refusing that input, with its own validation message or, where the captures hold the site's
-responses, a 400, 413, 414 or 422 response to the request its form sent. A refusal of the request
+responses, a 400, 413, 414 or 422 response to the request its form sent, or, for `invalid_input`
+on a value that matches several of the site's options equally, the site's own list of them. A
+refusal of the request
 your tool made proves nothing, since that request can be wrong, and neither does a 401, 403, 404,
 405, 429 or 5xx. Then change the expectation to what the site shows, and name that capture in the
 case's `purpose` and in `coverage`; review accepts the change only against it. Name a capture by
@@ -368,18 +375,17 @@ host's record of your cases (`publication/tests.json`), not your account of them
 them against what the tool claims: a failing case, or, for a read signed out, a claim no passing
 case tests while time remained, holds publication back.
 Publication review starts only when at least 70% of the cases you ran on the code you publish pass. Inconclusive results count neither way.
-Deleting or changing a case after it failed does not hide the
-failure: the record keeps its last result as retired, and so does a failure that passes when run again on the same code, as
-flaky, unless the site blocked or challenged a browser in its batch (siteBlocked), which counts
-neither way. A rerun on the same code that ends inconclusive, such as a challenge, leaves the failure as
-the case's result. A retired failure stops counting only on what the host can check: a case that passes the
+Deleting or changing a case after it failed keeps its last result in the record as retired,
+counting neither way once no case runs that input with that expectation (`testRetired`). A
+failure that passes when run again on the same code is kept as flaky and counts, unless the site
+blocked or challenged a browser in its batch (siteBlocked), which counts neither way. A rerun on
+the same code that the site blocked or challenged leaves the case inconclusive; any other
+inconclusive rerun, such as a host fault, leaves the failure as the case's result. Any other retired failure stops counting only on what the host can check: a case that passes the
 same input after you change the code, with a result the old case's own expectation accepts
 (`excusedBy`; an `InvalidInput` refusal satisfies `error`), or an input schema bound on a value
 the input supplied (`outsideSchema`), which publication checks against the site's own field; a
-field the schema newly requires never counts. A case that now expects another answer for that
-input (`changedExpectationBy`) clears it only with a capture of the site's own answer for that
-exact input, as above, named in its `purpose`. Relabelling a case, or rebuilding it under new ids,
-clears nothing and adds another retired failure each time. The record's `clearedBy` says what can
+field the schema newly requires never counts. Rebuilding a case under a new id with the same input
+and expectation clears nothing and adds another retired failure each time. The record's `clearedBy` says what can
 clear each failure that still counts. When `live_tests` answers `no_time`, run the example last and publish; the record says time
 ran out. If publication review then denies for a failure only a new batch could clear, and no batch is left, prefer
 `report_blocked` with reason `host_refused`, naming the refused live tests and the finding.

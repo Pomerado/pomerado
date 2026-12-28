@@ -3,12 +3,14 @@ import { Context, Data, Effect, Either, Option, ParseResult, Schema, SchemaAST }
 import { isCardSlot } from "../destinations/payment-frames.js";
 import type { Deadline } from "./deadline.js";
 import {
+  Amount,
   ConfirmQuestion,
+  DeliveryTo,
   InputRequest,
   longestItemName,
+  mostOrderLabels,
   longestPrompt,
   OrderFacts,
-  OrderFee,
   OrderItem,
   orderNotice,
   QuestionId,
@@ -21,6 +23,7 @@ import {
   type Question,
   type ValidAnswer,
 } from "./input-request.js";
+import { readReferences } from "./text.js";
 
 /**
  * A script asks its caller through the one input request (source `script`). It declares each
@@ -135,17 +138,40 @@ const ScriptDelivery = Schema.Struct({
   date: Schema.optional(NameLine),
   to: Schema.optional(NameLine),
 });
+/** An amount from the page, left out unless it is decimal text (`Amount`). */
+const PageAmount = Schema.optionalToOptional(Schema.UndefinedOr(Schema.String), Amount, {
+  decode: Option.filter(Schema.is(Amount)),
+  encode: (amount) => amount,
+});
 /**
- * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, and a
- * delivery's method, date and city and state, reach the caller on one line, and a long one
- * shortened (`cutTo`). An order that ships in several gives a list of deliveries, one per shipment.
+ * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
+ * delivery's method, date and city and state, and a preselected or unticked option's label, reach
+ * the caller on one line, its character references read (`readReferences`), and a long one
+ * shortened (`cutTo`); of more labels than an order lists, the first are kept. An order that ships
+ * in several gives a list of deliveries, one per shipment. Only its currency and total stop the
+ * question when they break their rules: any other amount that isn't decimal text, with a fee
+ * that has one, and a city and state with a digit are left out, and so is a shipment left with
+ * nothing.
  */
 const ScriptOrder = Schema.Struct({
   ...OrderFacts.fields,
-  items: Schema.Array(Schema.Struct({ ...OrderItem.fields, name: NameLine })),
-  fees: Schema.optional(Schema.Array(Schema.Struct({ ...OrderFee.fields, name: NameLine }))),
+  items: Schema.Array(
+    Schema.Struct({ ...OrderItem.fields, name: NameLine, price: PageAmount, lineTotal: PageAmount }),
+  ),
+  fees: Schema.optional(Schema.Array(Schema.Struct({ name: NameLine, amount: Schema.String }))),
+  discount: PageAmount,
+  shipping: PageAmount,
+  tax: PageAmount,
+  tip: PageAmount,
   delivery: Schema.optional(Schema.Union(ScriptDelivery, Schema.Array(ScriptDelivery))),
   noFinalTotal: Schema.optional(Schema.Boolean),
+  selected: Schema.optional(Schema.Array(NameLine)),
+  unticked: Schema.optional(Schema.Array(NameLine)),
+  /**
+   * An existing order shown for context, such as one a cancel, return or change acts on, which
+   * buys nothing. A host that publishes the tool reads it from the script's text; it is never sent.
+   */
+  existing: Schema.optional(Schema.Boolean),
 });
 export type ScriptOrder = typeof ScriptOrder.Encoded;
 
@@ -664,9 +690,17 @@ export const makeScriptInput = (
   declared: ScriptQuestionDeclarations | undefined,
   handle: ScriptQuestionHandler | undefined,
   deadline?: Deadline,
+  /**
+   * Told the code of each ask the runtime refuses itself, before any request reaches `handle`:
+   * `Undeclared`, `InvalidOptions`, or `Unavailable` when there is no `handle`. A host that never
+   * sees those requests can record each one by its code, even when the script catches the failure.
+   */
+  refused?: (code: ScriptInputFailure["code"]) => void,
 ) => {
-  const askAll = (asked: Readonly<Record<string, GivenSpec>>, hooks: ScriptAskHooks = {}) =>
-    Effect.gen(function* () {
+  const askAll = (asked: Readonly<Record<string, GivenSpec>>, hooks: ScriptAskHooks = {}) => {
+    // Set once the request goes to `handle`, so only a failure before then reaches `refused`.
+    let sent = false;
+    return Effect.gen(function* () {
       const questions: Asked[] = [];
       let order: OrderFacts | undefined;
       let orderedBy: string | undefined;
@@ -694,20 +728,36 @@ export const makeScriptInput = (
           const { path, rule } = brokenRule(decoded.left.issue);
           return yield* invalidOptions([id], `${pathText(["order", ...path])} ${rule}`);
         }
-        const oneLine = (text: string) => cutTo(text.replace(/\s+/gu, " ").trim(), longestItemName);
+        // Character references read first, so a cut never splits one.
+        const oneLine = (text: string) =>
+          cutTo(readReferences(text).replace(/\s+/gu, " ").trim(), longestItemName);
         const named = <Line extends { readonly name: string }>(line: Line) => ({
           ...line,
           name: oneLine(line.name),
         });
-        const { fees, delivery, noFinalTotal, ...facts } = decoded.right;
+        // `existing` is never sent, so the order keeps its shape for any host.
+        const {
+          fees,
+          delivery,
+          noFinalTotal,
+          selected,
+          unticked,
+          existing: _readFromText,
+          ...facts
+        } = decoded.right;
         // Each shipment's method, date and city and state is its own line.
-        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).map(
-          (given) => ({
-            ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
-            ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
-            ...(given.to === undefined ? {} : { to: oneLine(given.to) }),
-          }),
+        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).flatMap(
+          (given) => {
+            const to = given.to === undefined ? undefined : oneLine(given.to);
+            const kept = {
+              ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
+              ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
+              ...(to === undefined || !Schema.is(DeliveryTo)(to) ? {} : { to }),
+            };
+            return Object.keys(kept).length === 0 ? [] : [kept];
+          },
         );
+        const paid = (fees ?? []).filter((fee) => Schema.is(Amount)(fee.amount));
         orderedBy = id;
         order = {
           ...facts,
@@ -715,8 +765,14 @@ export const makeScriptInput = (
           // An empty list, or `noFinalTotal` unless true, is left out, and a list of one delivery
           // is sent as that delivery, so an order of the earlier shape still decodes on a host
           // that predates it.
-          ...(fees === undefined || fees.length === 0 ? {} : { fees: fees.map(named) }),
+          ...(paid.length === 0 ? {} : { fees: paid.map(named) }),
           ...(noFinalTotal === true ? { noFinalTotal } : {}),
+          ...(selected === undefined || selected.length === 0
+            ? {}
+            : { selected: selected.slice(0, mostOrderLabels).map(oneLine) }),
+          ...(unticked === undefined || unticked.length === 0
+            ? {}
+            : { unticked: unticked.slice(0, mostOrderLabels).map(oneLine) }),
           ...(shipment === undefined
             ? {}
             : { delivery: more.length === 0 ? shipment : [shipment, ...more] }),
@@ -732,6 +788,7 @@ export const makeScriptInput = (
         { onExcessProperty: "error" },
       ).pipe(Effect.mapError((error) => refusedRequest(questions, orderedBy, error.issue)));
       if (handle === undefined) return yield* new ScriptInputFailure({ code: "Unavailable" });
+      sent = true;
       const answers = yield* Effect.acquireUseRelease(
         Effect.sync(() => deadline?.suspend()),
         () => {
@@ -766,7 +823,14 @@ export const makeScriptInput = (
         values[asked.question.id] = value;
       }
       return values;
-    });
+    }).pipe(
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          if (!sent) refused?.(failure.code);
+        }),
+      ),
+    );
+  };
   const ask = (
     input: AskInput,
     hooks: ScriptAskHooks = {},

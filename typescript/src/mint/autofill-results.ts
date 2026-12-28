@@ -219,6 +219,10 @@ export const keyboardSubmitNotice =
 export const clickLayerSubmitNotice =
   "The site lays its own control, with the same name as the submit, over the submit inside the sign-in form, so the host clicked that control as the submit. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signedIn.";
 
+/** After a step whose click the page's own code stopped, and may have acted on (`clicked`). */
+export const stoppedClickNotice =
+  "The host filled the fields and clicked the submit, but the page stopped that click before it reached the submit, and may have sent the fields itself. Never click it yourself: explore read-only to read the screen (never read a field the host filled), then send its signInStep, or signedIn.";
+
 /** After a step with no fields whose submit the host clicked. */
 export const fieldlessClickNotice =
   "The host typed nothing and only clicked the submit. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signInStep.signedIn with what shows the site signed in.";
@@ -246,6 +250,7 @@ export const stepNotice = (
     (stepReport.submit === "failed" || stepReport.submit === "clicked")
   )
     return keyNotices[stepReport.submit];
+  if (stepReport.submit === "failed" && stepReport.clicked === true) return stoppedClickNotice;
   if (stepReport.via === "keyboard") return keyboardSubmitNotice;
   if (stepReport.via === "click_layer") return clickLayerSubmitNotice;
   if (stepReport.submit === "clicked" && stepReport.fields.length === 0)

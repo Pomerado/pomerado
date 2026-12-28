@@ -102,6 +102,8 @@ export const LocalOperationStart = Schema.Struct({
   ),
   /** The host places and collects files for the script's `files`. */
   files: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+  /** The host's per-file cap, the script's `files.fileBytes`. */
+  fileBytes: Schema.optionalWith(Schema.NonNegativeInt, { exact: true }),
   /** The host carries an HTTP version's `SiteHttp` requests over this transport. */
   http: Schema.optionalWith(
     Schema.Struct({ name: HttpTransportName, capabilities: Schema.Array(HttpCapability) }),
@@ -186,6 +188,12 @@ export const LocalOperationMessage = Schema.Union(
     kind: Schema.Literal("file_screenshot"),
     id: Id,
     ...ScreenshotTarget.fields,
+    timeoutMs: Schema.Number.pipe(Schema.between(0, 300_000)),
+  }),
+  /** `files.pdf`: the host keeps the page saved as a PDF. */
+  Schema.Struct({
+    kind: Schema.Literal("file_pdf"),
+    id: Id,
     timeoutMs: Schema.Number.pipe(Schema.between(0, 300_000)),
   }),
   /** One `SiteHttp` request the child validated, for the host's transport to send. */

@@ -5,11 +5,13 @@ import type { FailureDetail } from "../runtime/failure-detail.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import { frameCrossing, unsupportedSelector } from "./autofill-locate-code.js";
 import {
+  autofillMarkersShownCode,
   autofillSignedInCode,
   autofillStepCode,
   type ControlIdentity,
   coveringControlNameLimit,
   coveringControlsLimit,
+  MarkersShownPage,
   SignedInPage,
 } from "./autofill-page-code.js";
 import { openAutofillLogin } from "./autofill-page.js";
@@ -150,7 +152,9 @@ export interface AutofillStepRequest {
   readonly option?: string | undefined;
   /** The own close, reject or accept control of a notice that covers the screen (`AutofillStep`). */
   readonly dismiss?: string | undefined;
-  /** The owner's answers that allowed `dismiss` to accept a notice (`AutofillStep`). */
+  /**
+   * The owner's answers that allowed `dismiss`, or picked the method `submit` takes (`AutofillStep`).
+   */
   readonly confirmedBy?: readonly string[] | undefined;
   /** The action with a lasting effect on the account the submit takes (`AutofillStep`). */
   readonly choice?: SignInChoice | undefined;
@@ -202,8 +206,8 @@ export interface AutofillStep<Slot extends FillSlot = AutofillSlot> {
   readonly dismiss?: string | undefined;
   /**
    * The ids of this build's answered questions where the owner allowed `dismiss` to accept a
-   * notice that is not a cookie banner. The recorded step leaves that dismiss out, so a run never
-   * clicks it.
+   * notice that is not a cookie banner, or, on a method choice, picked the method `submit` takes.
+   * The recorded step leaves the dismiss of a step that cites answers out, so a run never clicks it.
    */
   readonly confirmedBy?: readonly string[] | undefined;
   /**
@@ -464,6 +468,16 @@ export const LocatedError = Schema.Struct({
   /** A submit that lists no option the step names: where it was found. */
   located: Schema.optional(FoundIn),
 });
+/**
+ * A control a card form requires that the step names none of (`requiredLeft`): the words that label
+ * it, its `autocomplete`, and a selector for it alone in its document, else null.
+ */
+const RequiredBox = Schema.Struct({
+  words: Schema.String,
+  autocomplete: Schema.NullOr(Schema.String),
+  selector: Schema.NullOr(Schema.String),
+});
+export type RequiredBox = typeof RequiredBox.Type;
 const Located = Schema.Union(
   LocatedError,
   Schema.Struct({
@@ -483,7 +497,7 @@ const Located = Schema.Union(
     /** With `hostCardFill`: the first field whose selector the host's card fill can't take. */
     hostFillUnsupported: Schema.optional(Schema.Number),
     /** With `requiredLeftOf`: the required controls of its field's form the step names none of. */
-    requiredLeft: Schema.optional(Schema.Array(Schema.String)),
+    requiredLeft: Schema.optional(Schema.Array(RequiredBox)),
     url: Schema.String,
     /** When the primary page's document began loading (`performance.timeOrigin`). */
     document: Schema.optional(Schema.Number),
@@ -594,11 +608,11 @@ export interface AutofillInspection {
    */
   readonly sameDestinationMatches?: number | undefined;
   /**
-   * With `requiredLeftOf`: the words that label each control field `requiredLeftOf`'s form
-   * requires that the step names none of, showing, taking input and empty, at most five; absent
-   * when there is none. Never a value.
+   * With `requiredLeftOf`: each control field `requiredLeftOf`'s form requires that the step names
+   * none of, showing, taking input and empty, at most twenty (`RequiredBox`); absent when there is
+   * none. Never a value.
    */
-  readonly requiredLeft?: readonly string[] | undefined;
+  readonly requiredLeft?: readonly RequiredBox[] | undefined;
   readonly screen: {
     /**
      * The origin of the frame the host found the step's controls in, its submit's or, when it
@@ -671,7 +685,9 @@ export type AutofillStepReport =
        * on it. With `via: "click_layer"`, the element over the submit was the site's own control
        * for it, with the submit's own accessible name, in the submit's closest form or dialog and
        * holding no field, and the host clicked the submit's centre with the mouse, so that control
-       * took the click as a person's would.
+       * took the click as a person's would. With `via: "behind_consent"`, a consent platform's
+       * banner alone caught the click and the host clicked the submit itself by script
+       * (`clickBehindConsent`), a click that reached it.
        * `failed`: the click or press threw before any such request went out.
        * `blocked`: another element sat over the submit and caught the host's click (`blockedBy`),
        * and it was no control of the site's own for the submit, so nothing was sent; the fields
@@ -698,15 +714,17 @@ export type AutofillStepReport =
         | "none"
         | "page";
       /**
-       * The host clicked a submit that is `refused`: its guard stopped the submission as it fired,
-       * after the page's own handlers ran on the click, so what the step filled may have gone out.
+       * The host clicked a submit that is `refused` or `failed`: its guard stopped the submission as
+       * it fired, or the page stopped a script's click (`clickBehindConsent`) before the submit, after
+       * the page's own handlers ran on the click, so what the step filled may have gone out.
        */
       readonly clicked?: true;
       /**
-       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), or
-       * clicked through the site's own control laid over it (`click_layer`).
+       * A `clicked` submit the host pressed from the keyboard (Enter on the submit itself), clicked
+       * through the site's own control laid over it (`click_layer`), or clicked by script behind a
+       * consent platform's banner (`behind_consent`).
        */
-      readonly via?: "keyboard" | "click_layer";
+      readonly via?: "keyboard" | "click_layer" | "behind_consent";
       /**
        * Host-only, on a `clicked` submit key: a request other than a navigation, a fetch, an XHR or
        * a POST, left the page from the press until the page settled, as a page's own script sends
@@ -1460,5 +1478,48 @@ export const checkAutofillSignedIn = (input: {
       return { signedIn: false as const, failed: "challenge_form_visible" as const, url };
     return { signedIn: true as const, url };
   });
+
+/** Which of a list of markers show on the page, in their order, and the page's address then. */
+export interface AutofillMarkersShown {
+  readonly url: string;
+  readonly shown: readonly boolean[];
+}
+
+/**
+ * Which of `indicators` show on the page now, all read in one page call
+ * (`autofillMarkersShownCode`), each as `checkAutofillSignedIn` reads its marker, so only one that
+ * shows needs that check; undefined where the page could not be read. It opens no page, and a
+ * frame-crossing selector, which that check refuses, never shows.
+ */
+export const autofillMarkersShown = (input: {
+  readonly indicators: readonly AutofillSignedIn[];
+  readonly page: AutofillPage;
+  readonly siteOrigin: string;
+  readonly screens: AutofillScreens;
+}): Effect.Effect<AutofillMarkersShown | undefined> =>
+  input.page
+    .execute(
+      autofillMarkersShownCode(
+        input.page.targetId,
+        input.indicators,
+        siteHost(input.siteOrigin),
+        input.screens.flatMap((screen) => (screen.popup === undefined ? [] : [screen.popup])),
+      ),
+      15,
+    )
+    .pipe(
+      Effect.flatMap(Schema.decodeUnknown(MarkersShownPage)),
+      Effect.map(({ url, shown }) =>
+        shown.length === input.indicators.length
+          ? {
+              url,
+              shown: shown.map(
+                (shows, index) => shows && !frameCrossing(input.indicators[index]?.selector ?? ""),
+              ),
+            }
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
 
 export { openAutofillLogin };

@@ -30,8 +30,8 @@ to call it once per target. Never build one that repeats the write over the list
 target's values as `exampleInput`, so the session writes that target only; called once per target,
 the tool carries out the whole list. A form saved over several pages for one record, one order of
 several items, each added to that order before its one final submit, one action the site takes
-over many targets, such as a send to a group picked in one form, and a read of many things are
-each fine as one tool.
+over many targets, such as a send to a group picked in one form, and a read of many things, when
+the core skill's rule for a details read allows a list, are each fine as one tool.
 
 A read build may search, filter and query, and open a checkout only to read what it offers,
 choosing, entering and saving nothing, but may not fill in or advance a form that
@@ -148,7 +148,10 @@ correct it, and list it in `finish_build` `assumptions`. Ask only about options 
 actually shows. A control with exactly one possible value (a select or radio group with a
 single option), or one the input or an earlier answer already settles, is no choice: never ask
 about it. An add-on toggle, a pre-selected paid option or a lone saved payment method or address
-is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A paid upsell
+is still a choice to ask about. Never keep, clear, accept or decline one of those unasked. A
+purchase's script unticks without asking (cart skill) a free box the page serves ticked whose only
+effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the
+purchase goes through without it. A paid upsell
 outside the tool's purpose, such as a membership, subscription or trial offered during a
 checkout, is not a question: the script declines it, and never accepts one without an input
 the caller set for it. A safety default (core skill, "Safety defaults") is
@@ -171,14 +174,18 @@ During the session:
   the later step's mark; its refusal then reports a possible change, because the earlier step
   may have saved something, and that is honest. Still mark that earlier step. Mark a commit
   step as a setting in `write.settings` when its click only changes a choice that spends nothing
-  until the final commit and cannot place, buy, book, send or charge anything by itself. A
+  until the final commit and cannot place, buy, book, send or charge anything by itself. Any
+  commit step entered before the choice or confirm that passes `order` whose click cannot do any
+  of those by itself goes in `write.settings` too, or the caller's no at that question reports a
+  possible change. A
   clean-up step declared after the final commit in `write.commits` that only puts back what the
   run's own setting steps changed, and runs only before any choice or confirm that passes
   `order`, is a setting too; prefer naming it in `write.settings`. An
   `InvalidInput` or a declared refusal after only such steps, the caller's no included, ends with
   nothing applied. On the caller's no to the tool's own confirm, return a declared refusal
   where one completes the run (below).
-- When one of those checks rules the task out, such as a total over the caller's limit, a
+- When one of those checks rules the task out, such as a total over the caller's limit (its
+  `over_price_limit` is returned, below), a
   variant the page does not offer or no control for the action at all, the script refuses
   before the mark
   with `InvalidInput` (the caller-input skill, "Throw the error that matches what happened"),
@@ -392,16 +399,19 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
 - Report a confirm popup to `decideDialog` with a literal `step` name, and keep that
   literal in the helper the composed script imports. Runs accept a popup without
   asking only at the step the session accepted it at, so the host refuses to publish
-  a composed script that drops one.
+  a composed script that drops one. When accepting that popup is what sends the change, keep this
+  order in the session and the composed script, as the core skill's `references/native-dialog.ts` does: one call
+  clicks and holds the popup, `decideDialog` decides, `enteringCommit` comes only on a yes, and the
+  next call accepts. A no then ends the run before the commit step, with nothing sent.
 - Place a commit mark only on the step that sends the change to the site, such as a
   submit, save or confirm control, or a control whose handler sends the caller's change to
   the site. Opening a form and typing into its fields change only the page's own state, so
-  leave them unmarked unless the site's requests show they save the caller's change, such as
-  an autosave; a lookup, suggestion, validation or analytics request saves nothing. A click
+  leave them unmarked unless the site's requests show they save the caller's change beyond a
+  draft ahead of the final submit; a lookup, suggestion, validation or analytics request saves nothing. A click
   that only opens a checkout or review page is no commit unless that click can itself complete
   the purchase. Place the first commit mark at the first step that saves on the site. Mark every such step other
-  than a hold that expires on its own, including an autosave, a saved form step and a
-  payment submission whose next screen is unknown. Call `enteringCommit("place-order")` right before the
+  than a hold that expires on its own or a draft the site saves on its own as a form opens or
+  is filled, including a saved form step and a payment submission whose next screen is unknown. Call `enteringCommit("place-order")` right before the
   execute call that can send that change, and declare the names in order as
   `write.commits`. List again in `write.optional` each step a finished write skips when the site
   doesn't show it. Use the same marked helper in the session and the composed
@@ -442,7 +452,11 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   site's words.
 - A quote the site issued earlier, such as a fare, rate, delivery time, cart price or hold, can
   expire before the commit, for example while the step waits for review or the caller's answer,
-  and selecting it again can send back the quote the page already holds. So have the commit step,
+  and selecting it again can send back the quote the page already holds. A hold that ran out,
+  such as a reserved table's checkout timer, is the site's timer, never its refusal of the
+  booking: never end the run as the site declining it on that page, but start the checkout again
+  and choose the same slot once, as below; only a fresh look that shows the slot gone is that
+  refusal. So have the commit step,
   after the caller's yes to a purchase's final confirm asked right before it, go to the checkout
   page's URL again, since a reload can resend the form that loaded the page, or start the
   checkout again, right before its mark, then select the fresh quote, set again any earlier
@@ -663,6 +677,16 @@ Going there, opening the record's own link and closing such screens are reads, p
 read-back, never a second write. Pick the record this write made by the number or time the
 commit's answer gave, not only by being the newest entry.
 
+Before a commit, and any confirm asked for it, never open a page the task doesn't pass through
+only to note the records already there, to check again a fact the checkout or review page shows,
+or to find which existing order the write joins; ask that confirm with what the task's own pages
+show, and take the list read before a create's write ("The session") only from a page the task
+passes through. When the commit's answer confirms the write but shows no number or time, the tool
+may read the account's order or record list once after it and match the records the site dates
+today by what the write entered and any total it showed. When not exactly one matches, return the
+identifier null with a field saying why, as for a value the record's page doesn't show (core
+skill), since the commit's answer showed none.
+
 A structured value has one exact reading: an option or record the tool picks, a yes or no, a
 number, date, time or amount, an email, a phone number, or a reference code or ID the caller
 gives. Free text is words the caller typed into a text box that a site may respell or
@@ -795,8 +819,12 @@ public schema (core's input schema rules). Only the last choice or confirm asked
 that buys or pays, once the page shows that commit's items and total, or its items and their
 prices when it shows no final total before the buying click or, on a checkout that asks for the
 card first, before the card fill, passes `order` (the caller-input
-skill). When you change a script whose last such question passes none, add it, whatever the change
-is for. Ask it right before that commit, once every step in `write.settings` and every other step
+skill). A booking whose checkout holds its slot only for minutes asks it before the step that
+starts that hold instead, when the page shows the amount due now before it (caller-input skill).
+When the page shows that amount or its terms only once that hold has started, ask it on that checkout,
+then choose the same slot again after the yes and pay on that fresh hold (caller-input skill). When you
+change a script whose last such question passes none, add it, whatever the change is for. Ask it
+right before that commit, or that hold, once every step in `write.settings` and every other step
 that can change the items or total has run.
 Fill `order` as the checkout shows it, every charge and credit line included: each item's real
 quantity, its `unit` when sold by weight or measure, and its price each, its line total or both;
@@ -887,8 +915,12 @@ mark. A write may instead declare its refusals in its output schema: a branch th
 `over_price_limit`, beside the values the caller needs, such as the total and the limit, with
 no other branch whose `status` could be `"refused"`. Prefer declaring each refusal as its own
 branch of the output's top-level union, and prefer a listed `status` on every other branch, such
-as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. Returned
-before the first commit mark, or after only steps named in `write.settings`, a declared refusal
+as `Schema.Literal("rated")`, so the host can tell a refusal from any other output. A write
+that takes a price limit, such as `max_total`, declares `over_price_limit` so and returns it
+before its first commit mark, or after only steps named in `write.settings`, rather than
+throwing it, so a run with the limit below the price tests it without buying; a host may refuse
+to publish a paying one without it. Returned before
+the first commit mark, or after only steps named in `write.settings`, a declared refusal
 completes the run with that output and reports the write not applied. A refusal returned in a
 shape the schema does not declare, or returned or thrown after a mark outside `write.settings`,
 reports a possible change.
@@ -902,7 +934,7 @@ See `references/write-session.ts` for two steps and the composed script, and
 
 Perform the authorized task once through live `act` steps, preserving the shared effect journal and caller choices. Wait for actual confirmation, from the commit request's response or the page, and read back committed state only when neither confirms it. Declare `verified`, `unverifiable`, and their confirmation behavior accurately using the existing SDK; a missing result alone never proves the write absent.
 
-Keep steps small and read the actual state after each submission. A button named Continue, Next or Save may save a draft, persist that page, or finish the task immediately; its label does not establish that another review or final submit follows. Place a commit mark only on the step that sends the change to the site, such as a submit, save or confirm control, or a control whose handler sends the caller's change to the site. Opening a form and typing into its fields change only the page's own state, so leave them unmarked unless the site's requests show they save the caller's change, such as an autosave; a lookup, suggestion, validation or analytics request saves nothing. A click that only opens a checkout or review page is no commit unless that click can itself complete the purchase. Mark every such step, including autosaves, saved form steps and payment submissions whose next screen is unknown: call `enteringCommit("place-order")` right before the execute call that can send the change and declare the names in order as `write.commits`. Use the same marked helper in the session and the composed script. Finish every check that can refuse, such as a price limit, availability or the items, address and payment, before the mark of the commit it guards, and refuse there; the marked call only re-reads what a change would make wrong, clicks once and confirms. If a call returns an unexpected page or fails while waiting for an assumed review, read back before another submission: the task may already be complete.
+Keep steps small and read the actual state after each submission. A button named Continue, Next or Save may save a draft, persist that page, or finish the task immediately; its label does not establish that another review or final submit follows. Place a commit mark only on the step that sends the change to the site, such as a submit, save or confirm control, or a control whose handler sends the caller's change to the site. Opening a form and typing into its fields change only the page's own state, so leave them unmarked unless the site's requests show they save the caller's change beyond a draft ahead of the final submit; a lookup, suggestion, validation or analytics request saves nothing. A click that only opens a checkout or review page is no commit unless that click can itself complete the purchase. Mark every such step other than a draft the site saves on its own as a form opens or is filled, including saved form steps and payment submissions whose next screen is unknown: call `enteringCommit("place-order")` right before the execute call that can send the change and declare the names in order as `write.commits`. Use the same marked helper in the session and the composed script. Finish every check that can refuse, such as a price limit, availability or the items, address and payment, before the mark of the commit it guards, and refuse there; the marked call only re-reads what a change would make wrong, clicks once and confirms. If a call returns an unexpected page or fails while waiting for an assumed review, read back before another submission: the task may already be complete.
 
 Compose `src/tool.mjs` from the original reviewed steps and confirming observation. Design no tests for it beyond an offline check of its read-back and comparison over what the session read, and never run the composed write live again. Call `finish_build` with its confirming `executionId`, declared entrypoint and honest coverage. It returns integration files/schemas. When a write's outcome remains uncertain, report that uncertainty and preserve the no-replay rule.
 

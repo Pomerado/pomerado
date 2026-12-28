@@ -234,11 +234,12 @@ the file and puts it there, and never anywhere else. When the site states a file
 declaring it on the input, as `fileInputWithin({ maxBytes: 5_242_880, extensions: [".pdf"] })`,
 and passing it to `files.place`, rather than checking the file in code. Return a download as a
 `FileOutput` from `files.collect(trigger)`, where `trigger` makes the execute call that starts
-it, and a screenshot of the page, or of one element, from `files.screenshot({ selector })`; you
-see only its name, type, size and sha256. While the tool is being built, the file has
-no download_url or expires_at; the published tool's runs add them. Prefer returning the file as
-collected, and never require those fields in code. When one call starts several downloads,
-such as one per listed item, possibly in several pages, use `files.collectAll(trigger)`, which
+it, a screenshot of the page, or of one element, from `files.screenshot({ selector })`, and the
+page saved as a PDF from `files.pdf()`; you see only its name, type, size and sha256. While the
+tool is being built, the file has no download_url or expires_at; the published tool's runs add
+them. Prefer returning the file as collected, and never require those fields in code. When one
+call starts several downloads, such as one per listed item, possibly in several pages, use
+`files.collectAll(trigger)`, which
 returns each download in the order they began, with its `file` or why it has none, and its
 address `url` for telling which item started it. The host refuses a result whose `$file`
 differs from the file it collected: `download_url` and `expires_at` are the host's own link to
@@ -251,14 +252,17 @@ sets a file input from base64 input with `setInputFiles` uses a deprecated patte
 still allows while the build has no file handle and no `FileInput`: a repair keeps its input as
 it is, and a new tool takes a `FileInput` and uses `files.place`.
 
-A document the browser shows in its own viewer, often a PDF, starts no download, so
-`files.collect` around its link finds none. Return it with `files.fetch(url)` and the document's
-own address. The run's page fetches it with its own session, so the address must be on the page's
-site or on a site that lets the page read it; when it is not, call `files.fetch` while the page
-shows the document's own site. Never return a screenshot of the viewer as the document. The host
-refuses a document whose bytes show no file of the type its server or name claims, an empty one
-included; the site then sent another page, usually a sign-in or error page, so fix what made it
-send that.
+A document the browser shows in its own viewer, often a PDF, starts no download, but the host may
+save the one shown, so first put `files.collect` around the click that shows it. When that fails
+with `no_download`, never submit again to get the file: return it with `files.fetch(url)` and the
+document's own `http:` or `https:` address, unless opening that address may itself make or change
+something, as a form's submit, a link that issues the document or the page a submit led to may; then
+reopen the finished record and use its own link to the file. The run's page fetches it with its own
+session, so the address must be on the page's site or on a site that lets the page read it; when it
+is not, call `files.fetch` while the page shows the document's own site. Never return a screenshot
+or PDF of the viewer as the document. The host refuses a document whose bytes show no file of the type its
+server or name claims, an empty one included; the site then sent another page, usually a sign-in or
+error page, so fix what made it send that.
 
 When a form asks for more than one upload, prefer one `FileInput` per upload, named for the site's
 label, each placed by its own `files.place` call. Prefer making an input required only when every
@@ -272,9 +276,11 @@ site's label, so a repair can add an optional input for it.
 
 Some sites' Download or Share button only prints the page, through `window.print` or a print
 frame in the site's code, and offers no file. Prefer checking the site's code or page before
-clicking such a button live, since its print dialog can stop the page from answering. When the
-site offers no file, prefer returning the details the page shows and saying the site offers no
-downloadable file, over asking the owner to change how it's delivered.
+clicking such a button live, since its print dialog can stop the page from answering. Prefer
+returning that document from `files.pdf()` on the page the button prints, without clicking it,
+going to that page first when the button prints another, such as a print view. When that can't
+save it, prefer returning the details the page shows and saying the site offers no downloadable
+file, over asking the owner to change how it's delivered.
 
 ## Multi-step forms
 
@@ -307,7 +313,10 @@ specific correction when changed. Use server quote/version checks where availabl
 otherwise report the read-to-submit race. Ask about choices as `AGENTS.md` ("Try hard,
 then ask") says, and never keep or clear an add-on, pre-selected paid option or saved
 payment unasked; every optional field the flow offers is still an optional input (core
-skill, the input schema). Prefer confirming from the commit request the final click sends,
+skill, the input schema). A purchase still unticks without asking (cart skill)
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Prefer confirming
+from the commit request the final click sends,
 checked as the writes skill says, and otherwise from the confirmation the page shows after
 the click, such as a reference number, a success message or a toast, never from another
 request's 200. Match a confirmation message only against text

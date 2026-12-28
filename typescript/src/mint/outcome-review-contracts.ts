@@ -46,6 +46,12 @@ export const OutcomeAssessment = Schema.Struct({
    * `source:<path>`, `capture:<path>`, `publication:<n>`, `task`).
    */
   evidence: Schema.Array(evidenceReference).pipe(Schema.maxItems(20)),
+  /**
+   * On a `done`: every change the request asks for was made and read back by a later step that
+   * only read, this write making the last, although the session never entered its recorded path's
+   * last commit step. The harness keeps it only when the assessment cites such a read-back that followed the write.
+   */
+  requestedResult: Schema.optionalWith(Schema.Literal(true), { exact: true }),
   /** When the reviewer submitted it, in epoch milliseconds. */
   assessedAt: Schema.NonNegativeInt,
 });
@@ -106,6 +112,13 @@ export const OutcomeReviewEvent = Schema.Union(
     purpose: Schema.String,
     action: Schema.optionalWith(GuardianAction, { exact: true }),
     status: WriteExecutionStatus,
+    /**
+     * A step Guardian labelled a read completed and recorded a read-back while the recorded write
+     * path still had commit steps left.
+     */
+    readBack: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+    /** With `readBack`: the commit steps of the write path no step had reached. */
+    writePathRemaining: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
   }),
   Schema.Struct({
     seq: Schema.Int.pipe(Schema.positive()),
@@ -251,6 +264,8 @@ export const SubmitAssessmentInput = Schema.Struct({
   outcome: OutcomeAssessmentValue,
   explanation: OutcomeAssessment.fields.explanation,
   evidence: OutcomeAssessment.fields.evidence,
+  /** Null or absent keeps an earlier `true` while the write stays `done`; `false` withdraws it. */
+  requestedResult: Schema.optionalWith(Schema.NullOr(Schema.Boolean), { exact: true }),
 });
 export type SubmitAssessmentInput = typeof SubmitAssessmentInput.Type;
 /** Asks the minter for a readback that would settle one tracked write. */
@@ -348,6 +363,13 @@ export interface OutcomeReviewHost {
     assessment: OutcomeAssessment,
     write: OutcomeWrite,
   ) => Effect.Effect<void, MintFailure>;
+  /**
+   * Set by a host that publishes a write once the reviewer finds every change the request asks for
+   * was made and read back (`OutcomeAssessment.requestedResult`), with its path's unreached steps
+   * in `commitsUnproven`.
+   * Absent, the harness tells the reviewer of no such read-back, so no assessment says so.
+   */
+  readonly publishesRequestedResult?: true;
   /** Wraps the harness's evidence, for a host that holds records of its own. */
   readonly evidence?: (base: OutcomeEvidence) => OutcomeEvidence;
   /**

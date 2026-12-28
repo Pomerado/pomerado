@@ -170,6 +170,77 @@ it("names the login URL first when it holds a credential, and passes parts that 
   );
 });
 
+/** The credential kinds the login URL is refused for on a site, or none when it is published. */
+const loginUrlKinds = async (
+  registered: Readonly<Record<string, string>>,
+  loginUrl: string,
+  siteOrigin: string | undefined = "https://practice.example.test",
+) => {
+  const refused = await Effect.runPromise(
+    Effect.either(
+      refuseCredentialParts(matcher(registered), {
+        loginUrl,
+        name: "orders",
+        description: "Reads orders.",
+        site: undefined,
+        siteOrigin,
+      }),
+    ),
+  );
+  return Either.isRight(refused)
+    ? []
+    : refused.left.publicationFeedback?.parts?.flatMap((part) => part.credentialKinds);
+};
+
+it.each([
+  ["practice", "https://practice.example.test/login?lang=en"],
+  ["practice", "https://practice.example.test:8443/login"],
+  ["practice.example", "https://practice.example.test"],
+])("publishes a login URL that holds the username %s only in the site's own host", async (username, url) => {
+  expect(await loginUrlKinds({ USERNAME: username }, url)).toEqual([]);
+});
+
+it.each([
+  ["the path", "practice", "https://practice.example.test/practice/login"],
+  ["the query", "practice", "https://practice.example.test/login?user=practice"],
+  ["the fragment", "practice", "https://practice.example.test/login#practice"],
+  ["the user info", "practice", "https://practice@practice.example.test/login"],
+  ["another host", "practice", "https://practice.identity.test/login"],
+  ["a subdomain of the site", "practice", "https://practice.practice.example.test/login"],
+  ["the host and path together", "test/login", "https://practice.example.test/login"],
+])("refuses a username in %s", async (_, username, url) => {
+  expect(await loginUrlKinds({ USERNAME: username }, url)).toEqual(["USERNAME"]);
+});
+
+it("refuses every other credential in the site's own host, and a username when no site is named", async () => {
+  const url = "https://practice.example.test/login";
+  expect(await loginUrlKinds({ PASSWORD: "practice" }, url)).toEqual(["PASSWORD"]);
+  expect(await loginUrlKinds({ USERNAME: "practice", PASSWORD: "example" }, url)).toEqual([
+    "PASSWORD",
+  ]);
+  const unnamed = await Effect.runPromise(
+    Effect.either(
+      refuseCredentialParts(matcher({ USERNAME: "practice" }), {
+        loginUrl: url,
+        name: "orders",
+        description: "Reads orders.",
+        site: undefined,
+      }),
+    ),
+  );
+  expect(Either.isLeft(unnamed)).toBe(true);
+});
+
+it("reads the site's host in any case and in its Unicode or Punycode spelling", async () => {
+  expect(
+    await loginUrlKinds({ USERNAME: "Practice" }, "https://Practice.Example.test/login"),
+  ).toEqual([]);
+  for (const siteOrigin of ["https://bücher.example.test", "https://xn--bcher-kva.example.test"])
+    expect(
+      await loginUrlKinds({ USERNAME: "bücher" }, "https://bücher.example.test/login", siteOrigin),
+    ).toEqual([]);
+});
+
 it("refuses a part it cannot screen, with its credential kind unnamed", async () => {
   const refused = await Effect.runPromise(
     Effect.either(

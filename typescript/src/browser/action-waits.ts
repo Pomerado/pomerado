@@ -174,6 +174,8 @@ const outcomeWaitEvents = (candidates) => {
   let stopped = false;
   let failure;
   let navigatedAt = -Infinity;
+  let requestedAt = -Infinity;
+  let loadedAt = -Infinity;
   let dialog;
   let unnamedDialog;
   let dialogOpened;
@@ -217,7 +219,12 @@ const outcomeWaitEvents = (candidates) => {
       navigation = undefined;
     });
     on("request", (request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigation = { request, at: Date.now() };
+      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      requestedAt = Date.now();
+      navigation = { request, at: requestedAt };
+    });
+    on("domcontentloaded", () => {
+      loadedAt = requestedAt;
     });
     on("requestfailed", (request) => {
       if (navigation?.request === request) navigation = undefined;
@@ -261,6 +268,8 @@ const outcomeWaitEvents = (candidates) => {
     hit: (name) => hits.get(name),
     seen: (kind) => seen[kind],
     navigatedSince: (at) => navigatedAt >= at,
+    // The main frame shows a new document, asked for at or after at: a route change gives none.
+    loadedSince: (at) => loadedAt >= at,
     // A navigation of the main frame that started at or after at is on its way: its old document
     // still shows.
     navigating: (at) => navigation !== undefined && navigation.at >= at,
@@ -392,8 +401,11 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   const { kind, name } = candidate;
   if (kind === "locator") {
     const { count, visible } = counts;
-    return key === undefined ? { count, visible }
-      : { count, visible, changed: visible === 0 ? 0 : await outcomeWaitChanged(candidate.locator, key) };
+    if (key === undefined) return { count, visible };
+    // With the reads before the action given up, all is new on a document loaded since, and nothing
+    // is known to be on the same one until its late note ran.
+    if (state?.gaveUp && (state.loaded || !state.noted)) return { count, visible, changed: state.loaded ? visible : 0 };
+    return { count, visible, changed: visible === 0 ? 0 : await outcomeWaitChanged(candidate.locator, key) };
   }
   if (kind === "gone") {
     const { count, visible } = counts;
@@ -411,7 +423,8 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
   }
   if (kind === "url") {
     const href = page.url();
-    const matched = outcomeWaitUrlMatches(candidate.spec, href) &&
+    const urlMatched = await outcomeWaitTried(name, state, () => outcomeWaitUrlMatches(candidate.spec, href));
+    const matched = urlMatched &&
       (state.urlBefore === undefined || href !== state.urlBefore || events.navigatedSince(state.actedAt));
     return { kind, matched };
   }
@@ -422,28 +435,44 @@ const outcomeWaitRead = async (candidate, state, key, events, counts) => {
     return { kind, matched: text !== undefined, seen: texts.length };
   }
   if (kind === "check") {
-    try {
-      const value = await candidate.spec();
-      if (value) state.checked.set(name, value);
-      return { kind, matched: Boolean(value) };
-    } catch (error) {
-      if (waitContextLost(error)) return { kind, matched: false };
-      throw error;
-    }
+    const value = await outcomeWaitTried(name, state, candidate.spec);
+    if (value) state.checked.set(name, value);
+    return { kind, matched: Boolean(value) };
   }
   return outcomeWaitEventRead(candidate, events);
+};
+// A check, or a URL function, that throws, as one reading a frame whose address is not set yet
+// may, is not true at that look. From its third throw in a row, a look at which no outcome other
+// than a pending one shows fails the wait with that error. A wait that ends with no outcome names
+// its last.
+const outcomeWaitTried = async (name, state, read) => {
+  try {
+    const value = await read();
+    state.checkThrows.delete(name);
+    return value;
+  } catch (error) {
+    if (waitContextLost(error)) return false;
+    const thrown = (state.checkThrows.get(name) ?? 0) + 1;
+    state.checkThrows.set(name, thrown);
+    state.checkErrors.set(name, error);
+    if (thrown >= 3) state.checkFailed = error;
+    return false;
+  }
 };
 // What an outcome the page announces as an event (a response, a dialog or a popup) matched so far.
 const outcomeWaitEventRead = ({ kind, name }, events) => ({ kind, matched: events.hit(name) !== undefined, seen: events.seen(kind) });
 const outcomeWaitInvalidKey = (fields) => JSON.stringify(fields ?? []);
 // Whether an outcome counts at this look. A locator or invalid fields shown before the action, and
 // unchanged, count only once no longer stale; a gone element counts once it stayed gone stableMs.
+// With the reads before the action given up, what may be from before it never counts, however long
+// it stays, and all counts on a document loaded since.
 const outcomeWaitShows = (candidate, observation, state, stale, now) => {
   if (observation === undefined) return false;
+  if (state.gaveUp) stale = !state.loaded;
   if (candidate.kind === "locator") return observation.visible > 0 && !(stale && observation.changed === 0);
   if (candidate.kind === "invalid")
-    return observation.matched && !(stale &&
-      outcomeWaitInvalidKey(state.invalidFields.get(candidate.name)) === state.invalidBefore.get(candidate.name));
+    return observation.matched && !(stale && ((state.gaveUp && !state.noted) ||
+      outcomeWaitInvalidKey(state.invalidFields.get(candidate.name)) === state.invalidBefore.get(candidate.name)));
   if (candidate.kind === "gone")
     return observation.matched && now - state.goneSince.get(candidate.name) >= (candidate.stableMs ?? 300);
   return observation.matched;
@@ -601,6 +630,25 @@ const waitForReady = async (target, options = {}) => {
   const progress = waitProgress({ ...options, loading, noProgressMs });
   const spec = { editable: options.editable === true, signs: waitLoadingSigns + ", " + waitLoadingClasses };
   const waitedFor = new Set();
+  // The throws in a row of the code's own until() and pending, and the last error each threw.
+  const ownThrows = new Map();
+  const ownErrors = new Map();
+  // A check of the code's own that throws, as one reading a frame whose address is not set yet may,
+  // holds the control back at that look. Its third throw in a row fails the wait with that error,
+  // and a wait that ends not ready names its last.
+  const holds = async (name, check, held) => {
+    try {
+      const value = await check();
+      ownThrows.delete(name);
+      return held(value);
+    } catch (error) {
+      if (waitContextLost(error)) return true;
+      ownThrows.set(name, (ownThrows.get(name) ?? 0) + 1);
+      ownErrors.set(name, error);
+      if (ownThrows.get(name) >= 3) throw error;
+      return true;
+    }
+  };
   let looks = 0;
   let dismissed = 0;
   let screensClosed = 0;
@@ -639,7 +687,7 @@ const waitForReady = async (target, options = {}) => {
   try {
     progress.begin();
     // deadline, a Date.now() time such as the call's own, bounds the wait wherever the action left it.
-    const until = Math.min(begun + timeout, options.deadline ?? Infinity);
+    let until = Math.min(begun + timeout, options.deadline ?? Infinity);
     let box;
     let readySince;
     let quietBefore = false;
@@ -685,8 +733,10 @@ const waitForReady = async (target, options = {}) => {
             state.blockers.push("overlay");
             break;
           }
-        if (options.pending !== undefined && (await page.evaluate(options.pending))) state.blockers.push("pending");
-        if (options.until !== undefined && !(await options.until())) state.blockers.push("until");
+        if (options.pending !== undefined && (await holds("pending", () => page.evaluate(options.pending), Boolean)))
+          state.blockers.push("pending");
+        if (options.until !== undefined && (await holds("until()", options.until, (value) => !value)))
+          state.blockers.push("until");
         return state;
       };
       let state;
@@ -727,8 +777,10 @@ const waitForReady = async (target, options = {}) => {
         await watch();
         return Object.defineProperty(result, "release", { value: release, enumerable: false });
       }
-      const said = readyWaitSaid(state.blockers, state.details, state.visible);
+      const threw = [...ownErrors].map(([name, error]) => ", " + name + ' last threw "' + outcomeWaitClean(String(error), 200) + '"');
+      const said = readyWaitSaid(state.blockers, state.details, state.visible) + threw.join("");
       const reasonOf = (fallback) => (state.blockers[0] === "ambiguous" ? "ready_ambiguous" : fallback);
+      if (now >= until) until += progress.heldMore(until);
       if (now >= until) {
         const reason = reasonOf("ready_timeout");
         const failure = readyWaitFailure(reason, " after " + Math.round(Math.max(0, until - begun)) + " ms: " + said + "; " + progress.describe(),

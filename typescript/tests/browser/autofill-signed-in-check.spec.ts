@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
 import { Effect } from "effect";
 import {
+  autofillMarkersShown,
   checkAutofillSignedIn,
   type AutofillScreens,
 } from "../../src/destinations/autofill-step.js";
@@ -597,3 +598,30 @@ for (const header of ["Content-Security-Policy", "Content-Security-Policy-Report
     ]);
     expect(await page.evaluate(() => Reflect.get(window, "violations"))).toBe(0);
   });
+
+// A replay's look for every marker of a login's sign-ins at once: one host call reads which show,
+// each as the check reads its marker, and a frame-crossing selector, which the check refuses, never.
+test("one host call reads which of several markers show", async ({ page }) => {
+  await page.route(/^https:\/\//u, (route) =>
+    route.fulfill({ contentType: "text/html", body: `${marker}<p id="later" hidden>Account</p>` }),
+  );
+  await page.goto(`${site}/account`);
+  const host = await hostPage(page);
+  const read = await Effect.runPromise(
+    autofillMarkersShown({
+      indicators: [
+        { selector: "#identity" },
+        { selector: "#later" },
+        { selector: "#missing" },
+        { urlPath: "/account" },
+        { selector: "#identity", urlPath: "/settings" },
+        { selector: "iframe >> #identity" },
+      ],
+      page: host,
+      siteOrigin: site,
+      screens,
+    }),
+  );
+  expect(read).toEqual({ url: `${site}/account`, shown: [true, false, false, true, false, false] });
+  expect(host.calls).toHaveLength(1);
+});

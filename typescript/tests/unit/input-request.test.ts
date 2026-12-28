@@ -2,6 +2,7 @@ import { Either, Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   browserHandoffWaitMs,
+  declinedQuestions,
   handsOff,
   InputRequest,
   inputWaitMs,
@@ -85,6 +86,26 @@ describe("validateAnswer", () => {
       "plan",
     ]);
     expect(reason("not an object")).toEqual(["malformed", undefined]);
+  });
+
+  it("lets an answer leave out only the questions its asker marked optional", () => {
+    const skippable = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions.map((question) =>
+          question.id === "note" ? { ...question, optional: true } : question,
+        ),
+        { id: "receipt", type: "file", prompt: "A photo of the receipt?", optional: true },
+      ],
+    });
+    expect(Either.getOrThrow(validateAnswer(skippable, { plan: "gold", extras: ["bag"] }))).toEqual(
+      { plan: { type: "choice", value: "gold" }, extras: { type: "multi_choice", value: ["bag"] } },
+    );
+    expect(reason({ extras: ["bag"] }, skippable)).toEqual(["missing_answer", "plan"]);
+    expect(reason({ plan: "gold", extras: ["bag"], note: "" }, skippable)).toEqual([
+      "malformed",
+      "note",
+    ]);
   });
 
   it("takes the caller's own option and note only where the question allows them", () => {
@@ -364,6 +385,48 @@ describe("validateAnswer", () => {
       "unexpected_answer",
       "login",
     ]);
+  });
+
+  // A private detail the host lets the caller decline: the decline is left out of the valid
+  // answers, ends the build, so the other questions may go unanswered, and is taken only there.
+  it("accepts a declined secret only where offered, leaving it and the other answers out", () => {
+    const secret = { id: "phone", type: "secret", secretKind: "private_text", prompt: "Phone?" };
+    const offered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [...request.questions, { ...secret, allowDecline: true }],
+    });
+    const declined = validateAnswer(offered, { plan: "gold", phone: { declined: true } });
+    expect(Either.getOrThrow(declined)).toEqual({ plan: { type: "choice", value: "gold" } });
+    expect(declinedQuestions(offered, Either.getOrThrow(declined)).map(({ id }) => id)).toEqual([
+      "phone",
+    ]);
+    expect(reason({ plan: "gold", extras: ["bag"], note: "x" }, offered)).toEqual([
+      "missing_answer",
+      "phone",
+    ]);
+    expect(
+      reason({ plan: "gold", extras: ["bag"], note: "x", phone: { declined: false } }, offered),
+    ).toEqual(["malformed", "phone"]);
+    const twoOffered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions,
+        { ...secret, allowDecline: true },
+        { ...secret, id: "email", allowDecline: true },
+      ],
+    });
+    expect(reason({ phone: { declined: true } }, twoOffered)).toEqual(["missing_answer", "email"]);
+    const oneOfTwo = validateAnswer(twoOffered, { phone: { declined: true }, email: "x" });
+    expect(declinedQuestions(twoOffered, Either.getOrThrow(oneOfTwo)).map(({ id }) => id)).toEqual(
+      ["phone"],
+    );
+    const notOffered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [...request.questions, secret],
+    });
+    expect(
+      reason({ plan: "gold", extras: ["bag"], note: "x", phone: { declined: true } }, notOffered),
+    ).toEqual(["malformed", "phone"]);
   });
 });
 

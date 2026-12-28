@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import type {
   AutofillInspection,
   AutofillField,
+  AutofillMarkersShown,
   AutofillRefusal,
   AutofillScreens,
   AutofillSignedIn,
@@ -82,6 +83,15 @@ export interface AutofillHooks<E = unknown, V extends string = string> {
     challengeScreens?: AutofillScreens,
     at?: SignInCheckAt,
   ) => Effect.Effect<AutofillSignedInCheck>;
+  /**
+   * Which of `indicators` show on the page now, read in one call, as `check` reads each one's
+   * marker (core's `autofillMarkersShown`); undefined where it could not read them. A replay then
+   * checks alone only a marker that shows. A host without it has each marker checked alone.
+   */
+  readonly markersShown?: (
+    indicators: readonly AutofillSignedIn[],
+    screens: AutofillScreens,
+  ) => Effect.Effect<AutofillMarkersShown | undefined>;
   /**
    * The marker check that ends a sign-in: a password field of the sign-in's own `screens` left on
    * the page fails it, as does a recorded code, recovery-code or security-answer control of
@@ -700,7 +710,8 @@ export const noteRefill = (state: AutofillSignInState, slot: RefillSlot = "passw
  * Records what a fill did once it returns: a field it did not fill is not held as filled, nor a
  * saved security answer typed, a step that reached nothing leaves the recipe, a step the host
  * clicked records it, with `submitVia` when it pressed the submit from the keyboard or clicked
- * through the site's own control over it, a code screen that closed in place before the host
+ * through the site's own control over it (a consent banner over it is no part of the screen, so a
+ * click behind one records none), a code screen that closed in place before the host
  * clicked anything (`closedInPlace`) records no submit or submit key, as the page sends it, or, on
  * a sign-in that keeps it (`recordsPageSends`), keeps it marked `pageSends`, and one whose click
  * another element caught is the open sign-in's `blocked` screen. Returns whether anything reached
@@ -729,7 +740,9 @@ export const recordStep = (
     state.steps[state.steps.length - 1] = {
       ...last,
       submittedBy: "host",
-      ...(stepReport.outcome === "filled" && stepReport.via !== undefined
+      ...(stepReport.outcome === "filled" &&
+      stepReport.via !== undefined &&
+      stepReport.via !== "behind_consent"
         ? { submitVia: stepReport.via }
         : {}),
     };

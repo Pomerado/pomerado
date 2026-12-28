@@ -15,6 +15,16 @@ const offsetFailure = (
     failureDetail: failureDetail("invalid_input", { operation, context: { offset } }),
   });
 
+/** The most UTF-8 bytes of source one chunk, or one page of a query's slices, returns. */
+const pageBytes = 64 * 1024;
+
+/** Where a page of `visible` from `start` ends: at `limit` or before, on a character boundary. */
+const pageEnd = (visible: Uint8Array, start: number, limit: number) => {
+  let end = Math.min(limit, visible.byteLength);
+  while (end > start && ((visible[end] ?? 0) & 0xc0) === 0x80) end--;
+  return end;
+};
+
 export type SourceProjection = (
   path: string,
   bytes: Uint8Array,
@@ -43,8 +53,7 @@ export const sourceChunk = (
       });
     if (((visible[offset] ?? 0) & 0xc0) === 0x80)
       return yield* offsetFailure("guardian.source.offset_mid_character", offset);
-    let nextOffset = Math.min(offset + 64 * 1024, visible.byteLength);
-    while (nextOffset > offset && ((visible[nextOffset] ?? 0) & 0xc0) === 0x80) nextOffset--;
+    const nextOffset = pageEnd(visible, offset, offset + pageBytes);
     return JSON.stringify({
       kind: "untrusted_source",
       path,
@@ -119,44 +128,103 @@ export const literalPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]
 const utf8Length = (text: string) => new TextEncoder().encode(text).byteLength;
 const lowSurrogate = (unit: number) => unit >= 0xdc00 && unit <= 0xdfff;
 
-/** Characters kept on each side of a query's match, and the most slices one query returns. */
+/** Characters kept on each side of a query's match, and the most slices one page returns. */
 const matchContext = 300;
 const maximumMatches = 20;
 
+/** A range of a file's screened UTF-8 bytes. */
+interface ByteRange {
+  readonly start: number;
+  readonly end: number;
+}
+
 /**
- * The slices of a file around each case-insensitive occurrence of `match`, each with the UTF-8
- * byte offset it starts at, so Guardian can query a large capture rather than read it whole.
- * Overlapping slices merge; past 20 slices the result says how many matches there were.
+ * The slices of `text` around each case-insensitive occurrence of `match`, overlapping ones
+ * merged, as byte ranges in order, and how many occurrences there are.
  */
-export const sourceMatches = (read: ReviewTurn["readSource"], path: string, match: string) =>
-  wholeSource(read, path).pipe(
-    Effect.map((text) => {
-      const slices: { start: number; end: number }[] = [];
-      let matchCount = 0;
-      for (const found of text.matchAll(new RegExp(literalPattern(match), "giu"))) {
-        matchCount++;
-        let start = Math.max(0, found.index - matchContext);
-        let end = Math.min(text.length, found.index + found[0].length + matchContext);
-        // Never split a surrogate pair, so each slice and its offset are whole characters.
-        if (lowSurrogate(text.charCodeAt(start))) start--;
-        if (lowSurrogate(text.charCodeAt(end))) end++;
-        const last = slices.at(-1);
-        if (last !== undefined && start <= last.end) last.end = Math.max(last.end, end);
-        else if (slices.length < maximumMatches) slices.push({ start, end });
-      }
-      return JSON.stringify({
-        kind: "untrusted_source_matches",
-        path,
-        match,
-        byteLength: utf8Length(text),
-        matchCount,
-        matches: slices.map(({ start, end }) => ({
-          byteOffset: utf8Length(text.slice(0, start)),
-          source: text.slice(start, end),
-        })),
-      });
-    }),
-  );
+const matchSlices = (text: string, match: string) => {
+  const slices: { start: number; end: number }[] = [];
+  let matchCount = 0;
+  for (const found of text.matchAll(new RegExp(literalPattern(match), "giu"))) {
+    matchCount++;
+    let start = Math.max(0, found.index - matchContext);
+    let end = Math.min(text.length, found.index + found[0].length + matchContext);
+    // Never split a surrogate pair, so each slice and its offset are whole characters.
+    if (lowSurrogate(text.charCodeAt(start))) start--;
+    if (lowSurrogate(text.charCodeAt(end))) end++;
+    const last = slices.at(-1);
+    if (last !== undefined && start <= last.end) last.end = Math.max(last.end, end);
+    else slices.push({ start, end });
+  }
+  // The slices are in order, so one pass turns their character indexes into byte offsets.
+  let index = 0;
+  let byte = 0;
+  const byteAt = (to: number) => {
+    byte += utf8Length(text.slice(index, to));
+    index = to;
+    return byte;
+  };
+  return {
+    matchCount,
+    slices: slices.map(({ start, end }) => ({ start: byteAt(start), end: byteAt(end) })),
+  };
+};
+
+/**
+ * The page of a query's slices from byte `offset` on: at most 20 slices and 64 KiB of source, a
+ * slice longer than what is left cut on a character boundary, and the offset the next page
+ * starts at, the file's length when none is left.
+ */
+const matchPage = (visible: Uint8Array, slices: readonly ByteRange[], offset: number) => {
+  const matches: { byteOffset: number; source: string }[] = [];
+  let left = pageBytes;
+  for (const slice of slices) {
+    if (slice.end <= offset) continue;
+    const start = Math.max(slice.start, offset);
+    const end =
+      matches.length < maximumMatches
+        ? pageEnd(visible, start, Math.min(slice.end, start + left))
+        : start;
+    if (end > start) {
+      const source = new TextDecoder().decode(visible.subarray(start, end));
+      matches.push({ byteOffset: start, source });
+      left -= end - start;
+    }
+    if (end < slice.end) return { matches, nextOffset: end };
+  }
+  return { matches, nextOffset: visible.byteLength };
+};
+
+/**
+ * The slices of a file around each case-insensitive occurrence of `match` from byte `offset` on,
+ * each with the UTF-8 byte offset it starts at, so Guardian can query a large capture rather than
+ * read it whole. Overlapping slices merge, and a page holds at most 20 slices and 64 KiB of
+ * source, so dense matches come back in pages that `nextOffset` continues.
+ */
+export const sourceMatches = (
+  read: ReviewTurn["readSource"],
+  path: string,
+  match: string,
+  offset = 0,
+): Effect.Effect<string, ReviewFailure> =>
+  Effect.gen(function* () {
+    const text = yield* wholeSource(read, path);
+    const visible = new TextEncoder().encode(text);
+    if (((visible[offset] ?? 0) & 0xc0) === 0x80)
+      return yield* offsetFailure("guardian.source.offset_mid_character", offset);
+    const { matchCount, slices } = matchSlices(text, match);
+    const { matches, nextOffset } = matchPage(visible, slices, offset);
+    return JSON.stringify({
+      kind: "untrusted_source_matches",
+      path,
+      match,
+      byteLength: visible.byteLength,
+      matchCount,
+      nextOffset,
+      hasMore: nextOffset < visible.byteLength,
+      matches,
+    });
+  });
 
 /** SDK files as Guardian's view keys them, and the module Node loads for `pomerado/runtime`. */
 export interface SdkFiles {

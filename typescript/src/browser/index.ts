@@ -17,6 +17,8 @@ export {
   defaultedInput,
   defineOperation,
   executeOperation,
+  OrderPlacedReceiptUnreadable,
+  orderPlacedReceiptUnreadable,
 } from "../runtime/operation.js";
 export { OperationFailure, operationErrors } from "../runtime/kernel-operation.js";
 export type {

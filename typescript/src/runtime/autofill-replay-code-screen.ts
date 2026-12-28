@@ -1,7 +1,10 @@
 import { Clock, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
-import type { AutofillStep } from "../destinations/autofill-step.js";
+import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
+import type { AutofillInspection, AutofillRefusal, AutofillStep } from "../destinations/autofill-step.js";
 import { report } from "./sign-in-telemetry.js";
+import { recordedRejections } from "./autofill-rejection.js";
+import { enterMs, noteSubmits, pressAfterTyping, readNothing, submitsChanged } from "./autofill-replay-enter.js";
 import type { AutofillReplayInput } from "./autofill-replay-steps.js";
 import {
   codeBoxRow,
@@ -98,17 +101,19 @@ const codeLookDue = <E extends YieldableError, V extends string, L extends Autof
 
 /**
  * Whether the marker wait ends at an unrecorded code screen, for a replay that asked to
- * (`endAtUnrecordedCode`): any other replay reads nothing more than its marker checks. `look`
- * holds when the next look is due.
+ * (`endAtUnrecordedCode`) or whose recorded code screen never showed (`codeScreenMissing`), as
+ * one the recipe never recorded may show in its place: any other replay reads nothing more than
+ * its marker checks. `look` holds when the next look is due.
  */
 export const endsAtCodeScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
   replay: Replay<E, V, L>,
   url: string | undefined,
   look: { next: number },
+  codeScreenMissing: boolean,
 ) =>
   Effect.gen(function* () {
-    if (input.endAtUnrecordedCode !== true) return false;
+    if (input.endAtUnrecordedCode !== true && !codeScreenMissing) return false;
     // Read after the check, which may take a while, so the look keeps to its own pace.
     const now = yield* Clock.currentTimeMillis;
     if (!codeLookDue(replay, url, now, look.next)) return false;
@@ -119,19 +124,67 @@ export const endsAtCodeScreen = <E extends YieldableError, V extends string, L e
 /**
  * The last code step whose field shows again. An unrecorded code screen shows again only where it
  * was found: a code field on another screen is the site's next one, not a refusal of the code the
- * first took.
+ * first took. One whose page was seen to send no code (`unrecordedCodeUnseen`) never shows again.
  */
 export const codeShownAgain = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
   Effect.gen(function* () {
     const shown = yield* replay.shownAgain("code");
     const unrecorded = replay.progress.unrecordedCodeScreen;
     if (shown === undefined || unrecorded === undefined) return shown;
+    if (replay.progress.unrecordedCodeUnseen) return undefined;
     const here = yield* input.hooks.inspect({
       fields: shown.fields,
       ...(shown.popup === undefined ? {} : { popup: shown.popup }),
     });
     return !("outcome" in here) && codeScreenOf(here) === unrecorded ? shown : undefined;
   });
+
+/**
+ * Enter, then Tab, in a code box the recipe never recorded, with no submit, whose page sent no code
+ * once the fill typed it (`pressAfterTyping`), as in a known state whose page was to send the code
+ * itself: once the page held, the box still on the page it was found on and holding what was
+ * typed, and no recorded error marker showing. A press where the box's form turned to GET or to
+ * another origin since it was found is `credential_target_refused`, its step event saying which
+ * check fired.
+ */
+const enterInFoundBox = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  found: { readonly step: AutofillStep; readonly inspection: AutofillInspection },
+  since: number,
+) => {
+  const readBefore = readNothing(since);
+  noteSubmits(readBefore, found.step, found.inspection);
+  let refused: AutofillRefusal | undefined;
+  // The box as found, on its page and holding what was typed, or why not.
+  const here = (step: AutofillStep) =>
+    Effect.map(input.hooks.inspect(step), (read) =>
+      "outcome" in read
+        ? read.reason
+        : read.page !== found.inspection.page || read.targets.fields.some((field) => field.empty !== false)
+          ? "screen_changed"
+          : read,
+    );
+  const pressed = pressAfterTyping(input, replay, found.step, {
+    enterMs,
+    marked: Effect.map(
+      recordedRejections(input.hooks, replay.resolvedSteps(), input.correlation),
+      (marked) => marked === "unavailable" || marked.length > 0,
+    ),
+    still: Effect.map(here(found.step), (read) => typeof read !== "string"),
+    shown: here,
+    changed: (step, read) =>
+      submitsChanged(input.hooks, readBefore, step, read, (refusal) => {
+        refused = refusal;
+      }),
+    since,
+  });
+  return Effect.tap(pressed, (ended) =>
+    ended === undefined || refused === undefined
+      ? Effect.void
+      : input.emit({ stage: "step", outcome: "refused", reason: refused.reason, ...refusalEvidence(refused) }),
+  );
+};
 
 /**
  * A code screen the recipe never recorded, where one shows (`findCodeScreen`, `onSignInOrigin`). A
@@ -142,8 +195,14 @@ export const codeShownAgain = <E extends YieldableError, V extends string, L ext
  * generator's (see `runReplayStep`). The screen this replay last submitted still showing is the
  * site's answer to it, such as a password screen shown again or a refused recovery code, so a code
  * box on it takes no code. A fill that typed no code leaves the sign-in as it was, its step dropped
- * from the screens that ran; one that typed it and sent nothing stops, as the code it holds would
- * count as sent there.
+ * from the screens that ran. One that typed it into a field with no submit runs, as the page's own
+ * send counts once the replay goes on, whether or not the fill saw it (`settleCarried`), so the
+ * marker wait and the full check decide, as for a recorded field that sends itself; with no send
+ * seen as the fill typed it, that screen showing again asks no other code (`codeShownAgain`), even
+ * after the keys below, which may have sent nothing. Its page sending no code once the fill typed
+ * it, it first gets Enter, then Tab, as a known state whose page was to send the code itself does
+ * (`enterInFoundBox`). One that typed it behind a submit that sent nothing stops, as the code it
+ * holds would count as sent there.
  * On a recorded emailed link's screen (`onLinkScreen`), the recording says the site emails, so the
  * code never comes from the host's generator, and a code nobody gave leaves the link's question to
  * ask (`link_code_unanswered`), as nothing was typed.
@@ -172,14 +231,24 @@ export const runFoundCodeScreen = <E extends YieldableError, V extends string, L
     replay.progress.unrecordedCodeScreen = screen;
     if (onLinkScreen) replay.progress.linkCodeScreen = screen;
     const before = replay.progress.ran.length;
+    const since = yield* Clock.currentTimeMillis;
     const failed = yield* replay.runStep(found.step, found.inspection);
+    // Whether the fill saw the page send the code, before any key below counts it as maybe sent.
+    const seen = replay.sent.maySent.has("code");
     if (failed === "link_code_unanswered") {
       replay.progress.unrecordedCodeScreen = earlier;
       replay.progress.linkCodeScreen = undefined;
       return failed;
     }
-    if (failed === undefined && replay.sent.maySent.has("code")) {
+    if (failed === undefined && found.step.submit === undefined && !seen) {
+      const refused = yield* enterInFoundBox(input, replay, found, since);
+      if (refused !== undefined) return refused;
+    }
+    // A box with no submit sends itself, maybe after the fill's look for that send: it went out
+    // once the replay goes on (`settleCarried`), as a recorded one does.
+    if (failed === undefined && (replay.sent.maySent.has("code") || found.step.submit === undefined)) {
       replay.progress.unrecordedCodeStep = kept;
+      replay.progress.unrecordedCodeUnseen = !seen;
       return "ran" as const;
     }
     if (replay.sent.maySent.has("code") || replay.state.filled.has("code"))

@@ -250,6 +250,7 @@ it("counts only the owner's own answer, never confirmation text from the page or
     outcome: "escalate",
     rationale: "The box needs the owner's authority; propose a task update.",
     refusal: "final",
+    refusalGround: "owner_confirmation",
   });
   expect(requests).toHaveLength(3);
 });

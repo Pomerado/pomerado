@@ -7,17 +7,19 @@
  * Some checks block publication (`blockingOutputChecks`): code, styles, markup and template
  * leftovers in a string are never what a page shows a person. The rest are flags for the reviewer:
  * a value read while collapsed or cut short, a field that never varies or is always empty,
- * repeated entries, records or item IDs, very long strings, one field restating its siblings (a
- * whole card's text), a date or timestamp not in the form its field declares, a timestamp with no
- * offset or a clock time in a record that names no zone, and one value written in two letter cases in one list. Every finding is a lead,
+ * repeated entries, records or item IDs, very long strings, text read in the wrong character set,
+ * one field restating its siblings (a whole card's text), a date or timestamp not in the form its
+ * field declares, a timestamp with no offset or a clock time in a record that names no zone, and
+ * one value written in two letter cases in one list. Every finding is a lead,
  * never a verdict: when a flagged value is correct as returned, such as code on a tool that
  * returns code or page text that only resembles code, the minter names its path and check with
  * the reason as an override, and the reviewer sees both.
  *
  * `lintSchemas` adds advisory checks of the declared schemas rather than the values
  * (`loose_text`, `looser_than_input`, `optional_where_input_required`, `unheld_format`,
- * `fixed_field`). `lintOutput` never reports them, so a run's checks and telemetry stay as they
- * were.
+ * `fixed_field`, `required_item_field`, `optional_field`). `lintOutput` never reports them, so a
+ * run's checks and telemetry stay as they were. `lintChoices` checks the choices a refusal lists
+ * (`cut_choices`).
  */
 
 export const outputChecks = [
@@ -27,6 +29,7 @@ export const outputChecks = [
   "template_residue",
   "json_text",
   "invisible_chars",
+  "garbled_text",
   "untrimmed",
   "too_long",
   "collapsed_text",
@@ -37,11 +40,14 @@ export const outputChecks = [
   "empty_field",
   "format_mismatch",
   "case_variant",
+  "cut_choices",
   "loose_text",
   "looser_than_input",
   "optional_where_input_required",
   "unheld_format",
   "fixed_field",
+  "required_item_field",
+  "optional_field",
 ] as const;
 export type OutputCheck = (typeof outputChecks)[number];
 
@@ -95,7 +101,9 @@ export interface OutputLintOptions {
    * The `fieldFill` of each other tested run of the same tool on the same source, such as its live
    * test cases. A field empty in this output and in all of them, at least one of which holds it,
    * is flagged `empty_field`: outside a list, such as a detail record's, even in one record; in a
-   * list, once the runs hold three of its records. Without them, only the per-list check runs.
+   * list, once the runs hold three of its records. A true or false or number field of a list's
+   * records is `constant_field` when it holds one value in three or more records across this output
+   * and them, and not when any of them returned another. Without them, only the per-list checks run.
    */
   readonly alsoTested?: readonly FieldFill[];
 }
@@ -103,8 +111,9 @@ export interface OutputLintOptions {
 /**
  * For each field of an output, by the path `lintOutput` names it, how many records held its key
  * and how many of those held a value that is not empty, and, for a field whose schema lists its
- * values, which of them it returned. It carries no other value, so a host can keep one for each
- * tested run.
+ * values or a true or false field, which of them it returned, and for a number field of a list's
+ * records, up to two of its numbers, enough to tell whether they differ. It carries no other value,
+ * so a host can keep one for each tested run.
  */
 export type FieldFill = Readonly<
   Record<
@@ -127,7 +136,8 @@ const fieldPath = (path: string, key: string) => (path === "$" ? key : `${path}.
 
 /**
  * An output's `FieldFill`: its records' fields at any depth, array positions as `[]`, with the
- * listed values each returned when `outputSchema` is given.
+ * true or false values each returned, up to two numbers each list field returned, and the listed
+ * values each returned when `outputSchema` is given.
  */
 export const fieldFill = (output: unknown, outputSchema?: unknown): FieldFill => {
   const listed = listedValues(outputSchema);
@@ -146,6 +156,11 @@ export const fieldFill = (output: unknown, outputSchema?: unknown): FieldFill =>
         if (values !== undefined) {
           entry.values ??= new Set();
           if (values.has(child)) entry.values.add(child);
+        }
+        if (typeof child === "boolean") (entry.values ??= new Set()).add(child);
+        else if (typeof child === "number" && at.includes("[]") && values === undefined) {
+          entry.values ??= new Set();
+          if (entry.values.size < 2) entry.values.add(child);
         }
         fill.set(at, entry);
         visit(child, at, depth + 1);
@@ -288,6 +303,13 @@ const templateParts: readonly RegExp[] = [
  */
 // eslint-disable-next-line no-control-regex
 const invisible = /[\u200B\u2060\uFEFF\u00AD\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u;
+/**
+ * UTF-8 read as Latin-1 or windows-1252: Ã or Â before what a UTF-8 byte from 0x80 to 0xBF reads
+ * as (Ã¶ for ö, ÃŸ for ß), â€ (the start of a quote or dash, â€™ for ’), or the replacement
+ * character �, alone or itself read that way (ï¿½).
+ */
+const garbled =
+  /[\u00C2\u00C3][\u0080-\u00BF\u0152\u0153\u0160\u0161\u0178\u017D\u017E\u0192\u02C6\u02DC\u2013\u2014\u2018-\u201A\u201C-\u201E\u2020-\u2022\u2026\u2030\u2039\u203A\u20AC\u2122]|\u00E2\u20AC|\u00EF\u00BF\u00BD|\uFFFD/u;
 const trailingEllipsis = /(?:\u2026|\.\.\.)\s{0,10}$/u;
 /**
  * Whether the text says a run of at least two words twice in a row, such as a heading read from
@@ -781,7 +803,8 @@ const endsWithExpandPhrase = (text: string) => {
  * at least three records, so a single record is never judged on them, with two exceptions: an item
  * ID that repeats is flagged in a list of two, and a field empty in every record of this output
  * and of the other tested runs in `alsoTested` that hold it is flagged outside a list even in one
- * record, as a detail field read wrong on every run.
+ * record, as a detail field read wrong on every run. A true or false field is judged across those
+ * runs' records too.
  */
 export const lintOutput = (output: unknown, options: OutputLintOptions = {}): OutputFinding[] => {
   const schema = schemaResolver(options.outputSchema);
@@ -858,6 +881,7 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
     if (json) leak("json_text");
     if (hasTemplateResidue(head)) leak("template_residue");
     if (invisible.test(text)) flag(path, "invisible_chars", text);
+    if (garbled.test(text)) flag(path, "garbled_text", text);
     if (/^\s|\s$/u.test(text) || /\n[^\S\n]*\n[^\S\n]*\n/u.test(text)) flag(path, "untrimmed", text);
     if (text.length > (allowedLength ?? (inRow ? longRowValue : longValue)))
       flag(path, "too_long", text);
@@ -948,8 +972,8 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
       const closedSet =
         Array.isArray(schema.annotation(declared, "enum")) ||
         schema.annotation(declared, "const") !== undefined;
-      const scalar = values.every(
-        (value) => typeof value === "string" || typeof value === "number",
+      const scalar = values.every((value) =>
+        ["string", "number", "boolean"].includes(typeof value),
       );
       if (scalar && !closedSet && new Set(values).size === 1)
         flag(rowField, "constant_field", String(values[0]));
@@ -1092,6 +1116,26 @@ export const lintOutput = (output: unknown, options: OutputLintOptions = {}): Ou
     records += elsewhere;
     if (elsewhere > 0 && filled === 0 && (!path.includes("[]") || records >= 3))
       flag(path, "empty_field");
+  }
+  // A true or false or number field of a list's records is judged across every tested run that
+  // holds it: one value in three or more records of them all is `constant_field`, and another value
+  // in any clears it.
+  for (const [path, mine] of Object.entries(own)) {
+    if (
+      !path.includes("[]") ||
+      !mine.values?.some((value) => typeof value === "boolean" || typeof value === "number")
+    )
+      continue;
+    const seen = new Set<unknown>();
+    let filled = 0;
+    for (const fill of [own, ...others]) {
+      const entry = Object.hasOwn(fill, path) ? fill[path] : undefined;
+      filled += entry?.filled ?? 0;
+      for (const value of entry?.values ?? []) seen.add(value);
+    }
+    const key = `constant_field\u0000${path}`;
+    if (seen.size > 1) found.delete(key);
+    else if (filled >= 3 && !found.has(key)) flag(path, "constant_field", String([...seen][0]));
   }
   return [...found.values()].map((entry) => ({
     ...entry,
@@ -1379,6 +1423,26 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
   return least(output) < least(input);
 };
 
+/** The last words of a key that name a record's identity, which a list keeps its items by. */
+const identityWords: ReadonlySet<string> = new Set([
+  "id",
+  "key",
+  "name",
+  "title",
+  "number",
+  "sku",
+  "url",
+  "link",
+  "href",
+]);
+/** A key's last word, in lowercase, as `productId` and `product_id` both end in `id`. */
+const lastWord = (key: string) =>
+  key
+    .replace(/([a-z\d])([A-Z])/gu, "$1_$2")
+    .toLowerCase()
+    .split(/[_\-\s]+/u)
+    .at(-1) ?? "";
+
 /**
  * Advisory checks of a tool's declared JSON Schemas, never of its values, apart from `lintOutput`
  * so a run's output checks and telemetry are unchanged. `loose_text`: a required output string
@@ -1392,14 +1456,25 @@ const looserThan = (output: DeclaredField, input: DeclaredField) => {
  * currency's, that no format, enum or pattern refusing plain words holds, so a value in another
  * notation still decodes. `fixed_field`: a field whose schema allows only one value besides null,
  * other than a true or false flag, a field only some of its record's alternatives declare, or one
- * named like an input field. None blocks: whether a field holds a needed value is the publication review's
- * judgment.
+ * named like an input field. `required_item_field`: a field of a list's items, required and not
+ * nullable, other than the item's identity (a name, id, key, title, number or link, by its key's
+ * last word), a list, a flag, a field that lists its values or one of `missing`'s entries.
+ * `optional_field`: a top-level output field the output may leave out, other than a section the
+ * input's `include` lists or whose description starts "Only with `include`", a list's paging
+ * field, `missing`, `skipped_items`, `saved_differences` and an input field's `<input>_note`,
+ * which the skills make optional. None blocks: whether a field holds a needed value is the
+ * publication review's judgment.
  */
 export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): OutputFinding[] => {
   const inputs = new Map<string, DeclaredField | undefined>();
-  for (const field of declaredFields(inputSchema))
+  // The sections the `include` input lists, which the core skill makes optional on purpose.
+  const sections = new Set<unknown>();
+  for (const field of declaredFields(inputSchema)) {
     if (field.key !== undefined)
       inputs.set(field.key, inputs.has(field.key) ? undefined : field);
+    if (field.path === "include[]")
+      for (const shape of field.shapes) for (const value of shape.enum ?? []) sections.add(value);
+  }
   // One finding per path and check, however often a schema reaches the field.
   const findings = new Map<string, OutputFinding>();
   const flag = (path: string, check: OutputCheck) =>
@@ -1416,6 +1491,33 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
       flag(field.path, "optional_where_input_required");
     if (input !== undefined && looserThan(field, input)) flag(field.path, "looser_than_input");
     if (unheldFormat(field)) flag(field.path, "unheld_format");
+    if (
+      field.required &&
+      !field.nullable &&
+      field.key !== undefined &&
+      field.path.endsWith(`[].${field.key}`) &&
+      !field.path.startsWith("missing[]") &&
+      !identityWords.has(lastWord(field.key)) &&
+      field.shapes.length > 0 &&
+      !field.shapes.some(
+        (shape) =>
+          shape.enum !== undefined || shape.types?.has("array") || shape.types?.has("boolean"),
+      )
+    )
+      flag(field.path, "required_item_field");
+    if (
+      !field.required &&
+      field.key !== undefined &&
+      field.path === field.key &&
+      !listPagingFields.has(field.key) &&
+      !["skipped_items", "saved_differences"].includes(field.key) &&
+      !(field.key.endsWith("_note") && inputs.has(field.key.slice(0, -"_note".length))) &&
+      !sections.has(field.key) &&
+      !field.shapes.some(({ descriptions }) =>
+        descriptions.some((text) => text.startsWith("Only with `include")),
+      )
+    )
+      flag(field.path, "optional_field");
   }
   // A true or false flag, a field that tells a union's branches apart and one named like an input
   // field, which holds the caller's choice, may hold one value on purpose.
@@ -1434,6 +1536,30 @@ export const lintSchemas = (inputSchema: unknown, outputSchema: unknown): Output
 
 /** A finding as the reviewer reads it: with the minter's reason when it overrode it. */
 export type ReviewedOutputFinding = OutputFinding;
+
+/**
+ * The choices a refusal lists, flagged `cut_choices` when they look like part of the site's list:
+ * exactly 50 of them, as a page size makes, or 20 or more that start with a letter in A to Z order
+ * and stop before N, as a list read only to its first page or letters does. A list the site really
+ * ends there is right as it is, so it never blocks. A refusal keeps at most 100 choices, so 100
+ * alone says nothing.
+ */
+export const lintChoices = (choices: readonly unknown[]): OutputFinding[] => {
+  const letters = choices.flatMap((choice) =>
+    typeof choice === "string"
+      ? (/^[a-z]/u.exec(choice.normalize("NFKD").trimStart().toLowerCase())?.[0] ?? [])
+      : [],
+  );
+  const last = letters.at(-1) ?? "";
+  const early =
+    letters.length >= 20 &&
+    letters.every((letter, index) => index === 0 || letter >= (letters[index - 1] ?? "")) &&
+    (letters[0] ?? "") < last &&
+    last < "n";
+  return choices.length === 50 || early
+    ? [{ path: "available", check: "cut_choices", count: 1, blocking: false }]
+    : [];
+};
 
 /**
  * Applies the minter's overrides: a finding whose path and check an override names keeps its
@@ -1465,6 +1591,7 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   template_residue: "holds a template or serialization leftover such as undefined or [object Object]",
   json_text: "holds JSON as text instead of structured fields",
   invisible_chars: "holds characters that never show, such as a zero-width space, a soft hyphen or a control character",
+  garbled_text: "holds text read in the wrong character set, such as \u00C3\u00B6 for \u00F6, \u00E2\u20AC\u2122 for \u2019 or the replacement character \uFFFD",
   untrimmed: "has leading or trailing whitespace or blank lines",
   too_long: "is very long for one field",
   collapsed_text:
@@ -1473,7 +1600,8 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   duplicate_entries:
     "repeats an entry or a run of words, or, on a record's ID, SKU or link field, the same item within one list, such as a sponsored copy of an organic result",
   duplicate_records: "repeats a whole record",
-  constant_field: "has the same value in every record",
+  constant_field:
+    "has the same value in every record, and, for a true or false or number field, in the tool's other tested runs' records too when given",
   empty_field:
     "is empty or null in every record checked, this run's and, when given, the tool's other tested runs', so the read may never find it",
   loose_text:
@@ -1482,6 +1610,8 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
     "is not in the form its field declares: a format date that is not YYYY-MM-DD, such as a timestamp or the site's own wording, a format date-time that is not ISO 8601 with an offset, a value in another notation than its description names (YYYY-MM-DD, ISO 8601 or ISO 4217), a currency field that is not a three-letter ISO 4217 code, or a timestamp with no offset, or a clock time such as 7:45 PM, alone or within the text of a field about a time such as \"Arrives 8:11-8:26 PM\", or 19:45 in a field named for a time of day, in a record that names no time_zone (a duration such as cook_time 1:30 is not one)",
   case_variant:
     "holds one value in two letter cases across the list, such as paid and Paid, so callers cannot compare it",
+  cut_choices:
+    "lists exactly 50 choices, or 20 or more in A to Z order that stop before N, so it may be only part of the site's list, such as its first page: read the whole list before refusing a value",
   looser_than_input:
     "is declared looser than the input field of the same name: its enum or format pattern dropped, or a smaller minLength",
   optional_where_input_required:
@@ -1489,6 +1619,9 @@ export const outputCheckMeaning: Readonly<Record<OutputCheck, string>> = {
   unheld_format:
     "promises a notation, in its description (YYYY-MM-DD, ISO 8601 or ISO 4217) or as a currency field, that its declared schema does not hold with a pattern, format or enum, so a value in another notation still passes",
   fixed_field: "is declared to hold only one value",
+  required_item_field:
+    "is a field of a list's items, other than the item's identity, declared required and not nullable",
+  optional_field: "is a top-level output field the output may leave out",
 };
 
 /**
@@ -1504,5 +1637,5 @@ export const outputChecksNotice = (findings: readonly OutputFinding[]) =>
           meaning: outputCheckMeaning[finding.check],
         })),
         instruction:
-          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format, empty_field and fixed_field until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. The publication reviewer reads every finding and every override with its reason.",
+          "The host checked every value this run returned. Check each finding against the page. Fix a wrong value at the read in source: read rendered text with visibleText, visibleTexts or readRows, expand collapsed text before reading it and read it back, and scope rows to the main list; never clean a string afterwards. A repeated item ID is often a sponsored copy of an organic result: first check whether the rows are variants or line items that share an ID on purpose, and return a copy once only when it is the same item (pagination skill). A field empty in every record of every tested run was usually read from a collapsed section or a guessed key: check it against a record whose page shows it, then read it from the page's embedded record data or the opened section, or remove it. A check can be wrong: when a value is correct as it is, such as code the tool is meant to return or the page's own text that only resembles code, name its path and check with the reason in finish_build's outputOverrides. A field that holds code or markup on purpose can declare its contentMediaType instead; its findings then name that type and never block. Blocking findings (script, css, markup, template_residue) refuse finish_build until fixed or overridden; publication may also refuse loose_text, looser_than_input, unheld_format, optional_field, empty_field, fixed_field and a true or false field's constant_field or a number's 0 until fixed or overridden, and the others never block. format_mismatch and case_variant name a value in another notation than its field promises: convert it in code to the declared form, a date as YYYY-MM-DD, a timestamp as ISO 8601 with an offset, a clock time as a timestamp with its offset (zonedClock), with the zone of the site's own text in time_zone beside it, or, when no zone is known, as the site's local time in a field whose description says it is local time, with an override giving the reason, a currency as its ISO 4217 code, an enum value in lowercase snake_case with the site's wording in a separate *_label field, unless the request states another notation, which an override then names. unheld_format names a field whose description promises a notation its schema does not hold: give it the pattern of that notation, such as Schema.pattern(/^\\d{4}-\\d{2}-\\d{2}$/u) for a date, or a Literal enum. loose_text, looser_than_input, optional_where_input_required and unheld_format judge the declared schema, not a value: type a needed value's field as strictly as the core skill says, and keep a field loose only where the page may genuinely not show its value. required_item_field names a list item's field a site might not show on every item: make it nullable and keep an item that lacks it (core skill, list items). optional_field names a top-level field the output may leave out: declare it required, and nullable where the page may not show it. The publication reviewer reads every finding and every override with its reason.",
       };

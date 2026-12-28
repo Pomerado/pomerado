@@ -32,6 +32,7 @@ import placeOrder, {
   checkReview,
   fillStep,
   OrderInput,
+  OrderOutcome,
   placeAndConfirm,
   placeStep,
 } from "../../authoring/examples/write-session.js";
@@ -2750,7 +2751,7 @@ test("write-session example keeps the step sent when its second click shows anot
   expect(orders).toEqual([]);
 });
 
-test("write-session example refuses a total over the caller's limit before its commit mark", async ({
+test("write-session example returns its declared refusal of a total over the caller's limit before its commit mark", async ({
   page,
 }) => {
   const origin = "https://shop.example.invalid";
@@ -2759,15 +2760,10 @@ test("write-session example refuses a total over the caller's limit before its c
   await checkoutSite(page, origin, orders);
   await page.goto("about:blank");
   const refused = await runExample(page, placeOrder, input, { siteOrigin: origin });
-  expect(failure(refused.result)).toMatchObject({
-    _tag: "InvalidInput",
-    field: "max_total_minor",
-    kind: "over_price_limit",
-  });
-  // The caller sees the total the page showed beside the limit.
-  const { message } = failure(refused.result) as Error;
-  expect(message).toContain("3750");
-  expect(message).toContain("2500");
+  // The caller reads the total the page showed beside the limit, as a refusal the output declares.
+  expect(refused.result).toEqual(
+    Either.right({ status: "refused", reason: "over_price_limit", total: "3750", limit: "2500" }),
+  );
   // The refusal came before the mark, so the run shows nothing sent and no order exists.
   expect(refused.commits).toEqual([{ name: "place-order", state: "not_sent" }]);
   expect(orders).toEqual([]);
@@ -2787,7 +2783,7 @@ test("write-session example stops before clicking when the total moves after its
     {
       name: "place_order",
       input: OrderInput,
-      output: Schema.Struct({ order_number: Schema.String }),
+      output: OrderOutcome,
       questions: {
         extra_field: { type: "site_field" },
         extra_field_2: { type: "site_field" },
@@ -2797,6 +2793,7 @@ test("write-session example stops before clicking when the total moves after its
     },
     async (context) => {
       const checked = await checkReview(context);
+      if (typeof checked !== "number") return checked;
       await page.getByLabel("Order total", { exact: true }).evaluate((total) => {
         total.textContent = "$26.00";
       });
@@ -3348,4 +3345,41 @@ test("dialog example keeps the confirm open for the host and applies accept in t
   ]);
   expect(calls).toHaveLength(2);
   await expect(page.getByRole("row")).toHaveCount(0);
+});
+
+test("dialog example enters its commit step only once the confirm is accepted", async ({ page }) => {
+  await page.setContent(`<table><tr><td>INV-7</td><td>
+        <button onclick="if (confirm('Delete invoice INV-7?')) this.closest('tr').remove()">Delete</button>
+      </td></tr></table>`);
+  const journal = await Effect.runPromise(makeEffectJournal);
+  const entered: unknown[] = [];
+  const runWith = (choice: "accept" | "dismiss") =>
+    runExample(
+      page,
+      deleteInvoice,
+      { invoice_id: "INV-7" },
+      {
+        journal,
+        dialogs: () =>
+          journal.commits.pipe(
+            Effect.map((commits) => {
+              entered.push(commits.filter(({ state }) => state !== "not_sent"));
+              return { choice };
+            }),
+          ),
+      },
+    );
+  const declined = await runWith("dismiss");
+  expect(failure(declined.result)).toMatchObject({
+    _tag: "OperationFailure",
+    message: "dialog_declined",
+  });
+  await expect(page.getByRole("row")).toHaveCount(1);
+  const accepted = await runWith("accept");
+  expect(accepted.result).toEqual(Either.right({ deleted: true }));
+  // Neither run had entered it when it asked, and the declined one never did.
+  expect(entered).toEqual([[], []]);
+  expect(await Effect.runPromise(journal.commits)).toMatchObject([
+    { name: "delete-invoice", state: "confirmed" },
+  ]);
 });

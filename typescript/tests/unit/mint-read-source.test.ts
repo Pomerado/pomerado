@@ -33,7 +33,7 @@ const respond = (name: string, input: unknown, callId: string): ModelResponse =>
 const blocked = respond(
   "report_blocked",
   {
-    reason: "site_lacks_capability",
+    reason: "agent_declined",
     explanation: "The synthetic site offers nothing to read.",
     intent: "End the synthetic attempt.",
   },

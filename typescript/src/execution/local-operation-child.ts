@@ -304,6 +304,12 @@ const executeLocally = (operation: Parameters<typeof executeKernelOperation>[0])
                   Effect.flatMap((value) => Schema.decodeUnknown(FileOutput)(value)),
                   Effect.mapError((error) => fileRefusal(localError(error))),
                 ),
+              pdf: (request) =>
+                call({ kind: "file_pdf", ...request }).pipe(
+                  Effect.flatMap((value) => Schema.decodeUnknown(FileOutput)(value)),
+                  Effect.mapError((error) => fileRefusal(localError(error))),
+                ),
+              ...(start.fileBytes === undefined ? {} : { fileBytes: start.fileBytes }),
             },
           }
         : {}),

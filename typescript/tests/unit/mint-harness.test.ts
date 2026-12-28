@@ -1054,7 +1054,11 @@ const declinedAfterUnconfirmedSignIn = async (
           ),
         );
       }),
-    { agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void } },
+    {
+      agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
+      // No report goes back to ask the owner.
+      hostNothingToAsk: () => true,
+    },
   );
   await takeover.run();
   return replies;
@@ -1122,13 +1126,13 @@ it("ends blocked after a takeover during a blocked explanation's review outage",
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "review_unavailable",
           retryable: true,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       agentRecovery: {
         bindHarness: (bound) =>
@@ -1149,10 +1153,10 @@ it("ends blocked after a takeover during a blocked explanation's review outage",
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         replies.push(JSON.parse(yield* reportBlocked(blockedReport)));
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         Effect.succeed({ outcome: "allow_business" as const, rationale: "Plain." }),
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
@@ -1191,13 +1195,13 @@ it("lets report_blocked end blocked once a review outage outlasts its budget", a
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: false,
         });
       }).pipe(Effect.withClock(time.clock)),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
     },
@@ -1215,13 +1219,13 @@ it("lets report_blocked end blocked when its review is over the model's input li
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: false,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         Effect.suspend(() => {
           reviews++;
@@ -1242,7 +1246,6 @@ it("refuses report_blocked again once a different review hits an outage", async 
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "review_unavailable",
         });
@@ -1255,6 +1258,7 @@ it("refuses report_blocked again once a different review hits an outage", async 
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: unavailableReview,
       reviewAndExecute: () =>
         Effect.fail(
@@ -1658,10 +1662,11 @@ it("records each publication decision, refused and published, through the host's
   );
 });
 
-// A contract mismatch is a source fix in a read, and a write the session did not demonstrate as
-// declared in a write build, which never runs the write again.
+// A contract mismatch needs a new example in a read, whose fix changes the source the example
+// ran, and is a write the session did not demonstrate as declared in a write build, which never
+// runs the write again.
 it.each([
-  { effect: "read", purpose: "example", recovery: "correct_source" },
+  { effect: "read", purpose: "example", recovery: "new_observation" },
   { effect: "write", purpose: "act", recovery: "write_completion" },
 ] as const)(
   "records a contract mismatch in a $effect build with recovery $recovery",
@@ -2312,13 +2317,13 @@ it("lets report_blocked through after a refused-outcome review, which starts no 
         yield* turn.actions.requestInput(textQuestion("Which account type?"));
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked",
           explanationShown: true,
         });
       }),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         reviews++ === 0
           ? invalidOutcome()
@@ -2334,7 +2339,6 @@ it("sends a blocked explanation whose outcome Guardian refused back once, then e
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        yield* reportBlocked(blockedReport);
         expect(JSON.parse(yield* reportBlocked(blockedReport))).toMatchObject({
           status: "blocked_explanation_rejected",
         });
@@ -2343,7 +2347,7 @@ it("sends a blocked explanation whose outcome Guardian refused back once, then e
           explanationShown: false,
         });
       }),
-    { reviewQuestion: invalidOutcome },
+    { hostNothingToAsk: () => true, reviewQuestion: invalidOutcome },
   );
   const outcome = await f.run();
   expect(outcome.blocked).toEqual({ reason: "site_lacks_capability" });
@@ -2519,6 +2523,51 @@ it("gives a later question review the instruction each publication refusal carri
   ]);
 });
 
+// A publication escalation went back like a denial, so nobody asked the owner what it needed.
+it("hands a publication escalation's question to the minter and its question review", async () => {
+  const recorded: PublicationDecision[] = [];
+  const reviewed: PublicationDecision[] = [];
+  let refusal: unknown;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        refusal = JSON.parse(yield* turn.actions.finish(publication));
+        yield* turn.actions.requestInput(textQuestion("May the tool read your saved addresses?"));
+      }),
+    {
+      publicationDecisions: {
+        record: (decision) =>
+          Effect.sync(() => {
+            recorded.push(decision);
+          }),
+        list: Effect.sync(() => recorded),
+      },
+      publish: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "ReviewDenied",
+            review: {
+              outcome: "escalate",
+              reason: "authority",
+              rationale: "The request does not say whether saved addresses may be read.",
+              ownerQuestion: "May the tool read your saved addresses?",
+            },
+          }),
+        ),
+      reviewQuestion: (_request, options) =>
+        Effect.sync(() => {
+          reviewed.push(...(options?.publicationDecisions ?? []));
+          return { outcome: "allow_business" as const, rationale: "Plain." };
+        }),
+    },
+  );
+  await f.run();
+  const instruction: unknown = Reflect.get(Object(refusal), "instruction");
+  expect(instruction).toContain("May the tool read your saved addresses? Ask the owner");
+  expect(reviewed).toEqual([expect.objectContaining({ instruction })]);
+});
+
 // A host that failed during the review that repeated a refused outcome ended the attempt with no
 // host failure, so the outcome hid the host's own cause.
 it("ends with the host's own cause when it fails during a refused-outcome review", async () => {
@@ -2627,7 +2676,7 @@ it("diagnoses a refused-outcome update review as InvalidOutcome and sends it bac
   ]);
 });
 
-it("keeps two answered requests in one attempt and publishes with both answers", async () => {
+it("keeps two answered requests in one attempt, naming an optional question skipped", async () => {
   const asked: unknown[] = [];
   const responses: unknown[] = [];
   const f = await fixture(
@@ -2658,6 +2707,7 @@ it("keeps two answered requests in one attempt and publishes with both answers",
               questions: [
                 { id: "region", type: "text", prompt: "Which region?" },
                 { id: "archived", type: "confirm", prompt: "Include archived rows?" },
+                { id: "label", type: "text", prompt: "A label for the export?", optional: true },
               ],
             }),
           ),
@@ -2682,7 +2732,11 @@ it("keeps two answered requests in one attempt and publishes with both answers",
   const outcome = await f.run();
   expect(responses).toMatchObject([
     { status: "answered", answers: { format: "csv" } },
-    { status: "answered", answers: { region: "eu-west", archived: { confirmed: true } } },
+    {
+      status: "answered",
+      answers: { region: "eu-west", archived: { confirmed: true } },
+      skipped: ["label"],
+    },
   ]);
   expect(asked).toHaveLength(2);
   expect(asked[1]).toMatchObject({ notice: "Two more details." });
@@ -2987,13 +3041,14 @@ it("tells the agent to ask a rejected read-or-write question again, never to wit
 });
 
 // A reword came back as "reword the question, or withdraw it", and builders dropped questions the
-// owner needed to answer. Guardian's label now says whether a question is still needed.
+// owner needed to answer. Guardian's label now says whether a question is still needed. A second
+// reword that named no rule still dropped one, though it asked only for other words.
 it("tells the minter to ask a reworded question again unless Guardian found none needed", async () => {
   const responses: Record<string, unknown>[] = [];
   const asks = [
     { id: "account", label: "unclear" },
-    // The same question sent back again after its rewording, with no label.
-    { id: "account", label: undefined },
+    // The same question sent back again after its rewording, under a label that names no rule.
+    { id: "account", label: "other" },
     { id: "plan", label: "repeat" },
     { id: "region", label: undefined },
   ] as const;
@@ -3024,8 +3079,8 @@ it("tells the minter to ask a reworded question again unless Guardian found none
   );
   // A question that needs other words is asked again; one Guardian found unneeded is not.
   expect(responses[0]).toMatchObject({ questionNeeded: true });
-  // Sent back again with no label that says it is still needed, the minter goes on without it.
-  expect(responses[1]).toMatchObject({ questionNeeded: false });
+  // Sent back again under no rule, it is not dropped: the rationale says whether to ask it.
+  expect(responses[1]).not.toHaveProperty("questionNeeded");
   expect(responses[2]).toMatchObject({ questionNeeded: false });
   // An older reviewer gives no label, so the rationale alone says which.
   expect(responses[3]).not.toHaveProperty("questionNeeded");
@@ -3175,6 +3230,28 @@ it("publishes without assumptions when the build lists none", async () => {
   const outcome = await f.run();
   expect(outcome.build).toBe("published");
   expect(outcome).not.toHaveProperty("assumptions");
+});
+
+it("keeps on the published outcome each part left out that screening leaves unchanged", async () => {
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        yield* turn.actions.finish({
+          ...publication,
+          leftOut: [
+            { part: "Delivery details", reason: "Their page did not load" },
+            { part: "Notes for secret-canary", reason: "Not shown" },
+          ],
+        });
+      }),
+    { projection: portableMintProjection(["secret-canary"]) },
+  );
+  const outcome = await f.run();
+  expect(outcome.build).toBe("published");
+  expect(outcome.leftOut).toEqual([
+    { part: "Delivery details", reason: "Their page did not load" },
+  ]);
 });
 
 it("returns a finite detector subtype for unavailable publication review and keeps the build open without another example", async () => {
@@ -3474,6 +3551,7 @@ it("enforces capability clarification through the existing input tool before exe
               ...textQuestion("More?", "more").questions,
             ],
           },
+          { questions: [{ ...textQuestion(question).questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
@@ -3559,6 +3637,7 @@ it("asks only one read-or-write effect question, refusing every other shape and 
           choice(["read"]),
           { ...choice(), notice: "Pick one." },
           { questions: [...choice().questions, ...textQuestion("Why?").questions] },
+          { questions: [{ ...choice().questions[0], optional: true }] },
         ])
           expect(JSON.parse(yield* turn.actions.requestInput(refused))).toMatchObject({
             status: "question_refused",
@@ -3604,6 +3683,31 @@ it("asks only one read-or-write effect question, refusing every other shape and 
   expect(recorded).toEqual(["write"]);
   expect(reviews).toBe(1);
   expect(f.seen).toEqual([]);
+});
+
+// A choice with one option decides nothing, so it is refused before anyone reviews or answers it.
+it("refuses a choice with one option before review", async () => {
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        expect(
+          JSON.parse(
+            yield* turn.actions.requestInput({
+              questions: [
+                {
+                  id: "center",
+                  type: "choice",
+                  prompt: "How should the tool use the location?",
+                  options: [{ id: "center", label: "As the search center" }],
+                },
+              ],
+            }),
+          ),
+        ).toMatchObject({ status: "question_refused", reason: "one_option_choice" });
+      }),
+    { reviewQuestion: () => Effect.die("A refused question is never reviewed") },
+  );
+  await f.run();
 });
 
 it("refuses an effect question turn that also carries a capability question", async () => {
@@ -3728,10 +3832,14 @@ it("records uncertain authentication separately without claiming the business ex
   const f = await fixture(
     (turn) =>
       Effect.gen(function* () {
-        const failed = yield* Effect.exit(
-          turn.actions.execute({ ...execution, purpose: "authenticate", target: "liveBrowser" }),
+        const failed: unknown = JSON.parse(
+          yield* turn.actions.execute({
+            ...execution,
+            purpose: "authenticate",
+            target: "liveBrowser",
+          }),
         );
-        expect(failed._tag).toBe("Failure");
+        expect(failed).toMatchObject({ status: "execution_unavailable" });
       }),
     {
       claimExample: Effect.sync(() => {
@@ -3758,8 +3866,8 @@ it("records possible effects when an executor defects after the durable example 
   const f = await fixture(
     (turn) =>
       Effect.gen(function* () {
-        const failed = yield* Effect.exit(turn.actions.execute(execution));
-        expect(failed._tag).toBe("Failure");
+        const failed: unknown = JSON.parse(yield* turn.actions.execute(execution));
+        expect(failed).toMatchObject({ status: "execution_unavailable" });
         expect(yield* Effect.either(turn.actions.execute(execution))).toMatchObject({
           _tag: "Left",
           left: { code: "AlreadyExecuted" },
@@ -3784,6 +3892,71 @@ it("records possible effects when an executor defects after the durable example 
   expect(result.executions).toHaveLength(1);
   expect(claims).toBe(1);
   expect(dispatches).toBe(1);
+});
+
+it("answers a host's unexpected error in execute as the host's, keeping its stack and URL", async () => {
+  const records: Array<{ readonly name: string; readonly details: unknown }> = [];
+  let answer: unknown;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        answer = JSON.parse(
+          yield* turn.actions.execute({ ...execution, target: "liveBrowser", purpose: "explore" }),
+        );
+      }),
+    {
+      reviewAndExecute: () =>
+        Effect.sync(() => {
+          // A host that reads its browser's address after the connection closed.
+          const address = new URL("/devtools/browser/lost");
+          return {
+            executionId: address.href,
+            status: "completed" as const,
+            effect: "verified" as const,
+            observations: {},
+          };
+        }),
+      diagnostics: {
+        emit: (name, details) => Effect.sync(() => void records.push({ name, details })),
+        retainModelTranscript: () => Effect.void,
+        retainScreenedSource: () => Effect.void,
+      },
+    },
+  );
+  await f.run();
+  expect(answer).toMatchObject({
+    status: "execution_unavailable",
+    code: "Unavailable",
+    rootCause: {
+      subCause: "mint_host_dependency_failed",
+      operation: "execute",
+      errorName: "TypeError",
+      errorCode: "ERR_INVALID_URL",
+    },
+    userInputRequired: false,
+    notice: expect.stringContaining("unexpected error of its own") as unknown,
+  });
+  // The URL and the error's message are for operators, never the minter.
+  expect(JSON.stringify(answer)).not.toContain("/devtools/browser/lost");
+  expect(JSON.stringify(answer)).not.toContain("Invalid URL");
+  expect(records).toContainEqual({
+    name: "mint.execution_failed",
+    details: expect.objectContaining({
+      code: "Unavailable",
+      failureDetail: expect.objectContaining({
+        subCause: "mint_host_dependency_failed",
+        operation: "execute",
+        underlying: expect.objectContaining({
+          name: "TypeError",
+          code: "ERR_INVALID_URL",
+          fields: { input: "/devtools/browser/lost" },
+        }),
+        stack: expect.arrayContaining([
+          expect.stringContaining("mint-harness.test.ts"),
+        ]) as unknown,
+      }) as unknown,
+    }) as unknown,
+  });
 });
 
 it.each(["example", "command"] as const)(
@@ -7567,4 +7740,43 @@ it("refuses an HTTP version reason on a write build before publication", async (
   await f.run({ ...request, effect: "write" });
   expect(answers).toMatchObject([{ status: "not_published", reason: "http_version_on_write" }]);
   expect(published).toBe(0);
+});
+
+it("names the cookies and headers whose tokens a refused source holds, and how to read a cookie", async () => {
+  const answers: unknown[] = [];
+  let publications = 0;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute(execution);
+        answers.push(JSON.parse(yield* turn.actions.finish(publication)));
+        yield* turn.actions.finish(publication);
+      }),
+    {
+      publish: () =>
+        Effect.suspend(() =>
+          publications++ === 0
+            ? Effect.fail(
+                new MintFailure({
+                  code: "PublicationUnavailable",
+                  reason: "session_token_literal",
+                  screening: {
+                    category: "authored_source",
+                    path: "src/tool-http.mjs",
+                    tokens: ["cookie XSRF-TOKEN", "header x-xsrf-token"],
+                    replacements: 0,
+                  },
+                }),
+              )
+            : Effect.succeed({ publicationRef: "published", diagnostics: [] }),
+        ),
+    },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(answers).toMatchObject([
+    { reason: "session_token_literal", tokens: ["cookie XSRF-TOKEN", "header x-xsrf-token"] },
+  ]);
+  const instruction = String(Reflect.get(Object(answers[0]), "instruction"));
+  expect(instruction).toContain("the value of cookie XSRF-TOKEN, header x-xsrf-token.");
+  expect(instruction).toContain('http.readStorage and area "cookie"');
 });

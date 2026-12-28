@@ -377,4 +377,37 @@ describe("a large capture in a publication review", () => {
     expect(results[0]).toContain("Synthetic Maker 7");
     expect(Buffer.byteLength(results[0] ?? "")).toBeLessThan(8 * 1024);
   });
+
+  it("pages dense matches that merge into one slice, each page bounded and continued", async () => {
+    // 180,000 bytes whose matches all merge into one slice; byte 65,536 is inside an "é".
+    const densePath = "captures/results/dense.html";
+    const cut = 64 * 1024 - 1;
+    const requests = recorded([
+      {
+        output: [
+          read(densePath, { match: "dense" }, "first"),
+          read(densePath, { match: "dense", offset: cut }, "next"),
+        ],
+      },
+      { output: [message(allow)] },
+    ]);
+    const dense = inspector(new Map([...files, [densePath, "dense é ".repeat(20_000)]]));
+    await Effect.runPromise(makeGuardian(reviewer()).review(pending, dense));
+    const input = requests[1]?.input;
+    const output = (callId: string) => {
+      const item = (typeof input === "string" ? [] : (input ?? [])).find(
+        (entry) => entry.type === "function_call_result" && entry.callId === callId,
+      );
+      const result = item?.type === "function_call_result" ? item.output : undefined;
+      return typeof result === "string" ? result : (result as { text: string }).text;
+    };
+    expect(Buffer.byteLength(output("first"))).toBeLessThan(65 * 1024);
+    const first = JSON.parse(output("first")) as { matches: { source: string }[] };
+    expect(first).toMatchObject({ nextOffset: cut, hasMore: true, matches: [{ byteOffset: 0 }] });
+    expect(first.matches.map(({ source }) => Buffer.byteLength(source))).toEqual([cut]);
+    expect(JSON.parse(output("next"))).toMatchObject({
+      hasMore: true,
+      matches: [{ byteOffset: cut, source: expect.stringMatching(/^é dense /u) }],
+    });
+  });
 });

@@ -882,9 +882,11 @@ it("sends a request once more without the reasoning a compaction inside an answe
   expect(reviewed.decision.outcome).toBe("allow");
   expect(requests).toHaveLength(3);
   const [, refused, resent] = requests;
-  // The refused request starts at the compaction, with the two reasoning items after it.
+  // The refused request starts at the compaction and the review's own request, with the two
+  // reasoning items after them.
   expect(conversationOf(refused).map((item) => item.type)).toEqual([
     "compaction",
+    "message",
     "reasoning",
     "reasoning",
     "function_call",
@@ -896,9 +898,9 @@ it("sends a request once more without the reasoning a compaction inside an answe
   ]);
   // The request goes once more without them. The compaction, the source read and its result stay;
   // the read goes without the provider's item ID, which tied it to the reasoning before it.
-  const [compaction, , , read, result] = conversationOf(refused);
+  const [compaction, request, , , read, result] = conversationOf(refused);
   const { id: _id, ...readWithoutId } = read as typeof sourceReadInAnswer;
-  expect(conversationOf(resent)).toEqual([compaction, readWithoutId, result]);
+  expect(conversationOf(resent)).toEqual([compaction, request, readWithoutId, result]);
   // The conversation the session keeps holds the items without them only once that call succeeded.
   const holding = checkpoints.findLastIndex((checkpoint) =>
     JSON.stringify(checkpoint.history).includes("opaque-rs_after_one"),
@@ -1054,21 +1056,23 @@ it("reads the provider's refusal from the wire and sends the source read on with
   const reviewed = await Effect.runPromise(guardian.review(pending, readCurrent));
   expect(reviewed.decision.outcome).toBe("allow");
   expect(bodies).toHaveLength(3);
-  expect(conversation(1).map((item) => item.type)).toEqual([
+  expect(conversation(1).map((item) => item.role ?? item.type)).toEqual([
     "compaction",
+    "user",
     "reasoning",
     "function_call",
     "function_call_output",
   ]);
-  expect(conversation(1)[2]).toMatchObject({ id: "fc_wire", call_id: "read_wire" });
-  expect(conversation(2).map((item) => item.type)).toEqual([
+  expect(conversation(1)[3]).toMatchObject({ id: "fc_wire", call_id: "read_wire" });
+  expect(conversation(2).map((item) => item.role ?? item.type)).toEqual([
     "compaction",
+    "user",
     "function_call",
     "function_call_output",
   ]);
   expect(conversation(2)[0]).toMatchObject({ id: "cmp_wire" });
-  expect(conversation(2)[1]).toMatchObject({ call_id: "read_wire", name: "read_source" });
-  expect(conversation(2)[1]).not.toHaveProperty("id");
+  expect(conversation(2)[2]).toMatchObject({ call_id: "read_wire", name: "read_source" });
+  expect(conversation(2)[2]).not.toHaveProperty("id");
 });
 
 it("serializes concurrent reviews without forking the conversation", async () => {

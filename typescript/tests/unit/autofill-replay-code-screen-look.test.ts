@@ -5,10 +5,10 @@ import type { AutofillRefusal, AutofillStep } from "../../src/destinations/autof
 import { replayAutofillRecipe } from "../../src/runtime/autofill-replay.js";
 import type { AutofillHooks } from "../../src/runtime/autofill-state.js";
 
-// The marker wait after the screens ends at a code screen the recipe never recorded only for a
-// replay that hands over at one (`endAtUnrecordedCode`). Every other replay never looks for one
-// while it waits, so a slow sign-in pays no extra read, and looks once, after the 30 s wait, as
-// before. The page is scripted on a test clock.
+// The marker wait after the screens ends at a code screen the recipe never recorded for a replay
+// that hands over at one (`endAtUnrecordedCode`), or whose recorded code screen never showed. Every
+// other replay never looks for one while it waits, so a slow sign-in pays no extra read, and looks
+// once, after the 30 s wait, as before. The page is scripted on a test clock.
 
 class TestFailure extends Data.TaggedError("TestFailure")<{ readonly code: string }> {}
 
@@ -42,6 +42,9 @@ const codeField = (name: string) => ({
   slot: "code" as const,
 });
 
+/** The recorded code screen's box, which the page never shows: the site shows another. */
+const recordedCodeBox = "#recorded-code";
+
 /** A screen the page shows, its fields empty or not, and the code field's name when it has one. */
 const shown = (step: AutofillStep, page: string, empty: boolean, codeName?: string) => ({
   page,
@@ -66,8 +69,12 @@ const shown = (step: AutofillStep, page: string, empty: boolean, codeName?: stri
  * code behind a submit that stays disabled (`typed`), or type nothing (`nothing`), sending nothing
  * either way. A read's replay (`cantTell`) may end on a page that can't tell, off its marker's
  * path. The code field may carry a name (`codeName`). The full check's confirmation reads signed
- * in unless `confirmed` is false. Returns when the replay looked for a code field, when it typed
- * the code and how many code fills it made, in test-clock ms.
+ * in unless `confirmed` is false. The code box may sit in no form with a submit and send itself
+ * later than the fill looks for its send (`selfSends`), or, on a host that tells a code the page
+ * sent itself, send it only on Enter in the box, or never (`sendsOn`). The recipe may record a code screen
+ * after the password whose box never shows (`recordedCode`). Returns when the replay looked for a
+ * code field, when it typed the code, how many code fills it made, in test-clock ms, and the keys
+ * the host pressed again in the code box.
  */
 const replay = async (options: {
   readonly endAtUnrecordedCode?: boolean;
@@ -76,10 +83,14 @@ const replay = async (options: {
   readonly cantTell?: true;
   readonly codeName?: string;
   readonly confirmed?: false;
+  readonly selfSends?: true;
+  readonly recordedCode?: true;
+  readonly sendsOn?: "Enter" | "nothing";
 }) => {
   let passwordSent = false;
   let codeSent = false;
   const codeLooks: number[] = [];
+  const keys: string[] = [];
   let codeTypedAt: number | undefined;
   let codeFills = 0;
   const hooks: AutofillHooks<TestFailure> = {
@@ -96,7 +107,7 @@ const replay = async (options: {
       ),
     confirm: () =>
       Effect.succeed(
-        options.confirmed === false
+        options.confirmed === false || (options.sendsOn !== undefined && !codeSent)
           ? {
               signedIn: false as const,
               failed: "indicator_not_visible" as const,
@@ -107,11 +118,15 @@ const replay = async (options: {
     ...(options.cantTell ? { confirmCantTell: () => Effect.void } : {}),
     inspect: (step) =>
       Effect.gen(function* () {
+        if (step.fields[0]?.selector === recordedCodeBox)
+          return { outcome: "refused" as const, reason: "not_found" as const };
         if (step.fields[0]?.slot === "code") {
           codeLooks.push(yield* Clock.currentTimeMillis);
-          return passwordSent && !codeSent
-            ? shown(step, `${origin}/code`, true, options.codeName)
-            : { outcome: "refused" as const, reason: "not_found" as const };
+          if (!passwordSent || codeSent)
+            return { outcome: "refused" as const, reason: "not_found" as const };
+          return (options.selfSends || options.sendsOn !== undefined) && step.submit !== undefined
+            ? { outcome: "refused" as const, reason: "not_found" as const, target: "submit" as const }
+            : shown(step, `${origin}/code`, !(options.sendsOn !== undefined && codeFills > 0), options.codeName);
         }
         if (!passwordSent) return shown(step, `${origin}/login`, true);
         return options.submitted === "shown"
@@ -131,16 +146,38 @@ const replay = async (options: {
             url: `${origin}/code`,
           };
         if (code) {
-          codeSent = options.codeFill === undefined;
+          codeSent = options.codeFill === undefined && options.sendsOn === undefined;
           codeTypedAt = yield* Clock.currentTimeMillis;
         }
         return {
           outcome: "filled" as const,
           fields: step.fields.map((field) => ({ slot: field.slot, status: "filled" as const })),
-          submit: code && options.codeFill === "typed" ? "stayed_disabled" : "clicked",
+          // A box that sends itself reports no send the fill saw, though the page sent it.
+          submit:
+            code && options.codeFill === "typed"
+              ? "stayed_disabled"
+              : code && step.submit === undefined
+                ? "none"
+                : "clicked",
           url: `${origin}/login`,
         };
       }),
+    ...(options.sendsOn !== undefined
+      ? {
+          checksCodeSent: true,
+          resubmit: ({ step }) =>
+            Effect.sync(() => {
+              keys.push(step.codeKey ?? "");
+              if (step.codeKey === "Enter" && options.sendsOn === "Enter") codeSent = true;
+              return {
+                outcome: "filled" as const,
+                fields: step.fields.map((field) => ({ slot: field.slot, status: "filled" as const })),
+                submit: "clicked" as const,
+                url: `${origin}/code`,
+              };
+            }),
+        }
+      : {}),
   };
   const recipe: AutofillRecipe = {
     version: 2,
@@ -150,6 +187,15 @@ const replay = async (options: {
         fields: [{ selector: "#password", slot: "password" }],
         submit: "#continue",
       },
+      ...(options.recordedCode
+        ? [
+            {
+              page: `${origin}/code`,
+              fields: [{ selector: recordedCodeBox, slot: "code" as const }],
+              submit: "#verify",
+            },
+          ]
+        : []),
     ],
     signedIn: { selector: "#identity", ...(options.cantTell ? { urlPath: "/account" } : {}) },
   };
@@ -185,7 +231,7 @@ const replay = async (options: {
       return yield* Fiber.join(running);
     }).pipe(Effect.provide(TestContext.TestContext)),
   );
-  return { outcome, codeLooks, codeTypedAt, codeFills };
+  return { outcome, codeLooks, codeTypedAt, codeFills, keys };
 };
 
 it("never looks for a code field while a run's replay waits for its marker, and answers the code screen after the wait, as before", async () => {
@@ -290,4 +336,45 @@ it("keeps a hand-over replay's marker wait going, and types no code, on a page w
   expect(codeLooks.at(-1)).toBeGreaterThanOrEqual(30_000);
   expect(codeFills).toBe(0);
   expect(codeTypedAt).toBeUndefined();
+});
+
+// A code box in no form with a submit sends itself once it holds the code, and the page may send
+// it after the fill stopped looking for that send: the box's code counts as sent once the replay
+// goes on, as a recorded box that sends itself does, so the marker wait and the full check decide.
+it("signs in at an unrecorded code box that sent itself after the fill stopped looking for the send", async () => {
+  const { outcome, codeTypedAt, codeFills } = await replay({
+    submitted: "not_found",
+    selfSends: true,
+  });
+  expect(codeFills).toBe(1);
+  expect(codeTypedAt).toBeDefined();
+  expect(outcome).toMatchObject({ outcome: "signed_in" });
+});
+
+// A recorded code screen that never showed may be a code box the recipe never recorded: the marker
+// wait after it looks for one between its marker checks, so the code goes in once the recorded
+// screen's own 30 s wait ends, not after a marker wait more.
+it("types the code into an unrecorded code box as soon as the recorded code screen's wait ends", async () => {
+  const { outcome, codeTypedAt } = await replay({ submitted: "not_found", recordedCode: true });
+  expect(outcome).toMatchObject({ outcome: "signed_in" });
+  expect(codeTypedAt).toBeGreaterThanOrEqual(30_000);
+  expect(codeTypedAt).toBeLessThan(31_000);
+});
+
+// A code box in no form with a submit, whose page sent no code as the fill typed it, gets the Enter
+// and the Tab a known code state whose page was to send the code itself gets. A page that sends
+// nothing on either key still asks for no other code, as no send was seen.
+it.each([
+  ["signs in where the page sends the code only on Enter", "Enter", ["Enter"], { outcome: "signed_in" }],
+  [
+    "asks no other code where the page sends it on neither key",
+    "nothing",
+    ["Enter", "Tab"],
+    { outcome: "unclear", reason: "sign_in_check_failed" },
+  ],
+] as const)("presses Enter, then Tab, in an unrecorded code box with no submit, and %s", async (_name, sendsOn, pressed, ended) => {
+  const { outcome, codeFills, keys } = await replay({ submitted: "not_found", sendsOn });
+  expect(codeFills).toBe(1);
+  expect(keys).toEqual(pressed);
+  expect(outcome).toMatchObject(ended);
 });

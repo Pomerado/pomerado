@@ -632,6 +632,22 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       expect(policy).toContain(sentence);
   });
 
+  // A purchase tool stopped on a box the site served ticked, such as a consent it never asked for.
+  // The cart skill has it untick such a box, and Guardian lets it without the caller's input.
+  it("lets a purchase untick a free box the page served ticked without the caller's input", () => {
+    for (const policy of [
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ]) {
+      expect(policy).toContain(
+        "(a safety default below needs no caller input or answer, and an add-on, pre-selected paid option, saved payment or free box the page serves ticked follows its own rule below)",
+      );
+      expect(policy).toContain(
+        "dismissing a dialog or banner that carries no paid or private choice, and unticking, before a purchase's final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+      );
+    }
+  });
+
   // The host asks the owner for a sign-in code or answer only while the step runs, after Guardian
   // allowed it. A build deadlocked when Guardian refused such a step for want of an earlier code.
   it("allows a host sign-in step's code or answer slot before any code is supplied", async () => {

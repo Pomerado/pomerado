@@ -99,6 +99,7 @@ it("asks again for the newest code with the host's notice, masking it with and w
       type: "secret",
       secretKind: "one_time_code",
       prompt: "The site refused the last code. Enter the newest sign-in code example.com sent you.",
+      signIn: { purpose: "verification_code" },
     },
   ]);
   expect(ask.registered).toEqual([
@@ -121,11 +122,27 @@ it("keeps an answered identifier for the attempt, asking no save question withou
       type: "text",
       maxLength: 320,
       prompt: "What's the email address or phone number for your example.com account?",
+      signIn: { purpose: "other" },
     },
   ]);
   expect(answering.requests[0]).not.toHaveProperty("savedLoginFieldSave");
   expect(ask.registered).toEqual([{ entity: "PHONE", value: "+1 415 555 0142" }]);
   expect(ask.given.current).toEqual({ phone: "+1 415 555 0142" });
+});
+
+it("marks each sign-in ask with its purpose: a code, a first identifier, and one asked again after a refusal", async () => {
+  const ask = field();
+  const answering = owner(["482913", "pat@example.com", "sam@example.com"], "text");
+  await Effect.runPromise(ask.ask(answering.asker, "code"));
+  await Effect.runPromise(ask.ask(answering.asker, ["email"]));
+  await Effect.runPromise(
+    ask.ask(answering.asker, ["email"], "The site didn't accept the last one."),
+  );
+  expect(answering.requests.map((request) => request.questions[0])).toMatchObject([
+    { id: "code", signIn: { purpose: "verification_code" } },
+    { id: "email", signIn: { purpose: "other" } },
+    { id: "email", signIn: { purpose: "corrected_username" } },
+  ]);
 });
 
 it("asks a security answer with the page's own question, again after a blank answer, and never keeps it", async () => {
@@ -151,6 +168,7 @@ it("asks a security answer with the page's own question, again after a blank ans
         type: "secret",
         secretKind: "private_text",
         prompt: "example.com asks this security question: What was the name of your first pet?",
+        signIn: { purpose: "other" },
       },
     ],
     [
@@ -159,6 +177,7 @@ it("asks a security answer with the page's own question, again after a blank ans
         type: "secret",
         secretKind: "private_text",
         prompt: "example.com asks this security question: What was the name of your first pet?",
+        signIn: { purpose: "other" },
       },
     ],
   ]);

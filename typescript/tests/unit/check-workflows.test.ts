@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanWorkflowText, scanWorkflows } from "../../../tools/check-workflows.js";
+import {
+  scanWorkflowSteps,
+  scanWorkflowText,
+  scanWorkflows,
+} from "../../../tools/check-workflows.js";
 
 const script = fileURLToPath(new URL("../../../tools/check-workflows.ts", import.meta.url));
 const sha = "0123456789abcdef0123456789abcdef01234567";
@@ -72,6 +76,98 @@ describe("workflow supply-chain check", () => {
     ]);
   });
 
+  it("flags a checkout that leaves its token in .git/config", () => {
+    const workflow = [
+      "steps:",
+      `  - uses: actions/checkout@${sha} # v7.0.1`,
+      `  - uses: actions/checkout@${sha} # v7.0.1`,
+      "    with:",
+      "      persist-credentials: true",
+      `  - uses: actions/checkout@${sha} # v7.0.1`,
+      "    with:",
+      "      fetch-depth: 0",
+      "      persist-credentials: false",
+    ].join("\n");
+    expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([2, 3]);
+  });
+
+  it("flags an unpaired setup-node step or a second try that differs", () => {
+    const step = (name: string, keys: string[], version = "24.22.3"): string[] => [
+      `      - name: ${name}`,
+      ...keys.map((key) => `        ${key}`),
+      `        uses: actions/setup-node@${sha} # v7.0.0`,
+      "        with:",
+      `          node-version: ${version}`,
+    ];
+    const first = ["id: node", "timeout-minutes: 3", "continue-on-error: true"];
+    const second = ["if: steps.node.outcome != 'success'", "timeout-minutes: 3"];
+    const workflow = [
+      "jobs:",
+      "  a:",
+      "    steps:",
+      ...step("Set up Node", first),
+      ...step("Set up Node, second try", second),
+      "  b:",
+      "    steps:",
+      ...step("Set up Node", first),
+      ...step("Set up Node, second try", second, "24.21.0"),
+      ...step("Set up Node", first),
+      ...step("Set up Node, second try", ["if: failure()", "timeout-minutes: 3"]),
+      ...step("Set up Node", []),
+      ...step("Set up Node", first),
+      "      - run: node --version",
+      "  c:",
+      "    steps:",
+      ...step("Set up Node", ["if: inputs.node", ...first]),
+      ...step("Set up Node, second try", second),
+      ...step("Set up Node", ["if: ${{ inputs.node }}", ...first]),
+      ...step("Set up Node, second try", [
+        "if: (inputs.node) && steps.node.outcome != 'success'",
+        "timeout-minutes: 3",
+      ]),
+    ].join("\n");
+    expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
+      29, 42, 46, 46, 53, 70,
+    ]);
+  });
+
+  it("flags a local action with no whole checkout before it that runs whenever it does", () => {
+    const checkout = (keys: string[], inputs: string[] = []): string[] => [
+      `      - uses: actions/checkout@${sha} # v7.0.1`,
+      ...keys.map((key) => `        ${key}`),
+      "        with:",
+      "          persist-credentials: false",
+      ...inputs.map((input) => `          ${input}`),
+    ];
+    const ready = "if: steps.ready.outputs.ok == 'true'";
+    const workflow = [
+      "jobs:",
+      "  a:",
+      "    steps:",
+      "      - uses: ./.github/actions/setup",
+      "  b:",
+      "    steps:",
+      ...checkout([ready]),
+      "      - uses: ./.github/actions/setup",
+      `      - ${ready}`,
+      "        uses: ./.github/actions/setup",
+      "  c:",
+      "    steps:",
+      ...checkout([], ["sparse-checkout: tools"]),
+      "      - uses: ./.github/actions/setup",
+      "  d:",
+      "    steps:",
+      ...checkout([]),
+      "      - if: always()",
+      "        uses: ./.github/actions/setup",
+    ].join("\n");
+    expect(scanWorkflowSteps("w.yml", workflow).map((finding) => finding.line)).toEqual([
+      4, 11, 20,
+    ]);
+    const composite = "runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/setup";
+    expect(scanWorkflowSteps("action.yml", composite)).toEqual([]);
+  });
+
   it("finds nothing in this repository's workflows", () => {
     expect(scanWorkflows(process.cwd())).toEqual([]);
   });
@@ -102,7 +198,13 @@ describe("workflow supply-chain check", () => {
     });
 
     it("passes pinned workflows", () => {
-      const result = run({ ".github/workflows/ci.yml": `steps:\n  - uses: actions/checkout@${sha}\n` });
+      const workflow = [
+        "steps:",
+        `  - uses: actions/checkout@${sha}`,
+        "    with:",
+        "      persist-credentials: false",
+      ].join("\n");
+      const result = run({ ".github/workflows/ci.yml": workflow });
       expect(result.status).toBe(0);
     });
   });

@@ -54,7 +54,10 @@ const refused: readonly (readonly [RegExp, string])[] = [
   [/\bnew(?:Browser)?CDPSession\b/u, "opens a DevTools session"],
   [/\bariaSnapshot\b|\.accessibility\b/u, "reads an accessibility snapshot"],
   [/\bscreenshot\b/u, "takes a screenshot"],
-  [/\.pdf[ \t]*[(;,)\]}]|\.pdf\.(?:call|apply|bind)\b/u, "prints the page"],
+  [
+    /\.pdf[ \t]*[(;,)\]}]|\.pdf\.(?:call|apply|bind)\b|\{[^{}]*\bpdf\b[^{}]*\}\s*=\s*[\w$.]*\bfiles\b|\bfiles\s*:\s*\{[^{}]*\bpdf\b/u,
+    "prints the page",
+  ],
   [
     /\.tracing\b|\b(?:recordVideo|recordHar|routeFromHAR|startTracing|startScreencast|screencast)\b|\.video[ \t]*\(/u,
     "records the page",

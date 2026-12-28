@@ -20,6 +20,7 @@ GITLEAKS=/path/to/gitleaks bash tools/ci-scan.sh secrets
 ```
 
 - Browser tests run the built `dist/`, so build before you run them.
+- `typescript/tests/unit/mint-authoring.test.ts` pins a digest of each skill, workspace file and instruction a minting model reads, in its `__snapshots__/` file. After an intended change to them, or a merge conflict in that file, run `corepack pnpm pins:update`, which writes them again from the rendered text.
 - Tests use synthetic sites and scripted model responses. They need no model key, and no test may call a real model.
 - CI runs gitleaks 8.30.1.
 - CI runs a browser test that fails once more, in a fresh process, and reports one that passes then as flaky. Fix a flaky test at its cause. While a fix is under way, list the test in `typescript/tests/browser/quarantine.json` with `test` (as CI names it, `file › title`), `owner` (a GitHub login) and `issue` (a public issue's URL), and its failures warn instead of failing CI. Remove the entry with the fix. CI fails while an entry names a test that no longer exists.
@@ -45,9 +46,10 @@ GITLEAKS=/path/to/gitleaks bash tools/ci-scan.sh secrets
 - Maintainers merge by hand with a merge commit until a merge queue takes over.
 - A push after a review needs a new independent review.
 - Write the failing test first for a change in behavior.
+- In policy and guidance text, a line that relies on another rule's list, such as its exceptions, names that rule instead of restating the list, so a change to the list reaches every line that relies on it.
 - Add to this package only code the local host runs, or a hook interface another host implements.
 - Keep `#N` style references out of commit messages, where N is a number. The content scan rejects them. Link a public issue by its full URL.
 - Public text stays generic. Keep customer data, credentials, incidents, internal hostnames and internal references out of code, tests, commit messages and pull request text.
-- Workflows name the exact code they run: each action at a full commit SHA with its version in a comment, each container image at an `@sha256:` digest, and no download piped into a shell. `pnpm test` runs `tools/check-workflows.ts`, which checks this, and Dependabot moves the action pins weekly.
+- Workflows name the exact code they run: each action at a full commit SHA with its version in a comment, each container image at an `@sha256:` digest, and no download piped into a shell. `pnpm test` runs `tools/check-workflows.ts`, which checks this, and Dependabot moves the action pins weekly. The same check requires `persist-credentials: false` on every checkout, and requires each `actions/setup-node` step to set its own `timeout-minutes` and come as a first try with `continue-on-error: true` and a second try that runs only if the first didn't succeed and the first's own `if:`, if any, holds, the two differing only in `name`, `id`, `if` and `continue-on-error`, as `check.yml` explains. A step that uses a local `./` action must come after a checkout in its job that isn't sparse and runs whenever the step does.
 - Third-party code keeps its own license. Put its license and notice under `third-party/`, as `third-party/codex/` does for the Guardian policy, and ship them with the package.
 - Contributions are accepted under the MIT License.

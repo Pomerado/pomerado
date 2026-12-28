@@ -256,6 +256,11 @@
       "import": "./dist/typescript/src/guardian/openai.js",
       "default": "./dist/typescript/src/guardian/openai.js"
     },
+    "./core/guardian/owner-named-origins": {
+      "types": "./dist/typescript/src/guardian/owner-named-origins.d.ts",
+      "import": "./dist/typescript/src/guardian/owner-named-origins.js",
+      "default": "./dist/typescript/src/guardian/owner-named-origins.js"
+    },
     "./core/guardian/publication": {
       "types": "./dist/typescript/src/guardian/publication.d.ts",
       "import": "./dist/typescript/src/guardian/publication.js",
@@ -1057,13 +1062,14 @@
     "mcp": "node dist/typescript/src/standalone/mcp-cli.js",
     "test": "node tools/check-host-protocol.ts && node tools/check-workflows.ts && vitest run",
     "test:browser": "playwright test",
+    "pins:update": "node -e \"require('node:fs').rmSync('typescript/tests/unit/__snapshots__/mint-authoring.test.ts.snap', { force: true })\" && vitest run typescript/tests/unit/mint-authoring.test.ts --update",
     "prepack": "corepack pnpm build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
     "css-select": "7.0.0",
     "domhandler": "6.0.1",
-    "domutils": "4.0.2",
+    "domutils": "4.1.2",
     "htmlparser2": "12.0.0",
     "openai": "7.23.0",
     "oxc-parser": "0.152.0",

@@ -270,6 +270,8 @@ describe("payment frame origins", () => {
     [stripeFrame, true],
     ["https://web.squarecdn.com/1.0/card.html", true],
     ["https://checkout.pci.shopifyinc.com/build/0000000/number-ltr.html", true],
+    ["https://hpc.freedompay.com/api/v1.5/controls/payment", true],
+    ["https://hpc.uat.freedompay.com/api/v1.5/controls/payment", false],
     ["https://m.stripe.network/inner.html", false],
     ["https://pay.google.com/gp/p/ui/pay", false],
     ["https://evil.js.stripe.com/v3/elements.html", false],
@@ -661,7 +663,11 @@ describe("a card-fill step the host fills from a payment method", () => {
   // host can let its build end on it; the page code reads which are left only then.
   it("refuses a card form that requires fields the step names none of, before review, naming them", async () => {
     const { filledBy, fillVia } = hostFill();
-    const inspected = (answer: object) => ({ ...answer, requiredLeft: ["Company name", "Tax ID"] });
+    const box = (words: string) => ({ words, autocomplete: null, selector: null });
+    const inspected = (answer: object) => ({
+      ...answer,
+      requiredLeft: [box("Company name"), box("Tax ID")],
+    });
     const checked = run({ step: slotStep, fillVia, inspected, unfillableCheck: true });
     const result = await checked.outcome;
     expect(result).toMatchObject({
@@ -702,6 +708,20 @@ describe("a card-fill step the host fills from a payment method", () => {
     expect(filledBy[0]?.total).toEqual(total);
     expect(filledBy[0]?.step).toEqual({ fields: slotStep().fields });
     expect(filledBy[0]?.inspection.page).toBe(reviews[0]?.page);
+  });
+
+  // A step that types only a saved card's code names that card as the page shows it, for the
+  // host's review to check against the payment method; a saved card beside other fields fills nothing.
+  it("hands the host's review the saved card a code-only step names, and refuses one beside other fields", async () => {
+    const savedCard = { brand: "Visa", last4: "1002" };
+    const codeStep = () => ({ fields: [{ selector: "#payment-cvcInput", slot: "card_cvc" as const }], total, savedCard });
+    const code = run({ step: codeStep, fillVia: hostFill().fillVia });
+    expect((await code.outcome).status).toBe("filled");
+    expect(code.reviews.map((review) => review.step)).toEqual([codeStep()]);
+    const { filledBy, fillVia } = hostFill();
+    const beside = run({ step: () => ({ ...slotStep(), savedCard }), fillVia });
+    expect((await beside.outcome).status).toBe("refused");
+    expect([beside.reviews, filledBy]).toEqual([[], []]);
   });
 
   it("hands the host a pop-up step with the pop-up page it inspected", async () => {

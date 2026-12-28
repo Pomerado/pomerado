@@ -228,6 +228,12 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
     /** That screen as a recorded screen a library of states can keep (`recordedCodeScreen`). */
     unrecordedCodeStep: undefined as AutofillRecipeStep | undefined,
     /**
+     * That screen's code went in a field with no submit, and the fill saw the page send none
+     * (`runFoundCodeScreen`): the screen showing again may hold a code its page never took, so it
+     * refuses no code.
+     */
+    unrecordedCodeUnseen: false,
+    /**
      * The code box on a recorded emailed link's screen that this replay is answering, by its page
      * and field (`codeScreenOf`): the recording says the site emails, so it never takes the host
      * generator's code, and with no code given the link is asked for instead.

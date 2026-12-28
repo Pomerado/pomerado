@@ -163,6 +163,17 @@ On an off-site place nobody named, Guardian allows navigation and read-only disc
 the task, but escalates a write there or sending the caller's input or answers there. Credentials
 are still typed only where the host allows them.
 
+An `http:` address is not encrypted. Prefer the page's `https:` version where the site has one, and
+never open an `http:` address on the site's own domain in a signed-in session. The caller's
+personal, tax or account details go only to a public `http:` address, and only after a yes to a
+`confirm` question that names the exact origin as `URL.origin` writes it, its port included and an
+international name in its `xn--` form, and no other address, preferably as "http://forms.example.com
+is not encrypted, so others could read what is sent to it. Send your details there anyway?". One yes
+is enough, even when the request doesn't name the address: work there from this build, with no
+`mint_update` to change its site and no new build. The tool asks the same declared `confirm` once a
+run before it first sends them, and stops on a no. Never send a sign-in value, a login's username
+included, or a card there.
+
 Read-only exploration can inspect the retained page, enter non-secret search terms and
 try transient filters before the requested input appears in the URL or a selected option.
 Do not reload merely because Guardian's host context lacks `currentPage`; the site check
@@ -282,7 +293,8 @@ whose answers come back to you while this attempt continues, when:
    business input do not name or clearly imply: never guess it or take the site's preselected
    default, ask before clicking it;
 5. a supplied value is incompatible with what the site offers: ask to revise it or stop, as
-   the key rules say;
+   the key rules say; or the page marks a field as required and nothing supplies its value: ask
+   for the value, never recommending it be left blank;
 6. how the tool should use an input that tailors the answer is genuinely ambiguous, such as
    whether a postal code sets the store or only finds nearby ones: ask the design question
    `input_use_<input>` (.agents/core/SKILL.md, "Inputs that tailor the answer"); an input whose
@@ -306,7 +318,9 @@ whose answers come back to you while this attempt continues, when:
 
 When the owner decides only whether to go on as asked or stop, prefer a `confirm` question whose
 no stops the build over a stop option in a `choice` question, so you can end it as
-`owner_declined` on their no.
+`owner_ended` on their no.
+
+When an answer must be one of the site's own choices, list them in the question.
 
 When Guardian refuses a step until the owner confirms it, such as a sign-in screen's control that
 signs out another device or session, ask with a `confirm` question whose prompt says plainly what
@@ -428,7 +442,10 @@ confirms a change to the task, call `mint_update` with it: changed input values,
 options; a requirement, constraint or prerequisite added, dropped or revised (a check before
 the action the site does not offer); the purpose; a read becoming a write, or a write build that has
 sent no write becoming a read; the target site; or the login. Ask with `request_input` first unless the request already settles the change, then
-name the answered questions in `confirmedBy`. The caller's pick of an option you wrote confirms
+name the answered questions in `confirmedBy`. Propose moving this build to another site with `mint_update` before
+asking about it, so a move the host can't make is refused first. Keep the example in step with the tool's inputs:
+when the tool drops or renames an input, send that input change in the same update, `null`
+removing the old one. The caller's pick of an option you wrote confirms
 what that option says, and so do their own words. Guardian reviews the update and the host
 applies it; after `updated`, every later step and the published tool follow the effective
 task. A dropped prerequisite no longer blocks the build or publication, and the tool does not
@@ -670,7 +687,8 @@ existing authorization and review check. An absent field does not promise availa
 When the site still offers the requested action but seems to require something the request rules
 out, prefer asking the caller with `request_input` over ending the build, unless the request also
 rules out asking. Prefer asking the same way before reporting that a site has no guest checkout
-when that rests on a notice or on a label you did not find.
+when that rests on a notice or on a label you did not find, and whether to go ahead or stop when
+the site can't show or meet a condition in the request before the step it guards.
 
 Some tasks cannot be built as asked however well you work. End those with `report_blocked`,
 never with final text, which the host treats as unfinished work:
@@ -694,7 +712,7 @@ never with final text, which the host treats as unfinished work:
   a store that is closed or a menu offered only as a preorder. When the site offers an
   alternative that works now, such as a preorder or a later time, you can use it, asking the
   caller first when it changes what they asked for. Otherwise set `temporary`, and `availableAt`
-  when the site says when it takes the request again.
+  when the site says when it takes the request again or how long to wait.
 - `site_unavailable`: the site is temporarily down for the failing input: its own pages show a
   maintenance or outage page, or fail with a 5xx answer from its own service, while the tool's
   code and the caller's input are unchanged. A 5xx answer only to the request your tool made is
@@ -804,6 +822,7 @@ could still fix.
 Read .agents/publication/SKILL.md before your first `finish_build`: it says what publication
 checks, what to settle first, which private values never go into published files and how to
 act on each rejection. Go through its edge cases before every `finish_build`.
+Also look over the results your example and tests returned, and make sure they make sense.
 Publication requires a completed read example, or the write session step that read its
 confirmation (or read back the saved state; for a write declared unverifiable, the step that
 committed).

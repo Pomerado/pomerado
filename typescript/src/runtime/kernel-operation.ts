@@ -31,8 +31,14 @@ import {
 } from "./files.js";
 import type { SignInRejectionMarker } from "./sign-in-rejection.js";
 import type { ListHost } from "./list-host.js";
-import { ScriptCardFillAnswer, ScriptCardFillRequest } from "./script-card-fill.js";
 import {
+  ScriptCardApprovalAnswer,
+  ScriptCardApprovalRequest,
+  ScriptCardFillAnswer,
+  ScriptCardFillRequest,
+} from "./script-card-fill.js";
+import {
+  closestRefusal,
   CredentialsRejected,
   OperationFailure,
   operationErrors,
@@ -122,6 +128,12 @@ export type ScriptAskOne<Questions extends ScriptQuestionDeclarations> = <
   question?: AskSpecOf<Questions[Id]>,
 ) => Promise<ScriptAnswerOf<Questions[Id]>>;
 
+/** A spending cap: a decimal amount and its currency code. */
+interface SpendingCap {
+  readonly amount: string;
+  readonly currency: string;
+}
+
 export interface KernelOperationContext<
   Input,
   Questions extends ScriptQuestionDeclarations = ScriptQuestionDeclarations,
@@ -152,14 +164,14 @@ export interface KernelOperationContext<
    * returns what it showed, without awaiting the action that raised it:
    *
    *     const shown = new Promise((resolve) => page.once("dialog", (dialog) => {
-   *       globalThis.dialog = dialog;
+   *       page.heldDialog = dialog;
    *       resolve({ type: dialog.type(), message: dialog.message(), url: page.url() });
    *     }));
    *     void page.click("#delete").catch(() => {});
    *     return await shown;
    *
    * The script passes that with its step name, and the next call applies the choice with
-   * `await globalThis.dialog.accept(promptText)` or `await globalThis.dialog.dismiss()`.
+   * `await page.heldDialog.accept(promptText)` or `await page.heldDialog.dismiss()`.
    */
   readonly decideDialog: (report: DialogReport) => Promise<DialogChoice>;
   /**
@@ -206,12 +218,45 @@ export interface KernelOperationContext<
    * processor's origin. It clicks nothing: submit the payment in the same step's calls right
    * after it, under the write's commit rules. It returns `outcome: "filled"` with each field's
    * part and status, and throws `OperationFailure`, with no value in it, when it filled nothing
-   * or not every field.
+   * or not every field. After a purchase confirm whose order named the card `site_saved_code`,
+   * name only card_cvc, with `savedCard`, the saved card's last four and any brand as the page
+   * shows them: the host types that card's security code from the payment method only when the saved
+   * card is that payment method.
    */
   readonly fillCard: (step: ScriptCardFillRequest) => Promise<{
     readonly outcome: "filled";
     readonly fields: readonly { readonly slot: string; readonly status: string }[];
   }>;
+  /**
+   * Gets the cardholder's approval of the payment a later `fillCard` makes, before the step that
+   * starts the site's timed hold, such as choosing a slot whose checkout holds a table for a few
+   * minutes, on a host that fills the card from a payment method. Pass the total that `fillCard`
+   * will pass, the amount due now the page shows before that step (0 for a card the site only
+   * holds), right after the caller's yes to the purchase's final confirm with that total. The host
+   * asks the cardholder now, and clicks and types nothing. Then choose the slot, read the
+   * checkout, and call `fillCard` with the same total and press pay, in the same step: a fill on
+   * this site with that total uses the approval without asking again while it lasts, 30 minutes,
+   * also after the hold lapsed and the same slot was chosen again. It returns `{ approved: true }`,
+   * or `{ approved: false, asksAtFill: true }` when the host approved nothing ahead, such as for a
+   * card it can approve only at the fill: go on the same way, since the fill then gets any approval
+   * the card needs, asking the cardholder there. It throws
+   * `OperationFailure`, with nothing charged, when the cardholder declined or let the approval
+   * lapse, or the host refused the total.
+   */
+  readonly approveCard: (
+    request: ScriptCardApprovalRequest,
+  ) => Promise<{ readonly approved: true } | { readonly approved: false; readonly asksAtFill: true }>;
+  /**
+   * True when the host fills the card from a payment method but this run has none: its
+   * `approveCard` and `fillCard` then stop the run with nothing charged, and the host tells the
+   * caller what to send. False on any other run, and on a host that fills no payment method.
+   */
+  readonly noPaymentMethod: boolean;
+  /**
+   * The most the run may spend, as its caller set it, on a host that holds a paying run's purchase
+   * to it; undefined otherwise. Read-only.
+   */
+  readonly spendingCap: SpendingCap | undefined;
   /**
    * One runtime-written call that waits up to 30 s for Kernel's solver to clear a bot challenge,
    * polling `ready`, a code body that returns true once the page is usable. It throws
@@ -295,9 +340,9 @@ export interface KernelOperationContext<
   /**
    * The run's files: `place` puts a caller's file into a file input on the site, `collect` captures
    * a download the page starts, `collectAll` every download a trigger starts, `fetch` a file at an
-   * address the page can read and `screenshot` a picture of the page. The bytes stay with the host.
-   * A run without the host's file service, such as an offline run, throws `OperationFailure` on
-   * each.
+   * address the page can read, `screenshot` a picture of the page and `pdf` the page as a PDF. The
+   * bytes stay with the host. A run without the host's file service, such as an offline run, throws
+   * `OperationFailure` on each.
    */
   readonly files: ScriptFiles;
   readonly errors: typeof operationErrors;
@@ -317,14 +362,19 @@ export interface KernelOperation<Input, EncodedInput, Output, EncodedOutput> {
 
 const WaitResult = Schema.Struct({ cleared: Schema.Boolean, waitedMs: Schema.Number });
 
-/** The solver wait as one call on Kernel's page, polling the script's own readiness check. */
+/**
+ * The solver wait as one call on Kernel's page, polling the script's own readiness check. A host
+ * may hold a call's page actions back, as one does while it loads the site's start page first; the
+ * errors of held actions carry `Symbol.for("pomerado.callHeld")`, and the wait ends on one at once
+ * rather than checking again until its limit, so the host can answer the call held.
+ */
 const waitPastChallengeCode = (ready: string, limitMs: number) =>
   `const started = Date.now();
 const ready = async () => {
 ${ready}
 };
 while (true) {
-  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch {}
+  try { if (await ready()) return { cleared: true, waitedMs: Date.now() - started }; } catch (error) { if (error?.[Symbol.for("pomerado.callHeld")] === true) throw error; }
   if (Date.now() - started >= ${limitMs}) return { cleared: false, waitedMs: Date.now() - started };
   await new Promise((resolve) => setTimeout(resolve, 250));
 }`;
@@ -470,6 +520,21 @@ interface ScriptBrowser {
    * answers behind the handles into the named fields, or says why not, with no value in either.
    */
   readonly cardFill?: (request: ScriptCardFillRequest) => Promise<ScriptCardFillAnswer>;
+  /**
+   * The host's card approval ahead of a fill, bound only by a host that fills a payment method and
+   * can ask its cardholder before the checkout shows: it asks the cardholder to approve the total
+   * now, or says why not, with no value in either.
+   */
+  readonly cardApproval?: (
+    request: ScriptCardApprovalRequest,
+  ) => Promise<ScriptCardApprovalAnswer>;
+  /**
+   * Set by a host that fills a payment method when this run has none, whose `cardApproval` and
+   * `cardFill` then stop the run: the script reads it as `noPaymentMethod`, before a site's hold.
+   */
+  readonly noPaymentMethod?: boolean;
+  /** Set by a host that holds a paying run's purchase to a cap: the script's `spendingCap`. */
+  readonly spendingCap?: SpendingCap;
   /** Hosted HTTP authoring diagnostics; native browser scripts use the portable errors. */
   readonly scriptError?: (error: unknown, dispatch: Dispatch) => OperationFailure;
   /** The host's file service for this run, bound only when the host moves files. */
@@ -527,6 +592,20 @@ const fileFailure = (error: unknown, afterCalls = false) => {
 };
 
 /**
+ * A failed screenshot or PDF of the page, as the script's failure: one over the caps is the host's
+ * limit, as a download's is, named for `what` it was; it sent nothing.
+ */
+const pageFileFailure = (error: unknown, what: string) => {
+  const overCap = error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
+  return overCap === undefined
+    ? fileFailure(error)
+    : new OperationFailure(overCap.replace("downloaded file", what), {
+        cause: error,
+        dispatch: "not_sent",
+      });
+};
+
+/**
  * A failed take of a trigger's downloads, by `files.collect` or `files.collectAll`: a download
  * over the host's caps fails with the cap's own wording, which a build's host reads as its file
  * cap; any other refusal as `fileFailure` after the trigger's calls.
@@ -543,16 +622,25 @@ const collectFailure = (error: unknown) => {
  * (once more with cookies for the page's own site only, if that request failed), and, when the site
  * answers a file, hands its bytes to the browser as a download named for the file, which the armed
  * capture takes as it takes any other. A non-2xx answer, or a web page sent without `attachment`,
- * is no file. Pasted into the page, so it refers to nothing outside its own body.
+ * is no file. No answer at all (`unreachable`) is told apart from an answer whose bytes stopped
+ * coming (`cut_off`) or did not all come in time (`timed_out`). Past `maxBytes` it reads no more
+ * and hands on what came, which the capture refuses over the host's cap as it refuses any download
+ * that size. Pasted into the page, so it refers to nothing outside its own body.
  */
 async function fetchFileInPage(request: {
   readonly url: string;
   readonly timeoutMs: number;
   readonly extensions: Readonly<Record<string, string>>;
+  readonly maxBytes?: number;
 }): Promise<
   | { readonly started: true }
-  | { readonly failed: "unreachable" | "page" }
-  | { readonly failed: "status"; readonly status: number }
+  | { readonly failed: "unreachable" | "page" | "cut_off" | "timed_out" }
+  | {
+      readonly failed: "status";
+      readonly status: number;
+      readonly contentType: string;
+      readonly bytes: number;
+    }
 > {
   const signal = AbortSignal.timeout(request.timeoutMs);
   let response: Response;
@@ -568,7 +656,15 @@ async function fetchFileInPage(request: {
       return { failed: "unreachable" };
     }
   }
-  if (!response.ok) return { failed: "status", status: response.status };
+  if (!response.ok) {
+    const length = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+    return {
+      failed: "status",
+      status: response.status,
+      contentType: response.headers.get("content-type") ?? "",
+      bytes: Number.isSafeInteger(length) && length >= 0 ? length : 0,
+    };
+  }
   const type = (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   const disposition = response.headers.get("content-disposition") ?? "";
   if ((type === "text/html" || type === "application/xhtml+xml") && !/^\s*attachment/iu.test(disposition))
@@ -592,12 +688,22 @@ async function fetchFileInPage(request: {
   if (name === "") name = "download";
   const extension = request.extensions[type];
   if (!name.includes(".") && extension !== undefined) name = `${name}.${extension}`;
-  let blob: Blob;
+  const reader = response.body?.getReader();
+  const chunks: BlobPart[] = [];
+  let size = 0;
   try {
-    blob = await response.blob();
+    for (let read = await reader?.read(); read?.done === false; read = await reader?.read()) {
+      chunks.push(read.value);
+      size += read.value.byteLength;
+      if (typeof request.maxBytes === "number" && size > request.maxBytes) {
+        reader?.cancel().catch(() => undefined);
+        break;
+      }
+    }
   } catch {
-    return { failed: "unreachable" };
+    return { failed: signal.aborted ? "timed_out" : "cut_off" };
   }
+  const blob = new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -611,8 +717,13 @@ async function fetchFileInPage(request: {
 
 const FetchedInPage = Schema.Union(
   Schema.Struct({ started: Schema.Literal(true) }),
-  Schema.Struct({ failed: Schema.Literal("unreachable", "page") }),
-  Schema.Struct({ failed: Schema.Literal("status"), status: Schema.Number }),
+  Schema.Struct({ failed: Schema.Literal("unreachable", "page", "cut_off", "timed_out") }),
+  Schema.Struct({
+    failed: Schema.Literal("status"),
+    status: Schema.Number,
+    contentType: Schema.String,
+    bytes: Schema.Number,
+  }),
 );
 
 /** What a caller's script reads when `files.fetch` took no file from the address. */
@@ -620,6 +731,8 @@ const fetchFailureMessages = {
   unreachable:
     "files.fetch could not read the address from the page: it did not answer in time, or it is on another site that does not share it with this page",
   page: "files.fetch got a web page, not a file, from the address; it is usually a sign-in or error page",
+  cut_off: "files.fetch got an answer from the address, but the file's transfer was cut off before it finished",
+  timed_out: "files.fetch got an answer from the address, but the file did not finish arriving in time",
 } as const;
 
 /**
@@ -760,7 +873,12 @@ const scriptFiles = (
       } catch (error) {
         throw fileFailure(error);
       }
-      const request = { url: address.href, timeoutMs, extensions: typeExtensions };
+      const request = {
+        url: address.href,
+        timeoutMs,
+        extensions: typeExtensions,
+        maxBytes: files.fileBytes,
+      };
       const ended = () => Effect.runPromise(Effect.ignore(files.collect({ slot, timeoutMs: 0 })));
       let fetched: typeof FetchedInPage.Type;
       try {
@@ -784,7 +902,24 @@ const scriptFiles = (
           fetched.failed === "status"
             ? `files.fetch got HTTP ${fetched.status} from the address, not a file`
             : fetchFailureMessages[fetched.failed],
-          { dispatch: "unknown" },
+          {
+            dispatch: "unknown",
+            // The site's 403 to the file carries its answer as `readText`'s does, with the
+            // transport `files.fetch`, so a host can tell the site refused this file even
+            // when a script wraps the failure.
+            ...(fetched.failed === "status" && fetched.status === 403
+              ? {
+                  http: {
+                    class: "destination_status",
+                    request: { method: "GET", url: address.href },
+                    status: fetched.status,
+                    contentType: fetched.contentType,
+                    transport: "files.fetch",
+                    bytes: fetched.bytes,
+                  },
+                }
+              : {}),
+          },
         );
       }
       try {
@@ -817,15 +952,26 @@ const scriptFiles = (
           }),
         );
       } catch (error) {
-        // A picture over the caps is the host's limit, as a download's is; it sent nothing.
-        const overCap =
-          error instanceof FileRefused ? downloadCapFailures[error.reason] : undefined;
-        if (overCap !== undefined)
-          throw new OperationFailure(overCap.replace("downloaded file", "screenshot"), {
-            cause: error,
-            dispatch: "not_sent",
-          });
-        throw fileFailure(error);
+        throw pageFileFailure(error, "screenshot");
+      }
+    },
+    pdf: async (pdfOptions) => {
+      const files = channel();
+      if (files.pdf === undefined)
+        throw new OperationFailure("This run's host saves no PDFs of the page", {
+          dispatch: "not_sent",
+        });
+      try {
+        return await settle(
+          files.pdf({
+            timeoutMs: Math.min(
+              pdfOptions?.timeoutMs ?? downloadWaitMs,
+              Math.max(0, options.deadline.remainingMs()),
+            ),
+          }),
+        );
+      } catch (error) {
+        throw pageFileFailure(error, "PDF of the page");
       }
     },
   };
@@ -848,7 +994,7 @@ const scriptFillCard =
     });
     if (Either.isLeft(request))
       throw new OperationFailure(
-        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total",
+        "fillCard takes one to five fields, each its own selector and a card handle ask returned, each handle once; or fields that each name their own selector and a card slot, each slot once, at least one a part of the card besides the billing details, with the checkout's total, and savedCard only beside the card_cvc slot alone",
         { dispatch: "not_sent" },
       );
     const resume = options.deadline.suspend();
@@ -860,6 +1006,42 @@ const scriptFillCard =
       if (typed && options.journal !== undefined) Effect.runSync(options.journal.enteringDispatch);
       if (answer.outcome === "filled") return { outcome: answer.outcome, fields: answer.fields };
       throw new OperationFailure(answer.message, { dispatch: typed ? "unknown" : "not_sent" });
+    } finally {
+      resume();
+    }
+  };
+
+/** What `approveCard` answers when the host approved nothing ahead, so its fill gets any approval. */
+const asksAtFill = () => ({ approved: false, asksAtFill: true }) as const;
+
+/**
+ * The context's `approveCard` over the host's card approval. A host without one, or an offline
+ * run, approves nothing ahead, so the fill gets any approval the card needs, as before (offline,
+ * `fillCard` fails as not sent); a refusal charged nothing.
+ */
+const scriptApproveCard =
+  (
+    options: ScriptBrowser & { readonly deadline: Deadline },
+  ): KernelOperationContext<unknown>["approveCard"] =>
+  async (step) => {
+    const request = Schema.decodeUnknownEither(ScriptCardApprovalRequest)(step, {
+      onExcessProperty: "error",
+    });
+    if (Either.isLeft(request))
+      throw new OperationFailure(
+        "approveCard takes the total its fillCard will pass, as { total: { amount, currency } }",
+        { dispatch: "not_sent" },
+      );
+    const cardApproval = options.cardApproval;
+    if (cardApproval === undefined || options.offline === true) return asksAtFill();
+    const resume = options.deadline.suspend();
+    try {
+      const answer = Schema.decodeUnknownSync(ScriptCardApprovalAnswer)(
+        await cardApproval(request.right),
+      );
+      if (answer.outcome === "refused")
+        throw new OperationFailure(answer.message, { dispatch: "not_sent" });
+      return answer.outcome === "approved" ? { approved: true } : asksAtFill();
     } finally {
       resume();
     }
@@ -942,6 +1124,15 @@ const makeKernelOperationContext = <Input>(
     askOne: scriptAskOne(ask),
     handOff: scriptHandOff(ask, options.questions),
     fillCard: scriptFillCard(options),
+    approveCard: scriptApproveCard(options),
+    noPaymentMethod: options.noPaymentMethod === true,
+    spendingCap:
+      options.spendingCap === undefined
+        ? undefined
+        : Object.freeze({
+            amount: options.spendingCap.amount,
+            currency: options.spendingCap.currency,
+          }),
     files: scriptFiles(options),
     waitPastChallenge: async ({ ready }) => {
       // The SDK accepts only a whole-millisecond request timeout.
@@ -981,35 +1172,89 @@ export const isKernelOperation = (
  * timed out only waiting for the page load it started counts as done once the main frame next
  * commits, within the navigation budget from the click and before the call's own limit. Only a
  * commit after the timeout counts, so a URL the click's own handler changed in place doesn't. A
- * page that doesn't commit by then leaves the click's own timeout, as before. Every other click
- * is Playwright's own, and a `page` that isn't Playwright's is left as it is. Each wrapper holds
- * Playwright's own click, which the next call wraps instead of a wrapper a call left behind. It is
- * one line, so the call's code keeps its line numbers.
+ * page that doesn't commit by then leaves the click's own timeout, as before. A click, not a
+ * trial, that timed out because another element took the pointer at its last look, its target
+ * found, visible, enabled and stable, tries again a second at a time while a whole try fits in the
+ * next 10 s and before the call's own limit, and while that cover keeps changing or the page keeps
+ * sending or answering requests: it stops once the same cover has held for
+ * `timeoutDefaults.unchanged` with no request in flight. Playwright blocks a press its target
+ * doesn't get, so trying again never clicks twice. A click still covered then ends with its first
+ * timeout, which names the cover; one that fails otherwise ends with its own error. Every other
+ * click is Playwright's own, with no wait added, and a `page` that isn't Playwright's is left as it
+ * is. Each wrapper holds Playwright's own click, which the next call wraps instead of a wrapper a
+ * call left behind. It is one line, so the call's code keeps its line numbers.
  */
 const clickNavigationWait = String.raw`(until) => {
   if (typeof page === "undefined" || typeof page?.mainFrame !== "function" || typeof page.locator !== "function") return () => {};
   const own = Symbol.for("pomerado.clickNavigation.original");
+  const coveredBy = (error) => [...String(error.message).matchAll(/-\s+(?:element is |(.+) intercepts pointer events)/gu)].at(-1)?.[1];
   const wrap = (prototype) => {
     const click = prototype.click?.[own] ?? prototype.click;
     const waited = async function (...args) {
       const tab = typeof this.mainFrame === "function" ? this : this.page();
-      const startedAt = Date.now();
+      const at = tab === this ? 1 : 0;
+      const pending = new Set();
+      let changedAt;
+      const sent = (request) => {
+        pending.add(request);
+        changedAt = Date.now();
+      };
+      const done = (request) => {
+        pending.delete(request);
+        changedAt = Date.now();
+      };
+      let tries = args;
+      let timedOut;
+      let cover;
+      let ends;
       try {
-        return await click.apply(this, args);
-      } catch (error) {
-        if (error?.name !== "TimeoutError" || !/-\s+click action done[^\n]*\n[^\n]*-\s+waiting for scheduled navigations to finish[^\n]*\s*$/u.test(String(error.message))) throw error;
-        let seen;
-        let timer;
-        const committed = await new Promise((resolve) => {
-          seen = (frame) => {
-            if (frame === tab.mainFrame()) resolve(true);
-          };
-          tab.on("framenavigated", seen);
-          timer = setTimeout(resolve, Math.min(startedAt + ${timeoutDefaults.navigation}, until) - Date.now(), false);
-        });
-        tab.off("framenavigated", seen);
-        clearTimeout(timer);
-        if (!committed) throw error;
+        while (true) {
+          const startedAt = Date.now();
+          try {
+            return await click.apply(this, tries);
+          } catch (error) {
+            if (error?.name !== "TimeoutError") throw error;
+            if (/-\s+click action done[^\n]*\n[^\n]*-\s+waiting for scheduled navigations to finish[^\n]*\s*$/u.test(String(error.message))) {
+              let seen;
+              let timer;
+              const committed = await new Promise((resolve) => {
+                seen = (frame) => {
+                  if (frame === tab.mainFrame()) resolve(true);
+                };
+                tab.on("framenavigated", seen);
+                timer = setTimeout(resolve, Math.min(startedAt + ${timeoutDefaults.navigation}, until) - Date.now(), false);
+              });
+              tab.off("framenavigated", seen);
+              clearTimeout(timer);
+              if (committed) return;
+              throw error;
+            }
+            const hit = coveredBy(error);
+            if (hit === undefined || args[at]?.trial === true) throw error;
+            if (timedOut === undefined) {
+              timedOut = error;
+              changedAt = Date.now();
+              ends = Math.min(changedAt + 10000, until);
+              tab.on("request", sent);
+              tab.on("requestfinished", done);
+              tab.on("requestfailed", done);
+            } else if (hit !== cover) changedAt = Date.now();
+            cover = hit;
+            const left = ends - Date.now();
+            if (left < 1000 || (pending.size === 0 && Date.now() - changedAt >= ${timeoutDefaults.unchanged})) {
+              timedOut.message = String(timedOut.message).replace(/^[^\n]*/u, (line) => line + " Covered by " + cover + ".");
+              throw timedOut;
+            }
+            tries = [...args];
+            tries[at] = { ...args[at], timeout: 1000 };
+          }
+        }
+      } finally {
+        if (timedOut !== undefined) {
+          tab.off("request", sent);
+          tab.off("requestfinished", done);
+          tab.off("requestfailed", done);
+        }
       }
     };
     waited[own] = click;
@@ -1263,6 +1508,8 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
             calls += 1;
             return afterSignIn(() => context.fillCard(step));
           },
+          // An approval reads the page's address, so it waits for a sign-in under way too.
+          approveCard: (request) => afterSignIn(() => context.approveCard(request)),
           // Placing a file is a browser call: it waits for a sign-in under way and counts as one.
           files: {
             ...context.files,
@@ -1278,7 +1525,7 @@ export const runKernelScript = <Input, EncodedInput, Output, EncodedOutput>(
         return output;
       },
       catch: (error) => {
-        const failure = scriptFailure(error, browser.scriptError);
+        const failure = scriptFailure(closestRefusal(error, input), browser.scriptError);
         return failure instanceof OperationFailure &&
           actionTimeout !== undefined &&
           failure.message === actionTimeout.slice(0, 4096)

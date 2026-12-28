@@ -64,12 +64,15 @@ Publication refuses a tool for any of these:
 
 - **Schemas.** The input schema accepts exactly what the code accepts, every input and output
   field has its own description, every output field is typed and each constraint has a JSON
-  Schema form (core skill, the input schema). A read's schemas come from current source, so
-  fix one there and call again with the same `executionId`; a required output field its example
-  did not return is refused (`contract_output_mismatch`). Values the request needs are required
+  Schema form (core skill, the input schema). Fix a read's schema in source, run the example
+  again and call with that new `executionId`; a required output field its example did not
+  return is refused (`contract_output_mismatch`). Values the request needs are required
   and non-null: never loosen one. Only a record whose own page shows no such value may return
   null, together with a field saying why; a description never excuses a nullable needed value,
-  and Guardian refuses a schema that makes one optional or nullable. The one write exception: when
+  and Guardian refuses a schema that makes one optional or nullable. A list's item is the
+  exception: its fields a site might not show, other than its identity, are nullable, and
+  Guardian refuses one that isn't, or a throw that fails the whole list over one item (core
+  skill, list items). The one write exception: when
   the commit's own response or page shows the write went through, and a later read-back of that
   same record shows it cancelled, refunded or deleted, a value that read-back can no longer show
   may be optional, and the field's description says so. No output is a constant
@@ -132,7 +135,8 @@ Publication refuses a tool for any of these:
   and its signed-in cases, and gets the same host record of the
   cases it ran signed in; the review judges a failing case but never a gap. A write reports its
   one run, the act session, and lists what that run did not exercise as untested without testing
-  it; the review judges that run alone.
+  it; the review judges that run alone. `leftOut` lists each part of the request the tool leaves
+  out, with why.
 - **Errors.** A thrown message states the cause the code observed, such as a status or a missing
   element, never a guessed one.
 - **Edge cases.** Review misses these most often, so check each before every `finish_build`; the
@@ -141,7 +145,8 @@ Publication refuses a tool for any of these:
     evidence on the same page contradicts it for the same inputs: then it throws `OperationFailure`
     naming what that evidence shows ("Wrong failure");
   - a value one record lacks returns null where its field may be null, never a throw, unless it
-    is a needed value the page shows ("Wrong failure");
+    is a needed value the page shows outside a list's items ("Wrong failure"); a list item whose
+    field can't be read stays with it null ("List item read");
   - every applied filter or option is read back from the page as the value the site applied,
     such as the chosen option's label, never `true` ("Applied without readback");
   - a value chosen in a typeahead, combobox, dropdown, chip input or lookup dialog goes through
@@ -237,7 +242,8 @@ pomerado:section publication.saved-files:end -->.
    <!-- pomerado:section publication.declared-refusal:start
 - a write runs every check that can refuse, such as a limit on its total, before the mark of
      the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output
-     schema declares before its first mark, never in an undeclared output shape;
+     schema declares before its first mark, never in an undeclared output shape; one that takes
+     a price limit returns `over_price_limit` that way;
 pomerado:section publication.declared-refusal:end -->
    - a composed write reproduces the session's flow and returns the confirmation or read-back it
      declares, without committing twice; among its checks, a before-and-after comparison that
@@ -272,7 +278,7 @@ A Guardian denial comes back as `code` `ReviewDenied` with no top-level `reason`
 
 | Where                      | Value                                                                                                                                  | What it means                                                                      | What to do                                                                                                                                                                                                                                                                                   |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reason`                   | `input_feedback`                                                                                                                       | Guardian found `account_specific_enum` or `input_option` findings | Correct the source (make the value free-form or add the option as an input) and call `finish_build` again with the same `executionId`. Never run the write again. After the last round the host publishes privately and flags it                 |
+| `reason`                   | `input_feedback`                                                                                                                       | Guardian found `account_specific_enum` or `input_option` findings | Correct the source (make the value free-form or add the option as an input), then call `finish_build` again with the same `executionId` for a write, or run the example again and call with that new `executionId` for a read. Never run the write again. After the last round the host publishes privately and flags it                 |
 | `reason`                   | `host_owned`                                                                                                                           | Every finding is in a host-owned file                                              | The host ends the attempt as its own failure. Do not edit host files, repeat the action or call `finish_build` again.                                                                                                                                                                        |
 | `reason`                   | `input_feedback_unresolved`                                                                                                            | The feedback rounds are spent                                                      | End the attempt; do not execute again                                                                                                                                                                                                                                                        |<!-- pomerado:section publication.http-rejections -->
 | `reason`                   | `secret_handle`<!-- pomerado:section publication.token-codes -->                                                                  | A published file holds a handle<!-- pomerado:section publication.token-meaning -->                                         | Read the value at run time instead (a declared question<!-- pomerado:section publication.token-source -->), then call again.<!-- pomerado:section publication.token-retest -->                                                                                                                            |

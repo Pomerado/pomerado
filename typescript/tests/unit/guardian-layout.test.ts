@@ -518,7 +518,11 @@ const lastUserText = (request: ModelRequest | undefined) => {
   return texts.at(-1) ?? "";
 };
 /** A review that reads the helper, then the helper changes, then a review scripted by `second`. */
-const afterHelperChange = async (second: readonly ModelResponse["output"][], change = true) => {
+const afterHelperChange = async (
+  second: readonly ModelResponse["output"][],
+  change = true,
+  next: Partial<PendingExecution> = {},
+) => {
   const requests = scripted([[read("helper_1", helperPath)], [allow], ...second]);
   const workspace = files();
   const executed: PendingExecution = {
@@ -540,7 +544,7 @@ const afterHelperChange = async (second: readonly ModelResponse["output"][], cha
   await Effect.runPromise(guardian.review(executed, reader));
   if (change) workspace.set(helperPath, "export const hours = (day) => `changed-hours-${day}`;");
   const reviewed = await Effect.runPromise(
-    guardian.review({ ...executed, screenedInput: '{"day":2}' }, reader),
+    guardian.review({ ...executed, screenedInput: '{"day":2}', ...next }, reader),
   );
   return { requests, reviewed };
 };
@@ -554,6 +558,17 @@ it("lists an executed source that changed since Guardian read it, with its diff 
   const diff = (review.changedSources as { diff: string }[])[0]?.diff;
   expect(diff).toContain("-export const hours = () => 'synthetic-hours';");
   expect(diff).toContain("+export const hours = (day) => `changed-hours-${day}`;");
+  expect(review).not.toHaveProperty("unchangedSources");
+});
+
+// A host that runs a tool's published revision under the same paths as the working copy Guardian
+// read got that revision's text as a diff from the working copy, an edit run backwards.
+it("compares another revision's files with no earlier read, so neither shows as an edit of the other", async () => {
+  const { requests } = await afterHelperChange([[read("helper_2", helperPath)], [allow]], true, {
+    otherRevision: true,
+  });
+  const review = reviewRequest(requests[2]).trusted_review as Record<string, unknown>;
+  expect(review).not.toHaveProperty("changedSources");
   expect(review).not.toHaveProperty("unchangedSources");
 });
 

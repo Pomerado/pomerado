@@ -25,7 +25,9 @@ filters", "More" or "Show all" button (core skill, the input schema). Make every
 control that narrows, orders or configures the results an optional input wired to its control,
 such as cabin class (economy or first) on a flight search, even one the request never names and
 whether or not you ask about it, since callers of the tool can set it; ask about one only as
-`AGENTS.md` ("Try hard, then ask") allows, and left unset it keeps the page's default. Leave out
+`AGENTS.md` ("Try hard, then ask") allows, and left unset it keeps the page's default. A filter
+the site turns on by default is such a control too: an optional input defaulting to the site's
+setting, never a setting the tool fixes on its own. Leave out
 only controls unrelated to the purpose, which change neither which results come back nor their
 order, such as a layout or language switch. A safety default (core skill, "Safety defaults") is not
 an input either, and the tool turns it off. Nor is a filter, sort or location the request, the caller or
@@ -34,8 +36,10 @@ work. The published tool does not repeat it: on each run it opens only the group
 inputs use (see "Apply and read back").
 
 - Take each input's choices from the site. When it offers the same choices for every query, the
-  enum lists all of them as the page shows them. When they depend on the query, such as sizes or
-  brands, take a string and match it against the choices this search's page shows.
+  enum lists all of them as the page shows them. When they depend on the query but always come
+  from one set the site defines that you can read whole, the enum lists that set and the run
+  still matches the value against this search's page. Otherwise, such as for sizes or brands,
+  take a string and match it against the choices this search's page offers.
 - Filters and sort are choices: set them as "Configure, then read" in the core skill says, and
   read the results last. Match a caller's value against the choices the group offers on this
   search's page as "Choices the site offers" in the caller-input skill says. A broader choice
@@ -43,11 +47,14 @@ inputs use (see "Apply and read back").
   site gives, saying so in the description. A control the site has but the tool could not find,
   open or operate makes it throw `OperationFailure`.
 - A price or other numeric range is a number, never a label to match: a slider's labels and
-  steps often change with the result set. Set the nearest step inside the caller's bound (down
-  for a maximum, up for a minimum), the range's end for a value outside it, read the applied
-  bound back and return it beside the results (core skill, "Configure, then read"). Use the
-  range's end only when it keeps every result inside the caller's bound, and otherwise return no
-  results and say why.
+  steps often change with the result set. Set the caller's exact number wherever the site takes
+  one, even only in the URL or data request it uses for the range. Where it takes only steps, set
+  the nearest step past the caller's bound (up for a maximum, down for a minimum, or none when no
+  step lies past it) and drop the rows past the caller's number, with `total_results` null since
+  the site's count includes them; only where the rows don't show that number, set the nearest
+  step inside the bound instead, or return no results and say why when none is. Read the applied
+  bound back (core skill, "Configure, then read") and return the bound the results meet beside
+  them; when it is narrower than the caller's, return both and say the results are a subset.
   For a range slider, prefer setting its value in one move and waiting once for the results, not
   after each step.
 - A filter group the page disables for this result set, such as a price filter when only one
@@ -62,7 +69,7 @@ inputs use (see "Apply and read back").
 
 On every run, set each input the site has a control for through that control, or through the URL
 or data request the site itself uses for it when the control is unreliable (testing skill), never
-by filtering the returned rows, then read it back from the site's committed state: the
+by filtering the returned rows except for a number range, as "Find the filters" says, then read it back from the site's committed state: the
 applied-filter chips, the selected sort, an option the site shows selected, or the results header.
 A URL naming the input does not show it applied. When a filter did not apply, the tool throws
 `InputNotApplied` naming it (caller-input skill), so the run fails; it never returns
@@ -111,8 +118,8 @@ without a click that a caller
 could reasonably use to choose among results, with full displayed values, and a maker or provider
 line in its own field. Return only the site's results for these inputs, with
 related or recommended items, the filters the site offers and each card's whole text only as
-`include` sections (core skill, optional sections). When only some cards show a fact, its field
-is nullable and null exactly on the cards that don't. A list of records whose fields are
+`include` sections (core skill, optional sections). Each field of a result other than its identity
+is nullable (core skill, list items). A list of records whose fields are
 user-defined, such as a CRM's or a table app's, follows the records skill for its output
 instead: a small default keyed by field name, with every other field through its inputs. Read
 the results once the rows you return
@@ -135,7 +142,10 @@ page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search
 that applied every input and got the site's no-results message returns an empty list, never an
-error, unless other evidence on the same page contradicts it. The site's own error page or error
+error, unless other evidence on the same page contradicts it. A caller's place or name the site
+didn't recognize is not that: look it up through the site's suggestions as the core skill's input
+schema says, returning the option it used, or refuse with its suggestions as `available`, never
+an empty list that doesn't say why. The site's own error page or error
 banner, or an error status or error body from any data
 request the page depends on, is a failure: throw `OperationFailure` naming what the site showed,
 never an empty list or a success built from it. When such a reply is itself the site's

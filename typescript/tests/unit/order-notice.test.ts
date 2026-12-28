@@ -100,6 +100,51 @@ describe("an order's notice", () => {
   });
 });
 
+describe("an order's preselected and unticked options", () => {
+  const lamp = {
+    currency: "USD",
+    items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+    total: "12.00",
+  };
+
+  // A long item name fills its own 200 characters, so the options the page served get sentences
+  // of their own, never a place inside the item's name.
+  it("names them in their own sentences after the order line, outside the item name's cap", () => {
+    const title = "x".repeat(200);
+    expect(
+      orderNotice(
+        decoded({
+          ...lamp,
+          items: [{ name: title, quantity: 1, price: "12.00" }],
+          selected: ["Synthetic one-year plan", 'Gift "receipt"'],
+          unticked: ["Share my details with a synthetic partner"],
+          shipping: "0.00",
+        }),
+      ),
+    ).toBe(
+      `Order: 1 × "${title}" at 12.00 USD each. Selected on the page: "Synthetic one-year plan"; "Gift \\"receipt\\"". Unticked before ordering: "Share my details with a synthetic partner". Shipping: 0.00 USD. Total: 12.00 USD.`,
+    );
+    expect(orderNotice(decoded({ ...lamp, unticked: ["Save this card"] }))).toBe(
+      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Unticked before ordering: "Save this card". Total: 12.00 USD.',
+    );
+    expect(orderNotice(decoded({ ...lamp, selected: [], unticked: [] }))).toBe(
+      'Order: 1 × "Synthetic lamp" at 12.00 USD each. Total: 12.00 USD.',
+    );
+  });
+
+  it("take up to ten labels each, each one line of up to 200 characters", () => {
+    const labels = (count: number) => Array.from({ length: count }, (_, at) => `Synthetic box ${at}`);
+    for (const field of ["selected", "unticked"]) {
+      expect(refused({ ...lamp, [field]: labels(10) })).toBe(false);
+      expect(refused({ ...lamp, [field]: labels(11) })).toBe(true);
+      expect(refused({ ...lamp, [field]: ["x".repeat(200)] })).toBe(false);
+      expect(refused({ ...lamp, [field]: ["x".repeat(201)] })).toBe(true);
+      expect(refused({ ...lamp, [field]: [" "] })).toBe(true);
+      expect(refused({ ...lamp, [field]: "Synthetic box" })).toBe(true);
+    }
+  });
+});
+
 describe("an order's card", () => {
   const table = {
     currency: "USD",
@@ -115,6 +160,9 @@ describe("an order's card", () => {
     );
     expect(orderNotice(decoded({ ...table, card: "host_filled" }))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: the payment card you gave for this run.',
+    );
+    expect(orderNotice(decoded({ ...table, card: "site_saved_code" }))).toBe(
+      'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD. Card: a card saved on your account on this site, with its security code typed from the payment card you gave for this run.',
     );
     expect(orderNotice(decoded(table))).toBe(
       'Order: 1 × "Synthetic table for 2" at 0 USD each. Total: 0 USD.',
@@ -192,8 +240,8 @@ describe("an order's facts", () => {
     expect(refused(order({ quantity: 1.5, unit: "l", price: "1.00" }))).toBe(true);
   });
 
-  it("take a price each, a line total or both, never neither", () => {
-    expect(refused(order({ quantity: 1 }))).toBe(true);
+  it("take a price each, a line total, both or neither", () => {
+    expect(refused(order({ quantity: 1 }))).toBe(false);
     expect(refused(order({ quantity: 1, lineTotal: "1.0000" }))).toBe(true);
     expect(refused(order({ quantity: 1, lineTotal: "1.00" }))).toBe(false);
     expect(refused(order({ quantity: 1, price: "1.00", lineTotal: "1.00" }))).toBe(false);
@@ -230,6 +278,29 @@ describe("a script's purchase confirm", () => {
     );
     return { result, request: sent[0] };
   };
+
+  // A name read from a page's markup or embedded data can still spell characters as references.
+  it("reads character references in each line as their characters before it shortens one", () => {
+    const long = `${"x".repeat(190)}cr&egrave;me`;
+    const { result, request } = asked({
+      currency: "EUR",
+      items: [
+        { name: "L&#39;eau &amp; Cr&Egrave;ME br&ucirc;l&eacute;e", quantity: 1, price: "4.76" },
+        { name: long, quantity: 1, price: "1.00" },
+      ],
+      fees: [{ name: "Fran&ccedil;ais &oelig;uf fee", amount: "0.50" }],
+      total: "6.26",
+    });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(request.order?.items.map((item) => item.name)).toEqual([
+      "L'eau & CrÈME brûlée",
+      `${"x".repeat(190)}crème`,
+    ]);
+    expect(request.order?.fees?.[0]?.name).toBe("Français œuf fee");
+    expect(request.notice).toContain(`1 × "L'eau & CrÈME brûlée" at 4.76 EUR each`);
+    expect(asksAsDeclared(request, declared)).toBe(true);
+  });
 
   it("puts each fee's name on one line and shortens a long one, as it does an item's", () => {
     const { result, request } = asked({
@@ -295,9 +366,9 @@ describe("a script's purchase confirm", () => {
     // One shipment reads, and is sent, as a delivery of the earlier shape.
     const one = asked({ ...lamp, delivery: [shipments[0]] }).request;
     expect(one?.order).toEqual(asked({ ...lamp, delivery: shipments[0] }).request?.order);
-    // A refused shipment is named by its place in the list.
-    const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).result;
-    expect(Either.isLeft(zip) && zip.left.message).toContain("order.delivery[4].to must be");
+    // A shipment left with nothing once its city and state with a digit is left out is dropped.
+    const zip = asked({ ...lamp, delivery: [...shipments, { to: "Exampleton, CA 90001" }] }).request;
+    expect(zip?.order).toEqual(request.order);
   });
 
   it("refuses a notice that labels one line's total and leaves another's unlabeled", () => {
@@ -326,7 +397,57 @@ describe("a script's purchase confirm", () => {
     if (request?.order === undefined) throw new Error("the order was not asked");
     expect(Object.keys(request.order)).toEqual(["currency", "items", "total"]);
     expect(asked({ ...request.order, noFinalTotal: false }).request?.order).toEqual(request.order);
+    // An existing order shown for context is told to the host that publishes the tool, not sent.
+    expect(asked({ ...request.order, existing: true }).request).toEqual(
+      expect.objectContaining({ order: request.order, notice: request.notice }),
+    );
     expect(request.notice).toBe('Order: 3 × "Synthetic shake" at 4.99 USD each. Total: 14.97 USD.');
+  });
+
+  it("puts each preselected or unticked label on one line, shortens a long one and leaves out an empty list", () => {
+    const lamp = {
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+      total: "12.00",
+    };
+    const { result, request } = asked({
+      ...lamp,
+      selected: ["  Synthetic\n one-year plan "],
+      unticked: ["x".repeat(300)],
+    });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(request.order?.selected).toEqual(["Synthetic one-year plan"]);
+    expect(request.order?.unticked).toEqual([`${"x".repeat(199)}…`]);
+    expect(request.notice).toBe(
+      `Order: 1 × "Synthetic lamp" at 12.00 USD each. Selected on the page: "Synthetic one-year plan". Unticked before ordering: "${"x".repeat(199)}…". Total: 12.00 USD.`,
+    );
+    expect(asksAsDeclared(request, declared)).toBe(true);
+    // The notice without them is the script's text, not the host's.
+    const without = 'Order: 1 × "Synthetic lamp" at 12.00 USD each. Total: 12.00 USD.';
+    expect(asksAsDeclared({ ...request, notice: without }, declared)).toBe(false);
+    // A host that predates them refuses the keys, so empty lists are left out.
+    const empty = asked({ ...lamp, selected: [], unticked: [] }).request;
+    expect(empty?.order && Object.keys(empty.order)).toEqual(["currency", "items", "total"]);
+    expect(empty?.notice).toBe(without);
+    const blank = asked({ ...lamp, unticked: [" "] }).result;
+    expect(Either.isLeft(blank) && blank.left.message).toContain("order.unticked[0]");
+  });
+
+  // More preselected options than an order lists never fail the confirm: the first are named.
+  it("keeps the first ten preselected or unticked labels of more", () => {
+    const lamp = {
+      currency: "USD",
+      items: [{ name: "Synthetic lamp", quantity: 1, price: "12.00" }],
+      total: "12.00",
+    };
+    const labels = Array.from({ length: 12 }, (_, at) => `Synthetic box ${at}`);
+    const { result, request } = asked({ ...lamp, selected: labels, unticked: labels });
+    expect(result).toEqual(Either.right({ confirm_order: { confirmed: true } }));
+    expect(request?.order?.selected).toEqual(labels.slice(0, 10));
+    expect(request?.order?.unticked).toEqual(labels.slice(0, 10));
+    if (request === undefined) throw new Error("the order was not asked");
+    expect(asksAsDeclared(request, declared)).toBe(true);
   });
 
   // A page that shows each item's price but no final total before the purchase click still asks
@@ -370,7 +491,7 @@ describe("a script's purchase confirm", () => {
     const other = asked({ ...table, card: "host_filled" }).request;
     if (other === undefined) throw new Error("the order was not asked");
     expect(asksAsDeclared({ ...other, notice }, declared)).toBe(false);
-    // Only the two sources are cards an order names.
+    // Only the listed sources are cards an order names.
     const wallet = asked({ ...table, card: "wallet" }).result;
     expect(Either.isLeft(wallet) && wallet.left.code).toBe("InvalidOptions");
     expect(Either.isLeft(wallet) && wallet.left.message).toContain("order.card");

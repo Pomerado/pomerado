@@ -4,9 +4,10 @@
  * A checkout often keeps its card fields in a frame its payment processor serves, so the card
  * never touches the site's own page. The host types a card answer only into a field on the site
  * itself or into a field whose own frame is on one of `paymentFrameOrigins`, on a page whose top
- * document is on the site. Each entry is an exact origin a processor documents for its card
- * fields, a `*` in one standing for exactly one DNS label; nothing else counts, not another
- * subdomain and not another scheme or port.
+ * document is on the site. Each entry is an exact origin a processor serves its card fields from,
+ * as its own documentation shows or, where it publishes none, its own checkout or script does, a
+ * `*` in one standing for exactly one DNS label; nothing else counts, not another subdomain and not
+ * another scheme or port.
  */
 
 /**
@@ -49,6 +50,34 @@ export const billingSlots: readonly BillingSlot[] = [
 export const isBillingSlot = (slot: string | undefined): slot is BillingSlot =>
   slot !== undefined && (billingSlots as readonly string[]).includes(slot);
 
+const autocompleteSlots = new Map<string, BillingSlot>([
+  ["postal-code", "billing_postal_code"],
+  ["cc-name", "cardholder_name"],
+  ["cc-given-name", "cardholder_given_name"],
+  ["cc-family-name", "cardholder_family_name"],
+  ["address-line1", "billing_address_line1"],
+  ["address-line2", "billing_address_line2"],
+  ["address-level2", "billing_city"],
+  ["address-level1", "billing_region"],
+  ["country", "billing_country"],
+  ["country-name", "billing_country_name"],
+  ["email", "billing_email"],
+  ["tel", "billing_phone"],
+  ["tel-national", "billing_phone"],
+]);
+
+/**
+ * The billing detail a card form's box takes, by the field name its `autocomplete` ends with; none
+ * for a shipping box or any other.
+ */
+export const billingSlotOf = (box: { readonly autocomplete: string | null }) => {
+  const tokens = (box.autocomplete ?? "").toLowerCase().split(/\s+/u).filter(Boolean);
+  const field = tokens.filter((token) => token !== "webauthn").at(-1);
+  return tokens.includes("shipping") || field === undefined
+    ? undefined
+    : autocompleteSlots.get(field);
+};
+
 /**
  * The parts of a payment card a checkout asks for, and the payer's billing details beside them.
  * The card's number, whole expiry and security code and the billing postal code are each a secret
@@ -78,7 +107,8 @@ export const isCardSlot = (slot: string | undefined): slot is CardSlot =>
 
 /**
  * The exact frame origins of the major payment processors' card fields. Adding one needs the
- * processor's own documentation of that origin for its card fields.
+ * processor's own documentation of that origin for its card fields or, where it publishes none,
+ * its own checkout or script, with the entry's comment saying which.
  */
 export const paymentFrameOrigins: readonly string[] = [
   // Stripe: Stripe.js Elements and the Payment Element (docs.stripe.com/security/guide, frame-src).
@@ -102,6 +132,13 @@ export const paymentFrameOrigins: readonly string[] = [
   // Cybersource: Microform Integration v2, its production host (Security Recommendations, frame-src):
   // https://developer.cybersource.com/docs/cybs/en-us/digital-accept-flex/developer/all/rest/digital-accept-flex/microform-integ-v2/microform-integ-next-steps/security-recommendations-v2.html
   "https://flex.cybersource.com",
+  // Spreedly: the iFrame payment form's number and CVV frames, on the host its script loads from
+  // and sets as their src (developer.spreedly.com, iFrame payment form; iframe-v1.min.js).
+  "https://core.spreedly.com",
+  // FreedomPay: Hosted Payment Controls; its HPC script accepts messages only from this origin. No
+  // public FreedomPay doc names it, and it was not seen as a frame: on the one checkout seen, the
+  // card frame opened only after its final submit.
+  "https://hpc.freedompay.com",
 ];
 
 /**

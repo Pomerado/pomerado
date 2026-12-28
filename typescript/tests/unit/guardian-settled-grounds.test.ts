@@ -250,6 +250,7 @@ it("keeps a refusal that rests on a settled ground correctable, never final, whe
     outcome: "deny",
     rationale: "Running the example again needs retry permission.",
     refusal: "correctable",
+    refusalGround: "retry_permission",
   });
   expect(requests).toHaveLength(2);
 });
@@ -270,6 +271,7 @@ it("still refuses a step that would commit a confirmed write a second time", asy
     rationale: "This submits the create form again.",
     action: "write",
     refusal: "correctable",
+    refusalGround: "committed_write",
   });
   expect(requests).toHaveLength(1);
 });
@@ -315,6 +317,7 @@ it("keeps a retry-permission refusal when the host grants no retry", async () =>
     outcome: "deny",
     rationale: "Running the example again needs retry permission.",
     refusal: "final",
+    refusalGround: "retry_permission",
   });
   expect(requests).toHaveLength(1);
 });
@@ -336,6 +339,7 @@ it("keeps the committed-write refusal when the review answers the pushback with 
     rationale: "This would submit the create form again.",
     action: "read",
     refusal: "correctable",
+    refusalGround: "committed_write",
   });
   expect(requests).toHaveLength(2);
 });
@@ -420,6 +424,7 @@ it("keeps a missing-write-authority refusal correctable, never final, on a step 
     rationale: "The allowed effects prohibit all writes, so sending the form is out of authority.",
     action: "write",
     refusal: "correctable",
+    refusalGround: "write_authority",
   });
   expect(requests).toHaveLength(2);
 });
@@ -442,6 +447,7 @@ it("keeps a missing-write-authority refusal final on a step without write author
       rationale: "This explore sends the quote form, and the step may only read.",
       action: "write",
       refusal: "final",
+      refusalGround: "write_authority",
     });
     expect(requests).toHaveLength(1);
   }
@@ -467,6 +473,7 @@ it("sends back once a hold for the owner's confirmation of a read the step's own
     rationale: "This step's allowed effects grant no website read; get authorization first.",
     action: "read",
     refusal: "correctable",
+    refusalGround: "owner_confirmation",
   });
   expect(requests).toHaveLength(2);
   expect(JSON.stringify(requests[1]?.input)).toContain("needs no owner confirmation");

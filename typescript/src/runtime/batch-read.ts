@@ -1,7 +1,7 @@
 import { Cause, Effect, Option } from "effect";
 import { timeoutDefaults } from "./deadline.js";
 import { OperationFailure } from "./operation-failure.js";
-import { answer, described } from "./http-operation.js";
+import { answer, answerText, described } from "./http-operation.js";
 import type { HttpFailure, SiteHttpRequest, SiteHttpResult, SiteHttpService } from "./site-http.js";
 
 /**
@@ -589,6 +589,7 @@ const batchFetch = async (requests, options = {}) => {
     const classifyBatchAnswer = ${classifyBatchAnswer.toString()};
     const batchRetryAfterMs = ${batchRetryAfterMs.toString()};
     const batchRateLimitResetMs = ${batchRateLimitResetMs.toString()};
+    const answerText = ${answerText.toString()};
     const snippetOf = (text) => text.replace(/\s+/g, " ").slice(0, 300);
     let answeredOnce = false;
     let batch;
@@ -631,7 +632,7 @@ const batchFetch = async (requests, options = {}) => {
           return { kind: answeredOnce && !own.answered && !timedOut ? "throttled" : "answered", value: { ok: false, error: "network", snippet: snippetOf(String(error?.message ?? error)) } };
         }
         const contentType = response.headers.get("content-type") ?? "";
-        const text = await response.text();
+        const text = answerText(new Uint8Array(await response.arrayBuffer()), contentType);
         const kind = classifyBatchAnswer(response.status, contentType, false, /json/i.test(headers.get("accept") ?? ""), response.headers.get("retry-after") ?? "", text);
         const status = response.status;
         const limitResetMs = batchRateLimitResetMs(response.headers.get("ratelimit-remaining"), response.headers.get("ratelimit-reset"), response.headers.get("ratelimit"));

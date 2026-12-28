@@ -138,7 +138,9 @@ Open the cart through the site's own cart link in its header or menu, and on to 
 when that link opens a preview panel, never a cart address written into the code: a site can serve more than one cart page, and only its own link opens the
 one the account uses. Return a notice the cart shows about the cart or a line, such as a quantity
 it adjusted, in the site's own words. Return whether each line is one-time or recurring where
-the page shows it.
+the page shows it. Return each threshold the cart shows, such as a store's order minimum, as its
+own entry with what it gates, the amount, how much more the cart needs and whether it blocks
+checkout.
 Read the cart's lines before the write, in the session and in the composed script; never
 assume the cart starts empty, except as the last paragraph of this section says. Afterwards,
 confirm the add or quantity change from the site's reply to the request that made it, as the
@@ -177,6 +179,10 @@ rather than working around it to pay.
 When the purchase click or its wait fails or shows no outcome, the account's order list or
 receipt can still settle it: an order found there as new, by the writes skill's read-back rules,
 was placed, so call `verified()` and return its details.
+When the site confirms the order but its receipt can't be read, call `verified()` and return
+`orderPlacedReceiptUnreadable` from `pomerado/runtime`, with `OrderPlacedReceiptUnreadable` a
+branch of the output's top-level union, rather than throwing: it tells the caller the order went
+through.
 
 An account can hold several carts at once, such as one per store or a separate section for some
 items, each with its own lines and totals, and a page may show one at a time. Find the cart the
@@ -195,9 +201,16 @@ that cart in `available` the same way.
 In a tool that places the order, when the page shows no cart control and no empty-cart label,
 take the cart as empty. Then read back every line of the checkout's order summary with the other
 reads before the card fill, or before pressing pay when there is none, and confirm it holds only
-the requested items, each at its requested options and quantity; when it holds anything else,
-return the writes skill's refusal for a site's no, naming the site's state, before the order's
-commit mark.
+the requested items, each at its requested options and quantity. A marketplace's order summary
+can list a different item ID for the same product than its cart did, so never match the summary
+to the cart by item ID alone. When exactly one requested line is missing from the summary and
+exactly one summary line holds an ID the cart lacks, take that summary line as the missing line
+only when its name and quantity match the missing line's and no other cart line the
+order buys; then ask the caller whether to continue or stop before the final confirm, and name the
+summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else,
+a second changed ID, a requested ID at another quantity or a match that isn't unique included,
+return the writes skill's refusal for a site's no, naming the site's state and listing each
+summary line as read, by its item ID, quantity and name, before the order's commit mark.
 
 ## Several carts on one account
 
@@ -250,7 +263,8 @@ where the host fills a card and the site takes a typed one, the host's card; on 
 only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
 box the page pre-ticks to save a card and read it back unticked, never asking about it. Take a
 saved address or payment method the caller names as the caller-input skill says, asking rather
-than refusing when it matches none or several. Read every saved address the page lists,
+than refusing when it matches none or several, each option labeled with everything the page shows
+for its entry so no two read alike. Read every saved address the page lists,
 opening a list it collapses behind a control, and when checkout opens on its address step with
 none selected, choose there the same way, never adding or editing an address to do so. Choose it
 for this order only, never adding or
@@ -287,12 +301,22 @@ site's message about it among the answers of the add's wait as a refusal.
 A purchase, through a cart's checkout or a product page's own buy button, that takes a limit of
 the caller's, such as a maximum total, reads the final total, or the amount below when the page
 shows none, and compares it before the order's commit mark, and
-refuses with `InvalidInput`, `field` that input and `kind: "over_price_limit"`, giving the total
-and the limit (the caller-input skill). Run each refusal of the caller's own input as soon as the
-page shows what it needs, before any check of the page's state that fails the run. Check only the
-options the tool sets or the caller asked for; read any other preselected option, except a
-membership, subscription, trial or safety default the tool turns off, as page state and name it in
-the confirm, rather than failing. Check the caller's limit against the amount the order charges
+returns the refusal its output schema declares, `reason: "over_price_limit"`, giving the total
+and the limit, before its first commit mark, or after only setting steps (`write.settings`),
+rather than throwing it (the caller-input and writes skills). The context's `spendingCap`, when
+set, is such a limit: refuse so as soon as the items the page shows total more than its `amount`
+in its `currency`, giving that subtotal. Run each refusal of the
+caller's own input as soon as the page shows what it needs, before any check of the page's
+state that fails the run. Check only the
+options the tool sets or the caller asked for, never every checked box, and never fail or refuse
+because the page served one ticked. Before the purchase's final confirm, untick with one click
+a free box the page serves ticked whose only effect is beyond the order: unticking it changes no
+item, amount, delivery or payment, and the purchase goes through without it. Name each box
+unticked so in the confirm's `order` as `unticked`, and one that
+won't stay unticked as `selected`, leaving the caller to decide at the confirm. Read
+any other preselected option, a radio or required choice included, except a membership,
+subscription, trial or safety default the tool turns off, as page state and name it in `order` as
+`selected`, rather than failing. Check the caller's limit against the amount the order charges
 after credits, as the page shows it, before the purchase click. When the page shows each item's
 price but no final total before it, check the limit against the goods price, each item's price
 times its quantity, plus every shipping or other charge the page shows for the purchase, leaving
@@ -318,7 +342,8 @@ order or a line already in the cart instead. A product already in the cart can s
 quantity control in place of its add control, so wait for either with `waitForOutcome` (the core
 skill), not for the add control alone. Read that state before the commit mark. A buy control the
 page replaces with one that adds the item to an open order is still the purchase: take it under
-the buy's commit mark, and name in the confirm the order the item joins. When the tool's
+the buy's commit mark, and name in the confirm the order the item joins as that page shows
+it. When the tool's
 inputs cover that change, as its quantity does for a line already in the cart (Quantity, above),
 continue, bringing a line whose quantity control shows in place of its add control to the earlier
 quantity plus the input, or to the input, with that control under the add's commit mark; otherwise

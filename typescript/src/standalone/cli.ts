@@ -172,7 +172,8 @@ const reportText = (result: LocalMintOutcome) =>
       key === "rationale" ||
       key === "advice" ||
       key === "explanation" ||
-      key === "responseRulings"
+      key === "responseRulings" ||
+      key === "ownerQuestion"
         ? undefined
         : value,
     2,

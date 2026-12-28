@@ -405,7 +405,13 @@ it("ends the build blocked with the recommendation when the change is a differen
         ),
         call("execute", example, "after"),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Actually book me a table" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([
+        { task: "Actually book me a table" },
+        { start_over: { confirmed: true } },
+      ]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -440,7 +446,10 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
           "update",
         ),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Use the other vendor" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -451,6 +460,74 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
   });
   expect(updates.applied).toEqual([]);
 });
+
+// A test-only note in an answer ("don't place a real order") read as a new task ended a long
+// write build, and an aside about a return date ended a read build, with nobody asked.
+it.each([
+  ["a no", { start_over: { confirmed: false } }],
+  ["no answer", undefined],
+] as const)(
+  "asks the caller once whether to start over before a new build ends this one, and goes on after %s",
+  async (_case, wire) => {
+    const updates = updateHost(["allow"]);
+    const recommendation = {
+      summary: "The caller now wants the order review, not a purchase.",
+      changes: [{ setting: "purpose", text: "Show the order review." }],
+      confirmedBy: ["task"],
+      recommend: "new_mint",
+      suggestedRequest:
+        "Show the guest checkout's order review and total without placing the order.",
+    };
+    const asked: AgentInputRequest[] = [];
+    const answer = answering([
+      { task: "Use my billing address. Don't place a real order." },
+      wire ?? {},
+    ]);
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", { questions: [{ id: "task", type: "text", prompt: "Where to?" }] }),
+          call("mint_update", recommendation, "first"),
+          call("mint_update", recommendation, "again"),
+        ][index] ?? prose(),
+      {
+        ...updates.overrides,
+        askInput: (request) => {
+          asked.push(request);
+          const unanswered = new MintFailure({
+            code: "Unavailable",
+            noResponse: { possibleCommit: false },
+          });
+          return asked.length === 2 && wire === undefined
+            ? Effect.fail(unanswered)
+            : answer(request);
+        },
+      },
+      { siteOrigin: site },
+    );
+    const outcome = await f.run();
+    expect(asked[1]?.questions).toEqual([
+      {
+        id: "start_over",
+        type: "confirm",
+        prompt:
+          "This build read your answer as a different task: The caller now wants the order review, not a purchase. Start over with a new build, yes or no? Yes ends this build and suggests this request for the new one: Show the guest checkout's order review and total without placing the order. No keeps this build on the task you asked for, with your answer as a note on it.",
+      },
+    ]);
+    const kept = {
+      status: "update_refused",
+      reason: "owner_kept_build",
+      instruction:
+        "The caller didn't say yes to starting over, so nothing changed and this build goes on under the current task. Take their answer as a note on this task, and don't recommend a new build again.",
+    };
+    expect(resultOf(f.requests, "first")).toMatchObject(kept);
+    // Asked once: the same recommendation again is refused before review, asking nobody.
+    expect(resultOf(f.requests, "again")).toMatchObject(kept);
+    expect(asked).toHaveLength(2);
+    expect(updates.reviews).toHaveLength(1);
+    expect(outcome).not.toHaveProperty("blocked");
+  },
+);
 
 // Guardian called the minter's revised requirement a new task, and the host ended the build with
 // that call: the owner was told to start over, with no request to send, for the task they asked for.
@@ -623,7 +700,7 @@ it("asks the minter to shorten a suggested request that screening pushed past th
       ][index] ?? prose(),
     {
       ...updates.overrides,
-      askInput: answering([{ task: "Use the other vendor" }]),
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
       redactCallerText: (text) => text.replaceAll("ACCT-4471", marker),
     },
     { siteOrigin: site },
@@ -979,6 +1056,144 @@ it("refuses a site move when proposed on a host that can't move builds, and show
   expect(updates.applied).toEqual([]);
 });
 
+// A host that moves some builds says why it can't make this move when the minter proposes it, so
+// the caller is never asked to confirm a move the host would refuse, and the build goes on.
+it("refuses a proposed site move the host says it can't make, before anyone is asked", async () => {
+  const updates = updateHost(["allow"]);
+  const asked: AgentInputRequest[] = [];
+  const named: string[] = [];
+  const why = "The browser never landed on that site.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("mint_update", { ...toSister, confirmedBy: [] }, "move")][index] ?? prose(),
+    {
+      ...updates.overrides,
+      siteMoveRefusal: (origin) => {
+        named.push(origin);
+        return why;
+      },
+      askInput: (request) =>
+        Effect.sync(() => {
+          asked.push(request);
+          return {};
+        }),
+    },
+    { siteOrigin: site },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests, "move")).toMatchObject({
+    status: "update_refused",
+    reason: "site_move_refused",
+  });
+  expect(String(resultOf(f.requests, "move")?.["instruction"])).toContain(why);
+  expect(named).toEqual([sister]);
+  expect(asked).toEqual([]);
+  expect(updates.reviews).toEqual([]);
+  expect(outcome.blocked).toBeUndefined();
+});
+
+// The owner said yes to sending a form over http, and the minter took that for a change of site,
+// which the host refused, so the build ended asking for a new one the host would refuse too.
+const httpBuild = async (
+  form: string,
+  overrides: Partial<MintDependencies>,
+  options: {
+    readonly confirmed?: boolean;
+    readonly signIn?: true;
+    readonly refuse?: true;
+    readonly siteOrigin?: string;
+  } = {},
+) => {
+  const updates = updateHost(
+    ["allow", "allow"],
+    options.refuse === undefined
+      ? undefined
+      : () =>
+          Effect.succeed({
+            outcome: "refused" as const,
+            reason: "change_unsupported",
+            notice: "This host can't move the build there.",
+          }),
+  );
+  const toForm = {
+    summary: "Send the form on its own address.",
+    changes: [{ setting: "site", origin: form }],
+    confirmedBy: ["unencrypted"],
+    recommend: "update",
+  };
+  const suggestedRequest = "Build a tool that sends the form.";
+  const prompt = `${form} is not encrypted, so others could read what is sent to it. Send your details there anyway?`;
+  const turns = [
+    ...(options.signIn === undefined
+      ? []
+      : [call("execute", { ...example, purpose: "authenticate", target: "liveBrowser" }, "in")]),
+    call("request_input", { questions: [{ id: "unencrypted", type: "confirm", prompt }] }),
+    call("mint_update", toForm, "move"),
+    call("mint_update", { ...toForm, recommend: "new_mint", suggestedRequest }, "new_build"),
+  ];
+  const f = await fixture(
+    (_request, index) => turns[index] ?? prose(),
+    {
+      ...updates.overrides,
+      ...overrides,
+      askInput: answering([{ unencrypted: { confirmed: options.confirmed ?? true } }]),
+    },
+    { siteOrigin: options.siteOrigin ?? site },
+  );
+  const outcome = await f.run();
+  return { outcome, updates, answer: (id: string) => resultOf(f.requests, id) };
+};
+const httpForm = "http://forms.example.net:8080";
+const cannotMove = { siteMoveUnsupported: true as const };
+
+it("keeps a build on its site for an http address the owner said yes to, once the host can't move it", async () => {
+  const kept = { status: "update_refused", reason: "http_site_named" };
+  const known = await httpBuild(httpForm, cannotMove);
+  expect(known.answer("move")).toMatchObject(kept);
+  expect(known.answer("new_build")).toMatchObject(kept);
+  expect(known.outcome.blocked).toBeUndefined();
+  expect(known.updates.reviews).toEqual([]);
+  // A host that says why it can't move this build there.
+  const barred = await httpBuild(httpForm, { siteMoveRefusal: () => "It never landed there." });
+  expect(barred.answer("move")).toMatchObject(kept);
+  expect(barred.answer("new_build")).toMatchObject(kept);
+  expect(barred.outcome.blocked).toBeUndefined();
+  // A host that says so only by refusing the move itself.
+  const refused = await httpBuild(httpForm, {}, { refuse: true });
+  expect(refused.answer("move")).toMatchObject({ reason: "change_unsupported" });
+  expect(refused.answer("new_build")).toMatchObject(kept);
+  expect(refused.outcome.blocked).toBeUndefined();
+});
+
+it("leaves a move to an http address to a host that can make it, a no and a signed-in site's own", async () => {
+  const moved = await httpBuild(httpForm, {});
+  expect(moved.answer("move")).toMatchObject({ status: "updated" });
+  const declined = await httpBuild(httpForm, cannotMove, { confirmed: false });
+  expect(declined.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+  // The site's own http address is worked on signed out only: a session's cookies could go there.
+  const signingIn: MintDependencies["reviewAndExecute"] = (_input, beforeDispatch) =>
+    (beforeDispatch?.(readAllow) ?? Effect.void).pipe(
+      Effect.as({
+        executionId: "signed_in",
+        status: "completed" as const,
+        effect: "verified" as const,
+        authentication: { state: "authenticated" as const, effect: "verified" as const },
+        observations: {},
+      }),
+    );
+  const ownSite = { siteOrigin: "https://www.example.com" };
+  const own = "http://www.example.com";
+  const signedOut = await httpBuild(own, cannotMove, ownSite);
+  expect(signedOut.answer("move")).toMatchObject({ reason: "http_site_named" });
+  const signedIn = await httpBuild(
+    own,
+    { ...cannotMove, reviewAndExecute: signingIn },
+    { ...ownSite, signIn: true },
+  );
+  expect(signedIn.answer("in")).toBeDefined();
+  expect(signedIn.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+});
+
 // The host refused to switch a signed-in build to the login the owner chose, and Guardian, not
 // told, sent back the new build the minter recommended next as the same task.
 it("shows Guardian the host's refusal of an update when the minter recommends a new build", async () => {
@@ -1000,7 +1215,10 @@ it("shows Guardian the host's refusal of an update when the minter recommends a 
         call("mint_update", toLogin, "update"),
         call("mint_update", { ...toLogin, recommend: "new_mint", suggestedRequest }, "new_build"),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ login: "the other login" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([{ login: "the other login" }, { start_over: { confirmed: true } }]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -1037,7 +1255,10 @@ it("shows Guardian that the host can't switch the build's login", async () => {
     {
       ...updates.overrides,
       loginSwitchUnsupported: true,
-      askInput: answering([{ login: "a new build with the other login" }]),
+      askInput: answering([
+        { login: "a new build with the other login" },
+        { start_over: { confirmed: true } },
+      ]),
     },
     { siteOrigin: site },
   );
@@ -1048,6 +1269,41 @@ it("shows Guardian that the host can't switch the build's login", async () => {
   });
   expect(outcome.blocked).toMatchObject({ reason: "new_mint_recommended", suggestedRequest });
   expect(updates.applied).toEqual([]);
+});
+
+// The same login signing in another way, or the build going on signed out, trades no login, so
+// Guardian doesn't read the host's refusal to switch logins as a reason for a new build.
+it("shows Guardian that the host can't switch the login only for an update to another login", async () => {
+  const updates = updateHost(["allow", "allow"]);
+  const login = (change: "sign_in" | "signed_out", summary: string) => ({
+    summary,
+    changes: [{ setting: "login", change }],
+    confirmedBy: ["how"],
+    recommend: "update",
+  });
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "how", type: "text", prompt: "How should this build sign in?" }],
+        }),
+        call("mint_update", login("sign_in", "Sign the same login in on its username tab."), "tab"),
+        call("mint_update", login("signed_out", "Read the public view signed out."), "out"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      loginSwitchUnsupported: true,
+      askInput: answering([{ how: "the username tab, or the public view" }]),
+    },
+    { siteOrigin: site },
+  );
+  await f.run();
+  expect(updates.reviews.map((review) => review.update.changes)).toEqual([
+    [{ setting: "login", change: "sign_in" }],
+    [{ setting: "login", change: "signed_out" }],
+  ]);
+  for (const review of updates.reviews)
+    expect(review.update).not.toHaveProperty("loginSwitchUnsupported");
 });
 
 it("asks for the caller's confirmation before a change that widens what the build may do", async () => {

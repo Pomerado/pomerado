@@ -19,7 +19,8 @@ import { expectNotCarried, hostKeyboard, hostPage } from "./autofill-host-page.j
 // pressed OK, then More options, where the owner picked a phone call, and typed that code into the
 // four boxes. A run that meets the same notice goes the same way, the owner picking the method
 // again. A run whose text the site did send types that code into the same four boxes and presses
-// nothing else. A run whose call the site couldn't make either asks for no code.
+// nothing else. A run whose call the site couldn't make either asks for no code. A run whose call's
+// code page the site reworded types that code into its boxes all the same.
 
 const site = "https://rides.example.test";
 const code = "4826";
@@ -69,10 +70,11 @@ document.addEventListener("click", async (event) => {
 
 /**
  * The site, with each method a send asked for and each code posted, in order. It can't send a text
- * until `texts` is set, nor make a call once `calls` is unset.
+ * until `texts` is set, nor make a call once `calls` is unset. With `reworded`, its code page for a
+ * call says so in other words.
  */
 const serve = async (page: Page) => {
-  const served = { sends: [] as string[], codes: [] as string[], texts: false, calls: true, signedIn: false };
+  const served = { sends: [] as string[], codes: [] as string[], texts: false, calls: true, reworded: false, signedIn: false };
   await page.route(`${site}/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -88,7 +90,12 @@ const serve = async (page: Page) => {
     }
     await route.fulfill({
       contentType: "text/html",
-      body: path === "/home" && served.signedIn ? '<p id="account">Your rides</p>' : screen,
+      body:
+        path === "/home" && served.signedIn
+          ? '<p id="account">Your rides</p>'
+          : served.reworded
+            ? screen.replace("Enter the 4-digit code sent via phone call", "Type the code we read out on the call")
+            : screen,
     });
   });
   return served;
@@ -110,12 +117,12 @@ const steps: AutofillRecipeStep[] = [
 
 /**
  * Records the sign-in on a site that can't send a text, each screen noted as the page showed it
- * and its step then taken by hand, then replays it from its screens once the site's `texts` and
- * `calls` are set as given, on a browser that hears each of the page's own requests the site
- * answered with an error, a send's marked as its press's own answer as a host that ties the two
- * marks it: the outcome, the questions asked, and the site's sends and codes in the replay.
+ * and its step then taken by hand, then replays it from its screens once the site's `texts`,
+ * `calls` and `reworded` are set as given, on a browser that hears each of the page's own requests
+ * the site answered with an error, a send's marked as its press's own answer as a host that ties
+ * the two marks it: the outcome, the questions asked, and the site's sends and codes in the replay.
  */
-const recordThenSignIn = async (page: Page, texts: boolean, calls = true) => {
+const recordThenSignIn = async (page: Page, texts: boolean, calls = true, reworded = false) => {
   const served = await serve(page);
   const host = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
@@ -136,7 +143,7 @@ const recordThenSignIn = async (page: Page, texts: boolean, calls = true) => {
   if ("missingFingerprint" in observed) throw new Error(`No note at step ${observed.missingFingerprint}`);
   const appended = appendSignInStates(signInStatesOf({}, []), observed);
   if ("refused" in appended) throw new Error(appended.refused);
-  Object.assign(served, { sends: [], codes: [], texts, calls, signedIn: false });
+  Object.assign(served, { sends: [], codes: [], texts, calls, reworded, signedIn: false });
   await page.goto("about:blank");
 
   const asked: string[] = [];
@@ -219,5 +226,14 @@ test("a code page whose call the site couldn't make either ends the sign-in, ask
     asked: ["method: Text message", "method: Email, Phone call"],
     sends: ["sms", "call"],
     codes: [],
+  });
+});
+
+test("a call's code page the site reworded still gets that call's code, by its own boxes and button", async ({ page }) => {
+  expect(await recordThenSignIn(page, false, true, true)).toEqual({
+    ended: { alreadySignedIn: false },
+    asked: ["method: Text message", "method: Email, Phone call", "secret"],
+    sends: ["sms", "call"],
+    codes: [code],
   });
 });

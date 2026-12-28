@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
 import {
   approvalNumberOf,
@@ -15,6 +15,7 @@ import { returnedCredential, type Replay } from "./autofill-replay-session.js";
 import { askOne, type AutofillReplayInput } from "./autofill-replay-steps.js";
 import { type AutofillHooks, screenSubmit } from "./autofill-state.js";
 import type { AutofillLogin } from "./autofill-values.js";
+import type { SignInAsk } from "./input-request.js";
 
 /**
  * The number a device approval's screen shows for the owner to pick, read once from its
@@ -36,6 +37,18 @@ export const approvalNumber = <E>(
   );
 };
 
+/**
+ * A sign-in approval's purpose (`SignInAsk`), with an emailed link's channel; a device's request
+ * may have come by the site's app or a text, so its channel is unknown.
+ */
+export const approvalSignIn = (approval: AutofillApproval | undefined): SignInAsk =>
+  approval === "email_link"
+    ? { purpose: "approve_on_another_device", channel: "email" }
+    : { purpose: "approve_on_another_device" };
+
+/** A push confirm's purpose: the approval the site sent its app, by the push method picked. */
+const pushSignIn: SignInAsk = { purpose: "approve_on_another_device", channel: "app" };
+
 /** A device approval's confirmation, naming the number to pick when its screen showed one. */
 export const withApprovalNumber = (prompt: string, number: string | undefined) =>
   number === undefined ? prompt : `${prompt} If it asks you to choose a number, pick ${number}.`;
@@ -43,20 +56,32 @@ export const withApprovalNumber = (prompt: string, number: string | undefined) =
 /** How often an off-page approval's question looks at the page while it waits for the caller. */
 const approvalLookMs = 2_000;
 
+/** How long the page has to leave an off-page approval's screen once the caller says they approved. */
+const approvalSettleMs = 90_000;
+
 /**
- * An off-page approval's confirmation, for a device's request or an emailed link whose waiting page
- * moves on by itself, which closes on its own (`closesOnItsOwn`): while it is open the page is
- * looked at every `approvalLookMs`, and once `landed` finds the approval landed the question closes
- * and the replay goes on as after the caller's yes. A look that fails, or finds the approval's screen
- * or any other page, waits on, so only the caller's answer or the question's own end ends the wait
- * otherwise, and a no declines. True to go on. A device approval names the number its screen shows
- * (`withApprovalNumber`).
+ * What a look at an off-page approval's page found: the approval landed, its screen still shows, or
+ * anything else, such as a page nobody recorded or one the look couldn't read.
  */
-export const confirmApproval = <E extends YieldableError>(
+export type ApprovalLook = "landed" | "shown" | "other";
+
+/** One look at an approval's page; a look that fails in any way finds `other`. */
+const lookOnce = (look: Effect.Effect<ApprovalLook, unknown>) =>
+  Effect.catchAllCause(look, () => Effect.succeed<ApprovalLook>("other"));
+
+/**
+ * One ask of an off-page approval's confirmation, for a device's request or an emailed link whose
+ * waiting page moves on by itself, which closes on its own (`closesOnItsOwn`): while it is open the
+ * page is looked at every `approvalLookMs`, and once `look` finds the approval landed the question
+ * closes (`landed`). A look that fails, or finds anything else, waits on, so only the caller's
+ * answer (true for a yes) or the question's own end ends it otherwise. A device approval names the
+ * number its screen shows (`withApprovalNumber`).
+ */
+const askApproval = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
   approval: AutofillApproval | undefined,
   number: string | undefined,
-  landed: Effect.Effect<boolean, unknown>,
+  look: Effect.Effect<ApprovalLook, unknown>,
 ) =>
   Effect.raceFirst(
     askOne(input, {
@@ -70,39 +95,121 @@ export const confirmApproval = <E extends YieldableError>(
               number,
             ),
       closesOnItsOwn: true,
+      signIn: approvalSignIn(approval),
     }).pipe(Effect.map((answer) => answer?.type === "confirm" && answer.value.confirmed)),
     Effect.gen(function* () {
       for (;;) {
         yield* Effect.sleep(approvalLookMs);
         // A look that fails in any way, as one the page's navigation cut short, waits on.
-        if (yield* Effect.catchAllCause(landed, () => Effect.succeed(false))) return true;
+        if ((yield* lookOnce(look)) === "landed") return "landed" as const;
       }
     }),
   );
 
 /**
- * Whether a recorded approval landed while its question is open (`confirmApproval`), read without
- * navigating: the page has left the approval's page (`approvalPage`) and shows the signed-in marker
- * (`checkHere`) or the next recorded screen (`next`), on its page with its controls shown. The
- * approval's page, whatever it shows, and any page nobody recorded, such as one saying the request
- * expired, is not.
+ * Whether an off-page approval's screen still shows `approvalSettleMs` after the caller's yes: the
+ * page is looked at at once and every `pollMs`, as the replay looks for a screen, and the wait ends
+ * as soon as a look finds it landed, or anything but the approval's screen, as every yes went on
+ * before, a failed look too. It clicks and sends nothing.
+ */
+const stillShown = (look: Effect.Effect<ApprovalLook, unknown>, pollMs: number) =>
+  Effect.gen(function* () {
+    const until = (yield* Clock.currentTimeMillis) + approvalSettleMs;
+    for (;;) {
+      if ((yield* lookOnce(look)) !== "shown") return false;
+      const now = yield* Clock.currentTimeMillis;
+      if (now >= until) return true;
+      yield* Effect.sleep(Math.min(pollMs, until - now));
+    }
+  });
+
+/**
+ * An approval off the page, confirmed by the caller (`ask`: true for a yes, `landed` once its
+ * question closed on its own). A yes goes on once the page leaves the approval's screen, since a
+ * site may take the approval a while after the caller gives it: a screen still shown
+ * `approvalSettleMs` after the yes (`stillShown`) has the caller asked once more, the same
+ * question, whose own yes waits the same way and then goes on. A no declines. True to go on.
+ */
+const confirmOffPage = <E, R>(
+  ask: Effect.Effect<boolean | "landed", E, R>,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
+) =>
+  Effect.gen(function* () {
+    for (let asks = 0; asks < 2; asks++) {
+      const said = yield* ask;
+      if (said !== true) return said === "landed";
+      if (!(yield* stillShown(look, pollMs))) return true;
+    }
+    return true;
+  });
+
+/**
+ * An off-page approval's confirmation (`askApproval`), which goes on at once when the page shows it
+ * landed while its question is open, and otherwise as `confirmOffPage` says.
+ */
+export const confirmApproval = <E extends YieldableError>(
+  input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
+  approval: AutofillApproval | undefined,
+  number: string | undefined,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
+) => confirmOffPage(askApproval(input, approval, number, look), look, pollMs);
+
+/**
+ * A push the caller picked at a method choice, confirmed with a question that never closes on its
+ * own: a yes waits while the page still shows what the method's press left (`look`), as an
+ * approval's does (`confirmOffPage`). A no declines. True to go on.
+ */
+export const confirmPush = <E extends YieldableError>(
+  input: Pick<AutofillReplayInput<E>, "ask" | "failures" | "site">,
+  look: Effect.Effect<ApprovalLook, unknown>,
+  pollMs: number,
+) =>
+  confirmOffPage(
+    askOne(input, {
+      id: "approved",
+      type: "confirm",
+      prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
+      signIn: pushSignIn,
+    }).pipe(Effect.map((answer) => answer?.type === "confirm" && answer.value.confirmed)),
+    look,
+    pollMs,
+  );
+
+/**
+ * A look at a recorded approval's page (`confirmApproval`), read without navigating: the page shows
+ * the signed-in marker (`checkHere`) or a later recorded screen (`later`), on its page with its
+ * controls shown, which is `landed` once the page has left the approval's page (`approvalPage`).
+ * On the approval's page, which a site may keep for the screens after it, that is `other`, and
+ * anything else is `shown`. Any page nobody recorded, such as one saying the request expired, or one
+ * the look couldn't place, is `other`.
  */
 export const approvalLanded = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
   replay: Replay<E, V, L>,
   approvalPage: string,
-  next: SignInRecipeStep | undefined,
+  later: readonly SignInRecipeStep[],
 ) =>
   Effect.gen(function* () {
     const here = yield* replay.checkHere;
     const { url } = here;
-    if (url === undefined || pageMatches(url, { page: approvalPage })) return false;
-    if (here.signedIn) return true;
-    if (next === undefined || !replay.matchesRecorded(url, next)) return false;
-    const shown = yield* input.hooks.inspect(
-      replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
-    );
-    return !("outcome" in shown);
+    if (url === undefined) return "other" as const;
+    let moved = here.signedIn;
+    for (const next of later) {
+      if (moved) break;
+      moved =
+        replay.matchesRecorded(url, next) &&
+        !(
+          "outcome" in
+          (yield* input.hooks.inspect(
+            replay.resolve({ fields: next.fields, ...screenSubmit(next) }),
+          ))
+        );
+    }
+    if (pageMatches(url, { page: approvalPage }))
+      return moved ? ("other" as const) : ("shown" as const);
+    return moved ? ("landed" as const) : ("other" as const);
   });
 
 /**
@@ -124,6 +231,7 @@ export const openPastedLink = <E extends YieldableError, V extends string, L ext
       type: "secret",
       secretKind: "private_text",
       prompt: pastedLinkPrompt(input.site),
+      signIn: { purpose: "other", channel: "email" },
     });
     if (answer?.type !== "secret") return "approval_declined" as const;
     const link = pastedSignInLink(answer.value, screen);

@@ -38,6 +38,7 @@ import {
   approvalNumber,
   approvalScreen,
   confirmApproval,
+  confirmPush,
   openPastedLink,
 } from "./autofill-replay-approval.js";
 import { settleCarried } from "./autofill-replay-fill.js";
@@ -199,20 +200,6 @@ const screenFor = <E extends YieldableError, V extends string, L extends Autofil
       ...(recorded.popup === undefined ? {} : { popup: recorded.popup }),
     };
   });
-
-/** An approval happens off the page: the caller confirms it, and a "no" stops the replay. */
-const confirmPush = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
-  askOne(input, {
-    id: "approved",
-    type: "confirm",
-    prompt: `Approve the sign-in request ${input.site} sent you, then confirm here.`,
-  }).pipe(
-    Effect.map((approved) =>
-      approved?.type === "confirm" && approved.value.confirmed
-        ? ("continue" as const)
-        : replay.outcome("push_declined"),
-    ),
-  );
 
 /** Wait for a resolved step's screen, and admit it only on the recorded screen's own origin. */
 const awaitRecordedScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
@@ -412,6 +399,7 @@ const handOffScreen = <E extends YieldableError, V extends string, L extends Aut
       type: "browser_handoff",
       prompt: handOffPrompt(input.site),
       show_inputs: [],
+      signIn: { purpose: "other" },
     });
     if (done?.type !== "browser_handoff") return replay.outcome("approval_declined");
     // The page as every recorded screen names it: origin and path.
@@ -507,7 +495,8 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
         input,
         recorded.approval,
         number,
-        approvalLanded(input, replay, inspection.page, later[0]),
+        approvalLanded(input, replay, inspection.page, later),
+        replay.timing.pollMs,
       );
       if (!approved) return replay.outcome("approval_declined");
       replay.state.steps.push({
@@ -569,9 +558,20 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
         return yield* openAnsweredLink(input, replay, answer.returned.inspection);
       if (answer?.said === "refused") return replay.outcome("credential_screen_returned");
     }
-    // An approval happens off the page: the caller confirms it, then the screens go on.
-    if (replay.progress.chosen === "push" && recorded.methods !== undefined)
-      return yield* confirmPush(input, replay);
+    // An approval happens off the page: the caller confirms it, and a yes waits while the page the
+    // press left still shows (`confirmPush`), as a recorded approval's page (`approvalLanded`), then
+    // the screens go on. A no stops the replay. A method screen in a pop-up isn't watched, as the
+    // page read is the one that opened it.
+    if (replay.progress.chosen === "push" && recorded.methods !== undefined) {
+      const { url } = recorded.popup === undefined ? yield* replay.checkHere : { url: undefined };
+      const look =
+        url === undefined
+          ? Effect.succeed("other" as const)
+          : approvalLanded(input, replay, url, later);
+      return (yield* confirmPush(input, look, replay.timing.pollMs))
+        ? ("continue" as const)
+        : replay.outcome("push_declined");
+    }
     return "continue" as const;
   });
 
@@ -628,10 +628,15 @@ const runScreens = <E extends YieldableError, V extends string, L extends Autofi
  * (`cantTellHere`) for the last check to decide from, as it does at once on the shared entry
  * address a screen's wait already found settled there (`landedInPlace`). A page that reads signed
  * out, such as the marker's own path, waits out a marker drawn late.
- * A caller that hands over at a code screen the recipe never recorded stops once the page is one
- * (`endsAtCodeScreen`), which the probe after the wait answers.
+ * A caller that hands over at a code screen the recipe never recorded, or a replay whose recorded
+ * code screen never showed (`codeScreenMissing`), stops once the page is one (`endsAtCodeScreen`),
+ * which the probe after the wait answers.
  */
-const awaitIndicator = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
+const awaitIndicator = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  codeScreenMissing: boolean,
+) =>
   Effect.gen(function* () {
     const until = (yield* Clock.currentTimeMillis) + replay.timing.stepWaitMs;
     const mayCantTell = input.hooks.confirmCantTell !== undefined;
@@ -644,7 +649,8 @@ const awaitIndicator = <E extends YieldableError, V extends string, L extends Au
       if (now >= until) return { shown: false } as const;
       const check = yield* replay.checkHere;
       if (check.signedIn) return { shown: true } as const;
-      if (yield* endsAtCodeScreen(input, replay, check.url, look)) return { shown: false } as const;
+      if (yield* endsAtCodeScreen(input, replay, check.url, look, codeScreenMissing))
+        return { shown: false } as const;
       if (
         replay.progress.landedInPlace &&
         cantTellInPlace(check, input.recipe, replay.matchesRecorded, input.entryUrl)
@@ -667,7 +673,8 @@ const awaitIndicator = <E extends YieldableError, V extends string, L extends Au
   });
 
 /**
- * A code screen that came back: the caller types a new code, never one from the host's generator.
+ * A code screen that came back: a new code goes in, the host's own, else the caller's, never one
+ * the site refused, and each retry counts toward the two, sent or not.
  * What was sent does not decide the rest, the screen does: every other password or
  * code field it shows empty is filled again, as a site that empties the whole screen needs, and a
  * field that still holds a value is left as it is. A password goes out at most twice this way.
@@ -694,10 +701,12 @@ const retryCode = <E extends YieldableError, V extends string, L extends Autofil
     if ("outcome" in inspected) return "none" as const;
     // Whether the site showed its code refusal, or only the code screen came back.
     yield* input.emit({ stage: "retried", reason: "code", refusalShown: rejected === "code" });
-    return (
-      (yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code")) ??
-      ("retried" as const)
-    );
+    const tries = replay.codeAttempts.current;
+    const failed = yield* replay.runStep(retryStep, inspected, "rejected", rejected === "code");
+    if (failed !== undefined) return failed;
+    // A box that sends itself shows no send: the code still counts, as a replay of states counts it.
+    if (replay.codeAttempts.current === tries) replay.codeAttempts.current += 1;
+    return "retried" as const;
   });
 
 /**
@@ -764,16 +773,22 @@ const lastCheck = <E extends YieldableError, V extends string, L extends Autofil
  * After the screens, the recipe's own sign-in check decides: the marker on the
  * page, a code screen answered first (a refused code's retry, else one the recipe never recorded:
  * see `retryCode` and `unrecordedCode`), then the full check on the page as it is, once it settled. A
- * check that fails ends the replay with its reason, such as a password the site rejected.
+ * check that fails ends the replay with its reason, such as a password the site rejected. After a
+ * recorded code screen that never showed (`codeScreenMissing`), the marker wait ends at a code
+ * screen the recipe never recorded (`awaitIndicator`), so its code goes in with no wait of its own.
  */
-const settle = <E extends YieldableError, V extends string, L extends AutofillLogin>(input: AutofillReplayInput<E, V, L>, replay: Replay<E, V, L>) =>
+const settle = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  input: AutofillReplayInput<E, V, L>,
+  replay: Replay<E, V, L>,
+  codeScreenMissing = false,
+) =>
   Effect.gen(function* () {
     const probed = { current: false };
     while (true) {
       // A screen that submitted itself, such as a code box on its last digit, sent its values:
       // they count before the code retry and the unrecorded-code probe decide.
       settleCarried(replay);
-      const waited = yield* awaitIndicator(input, replay);
+      const waited = yield* awaitIndicator(input, replay, codeScreenMissing);
       if (!replay.progress.anythingSent)
         return replay.state.steps.some((step) => step.approval === "handoff")
           ? yield* signedInByHandOff(input, replay)
@@ -869,7 +884,7 @@ const walkScreens = <E extends YieldableError, V extends string, L extends Autof
     }
     if ("notShown" in stopped) return { failed: refusedScreen(input, replay, stopped.notShown) };
     if (!("codeScreenMissing" in stopped)) return stopped;
-    const settled = yield* settle(input, replay);
+    const settled = yield* settle(input, replay, true);
     if (settled.outcome === "signed_in") return settled;
     const ending = replay.sent.maySent.has("code")
       ? Effect.succeed(settled)

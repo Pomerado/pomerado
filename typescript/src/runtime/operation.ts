@@ -11,7 +11,7 @@ import {
   WriteConfirmationRefused,
 } from "./errors.js";
 import type { CaptureUnavailable, EventUnavailable } from "./errors.js";
-import type { operationErrors } from "./operation-failure.js";
+import { closestRefusal, type operationErrors } from "./operation-failure.js";
 import type { WebsiteAuthenticationFailed } from "./authentication.js";
 import type { ScriptQuestionDeclarations } from "./script-input.js";
 import type { KernelOperation, KernelOperationContext } from "./kernel-operation.js";
@@ -73,6 +73,22 @@ export interface WriteDeclaration {
  */
 export const commitMarkPattern = /^[A-Za-z][A-Za-z0-9_-]*$/;
 export const commitMarkMaxLength = 48;
+
+/**
+ * A purchase's output once the site confirmed its order but the order's receipt, such as its number
+ * or total, could not be read. A tool declares `OrderPlacedReceiptUnreadable` as a branch of its
+ * output's top-level union and returns `orderPlacedReceiptUnreadable` after `verified()`, so its
+ * caller knows the order went through and never places it again. Keep both values unchanged: every
+ * published schema that declares the branch holds them, and a host may match them exactly.
+ */
+export const orderPlacedReceiptUnreadable = {
+  status: "order_placed_receipt_unreadable",
+  message: "The order went through, but its receipt couldn't be read. Don't place it again.",
+} as const;
+export const OrderPlacedReceiptUnreadable = Schema.Struct({
+  status: Schema.Literal(orderPlacedReceiptUnreadable.status),
+  message: Schema.Literal(orderPlacedReceiptUnreadable.message),
+});
 
 export interface Operation<Input, EncodedInput, Output, EncodedOutput, Error, Services> {
   readonly name: string;
@@ -275,6 +291,7 @@ export const executeOperation = <Input, EncodedInput, Output, EncodedOutput, Err
             ? Option.some(Effect.fail(cause.defect))
             : Option.none(),
         ),
+        Effect.tapError((error) => Effect.sync(() => closestRefusal(error, runInput))),
         Effect.provideService(ExecutionContext, { ...context, journal }),
       );
       // Every mismatch, not only the first, so one correction can fix them all.

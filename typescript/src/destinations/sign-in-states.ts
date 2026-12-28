@@ -36,8 +36,8 @@ const Label = Schema.String.pipe(Schema.maxLength(200));
  * its role (`role`, as `textbox` or `spinbutton`) and its label's shape (`label`), so two code
  * screens whose boxes differ in either are two looks; an identifier box also what it takes
  * (`takes`), so an email box and a phone box are two looks. A look read before boxes had them has
- * none of them. A code row that says what it takes is one of identifier boxes, which a look read
- * before code rows were read held one by one, as identifier boxes taking that (`paired`). A code
+ * none of them. A code row that says what it takes is one of identifier boxes, or a code box and
+ * such boxes, which a look read before held one by one, as boxes taking that (`paired`). A code
  * box with role `checkbox` is a code picked from named checkboxes, on a page with no box that takes
  * typing.
  * A box with role `captcha` is a picture code box, a site's own picture CAPTCHA on a sign-in form,
@@ -237,8 +237,9 @@ const facing = (a: Look, b: Look): readonly [Look, Look] => {
 /**
  * Two looks' boxes paired, and those of each left: each with one alike by `key`; else, as a look
  * read before such code rows were read held it, a code row of either with as many boxes of the
- * other's frame, each with no count: code boxes, as one-character boxes read one by one, or
- * identifier boxes taking what it says they took (`takes`). A row of any kind pairs with a lone such
+ * other's frame, each with no count: code boxes, as one-character boxes read one by one, and for a
+ * row that says what they took (`takes`) identifier boxes taking that too, as a row whose first box
+ * alone is marked was read. A row of any kind pairs with a lone such
  * box where the other look's step types as many codes as the row has boxes, or one code the fill
  * spreads across the row from its first box (`codes`), as a look read before a page switched each
  * box on in turn held its first box alone. A row pairs only with boxes read one by one, never with
@@ -267,15 +268,16 @@ const paired = (
     for (let at = rows.length - 1; at >= 0; at -= 1) {
       const row = rows[at] as StateBox;
       if (row.kind !== "code" || row.count === undefined) continue;
-      const kind = row.takes === undefined ? "code" : "identifier";
       const boxes = alone.filter(
         (box) =>
           box.frame === row.frame &&
-          box.kind === kind &&
           box.count === undefined &&
           box.role !== "captcha" &&
           box.role !== "checkbox" &&
-          (kind === "identifier" ? takesFits(box.takes, row.takes) : box.takes === undefined),
+          ((box.kind === "code" && box.takes === undefined) ||
+            (row.takes !== undefined &&
+              box.kind === "identifier" &&
+              takesFits(box.takes, row.takes))),
       );
       const taken =
         boxes.length >= row.count

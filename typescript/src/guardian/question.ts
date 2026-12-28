@@ -122,8 +122,10 @@ export interface QuestionFinding {
 }
 
 /**
- * One change the host refused until the caller confirms it, by its setting and its new origin or
- * value, as the minter proposed it in `mint_update`.
+ * One change the host refused until the caller confirms it, as the minter proposed it in
+ * `mint_update`: a site, login or effect change by its new origin or value, a maintenance example
+ * input by the names of the fields it sets, never their values, and a change to a published tool's
+ * contract by its setting alone.
  */
 export type HostConfirmationChange =
   | { readonly setting: "site"; readonly origin: string }
@@ -131,12 +133,15 @@ export type HostConfirmationChange =
       readonly setting: "login";
       readonly change: "sign_in" | "different_login" | "signed_out";
     }
-  | { readonly setting: "effect"; readonly effect: "write" };
+  | { readonly setting: "effect"; readonly effect: "write" }
+  | { readonly setting: "input"; readonly fields: readonly string[] }
+  | { readonly setting: "contract" };
 
 /**
- * The host's record that it refused a `mint_update` changing the site, the login or the effect
- * (`confirmation_required`) until the caller confirms it. The host takes no address or wording in
- * the request as that confirmation.
+ * The host's record that it refused a `mint_update` changing the site, the login or the effect, or
+ * in maintenance an example input or the published contract (`confirmation_required`), until the
+ * caller confirms it. The host takes no address, value or wording in the request as that
+ * confirmation.
  */
 export interface HostConfirmation {
   readonly changes: readonly HostConfirmationChange[];
@@ -168,6 +173,8 @@ interface ReviewedQuestion {
   readonly maxSelections?: number;
   readonly followUp?: { readonly prompt: string; readonly defaultText?: string };
   readonly secretKind?: SecretKind;
+  /** What a text question's answer is, when its asker says (`TextQuestion`). */
+  readonly textKind?: "tax_id";
   readonly fields?: "username_password" | "password";
   /** A text question's recommended answer, which the caller sees. */
   readonly recommended?: string;
@@ -219,10 +226,12 @@ export interface PendingQuestion {
    */
   readonly finding?: QuestionFinding;
   /**
-   * Host fact: the change of the site, the login or the effect the host refused until the caller
-   * confirms it, so the review can tell a question the host needs from one trusted intent settles.
+   * Host fact: the change the host refused until the caller confirms it (`HostConfirmation`), so
+   * the review can tell a question the host needs from one trusted intent settles.
    */
   readonly hostConfirmation?: HostConfirmation;
+  /** Host fact: the host sent this build's blocked report back to ask its owner. */
+  readonly hostRequested?: true;
 }
 
 /** A confirm question that asks the owner to confirm the step execution review `reviewId` held. */
@@ -266,6 +275,7 @@ export const questionForReview = <E>(
     readonly confirms?: readonly ConfirmedStepQuestion[];
     readonly finding?: QuestionFinding;
     readonly hostConfirmation?: HostConfirmation;
+    readonly hostRequested?: true;
   },
   screen: (text: string) => Effect.Effect<string, E>,
 ): Effect.Effect<PendingQuestion, E> =>
@@ -311,9 +321,13 @@ export const questionForReview = <E>(
           case "credential":
             return { ...base, fields: question.fields };
           case "text":
-            return question.recommended === undefined
-              ? base
-              : { ...base, recommended: yield* screen(question.recommended) };
+            return {
+              ...base,
+              ...(question.textKind === undefined ? {} : { textKind: question.textKind }),
+              ...(question.recommended === undefined
+                ? {}
+                : { recommended: yield* screen(question.recommended) }),
+            };
           // Input names are the contract's identifiers, never caller text: nothing to screen.
           case "browser_handoff":
             return { ...base, show_inputs: question.show_inputs };
@@ -357,6 +371,7 @@ export const questionForReview = <E>(
       ...(facts.hostConfirmation === undefined
         ? {}
         : { hostConfirmation: facts.hostConfirmation }),
+      ...(facts.hostRequested === true ? { hostRequested: true as const } : {}),
     };
   });
 

@@ -104,3 +104,29 @@ it("keeps a screenshot the page call returns within the caps, and names the cap 
   expect(refused.reason).toBe("run_limit");
   expect(files.overCap?.()).toEqual({ limit: "run", maxBytes: png.length + 4, maxFiles: 3 });
 });
+
+it("refuses a PDF of a page that already started its own print, saying so", async () => {
+  // Chromium refuses any other print of a tab whose page called print(), as the host's page code sees.
+  const page = {
+    pdf: () =>
+      Promise.reject(new Error("Protocol error (Page.printToPDF): Page is already being printed")),
+  };
+  // The host's page code runs as an async function body with `page` in scope.
+  const pageCode = Object.getPrototypeOf(async () => undefined).constructor as (
+    ...parameters: string[]
+  ) => (page: unknown) => Promise<unknown>;
+  const files = await Effect.runPromise(
+    makeRunFiles({
+      hook: hookTaking([]),
+      execute: (code) =>
+        Effect.promise(async () => ({ success: true, result: await pageCode("page", code)(page) })),
+      siteOrigin: "https://files.example.test",
+      resolve: () => undefined,
+    }),
+  );
+  const refused = await Effect.runPromise(
+    Effect.flip(files.pdf?.({ timeoutMs: 1000 }) ?? Effect.die("No PDF")),
+  );
+  expect(refused.reason).toBe("printing");
+  expect(refused.message).toContain("own print");
+});

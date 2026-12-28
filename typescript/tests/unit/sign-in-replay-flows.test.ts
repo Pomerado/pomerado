@@ -1,4 +1,4 @@
-import { Duration, Effect, Either } from "effect";
+import { Clock, Duration, Effect, Either, Fiber, Option, TestClock, TestContext } from "effect";
 import { expect, it } from "vitest";
 import type {
   AutofillInspection,
@@ -11,6 +11,7 @@ import { appendSignInStates } from "../../src/destinations/sign-in-states.js";
 import { makeInputAsker } from "../../src/inputs/callback.js";
 import { makeRunSecrets } from "../../src/inputs/secrets.js";
 import { replayAutofillRecipe } from "../../src/runtime/autofill-replay.js";
+import { confirmApproval } from "../../src/runtime/autofill-replay-approval.js";
 import type { AutofillHooks } from "../../src/runtime/autofill-state.js";
 import type { InputAnswers, Question } from "../../src/runtime/input-request.js";
 import {
@@ -231,7 +232,8 @@ const owner = (fake: ScriptedSite, answers: Answers = {}) => {
 };
 
 const fastTiming: AutofillReplayTiming = { stepWaitMs: 60, pollMs: 2 };
-const signIn = (
+/** A run's sign-in on `fake`, not yet run, and the owner's prompts as it asks them. */
+const signInRun = (
   recipe: SignInRecipe,
   fake: ScriptedSite,
   answers: Answers = {},
@@ -240,23 +242,26 @@ const signIn = (
 ) => {
   const secrets = makeRunSecrets();
   const { ask, prompts } = owner(fake, answers);
-  return Effect.runPromise(
-    Effect.either(
-      signInForRun({
-        recipe,
-        entryUrl: `${origin}/${fake.state.page}`,
-        browser: fake.browser,
-        login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
-        ask,
-        secrets,
-        markerSettle: { within: Duration.millis(20), interval: Duration.millis(5) },
-        site,
-        siteOrigin: origin,
-        timing,
-        ...(allowCantTell ? { allowCantTell } : {}),
-      }),
-    ),
-  ).then((result) => ({ result, prompts }));
+  const run = Effect.either(
+    signInForRun({
+      recipe,
+      entryUrl: `${origin}/${fake.state.page}`,
+      browser: fake.browser,
+      login: localSignInLogin({ ask, register: secrets.register, siteOrigin: origin }),
+      ask,
+      secrets,
+      markerSettle: { within: Duration.millis(20), interval: Duration.millis(5) },
+      site,
+      siteOrigin: origin,
+      timing,
+      ...(allowCantTell ? { allowCantTell } : {}),
+    }),
+  );
+  return { run, prompts };
+};
+const signIn = (...args: Parameters<typeof signInRun>) => {
+  const { run, prompts } = signInRun(...args);
+  return Effect.runPromise(run).then((result) => ({ result, prompts }));
 };
 /** The owner's questions and the fills, in order, without the page loads. */
 const steps = (fake: ScriptedSite) => fake.trace.filter((entry) => !entry.startsWith("open:"));
@@ -946,6 +951,69 @@ it("goes on once a recorded approval signs the page in, with no answer", { timeo
   expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved"]);
 });
 
+// A site may take an approval a while after the owner says they gave it: after the yes, the page is
+// watched for about 90 s and the replay goes on as soon as it lands, and a page that still shows
+// the approval's screen then has the owner asked once more, and only once.
+it.each([
+  ["lands 60 s after the yes", 65_000, [0], 65_000],
+  ["still shows 90 s after the yes, and lands after the second", 110_000, [0, 95_000], 110_000],
+  ["never lands", Number.POSITIVE_INFINITY, [0, 95_000], 190_000],
+] as const)("watches an approval the owner said yes to that %s", async (_case, landsAt, askedAt, endsAt) => {
+  const asked: number[] = [];
+  const requests = new Set<string>();
+  const ask = makeInputAsker((request) =>
+    Effect.gen(function* () {
+      asked.push(yield* Clock.currentTimeMillis);
+      requests.add(request.id);
+      yield* Effect.sleep(Duration.seconds(5));
+      return { approved: { confirmed: true } } as InputAnswers;
+    }),
+  );
+  const look = Effect.map(Clock.currentTimeMillis, (now) => (now >= landsAt ? ("landed" as const) : ("shown" as const)));
+  const failed = () => new SignInRunFailed({ code: "NeedsInput", reason: "approved" });
+  const ended = await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = yield* Effect.fork(
+        confirmApproval({ ask, failures: { unanswered: failed, unavailable: failed }, site }, "device", undefined, look, 1_000),
+      );
+      for (let seconds = 0; seconds < 600; seconds++) {
+        if (Option.isSome(yield* Fiber.poll(running))) break;
+        yield* TestClock.adjust(Duration.seconds(1));
+      }
+      return { approved: yield* Fiber.join(running), at: yield* Clock.currentTimeMillis };
+    }).pipe(Effect.provide(TestContext.TestContext)),
+  );
+  expect(ended.approved).toBe(true);
+  expect(asked).toEqual(askedAt);
+  // Each ask is a request of its own.
+  expect(requests.size).toBe(askedAt.length);
+  expect(ended.at).toBeGreaterThanOrEqual(endsAt);
+  expect(ended.at).toBeLessThan(endsAt + 3_000);
+});
+
+// A site that keeps the approval's address for the screen after it: once that screen shows there,
+// the replay goes on, with no wait for the address to change and no second question.
+it("goes on once the next screen shows on the approval's own page after the yes", { timeout: 10_000 }, async () => {
+  const screens = { login: loginScreen, approve: [] as string[], account: [] };
+  const fake = scriptedSite({
+    entry: "login",
+    screens,
+    fill: (page, values) =>
+      page === "login" && signedLogin(values) ? { next: "approve" } : { next: "account", signIn: true },
+  });
+  const trusted = { ...fake, approve: () => void screens.approve.push("#trust") };
+  const { result } = await signIn(
+    recipe(
+      loginStep,
+      { page: `${origin}/approve`, fields: [], approval: "device" },
+      { page: `${origin}/approve`, fields: [], submit: "#trust" },
+    ),
+    trusted,
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual(["ask:missing_credentials", "fill:login", "ask:approved", "fill:approve"]);
+});
+
 // A site's approval page holds a code of its own for each sign-in, so the page a new browser shows
 // is never the recorded one: any other page on the recorded page's origin is the approval's screen.
 it("asks once for an approval shown on another page of its recorded origin", async () => {
@@ -1147,6 +1215,84 @@ it("asks the owner to confirm a push once they pick it, then checks the sign-in"
     "ask:approved",
   ]);
   expect(prompts.at(-1)).toBe("Approve the sign-in request example.test sent you, then confirm here.");
+});
+
+// A site may take a push the owner picked a while after their yes: the page the push's press left
+// is watched for about 90 s, and one that still shows it then has the owner asked once more, and
+// only once.
+it.each([
+  ["lands 60 s after the yes", 60_000, 1],
+  ["still shows 90 s after the yes", 110_000, 2],
+] as const)("watches a picked push the owner said yes to that %s", async (_case, landsAt, asks) => {
+  const fake = approvalSite("method");
+  const confirm = fake.browser.confirm;
+  // The owner's yes signs nothing in: the site takes the push at `landsAt` on the test clock.
+  const late: ScriptedSite = {
+    ...fake,
+    approve: () => undefined,
+    browser: {
+      ...fake.browser,
+      confirm: (...args) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          if (now >= landsAt && !fake.state.signedIn) fake.approve();
+          return confirm(...args);
+        }),
+    },
+  };
+  const { run } = signInRun(recipe(loginStep, pushStep), late, { method: "option_0" }, {
+    stepWaitMs: 30_000,
+    pollMs: 1_000,
+  });
+  const ended = await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = yield* Effect.fork(run);
+      for (let seconds = 0; seconds < 600; seconds++) {
+        if (Option.isSome(yield* Fiber.poll(running))) break;
+        yield* TestClock.adjust(Duration.seconds(1));
+      }
+      return { result: yield* Fiber.join(running), at: yield* Clock.currentTimeMillis };
+    }).pipe(Effect.provide(TestContext.TestContext)),
+  );
+  expect(ended.result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake).filter((step) => step === "ask:approved")).toHaveLength(asks);
+  expect(ended.at).toBeGreaterThanOrEqual(landsAt);
+  expect(ended.at).toBeLessThan(landsAt + 3_000);
+});
+
+// A site that keeps one address for its screens: once a later recorded screen shows there after the
+// yes, the replay goes on to it, though the screen right after the push's was never shown.
+it("goes on once a later recorded screen shows on the push's page after the yes", { timeout: 10_000 }, async () => {
+  const screens = { login: loginScreen, method: ["#by-push", "#by-text"], approve: [] as string[], account: [] };
+  const fake = scriptedSite({
+    entry: "login",
+    screens,
+    fill: (page, values) =>
+      page === "login" && signedLogin(values)
+        ? { next: "method" }
+        : page === "method"
+          ? { next: "approve" }
+          : { next: "account", signIn: true },
+  });
+  const trusted = { ...fake, approve: () => void screens.approve.push("#trust") };
+  const { result } = await signIn(
+    recipe(
+      loginStep,
+      pushStep,
+      { ...codeStep, page: `${origin}/approve` },
+      { page: `${origin}/approve`, fields: [], submit: "#trust" },
+    ),
+    trusted,
+    { method: "option_0" },
+  );
+  expect(result).toEqual(Either.right({ alreadySignedIn: false }));
+  expect(steps(fake)).toEqual([
+    "ask:missing_credentials",
+    "fill:login",
+    "ask:method",
+    "fill:method",
+    "ask:approved",
+    "fill:approve",
+  ]);
 });
 
 it("fails RecipeFailed when the owner declines a push they picked", async () => {

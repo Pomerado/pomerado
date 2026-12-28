@@ -219,6 +219,43 @@ async ({files}) => ({
   }
 });
 
+test("an MCP tool call returns the page saved as a PDF", async () => {
+  const site = await startFileSite();
+  const directory = await mkdtemp(join(tmpdir(), "pomerado-files-qa-"));
+  const served = await serve(
+    site.url,
+    join(directory, "downloads"),
+    {
+      source: `import { Schema } from "effect";
+import { defineOperation } from "../runtime/index.js";
+export default defineOperation({name:"send_receipt",input:Schema.Struct({}),output:Schema.Unknown},
+async ({files}) => ({ printed: await files.pdf() }));`,
+    },
+    contractJsonSchema(Schema.Struct({})),
+  );
+  try {
+    const result = await settled(
+      served.client,
+      served.client.callTool({ name: "send_receipt", arguments: { input: {} } }),
+    );
+    expect(result.isError, JSON.stringify(result)).toBeFalsy();
+    const file = (result.structuredContent as Record<string, { $file: Record<string, unknown> }>)[
+      "printed"
+    ];
+    expect(file?.$file, JSON.stringify(result)).toMatchObject({
+      name: "page.pdf",
+      media_type: "application/pdf",
+    });
+    const bytes = await readFile(fileURLToPath(String(file?.$file["download_url"])));
+    expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(file?.$file["sha256"]).toBe(createHash("sha256").update(bytes).digest("hex"));
+  } finally {
+    await served.close();
+    await site.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("a run places only a file its caller's input names, only when its bytes, the input and the caps allow it, and returns only files it collected", async () => {
   test.info().annotations.push({
     type: "slow",
@@ -602,10 +639,10 @@ return true;`,
   }
 });
 
-test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page or another site's private one", async () => {
+test("files.fetch returns a PDF the site shows inline or another site shares, directly or through a redirect, and fails on a sign-in page, an error, a mislabelled page, another site's private one, a transfer that stalls or is cut off, and one over the cap as it comes, with the site's answer only on its 403", async () => {
   test.info().annotations.push({
     type: "slow",
-    description: "One native run that fetches seven addresses through Chromium",
+    description: "One native run that fetches thirteen addresses through Chromium",
   });
   const site = await startFileSite();
   const other = await startFileSite();
@@ -618,7 +655,7 @@ test("files.fetch returns a PDF the site shows inline or another site shares, di
 import { defineOperation } from "../runtime/index.js";
 export default defineOperation({name:"send_receipt",input:Schema.Struct({}),output:Schema.Unknown},
 async ({files}) => {
-  const fetched = (path, from = ${JSON.stringify(site.url)}) => files.fetch(new URL(path, from).href, { timeoutMs: 5000 }).then((file) => file, (error) => error.message);
+  const fetched = (path, from = ${JSON.stringify(site.url)}, timeoutMs = 5000) => files.fetch(new URL(path, from).href, { timeoutMs }).then((file) => file, (error) => ({ message: error.message, http: error.http }));
   return {
     report: await fetched("/report.pdf"),
     shared: await fetched("/public.pdf", ${JSON.stringify(other.url)}),
@@ -626,9 +663,16 @@ async ({files}) => {
     private: await fetched("/report.pdf", ${JSON.stringify(other.url)}),
     expired: await fetched("/expired.pdf"),
     missing: await fetched("/missing.pdf"),
+    unauthorized: await fetched("/unauthorized.pdf"),
+    forbidden: await fetched("/forbidden.pdf"),
+    forbiddenShared: await fetched("/forbidden.pdf", ${JSON.stringify(other.url)}),
     mislabelled: await fetched("/mislabelled.pdf"),
+    stalled: await fetched("/stalled.pdf", undefined, 2000),
+    cut: await fetched("/cut.pdf"),
+    large: await fetched("/large.pdf"),
   };
 });`,
+      limits: { fileBytes: 4096, runFiles: 10, runBytes: 1024 * 1024 },
     },
     contractJsonSchema(Schema.Struct({})),
   );
@@ -655,15 +699,55 @@ async ({files}) => {
     expect(output["moved"], JSON.stringify(result)).toMatchObject({
       $file: { name: "public.pdf", media_type: "application/pdf", size: report.length },
     });
-    expect(output["private"]).toBe(
-      "files.fetch could not read the address from the page: it did not answer in time, or it is on another site that does not share it with this page",
+    const failed = (message: string) => ({ message, http: undefined });
+    expect(output["private"]).toEqual(
+      failed(
+        "files.fetch could not read the address from the page: it did not answer in time, or it is on another site that does not share it with this page",
+      ),
     );
-    expect(output["expired"]).toBe(
-      "files.fetch got a web page, not a file, from the address; it is usually a sign-in or error page",
+    expect(output["expired"]).toEqual(
+      failed(
+        "files.fetch got a web page, not a file, from the address; it is usually a sign-in or error page",
+      ),
     );
-    expect(output["missing"]).toBe("files.fetch got HTTP 404 from the address, not a file");
-    expect(output["mislabelled"]).toBe(
-      "The host refused the file: invalid_download. Its name ends in .pdf, but its 67 bytes are not a PDF: they look like an HTML or XML page.",
+    expect(output["missing"]).toEqual(
+      failed("files.fetch got HTTP 404 from the address, not a file"),
+    );
+    expect(output["unauthorized"]).toEqual(
+      failed("files.fetch got HTTP 401 from the address, not a file"),
+    );
+    for (const [key, from] of [
+      ["forbidden", site.url],
+      ["forbiddenShared", other.url],
+    ] as const)
+      expect(output[key], JSON.stringify(result)).toEqual({
+        message: "files.fetch got HTTP 403 from the address, not a file",
+        http: {
+          class: "destination_status",
+          request: { method: "GET", url: new URL("/forbidden.pdf", from).href },
+          status: 403,
+          contentType: "text/plain",
+          transport: "files.fetch",
+          bytes: 9,
+        },
+      });
+    expect(output["mislabelled"]).toEqual(
+      failed(
+        "The host refused the file: invalid_download. Its name ends in .pdf, but its 67 bytes are not a PDF: they look like an HTML or XML page.",
+      ),
+    );
+    expect(output["stalled"]).toEqual(
+      failed(
+        "files.fetch got an answer from the address, but the file did not finish arriving in time",
+      ),
+    );
+    expect(output["cut"]).toEqual(
+      failed(
+        "files.fetch got an answer from the address, but the file's transfer was cut off before it finished",
+      ),
+    );
+    expect(output["large"]).toEqual(
+      failed("The downloaded file is over the host's size limit for one file (too_large)"),
     );
   } finally {
     await served.close();

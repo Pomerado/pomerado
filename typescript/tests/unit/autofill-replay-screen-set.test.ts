@@ -488,9 +488,11 @@ it("ends as before once the sign-in check has a verdict on the login, after a re
   expect(outcome.restarts).toEqual([]);
 });
 
-it("stops at a code it typed and never sent, as before, rather than going on from another recorded screen", async () => {
+it("asks no other code at a code box with no submit that sent nothing, and goes on from the recorded screen the page shows", async () => {
   // The code box the recipe never recorded sends nothing by itself, beside a recorded Continue
-  // the replay passed over.
+  // the replay passed over. Its code counts as sent, as a box that sends itself does, so the box
+  // still showing is no refused code, and the sign-in check's lack of a verdict goes on from the
+  // Continue.
   const site = scriptedSite(
     {
       "sign-in": { path: "/sign-in", controls: ["#email", "#next"] },
@@ -503,8 +505,9 @@ it("stops at a code it typed and never sent, as before, rather than going on fro
     password: "synthetic-password",
   });
   expect(outcome.reason).toBe("sign_in_check_failed");
-  expect(site.clicks).toEqual(["#next", "#go", "none"]);
-  expect(outcome.restarts).toEqual([]);
+  expect(outcome.asked).toEqual(["code"]);
+  expect(site.clicks).toEqual(["#next", "#go", "none", "#keep"]);
+  expect(outcome.restarts).toHaveLength(1);
 });
 
 const ways = (...methods: { readonly method: string; readonly selector: string }[]) => ({

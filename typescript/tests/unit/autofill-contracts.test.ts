@@ -29,6 +29,19 @@ it("retains a private answer's question selector and rejects it on another secre
   }))).toBe(true);
 });
 
+// A step cites answers only for its dismiss or its method choice: a plain click recorded citing the
+// owner's pick of a method would replay that one pick on every run.
+it("refuses confirmedBy on a sign-in step with no dismiss or method choice", () => {
+  const click = { fields: [], submit: "#text-me", confirmedBy: ["method"] };
+  const methods = [
+    { method: "sms", selector: "#text-me" },
+    { method: "totp", selector: "#use-app" },
+  ];
+  expect(Either.isLeft(Schema.decodeUnknownEither(SignInStep)(click))).toBe(true);
+  for (const step of [{ ...click, dismiss: "#accept" }, { ...click, methods }])
+    expect(Either.isRight(Schema.decodeUnknownEither(SignInStep)(step))).toBe(true);
+});
+
 // A sign-in identity field that is no username, email, phone or account number, such as a national
 // identity number, takes the private identifier kind with the site's own label: the host fills it
 // from the saved login like a password and masks it, never the minter. A login holds one, so a

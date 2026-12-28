@@ -60,15 +60,22 @@ separately are both applied as given, even when they're far apart.
      empty result.
      For a filter or checkbox list, prefer reading the options the control offers
      before acting on one named after the caller's value, and refuse with those options when
-     the value isn't there. Pass `field`, and `available`, every option the page offers
-     as selectable, exactly as shown, whenever the page lists them, and `available: []` when it
-     lists none, the refusal has no `kind` and its message doesn't start "Caller input error:".
+     the value isn't there. Read the whole list, or search within it where the site lets you,
+     before matching the value or refusing it: every page, letter or section the site splits it
+     into and whatever a "show more" hides, never only its first page or first 50 or 100 options.
+     Pass `field`, and `available`, every option
+     the page offers as selectable, or the entries a search within the list showed, each as the
+     field's input schema takes it, whenever the page
+     lists them, and `available: []` when it lists none, the refusal has no `kind` and its
+     message doesn't start "Caller input error:".
+     When the list shows only the site's top choices and nothing opens the rest, the message says
+     the value isn't among the choices shown, never that the site doesn't offer it.
      `available` lists only values the caller could send back unchanged in that field, each on
      its own, and a range goes in the message. When a refusal
      lists choices, list the site's standalone named options before entries from a broader list
-     or picker. When those choices are ids, prefer giving each one's name in the message, plus
-     whatever tells near-duplicates apart. In any list of choices a result returns, prefer
-     pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
+     or picker. When those choices are ids, give each one's name beside it in the message, never a
+     bare id alone, plus whatever tells near-duplicates apart, so the caller can pick. In any
+     list of choices a result returns, prefer pairing each choice's name with its id, plus whatever tells near-duplicates apart. An
      option taken from the
      caller's own account goes in `available` as `{ label, accountSpecific: true, maskedLabel }`,
      marked as a question's option is ("Declare, read, ask", step 3). When the page refuses the
@@ -93,8 +100,8 @@ separately are both applied as given, even when they're far apart.
      as a possible change, never retried. Never let an answer to a question make a filter, sort,
      date or other value that narrows the results optional or lookup-only.
      `errors.LocationNotApplied` is an older name for the same error; write `InputNotApplied`.
-     Not this error: a number on a stepped scale set to the nearest step inside the caller's
-     bound and returned as applied, a filter group the page disables reported as not offered, a
+     Not this error: a number on a stepped scale set to a step as the search skill says and
+     returned as applied, a filter group the page disables reported as not offered, a
      broader choice that covers the value, a search query the site corrected or rewrote,
      returned with `applied_query` and `query_corrected` (core and search skills), or a value a
      write typed that the site rewrote before any save, kept and reported as the writes skill
@@ -111,15 +118,21 @@ separately are both applied as given, even when they're far apart.
    - A read whose site says no to the whole request, such as a product it no longer sells,
      prefers returning that no as a declared refusal with `site_message` over throwing (writes
      skill).
-   - A write that declines the task because the caller's own limit or value rules it out, such
-     as a total over the caller's price limit or a product number whose page names another item
-     than the caller's: `InvalidInput`, thrown before the mark of the commit it
-     guards (writes skill). Pass `field`, the input the caller would change, `kind`, the reason
-     as a stable lowercase token such as `over_price_limit` or `item_mismatch`, and `available`
-     where the page lists choices, and give in the message the values the caller needs, such as
-     the total the page shows beside the limit. That is a refusal: the run reports why, and that
-     it changed nothing unless an earlier marked step ran, and the caller can run again with
-     corrected input. It differs from a failure, a tool that broke, and from a write that may
+   - A write whose total is over the caller's price limit, such as `max_total`, before its first
+     commit mark, or after only setting steps (`write.settings`): return the refusal its output
+     schema declares, `status` `"refused"` and `reason` `"over_price_limit"` beside the total the
+     page shows and the limit (writes skill), never throw it. A run with the limit below the
+     price then tests the tool without buying, and a host may refuse to publish a paying write
+     whose output doesn't declare it.
+   - A write that declines the task because the caller's own value otherwise rules it out, such
+     as a product number whose page names another item than the caller's: `InvalidInput`,
+     thrown before the mark of the commit it guards (writes skill). Pass `field`, the input the
+     caller would change, `kind`, the reason as a stable lowercase token such as
+     `item_mismatch`, and `available` where the page lists choices, and give in the message the
+     values the caller needs, such as what the page shows beside the caller's value. That is a
+     refusal: the run reports why, and that it changed nothing unless an earlier marked step
+     ran, and the caller can run again with corrected input. It differs from a failure, a tool
+     that broke, and from a write that may
      have changed the site and could not confirm it (both below). A write returns a refusal as
      its output only when its output schema declares that refusal, and only where the writes
      skill says one completes the run, such as before its first mark: any other output a write
@@ -199,6 +212,14 @@ reworded question still asks for it again. A placeholder that stands in for a re
 such as "[redacted value]", supplies nothing. A supplied value the site rejects, or two that
 conflict, can still need a question, one that names the actual problem.
 
+While you build, ask for a billing tax ID that an ordinary form field takes with a `text`
+question of `textKind: "tax_id"`, never a `secret` one: you read it, and the site may show it
+back. Its prompt says the answer will be readable. When you hold one only as a handle and a
+review denied it because the site shows it back, ask for it once more this way, saying why. The
+finished tool takes it as an input, and no published file holds it. A government identity number
+of a private person stays a `secret`, and so does the number of a field that may take one, or one
+you are unsure about.
+
 Work the request already covers proceeds without a question, such as finding the right field
 or choosing among alternatives the request already allows. A supplied value the site does not
 offer, whether the page does not list it or greys it out, is not such a question either, and
@@ -213,6 +234,12 @@ up front, such as a flight number, a date or a quantity. Never ask for a passwor
 username or any other login: the host asks for a login itself and signs in. Never ask
 for something the page shows, for permission to proceed with the operation the caller
 already asked for, or to solve a CAPTCHA.
+
+In a write, give each `choice`, `multi_choice` or `text` question that passes no `order`,
+whose answer the caller could know before the run, an optional free-form input too. When the
+caller sends it, use it and don't ask, matching each option it names as step 3 of "Declare,
+read, ask" matches a saved entry; when they leave it out, or a name in it matches no option
+or several, ask as before.
 
 ## Declare, read, ask
 
@@ -269,7 +296,9 @@ already asked for, or to solve a CAPTCHA.
      which reads nothing on the page. So before the fill and again before the press, read
      what the page says is due now: a hold fills and presses only when nothing is due now. An
      amount payable later at the venue, or a no-show or late cancellation fee, is not due
-     now; for a hold this check takes the place of the final total check above. A deposit or
+     now; for a hold this check takes the place of the final total check above. A checkout
+     that asks for the card only to guarantee the booking and shows such a fee but no other
+     amount has nothing due now. A deposit or
      prepayment due now is a charge: read the amount due now from the page, have the
      purchase's final confirm pass it as the `order`'s `total`, its prompt quoting the
      deposit and the refund or cancellation terms the page shows, then pass that amount as
@@ -279,7 +308,12 @@ already asked for, or to solve a CAPTCHA.
      anything else now passes the total it shows instead. A write that charges or holds a
      card only for some inputs, such as a booking that takes a deposit at some venues and
      asks for no card at others, declares `payment: "optional"` in its `write`, so its
-     caller may leave the payment out. A repair never adds a charge, such as a deposit or
+     caller may leave the payment out. When `noPaymentMethod` is true, the run has no
+     payment method to fill: its `approveCard` and `fillCard` stop it with nothing
+     charged, and the host tells the caller what to send. So add no refusal of your own
+     for a missing card, and when the page shows a card is needed before the step that
+     starts a timed hold, call `approveCard` there instead of starting the hold, with the
+     amount due now it shows, or 0. A repair never adds a charge, such as a deposit or
      prepayment, to a write that only holds a card or charges nothing; only a change the
      caller asks for adds one. On a checkout the site opened in a
      pop-up, also pass `popup: { opener: "primary", origin }` as a sign-in step names it.
@@ -290,7 +324,10 @@ already asked for, or to solve a CAPTCHA.
      then runs it through with no other review. Fill the card last: first settle and read
      back everything that can change the order, such as the pickup or delivery time,
      quantities and options, and every pre-checked box, such as one that saves the payment
-     details, with any question about them answered; then fill the card and press pay in
+     details, with any question about them answered, and untick
+     a free box the page serves ticked whose only effect is beyond the order: unticking it changes
+     no item, amount, delivery or payment, and the purchase goes through without it. Then fill the
+     card and press pay in
      that one step, with no question between them unless the checkout itself requires one.
      The filled card lasts only minutes, a step that leaves or reloads the checkout clears
      it, and a host may refuse to fill it again once a request that may have charged went
@@ -299,7 +336,28 @@ already asked for, or to solve a CAPTCHA.
      change it, and don't press again in a later step after a press failed, unless the
      host says the press never reached the site. Report it instead: a build ends with
      `report_blocked` naming it, and a run fails saying so, before the order's commit
-     mark when it can. A tool that pays never reads a field's
+     mark when it can. A booking whose site holds the slot only for minutes once its
+     checkout starts, such as a table held for 5 minutes, gets the cardholder's approval
+     before that hold whenever the page shows the amount due now before the step that
+     starts it: 0 for a card the site only holds, or a deposit shown on the slot with its
+     refund or cancellation terms. Ask the purchase's final confirm with that `total`,
+     call `approveCard({ total })` with the same amount, then in that same step choose the
+     slot, read the checkout's amount due now and, when it is that total, fill the card
+     and press pay as above; the fill asks the cardholder nothing more. An answer of
+     `{ approved: false, asksAtFill: true }` means the host approved nothing ahead and its
+     fill gets any approval the card needs instead, asking the cardholder there when the
+     card needs it: go on the same way, and never stop or report on it, since only a
+     refusal, which throws, stops the purchase. When the
+     checkout's amount differs, press nothing and report it as above. A hold
+     that ran out is the site's timer, never its refusal (writes skill): choose the same
+     slot again once and go on the same way. When the amount due now, or its refund or
+     cancellation terms, show only once the hold has started, choose the slot, then ask
+     the purchase's final confirm on that checkout with its amount due now as `total`,
+     its prompt quoting the terms it shows. Never fill on that hold, which came before
+     the yes: after the yes, call `approveCard({ total })` as above, then in that same
+     step choose the same slot again for a fresh hold, read the checkout's amount due
+     now and, when it is that total, fill the card and press pay as above. A tool that
+     pays never reads a field's
      value or the page's markup, runs or plants code in the page, opens a DevTools
      session, takes an accessibility snapshot, screenshot or PDF of the page, records the
      page, or reads a request body, in any step: write every act step that way from the
@@ -339,9 +397,15 @@ already asked for, or to solve a CAPTCHA.
      drop or mask any a label shows, such as a saved card's last four.
 2. For a choice, read the options in the execute call that reaches it and return them as
    plain JSON. Each option has a `value` the script acts on and a `label` the caller
-   reads; the label of an item's offer, by seller or listing, names everything that differs
-   between the offers as the page shows it, condition included, not only seller and price.
-   Values are unique within a question. Take each option from the items the page
+   reads, with everything the page shows for its entry; the label of an item's offer, by
+   seller or listing, names everything that differs between the offers as the page shows it,
+   condition included, not only seller and price. A host may ask as one a `choice`'s options
+   that are the same in everything it is given (label, masked label and marks, only spacing
+   aside), taking the first, and refuse any others whose labels read alike, ignoring case,
+   accents and spacing: when two still do, add to each label the first detail the page shows
+   that differs between them, such as a phone number, recipient, card expiry or bed type, never
+   its place in the page's list, and leave alike the options the page shows nothing different
+   for. Values are unique within a question. Take each option from the items the page
    lists for that choice, never from other text on the page. Offer only options the page
    will accept: skip taken seats, disabled slots and sold-out items. The value never leaves
    the run; the caller sees only the label. Mark an option that stops the write with
@@ -366,16 +430,21 @@ already asked for, or to solve a CAPTCHA.
    checkout's `currency`, its `items` (each `name`, `quantity`, `unit` for an item sold by
    weight or measure, and `price` each, `lineTotal` or both), `fees` (each `name` and
    `amount`), `discount`, `shipping`, `tax`, `tip` and `total`, amounts as decimal text,
-   `noFinalTotal: true` when `total` is no final total (writes skill), and `delivery`
+   `noFinalTotal: true` when `total` is no final total (writes skill), `delivery`
    (`method`, `date` and `to`, the address's city and state, or a list of them, one per
-   shipment, when the order ships in several) when the checkout shows them,
-   which everyone sees unmasked, so never the recipient, street, unit, ZIP or a card's
-   details. Ask it
+   shipment, when the order ships in several), and `selected` and `unticked`, up to 10 labels
+   each of the options the page served preselected that the tool left as served and of the
+   boxes it unticked (cart skill), when the checkout shows them,
+   which everyone sees unmasked, so never the recipient, street, unit, ZIP, an email or
+   phone number or a card's details. Ask it
    with one `ask` call that writes the question and its
    `order` in place, as in `ask({ confirm_order: { order: { currency, items, total } } })`,
    with its `options` when it is a choice, never with `askOne` or an object of questions
    built before the call: a host reads what the tool pays with from that call and may refuse
-   to publish one asked another way. When a card pays for or holds the order, `order` also
+   to publish one asked another way.
+   A confirm's `order` that only shows an existing order for context and charges nothing, as a
+   cancel, return or change can, ends with `existing: true`.
+   When a card pays for or holds the order, `order` also
    names where that card comes from as `card`: `"site_saved"`, a card saved on the caller's
    account on the site, or `"host_filled"`, the one `fillCard` fills. The host words that
    card for the caller, so the prompt names no card and states only the site's terms the
@@ -383,6 +452,19 @@ already asked for, or to solve a CAPTCHA.
    once the run knows which card pays, such as after reading whether the account has a
    saved card or after the caller chose one: after a confirm that named `"site_saved"`, the
    host fills no card.
+   A site may ask for the security code of the card saved on the account, such as to
+   confirm that card at checkout. On a host that fills a payment method, name that card
+   `"site_saved_code"`: the saved card pays, and the host types only its security code
+   from the payment card it fills. Then call `fillCard` naming only the security code's
+   field (`card_cvc`), the `total` as above, and `savedCard: { brand, last4 }`, the saved
+   card's last four digits and, when the page names it in its text or a card logo's `alt`,
+   `aria-label` or `title`, its brand, as the page shows them, read from the page in that
+   step, never written in the code, and passed only to `fillCard`, never returned or
+   logged; leave `brand` out when the page names none. The host types that code only when
+   that card is the one it fills, and fills nothing else after that confirm; call no
+   `approveCard` after it, which follows only a confirm that named `"host_filled"`. When
+   the page shows no last four for the saved card, fill nothing and stop before the commit
+   mark, saying the site asks for the saved card's security code.
 4. Ask once for everything the step needs, between two execute calls:
    - `await ask("code")` returns that question's answer;
    - `await ask(["seat", "note"])` returns one answer per id;
