@@ -9570,12 +9570,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   // still needed is asked again, and the attempt's model calls bound the rounds. A
                   // label that names no rule never drops it: the rationale says whether to ask.
                   const unlabelled = review.label === undefined || review.label === "other";
-                  // One label can't drop a whole batch: its rationale says which questions stay.
+                  // One label can't drop a whole batch, and a first retryable reword on a
+                  // host-requested ask keeps the ask open: the rationale says whether to reword.
                   const questionNeeded =
                     effectQuestion || unlabelled
                       ? undefined
                       : !questionNotNeededLabels.includes(review.label) ||
-                        (submitted.questions.length > 1 ? undefined : false);
+                        (submitted.questions.length > 1 ||
+                        (hostRequested && ownerAskTurnedAway === "reworded")
+                          ? undefined
+                          : false);
                   return JSON.stringify({
                     status: "question_rejected",
                     rationale,

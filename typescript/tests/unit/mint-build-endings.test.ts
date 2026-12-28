@@ -1201,7 +1201,18 @@ it("allows one retryable reword on host-requested questions before taking report
   expect(await f.run()).toMatchObject({ build: "incomplete", blocked: { reason: "site_declined" } });
   expect(f.requests).toHaveLength(calls.length);
   expect(lastResult(f.requests[1])).toContain("owner_not_asked");
+  const firstAsk = resultOf(f.requests[2], "first_ask") as Record<string, unknown>;
+  expect(firstAsk).toMatchObject({
+    status: "question_rejected",
+    instruction: expect.stringContaining("Call request_input again"),
+  });
+  expect(firstAsk).not.toHaveProperty("questionNeeded");
+  expect(String(firstAsk["instruction"])).not.toContain("do not ask it again");
   expect(lastResult(f.requests[3])).toContain("owner_not_asked");
+  expect(resultOf(f.requests[4], "second_ask")).toMatchObject({
+    status: "question_rejected",
+    questionNeeded: false,
+  });
   expect(reviewed).toEqual([true, true]);
 });
 
