@@ -11,7 +11,7 @@ import {
   inspectAutofillStep,
 } from "./autofill-step.js";
 import type { CredentialKeyboard, CredentialTypingMode } from "./credential-keyboard.js";
-import { billingOptionPick } from "./billing-options.js";
+import { billingOptionPick, typedBillingDetail } from "./billing-options.js";
 import {
   type BillingSlot,
   type CardSlot,
@@ -321,9 +321,13 @@ export const runCardFill = <E>(input: {
    * those fields again under the same checks and types each detail into its field as it types a
    * card answer, the country first, then the rest found again, since a form may change its
    * regions and address fields by country. A country, region or postal code field that is a
-   * native select gets the one option that names the detail instead (`billingOptionPick`), which
+   * native select, or a country or region field that is a custom dropdown listing its options
+   * when opened, gets the one option that names the detail instead (`billingOptionPick`), which
    * core matches itself against the options the page lists, so the detail never enters a page
-   * call. A step that names one this holds no text for is refused before any page call.
+   * call. Only a native select's option is read again once every field went in. The region may be
+   * held as its ISO 3166-2 code (AU-WA), which a field that takes typing gets as its part after
+   * the country's (WA). A step that names one this holds no text for is refused before any page
+   * call.
    */
   readonly billing?: { readonly [Slot in BillingSlot]?: string | undefined } | undefined;
   /** The payer's billing postal code, read when `billing` holds none. */
@@ -549,7 +553,7 @@ export const runCardFill = <E>(input: {
           ? found
           : yield* fillAutofillStep({
               step: billingStep,
-              values: phase.map(({ slot }) => detail(slot) ?? ""),
+              values: phase.map(({ slot }) => typedBillingDetail(slot, detail) ?? ""),
               picks: phase.map(({ slot }) => pickFor(slot)),
               inspection: found,
               page: input.page,

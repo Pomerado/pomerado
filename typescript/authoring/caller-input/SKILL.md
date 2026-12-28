@@ -381,19 +381,22 @@ or several, ask as before.
      `billing_country_name`, `billing_email` and `billing_phone`. Name only the ones the
      checkout requires: a step that names one the payer's profile lacks fills nothing.
      A billing country, state or postal code that is a native `<select>` takes its slot
-     too, in the payment processor's frame as on the page: the host chooses the one
-     option that names the payer's detail, a country only in a list of countries and a
-     state only in its own country's list of states, and the fill fails naming the field
-     when no one option does. A billing country or state that is a combobox or another
-     custom dropdown takes no slot, and neither does a billing address field outside the
-     card form: set those in the tool's own code before the card fill, from the tool's
-     own input for that detail (on a host that fills inputs from the payer's profile, a
-     payer input). Such a dropdown inside the payment processor's frame is set the same
-     way, through the frame with a frame chain, from the tool's own input; throw
-     `OperationFailure` naming it only when the tool's code can't set it. Use a slot for
-     each billing field in the card form that takes typing or is a native select, and the
-     tool's own input only for the rest, never both for one field: the host fills its
-     slots after the tool's code and replaces what that code set.
+     too, and so does a billing country or state that is a combobox: a box marked
+     `role="combobox"` or `aria-haspopup="listbox"` whose list marks its options
+     `role="option"`. Name the box a person clicks to open the list, never the list. In
+     the payment processor's frame as on the page, the host chooses the one option that
+     names the payer's detail, a country only in a list of countries and a state only in
+     its own country's list of states, and the fill fails naming the field when no one
+     option does. A billing country or state in any other custom dropdown takes no slot,
+     and neither does a billing address field outside the card form: set those in the
+     tool's own code before the card fill, from the tool's own input for that detail (on a
+     host that fills inputs from the payer's profile, a payer input). Such a dropdown
+     inside the payment processor's frame is set the same way, through the frame with a
+     frame chain, from the tool's own input; throw `OperationFailure` naming it only when
+     the tool's code can't set it. Use a slot for each billing field in the card form that
+     takes typing, is a native select or is such a combobox, and the tool's own input only
+     for the rest, never both for one field: the host fills its slots after the tool's
+     code and replaces what that code set.
    - From any tool that reaches a checkout's payment step, whether it fills the card,
      asks for it or stops there, prefer returning `card_on_file`: whether the account
      already has a card saved on the site, as a boolean; and `card_form_fields`: the

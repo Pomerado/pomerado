@@ -1,13 +1,13 @@
 import type { BillingSlot } from "./payment-frames.js";
 
 /**
- * How the host picks the option of a billing field that is a native select, on the host itself:
- * the page lists the select's options, the host matches the payer's detail against them, and the
- * page call that chooses one names only its place in the list. So no payer value enters a page
- * call's code, as none does for a field the host types.
+ * How the host picks the option of a billing field that is a native select or a custom dropdown
+ * (an ARIA combobox), on the host itself: the page lists the field's options, the host matches the
+ * payer's detail against them, and the page call that chooses one names only its place in the
+ * list. So no payer value enters a page call's code, as none does for a field the host types.
  */
 
-/** One option of a native select as the page lists it: page content, never the payer's. */
+/** One option of a select or dropdown as the page lists it: page content, never the payer's. */
 export interface ListedOption {
   readonly value: string;
   readonly label: string;
@@ -24,6 +24,12 @@ export interface ListedOption {
  */
 export interface OptionPick {
   readonly texts: readonly string[];
+  /**
+   * An `abroad` region's codes, its ISO 3166-2 code and the part after its country's when that
+   * holds a letter (AU-WA, WA; JP-13 alone): an option whose value or label is one of them, in any
+   * case, names it (`pickOption`).
+   */
+  readonly codes?: readonly string[] | undefined;
   readonly list?: "country" | "region" | undefined;
   readonly abroad?: boolean | undefined;
   readonly refusal?: OptionRefusal | undefined;
@@ -73,23 +79,103 @@ export const optionText = (text: string) =>
     .replace(/ & /gu, " and ")
     .replace(/^st\.? /u, "saint ");
 
+/**
+ * Other English names lists give a country, by its code: CLDR's short and variant forms and the
+ * ISO 3166 short names, as a list that keys its countries by its own numbers spells them. A name
+ * two countries could take, such as Korea alone, is none's.
+ */
+const countryAliases: Readonly<Record<string, readonly string[]>> = {
+  BA: ["Bosnia"],
+  BN: ["Brunei Darussalam"],
+  BO: ["Bolivia, Plurinational State of", "Bolivia (Plurinational State of)"],
+  BQ: ["Bonaire, Sint Eustatius and Saba"],
+  BS: ["The Bahamas", "Bahamas, The"],
+  CD: [
+    "Congo (DRC)",
+    "Congo (Kinshasa)",
+    "Congo, The Democratic Republic of the",
+    "Congo, Democratic Republic of the",
+    "Democratic Republic of the Congo",
+    "DR Congo",
+  ],
+  CG: [
+    "Congo (Republic)",
+    "Congo (Brazzaville)",
+    "Congo, Republic of the",
+    "Republic of the Congo",
+  ],
+  CI: ["Ivory Coast"],
+  CV: ["Cabo Verde"],
+  CZ: ["Czech Republic"],
+  FK: ["Falkland Islands (Malvinas)", "Falkland Islands (Islas Malvinas)"],
+  FM: ["Micronesia, Federated States of", "Micronesia (Federated States of)"],
+  GB: ["UK", "Great Britain", "United Kingdom of Great Britain and Northern Ireland"],
+  GM: ["The Gambia", "Gambia, The"],
+  GS: ["South Georgia and the South Sandwich Islands"],
+  HK: ["Hong Kong"],
+  HM: ["Heard Island and McDonald Islands"],
+  IR: ["Iran, Islamic Republic of", "Iran (Islamic Republic of)"],
+  KP: ["Korea, Democratic People's Republic of", "Democratic People's Republic of Korea"],
+  KR: ["Korea, Republic of", "Republic of Korea"],
+  LA: ["Lao People's Democratic Republic", "Lao PDR"],
+  MD: ["Moldova, Republic of", "Republic of Moldova"],
+  MF: ["Saint Martin (French part)"],
+  MK: ["Macedonia", "Republic of North Macedonia", "Macedonia, The Former Yugoslav Republic of"],
+  MM: ["Myanmar", "Burma"],
+  MO: ["Macao", "Macau"],
+  NL: ["The Netherlands", "Netherlands, Kingdom of the"],
+  PN: ["Pitcairn"],
+  PS: ["Palestine", "Palestine, State of", "State of Palestine"],
+  RU: ["Russian Federation"],
+  SH: ["Saint Helena, Ascension and Tristan da Cunha"],
+  SX: ["Sint Maarten (Dutch part)"],
+  SY: ["Syrian Arab Republic"],
+  SZ: ["Swaziland"],
+  TL: ["East Timor"],
+  TR: ["Turkey"],
+  TW: ["Taiwan, Province of China"],
+  TZ: ["Tanzania, United Republic of", "United Republic of Tanzania"],
+  UM: ["United States Minor Outlying Islands"],
+  US: ["US", "USA", "U.S.", "U.S.A.", "United States of America"],
+  VA: ["Holy See", "Holy See (Vatican City State)"],
+  VC: ["Saint Vincent and the Grenadines"],
+  VE: ["Venezuela, Bolivarian Republic of", "Venezuela (Bolivarian Republic of)"],
+  VG: ["Virgin Islands, British"],
+  VI: ["Virgin Islands, U.S."],
+  VN: ["Viet Nam"],
+};
+
+/** A country's English name and its other names (`countryAliases`), for an assigned code only. */
+const countryNamesOf = (code: string) => {
+  const name = englishName(code);
+  return name === undefined ? [] : [name, ...(countryAliases[code] ?? [])];
+};
+
 const countryNames: ReadonlySet<string> = new Set(
-  [...countryCodes].flatMap((code) => {
-    const name = englishName(code);
-    return name === undefined ? [] : [optionText(name)];
-  }),
+  [...countryCodes].flatMap((code) => countryNamesOf(code).map(optionText)),
 );
 
 /**
  * The billing details whose field may be a native select, whose option the host picks
- * (`billingOptionPick`): the country, by code or name, the region and the postal code. Every
- * other takes typing.
+ * (`billingOptionPick`): the country, by code or name, the region and the postal code. Every other
+ * takes typing.
  */
 export const selectableBillingSlots: ReadonlySet<string | undefined> = new Set<BillingSlot>([
   "billing_country",
   "billing_country_name",
   "billing_region",
   "billing_postal_code",
+]);
+
+/**
+ * The billing details whose field may also be a custom dropdown, whose option the host picks as a
+ * select's: the country and the region. A postal code's combobox is an address lookup, which takes
+ * typing.
+ */
+export const dropdownBillingSlots: ReadonlySet<string | undefined> = new Set<BillingSlot>([
+  "billing_country",
+  "billing_country_name",
+  "billing_region",
 ]);
 
 /**
@@ -287,7 +373,9 @@ const listKind = (usable: readonly ListedOption[]): "country" | "region" | undef
  * Canadian payer's needs at least 80% of its options to be US states or Canadian provinces, whose
  * codes and names the two countries never share. An `abroad` payer's must be no more than half
  * those, and only an option's full name matches the payer's full name, never a code (`codeLike`)
- * in either, and never an option's value.
+ * in either, and never an option's value, but for a region the payer's details give as its ISO
+ * 3166-2 code: an option whose value or label is that code, or its part after the country's
+ * when that holds a letter (`codes`), names it.
  */
 export const pickOption = (
   options: readonly ListedOption[],
@@ -308,9 +396,12 @@ export const pickOption = (
     .map((text) => text.trim())
     .filter((text) => text !== "" && !(pick.abroad === true && codeLike(text)));
   const read = new Set(texts.map(optionText));
+  const codes = new Set(pick.abroad === true ? (pick.codes ?? []) : []);
   const named = usable.filter((option) =>
     pick.abroad === true
-      ? !codeLike(option.label) && read.has(optionText(option.label))
+      ? (!codeLike(option.label) && read.has(optionText(option.label))) ||
+        codes.has(option.value.trim().toUpperCase()) ||
+        codes.has(option.label.trim().toUpperCase())
       : texts.includes(option.value) || read.has(optionText(option.label)),
   );
   const values = new Set(named.map((option) => option.value));
@@ -336,11 +427,46 @@ const allForms = (country: string, forms: Readonly<Record<string, string>>, regi
 };
 
 /**
- * The pick for a billing field that is a native select, from the payer's details by slot: a
- * country by its code, its name or the code's English name, only among countries; a region only
- * among its country's regions, in the US and Canada by its code and its names, all found from any
- * in the country's table and nothing when the table holds none, elsewhere by its full name as
- * held (`abroad`); a postal code as held. Undefined for any other slot, which only takes typing.
+ * A region the payer's details give as its ISO 3166-2 code, the country's code, a hyphen and one
+ * to three letters or digits (AU-WA, US-NY): its part after the country's, when that country is
+ * the payer's billing country. Undefined for any other text, a region as the payer wrote it.
+ */
+const subdivisionOf = (region: string, country: string | undefined) => {
+  const [, prefix, code] = /^([A-Z]{2})-([A-Z\d]{1,3})$/u.exec(region.trim().toUpperCase()) ?? [];
+  return prefix !== undefined && prefix === country ? code : undefined;
+};
+
+/**
+ * The codes an option may name a region held as its ISO 3166-2 code by: that code, and its part
+ * after the country's when that holds a letter. A part of digits alone (JP-13, PL-14) is no option's
+ * own code, as a list may key its regions by numbers of its own.
+ */
+const subdivisionCodes = (qualified: string, code: string) =>
+  /[A-Z]/u.test(code) ? [qualified, code] : [qualified];
+
+/**
+ * A billing detail as the host types it into a field that takes typing: a region given as its
+ * ISO 3166-2 code by its part after the country's (WA for AU-WA), as a person writes it; any other
+ * as held.
+ */
+export const typedBillingDetail = (
+  slot: BillingSlot,
+  detail: (slot: BillingSlot) => string | undefined,
+) => {
+  const held = detail(slot);
+  if (slot !== "billing_region" || held === undefined) return held;
+  return subdivisionOf(held, detail("billing_country")?.trim().toUpperCase()) ?? held;
+};
+
+/**
+ * The pick for a billing field that is a native select or a custom dropdown, from the payer's
+ * details by slot: a country by its code, its name, the code's English name or another name lists
+ * give it (`countryAliases`), only among countries; a region only among its country's regions, in
+ * the US and Canada by its code, its ISO 3166-2 code and its names, all found from any in the
+ * country's table and nothing when the table holds none, elsewhere by its full name as held
+ * (`abroad`), or, when held as its ISO 3166-2 code (AU-WA), by that code or its part after the
+ * country's that holds a letter (`codes`); a postal code as held. Undefined for any other slot, which only takes
+ * typing.
  *
  * Abroad, a list of another country's regions may name a region of the same name (Limburg is a
  * Dutch and a Belgian province), and only a form that took the payer's country first shows its
@@ -360,21 +486,27 @@ export const billingOptionPick = (
       texts: held(
         country,
         detail("billing_country_name"),
-        country === undefined ? undefined : englishName(country),
+        ...(country === undefined ? [] : countryNamesOf(country)),
       ),
       list: "country",
     };
   if (slot === "billing_region") {
     const region = detail("billing_region") ?? "";
+    const code = subdivisionOf(region, country);
     const forms = country === undefined ? undefined : regions[country];
     if (country === undefined || forms === undefined)
       return {
-        texts: held(region),
+        texts: code === undefined ? held(region) : [],
+        ...(code === undefined ? {} : { codes: subdivisionCodes(`${country}-${code}`, code) }),
         list: "region",
         abroad: true,
         ...(countrySet ? {} : { refusal: "not_region_list" as const }),
       };
-    return { texts: allForms(country, forms, region), list: "region" };
+    const found = allForms(country, forms, code ?? region);
+    return {
+      texts: found[0] === undefined ? [] : [...found, `${country}-${found[0]}`],
+      list: "region",
+    };
   }
   if (slot === "billing_postal_code") return { texts: held(detail("billing_postal_code")) };
   return undefined;
