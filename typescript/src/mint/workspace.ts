@@ -155,7 +155,10 @@ export const makeMintWorkspace = (
   const originalEditor = base.createEditor();
   const writable = (path: string) => {
     const relative = relativeSourcePath(path);
-    if (!authoredPath.test(relative) && !/^(NOTES|MINT-SUMMARY)\.md$/.test(relative))
+    if (
+      (!authoredPath.test(relative) && !/^(NOTES|MINT-SUMMARY)\.md$/.test(relative)) ||
+      /(?:^|\/)node_modules\/pomerado(?:\/|$)/iu.test(relative)
+    )
       throw new MintFailure({ code: "ScopeDenied" });
     return relative;
   };
