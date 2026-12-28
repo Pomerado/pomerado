@@ -7050,6 +7050,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ? { picks: true as const }
                 : {}),
               ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
+              ...(testCase.country === undefined ? {} : { country: testCase.country }),
             })),
             workers,
             deadlineAt,

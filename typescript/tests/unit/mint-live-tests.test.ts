@@ -1687,6 +1687,34 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
   expect(record.batches.map((batch) => batch.cases[0]?.picks)).toEqual([true, true]);
 });
 
+// A case for a place in another country names it, so a host that can leave from there runs it
+// from there; a case naming none leaves it out.
+it("hands the host each case's country with its input", async () => {
+  const abroad = JSON.stringify(
+    withPassing(
+      {
+        cases: [
+          {
+            id: "abroad",
+            purpose: "A store in another country.",
+            input: { query: "lamp", store: "Reforma" },
+            expect: "result",
+            country: "MX",
+          },
+        ],
+      },
+      3,
+    ),
+  );
+  const record = await batchesThenPublish({}, [{ "src/tool.ts": toolSource, "test/cases.json": abroad }]);
+  expect(record.batches[0]?.cases.map((testCase) => [testCase.id, testCase.country])).toEqual([
+    ["abroad", "MX"],
+    ["also-1", undefined],
+    ["also-2", undefined],
+    ["also-3", undefined],
+  ]);
+});
+
 // A tool that read a directory's categories only to its first page refused a value from later in
 // the list, and its refusal listed 100 choices from A to C.
 it("flags a refusal whose choices look like part of the site's list, and still passes the case", async () => {

@@ -473,6 +473,15 @@ describe("caseDigest", () => {
     expect(first).not.toBe(earlier);
     expect(caseDigest({ ...testCase, answers: { season: "o2" } })).not.toBe(first);
   });
+
+  // A country changes where the case runs, so a result from elsewhere is stale; a case without one
+  // keeps its digest.
+  it("counts a case's country only when it gives one", () => {
+    const testCase = { id: "a", purpose: "One.", input: { query: "lamp" }, expect: "result" as const };
+    const mexico = caseDigest({ ...testCase, country: "MX" });
+    expect(mexico).not.toBe(caseDigest(testCase));
+    expect(caseDigest({ ...testCase, country: "FR" })).not.toBe(mexico);
+  });
 });
 
 describe("decodeCasesFile", () => {
@@ -484,6 +493,17 @@ describe("decodeCasesFile", () => {
     const { purpose: _purpose, ...unexplained } = one;
     expect(Either.isLeft(decodeCasesFile(JSON.stringify({ cases: [unexplained] })))).toBe(true);
     expect(decodeCasesFile(undefined)).toEqual(Either.right({ cases: [] }));
+  });
+
+  it("keeps a case's country, and refuses one that is not a two-letter country code", () => {
+    const abroad = { id: "abroad", purpose: "A place abroad.", input: {}, expect: "result", country: "MX" };
+    expect(decodeCasesFile(JSON.stringify({ cases: [abroad] }))).toEqual(
+      Either.right({ cases: [abroad] }),
+    );
+    for (const country of ["mx", "Mexico", "MEX"])
+      expect(
+        Either.isLeft(decodeCasesFile(JSON.stringify({ cases: [{ ...abroad, country }] }))),
+      ).toBe(true);
   });
 
   it("keeps a case's noMatch mark, and refuses one that is not a boolean", () => {
