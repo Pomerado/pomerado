@@ -20,6 +20,7 @@ it("reads a Canadian province by name or code, ignoring case, accents and punctu
   expect(matchState("quebec", provinces)).toEqual({ picked: true, label: "Québec" });
   expect(matchState("QC", provinces)).toEqual({ picked: true, label: "Québec" });
   expect(matchState("nova-scotia", provinces)).toEqual({ picked: true, label: "Nova Scotia" });
+  expect(matchState("NL", ["Newfoundland & Labrador"])).toEqual({ picked: true, label: "Newfoundland & Labrador" });
   expect(matchState("N.Y.", ["New Jersey", "New York"])).toEqual({ picked: true, label: "New York" });
   expect(matchState("Washington, D.C.", ["Washington", "District of Columbia"])).toEqual({
     picked: true,

@@ -298,7 +298,7 @@ exception: it is optional unless the task can't run without it (below).
   best matches, and with none, the site's rows in the site's order as candidates, saying so.
   With `rankChoices` on options or rows read as data, as in an HTTP version, take the clean
   ranks from `cleanRanks` in `pomerado/runtime` and follow `pickValue`'s rule, except for an
-  address, pickup or drop-off value (below): a read takes the best match at any rank and returns
+  address, pickup or drop-off value or a US state or Canadian province (below): a read takes the best match at any rank and returns
   the option it used, and a write asks the caller about a looser one.
   `pickValue` types the caller's value into the site's own search,
   reads every suggestion, tries the usual other forms of the value's words, such as 5th
@@ -312,7 +312,8 @@ exception: it is optional unless the task can't run without it (below).
   holds the value's text before its first comma, as whole words, in its first line, and the
   value's later comma parts in its text. In a read, a looser best match, such as a name with
   words the value lacks, or the site's first result that shares a word with the value, is
-  picked and marked `loose: true`, except for an address, pickup or drop-off value (below):
+  picked and marked `loose: true`, except for an address, pickup or drop-off value or a US state
+  or Canadian province (below):
   return the option it used, as the site labels it. In a write,
   `pickValue` returns it as `option_unclear`, with the site's options, each by its full text:
   before the first commit mark, ask the caller with a declared choice question with
