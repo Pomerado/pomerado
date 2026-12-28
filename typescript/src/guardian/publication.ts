@@ -156,13 +156,15 @@ interface JsonMember {
   readonly start: number;
   readonly end: number;
   readonly valueChar: string;
+  readonly stringValue?: string;
   readonly isProperty: boolean;
+  readonly inValue: boolean;
 }
 
 /**
  * Every member of a JSON object text, with its path, schema field chain, character span (`"k": v`
- * for object members, `v` for array elements), value's opening character, and whether it declares
- * a schema property under `inputSchema` or `outputSchema`.
+ * for object members, `v` for array elements), value's opening character, decoded string value
+ * when it is a string, and whether it declares a schema property or sits inside a schema data value.
  */
 const jsonMembers = (text: string): readonly JsonMember[] | undefined => {
   const parsed = decodeJson(text);
@@ -222,10 +224,24 @@ const jsonMembers = (text: string): readonly JsonMember[] | undefined => {
         childInValue = inValue || (!inProperties && inSchema && schemaValueKeys.has(key));
         childInProperties = childInSchema && !childInValue && !inProperties && key === "properties";
       }
+      const valueStart = at;
       const valueChar = text[at] ?? "";
       const memberPath = [...path, segment];
       walk(memberPath, memberFields, childInSchema, childInProperties, childInValue);
-      members.push({ path: memberPath, fields: memberFields, start, end: at, valueChar, isProperty });
+      const stringValue =
+        valueChar === '"'
+          ? Option.getOrUndefined(decodeJsonString(text.slice(valueStart, at)))
+          : undefined;
+      members.push({
+        path: memberPath,
+        fields: memberFields,
+        start,
+        end: at,
+        valueChar,
+        ...(stringValue === undefined ? {} : { stringValue }),
+        isProperty,
+        inValue,
+      });
       skipSpace();
       if (text[at] !== ",") break;
       at++;
@@ -239,6 +255,9 @@ const jsonMembers = (text: string): readonly JsonMember[] | undefined => {
 const sameList = (left: readonly (string | number)[], right: readonly string[]) =>
   left.length === right.length && left.every((part, index) => String(part) === right[index]);
 
+const isPrefix = (shorter: readonly (string | number)[], longer: readonly (string | number)[]) =>
+  shorter.length <= longer.length && shorter.every((part, index) => part === longer[index]);
+
 /** Deduplicates members by span and collapses strict ancestor chains to their deepest member. */
 const collapseMatches = (matches: readonly JsonMember[]): readonly JsonMember[] => {
   const unique = [...new Map(matches.map((member) => [`${member.start}:${member.end}`, member])).values()];
@@ -248,11 +267,50 @@ const collapseMatches = (matches: readonly JsonMember[]): readonly JsonMember[] 
   return unique.every(
     (member) =>
       member === deepest ||
-      (member.path.length < deepest.path.length &&
-        member.path.every((part, index) => part === deepest.path[index])),
+      (member.path.length < deepest.path.length && isPrefix(member.path, deepest.path)),
   )
     ? [deepest]
     : unique;
+};
+
+/**
+ * Matches a JSON snippet against `text` ignoring whitespace around JSON punctuation (`{}[]:,`),
+ * such as a compact quote copied from `trusted_publication.inline` against pretty-printed JSON.
+ * Returns a byte range only when the snippet matches uniquely in `text`.
+ */
+const jsonQuoteRange = (text: string, quote: string) => {
+  const tokens: { readonly text: string; readonly word: boolean }[] = [];
+  for (let at = 0; at < quote.length; ) {
+    const ch = quote[at] ?? "";
+    if (/\s/u.test(ch)) {
+      at++;
+    } else if (ch === '"') {
+      const from = at++;
+      while (at < quote.length && quote[at] !== '"') at += quote[at] === "\\" ? 2 : 1;
+      if (at >= quote.length) return undefined;
+      tokens.push({ text: quote.slice(from, ++at), word: false });
+    } else if ("{}[]:,".includes(ch)) {
+      tokens.push({ text: ch, word: false });
+      at++;
+    } else {
+      const from = at;
+      while (at < quote.length && !/[\s"{}[\]:,]/u.test(quote[at] ?? "")) at++;
+      tokens.push({ text: quote.slice(from, at), word: true });
+    }
+  }
+  if (tokens.length < 2 || !tokens.some((token) => token.text.startsWith('"'))) return undefined;
+  let source = "";
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === undefined) continue;
+    if (i > 0) source += token.word && tokens[i - 1]?.word ? "\\s+" : "\\s*";
+    source += literalPattern(token.text);
+  }
+  const pattern = new RegExp(source, "gu");
+  const first = pattern.exec(text);
+  if (first === null || pattern.exec(text) !== null) return undefined;
+  const byteStart = utf8Length(text.slice(0, first.index));
+  return { byteStart, byteEnd: byteStart + utf8Length(first[0]) };
 };
 
 const matchPath = (
@@ -268,7 +326,7 @@ const matchPath = (
   if (ref === "") return [];
   const inScope = (member: JsonMember) => options.scopeRoot === undefined || member.path[0] === options.scopeRoot;
   const matchesKind = (member: JsonMember) =>
-    options.valueChar === undefined || options.valueChar === "" || options.valueChar === "." || member.valueChar === options.valueChar;
+    options.valueChar === undefined || options.valueChar === "." || member.valueChar === options.valueChar;
   if (ref.startsWith("/")) {
     const parts = ref.slice(1).split("/").map((part) => part.replace(/~1/gu, "/").replace(/~0/gu, "~"));
     const exact = members.filter((member) => sameList(member.path, parts));
@@ -318,17 +376,30 @@ const matchExplicitPaths = (members: readonly JsonMember[], text: string) =>
     ),
   );
 
-const extractQuoteKeys = (quote: string) => {
-  const keys: { readonly key: string; readonly valueChar: string; readonly outer: boolean }[] = [];
+interface QuoteKey {
+  readonly key: string;
+  readonly valueChar: string;
+  readonly stringValue?: string;
+  readonly outer: boolean;
+  readonly parentKey?: string;
+  readonly ancestors: readonly string[];
+  readonly quoted: boolean;
+}
+
+const extractQuoteKeys = (quote: string): readonly QuoteKey[] => {
+  const keys: QuoteKey[] = [];
   const outerDepth = quote.trimStart().startsWith("{") ? 1 : 0;
-  let depth = 0;
+  const keyStack: (string | undefined)[] = [];
+  let pendingKey: string | undefined;
   for (let at = 0; at < quote.length; ) {
     const ch = quote[at];
     if (ch === "{") {
-      depth++;
+      keyStack.push(pendingKey);
+      pendingKey = undefined;
       at++;
     } else if (ch === "}") {
-      depth = Math.max(0, depth - 1);
+      keyStack.pop();
+      pendingKey = undefined;
       at++;
     } else if (ch === '"') {
       const from = at++;
@@ -340,22 +411,54 @@ const extractQuoteKeys = (quote: string) => {
       if (quote[next] === ":") {
         next++;
         while (next < quote.length && /\s/u.test(quote[next] ?? "")) next++;
+        const valueChar = quote[next] ?? "";
         const key = Option.getOrElse(decodeJsonString(rawKey), () => rawKey.slice(1, -1));
-        keys.push({ key, valueChar: quote[next] ?? "", outer: depth === outerDepth });
-        at = next;
-      }
-    } else at++;
+        let stringValue: string | undefined;
+        let advanceTo = next;
+        if (valueChar === '"') {
+          let end = next + 1;
+          while (end < quote.length && quote[end] !== '"') end += quote[end] === "\\" ? 2 : 1;
+          if (end < quote.length) {
+            stringValue = Option.getOrUndefined(decodeJsonString(quote.slice(next, end + 1)));
+            advanceTo = end + 1;
+          }
+        }
+        if (valueChar !== "") {
+          const parentKey = keyStack.at(-1);
+          keys.push({
+            key,
+            valueChar,
+            ...(stringValue === undefined ? {} : { stringValue }),
+            outer: keyStack.length === outerDepth,
+            ...(parentKey === undefined ? {} : { parentKey }),
+            ancestors: keyStack.filter((entry): entry is string => entry !== undefined),
+            quoted: true,
+          });
+        }
+        pendingKey = valueChar === "{" ? key : undefined;
+        at = advanceTo;
+      } else pendingKey = undefined;
+    } else {
+      if (ch !== undefined && !/\s/u.test(ch)) pendingKey = undefined;
+      at++;
+    }
   }
   if (keys.length > 0) return keys;
-  for (const match of quote.matchAll(/(?:^|[\s{,])([A-Za-z_$][\w$-]*)\s*:(?!\/\/)(?=\s*([^\s]?))/gu)) {
+  // Unquoted shorthand keys only at start of quote/line or inside `{ ... }`, never mid-prose.
+  for (const match of quote.matchAll(/(?:^|[\n{,])\s*([A-Za-z_$][\w$-]*)\s*:(?!\/\/)\s*([^\s])/gu)) {
     const key = match[1];
-    if (key === undefined) continue;
+    const valueChar = match[2];
+    if (key === undefined || valueChar === undefined) continue;
     const prefix = quote.slice(0, match.index);
     const openDepth = (prefix.match(/\{/gu)?.length ?? 0) - (prefix.match(/\}/gu)?.length ?? 0);
-    keys.push({ key, valueChar: match[2] ?? "", outer: openDepth === outerDepth });
+    keys.push({ key, valueChar, outer: openDepth === outerDepth, ancestors: [], quoted: false });
   }
   return keys;
 };
+
+/** Concrete non-object JSON value starters that cannot introduce a schema property object (`{`). */
+const nonObjectJsonStarter = (valueChar: string) =>
+  valueChar === "[" || valueChar === '"' || /^[0-9tfn-]/u.test(valueChar);
 
 /**
  * When a quote on `publication/definition.json` does not match the file text verbatim, anchors
@@ -370,6 +473,8 @@ const definitionFieldRange = (
 ): { readonly byteStart: number; readonly byteEnd: number } | undefined => {
   const members = jsonMembers(text);
   if (members === undefined) return undefined;
+  const compact = jsonQuoteRange(text, quote);
+  if (compact !== undefined) return compact;
   const toRange = (member: JsonMember) => {
     const byteStart = utf8Length(text.slice(0, member.start));
     return { byteStart, byteEnd: byteStart + utf8Length(text.slice(member.start, member.end)) };
@@ -377,26 +482,25 @@ const definitionFieldRange = (
   const explanation = typeof finding["explanation"] === "string" ? finding["explanation"] : "";
   const pick = (candidates: readonly JsonMember[]) => {
     if (candidates.length === 1 && candidates[0] !== undefined) return toRange(candidates[0]);
-    const leaf = candidates[0]?.fields.at(-1);
+    const key = candidates[0]?.path.at(-1);
     if (
       candidates.length > 1 &&
-      leaf !== undefined &&
-      candidates.every((member) => member.fields.at(-1) === leaf) &&
+      key !== undefined &&
+      candidates.every((member) => member.path.at(-1) === key) &&
       explanation !== ""
     ) {
       const explained = matchExplicitPaths(members, explanation);
-      if (explained.length === 1 && explained[0] !== undefined && candidates.includes(explained[0]))
-        return toRange(explained[0]);
+      const target = explained[0];
+      if (explained.length === 1 && target !== undefined) {
+        const hit = candidates.filter((member) => isPrefix(target.path, member.path));
+        if (hit.length === 1 && hit[0] !== undefined) return toRange(hit[0]);
+      }
     }
     return undefined;
   };
   const hash = written.indexOf("#");
   if (hash >= 0) {
     const matched = matchPath(members, written.slice(hash + 1));
-    if (matched.length > 0) return pick(matched);
-  }
-  if (typeof finding["field"] === "string") {
-    const matched = matchPath(members, finding["field"]);
     if (matched.length > 0) return pick(matched);
   }
   const quotePaths = matchExplicitPaths(members, quote);
@@ -412,33 +516,89 @@ const definitionFieldRange = (
         : undefined;
   const keys = extractQuoteKeys(quote);
   if (keys.length > 0) {
-    const exactProps = collapseMatches(
-      keys
-        .filter(({ key }) => !schemaRoots.has(key) && key !== "properties")
-        .flatMap(({ key, valueChar }) =>
-          matchPath(members, key, { scopeRoot, valueChar, allowTopLevel: false }),
-        ),
-    );
-    if (exactProps.length > 0) return pick(exactProps);
+    const propDecls = keys.filter(({ parentKey }) => parentKey === "properties");
+    if (propDecls.length > 0) {
+      const matched = collapseMatches(
+        propDecls.flatMap(({ key, valueChar, ancestors, quoted }) => {
+          if (quoted && nonObjectJsonStarter(valueChar)) return [];
+          const candidates = matchPath(members, key, {
+            scopeRoot,
+            valueChar: quoted ? valueChar : undefined,
+            allowTopLevel: false,
+          });
+          const narrowed = candidates.filter((member) =>
+            ancestors.every((anc) =>
+              schemaRoots.has(anc)
+                ? member.path[0] === anc
+                : anc === "properties" || anc === "items" || member.fields.includes(anc),
+            ),
+          );
+          return narrowed.length > 0 ? narrowed : candidates;
+        }),
+      );
+      if (matched.length > 0) return pick(matched);
+    }
+
     const outerKeys = keys.filter(({ outer }) => outer);
-    const topLevel = collapseMatches(
-      outerKeys.flatMap(({ key, valueChar }) =>
-        members.filter(
-          (member) =>
-            member.path.length === 1 &&
-            member.path[0] === key &&
-            (valueChar === "" || valueChar === "." || member.valueChar === valueChar),
-        ),
-      ),
-    );
-    if (topLevel.length > 0) return pick(topLevel);
-    const relaxedProps = collapseMatches(
+    const hasNestedKeyword = (key: string, valueChar: string) =>
+      members.some(
+        (member) =>
+          !member.isProperty &&
+          !member.inValue &&
+          member.path.length > 1 &&
+          member.path.at(-1) === key &&
+          (valueChar === "." || member.valueChar === valueChar),
+      );
+    const outerProps = collapseMatches(
       outerKeys
-        .filter(({ key }) => !schemaRoots.has(key) && key !== "properties")
-        .flatMap(({ key }) => matchPath(members, key, { scopeRoot, allowTopLevel: false })),
+        .filter(
+          ({ key, valueChar, quoted }) =>
+            !schemaRoots.has(key) &&
+            key !== "properties" &&
+            !(quoted && nonObjectJsonStarter(valueChar)) &&
+            !hasNestedKeyword(key, quoted ? valueChar : "{"),
+        )
+        .flatMap(({ key, valueChar, quoted }) =>
+          matchPath(members, key, {
+            scopeRoot,
+            valueChar: quoted ? valueChar : undefined,
+            allowTopLevel: false,
+          }),
+        ),
     );
-    if (relaxedProps.length > 0) return pick(relaxedProps);
+    if (outerProps.length > 0) return pick(outerProps);
+
+    const outerNamed = collapseMatches(
+      outerKeys.flatMap(({ key, valueChar, stringValue }) => {
+        const prefix = stringValue?.replace(/(?:\.\.\.|…)+$/u, "").trim();
+        if (prefix !== undefined && prefix.length >= 3) {
+          const byValue = members.filter(
+            (member) =>
+              member.path.at(-1) === key &&
+              member.stringValue !== undefined &&
+              member.stringValue.includes(prefix),
+          );
+          if (byValue.length > 0) return byValue;
+        }
+        const hasAnyNested = members.some(
+          (member) =>
+            member.path.length > 1 &&
+            member.path.at(-1) === key &&
+            (valueChar === "." || member.valueChar === valueChar),
+        );
+        return hasAnyNested
+          ? []
+          : members.filter(
+              (member) =>
+                member.path.length === 1 &&
+                member.path[0] === key &&
+                (valueChar === "." || member.valueChar === valueChar),
+            );
+      }),
+    );
+    if (outerNamed.length > 0) return pick(outerNamed);
   }
+
   const trimmed = quote.trim();
   const named = /^[A-Za-z0-9_$.[\]-]+$/u.test(trimmed)
     ? matchPath(members, trimmed, { scopeRoot })

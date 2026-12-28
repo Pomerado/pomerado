@@ -190,10 +190,26 @@ describe("a publication finding Guardian anchors by quote", () => {
           properties: {
             location: { type: "string", description: "Optional city filter" },
             status: { type: "string", description: "Listing state" },
+            type: { type: "string", description: "Listing kind" },
           },
           examples: [{ location: "Northville" }],
         },
-        outputSchema: { type: "object", properties: { status: { type: ["string", "null"] } } },
+        outputSchema: {
+          type: "object",
+          properties: {
+            status: { type: ["string", "null"] },
+            orders: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  items: { type: "array", items: { type: "string" } },
+                  price: { type: ["string", "null"] },
+                },
+              },
+            },
+          },
+        },
       },
       null,
       2,
@@ -231,8 +247,13 @@ describe("a publication finding Guardian anchors by quote", () => {
             rationale: "Schema fields need fixes.",
             findings: [
               finding(definitionPath, '"location": { "type": "string", ... }', "Location is untested."),
+              finding(definitionPath, '"description":"Optional city filter"', "Check inputSchema.properties.location."),
+              finding(definitionPath, '"description": "City name filter..."', "Check inputSchema.properties.location."),
+              finding(definitionPath, '"orders": { "type": "array", "items": { "type": "object", ... } }', "Orders are underspecified."),
+              finding(definitionPath, '"type":["string","null"]', "Field outputSchema.properties.orders.items.properties.price admits null."),
               finding(`${definitionPath}#/outputSchema/properties/status`, "status: nullable string", "Status admits null."),
               finding(definitionPath, '"status": { "type": "string", ... }', "Status is underspecified."),
+              finding(definitionPath, "List recent orders: returns order details", "Claim is unsupported."),
               finding(definitionPath, "text the definition does not hold", "Claim is unsupported."),
             ],
             label: null,
@@ -244,14 +265,29 @@ describe("a publication finding Guardian anchors by quote", () => {
     const { decision } = await Effect.runPromise(
       makeGuardian(reviewer()).review(localPending, inspector(localFiles)),
     );
+    const locationRange = byteRange(
+      schemaDefinition,
+      '"location": {\n        "type": "string",\n        "description": "Optional city filter"\n      }',
+    );
+    const ordersSlice = schemaDefinition.slice(
+      schemaDefinition.indexOf('"orders": {'),
+      schemaDefinition.indexOf("\n    }\n  }\n}"),
+    );
     expect(decision).toMatchObject({
       outcome: "deny",
       findings: [
+        { path: definitionPath, ...locationRange },
+        {
+          path: definitionPath,
+          ...byteRange(schemaDefinition, '"description": "Optional city filter"'),
+        },
+        { path: definitionPath, ...locationRange },
+        { path: definitionPath, ...byteRange(schemaDefinition, ordersSlice) },
         {
           path: definitionPath,
           ...byteRange(
             schemaDefinition,
-            '"location": {\n        "type": "string",\n        "description": "Optional city filter"\n      }',
+            '"price": {\n              "type": [\n                "string",\n                "null"\n              ]\n            }',
           ),
         },
         {
@@ -261,6 +297,7 @@ describe("a publication finding Guardian anchors by quote", () => {
             '"status": {\n        "type": [\n          "string",\n          "null"\n        ]\n      }',
           ),
         },
+        { path: definitionPath, ...whole },
         { path: definitionPath, ...whole },
         { path: definitionPath, ...whole },
       ],
