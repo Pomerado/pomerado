@@ -882,7 +882,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     loaded: false,
     messagesBefore: undefined,
     serverError: false,
-    createdRecord: false,
+    createdRecords: new Set(),
     unanswered: new Set(),
   };
   const otherSitesBeacon = (request) => {
@@ -985,7 +985,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
           const tracked = state.unanswered.delete(request);
           if (response.status() >= 500 && writes(request)) state.serverError = true;
           if (tracked && !otherSitesBeacon(request) && response.status() === 201 &&
-              String(response.headers()["location"] ?? "").trim() !== "") state.createdRecord = true;
+              String(response.headers()["location"] ?? "").trim() !== "") state.createdRecords.add(response);
         };
         page.on("request", sent);
         page.on("response", answered);
@@ -1047,7 +1047,7 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
     };
     // A page message cannot establish refusal while a write is unanswered or when its answer
     // is a server error or names a newly created record, as confirmCommit reads those answers.
-    const writeOpen = () => state.serverError || state.createdRecord || [...state.unanswered].some((request) => !otherSitesBeacon(request));
+    const writeOpen = () => state.serverError || state.createdRecords.size > 0 || [...state.unanswered].some((request) => !otherSitesBeacon(request));
     // Whether an outcome is the site's message, as a refusal is, unless it says a success: fields
     // marked invalid, a native dialog, an announcement, or an element that is, holds or sits in a
     // dialog or one of the site's messages as confirmCommit reads them, never a control or a frame.
@@ -1238,15 +1238,21 @@ const waitForOutcomeResult = async (outcomes, options = {}) => {
         // write has no answer, it waits for one, up to noProgressMs, and decides as before once
         // answered. With none in time, or after a server error to one, the commit is unclear.
         if (committing && writeOpen() && (await siteMessage(shown)) && writeOpen()) {
+          const creation = candidates.find((candidate) =>
+            candidate.kind === "response" &&
+            state.createdRecords.has(events.hit(candidate.name)?.handles.response),
+          );
+          if (creation !== undefined)
+            return result(creation, observations ?? last ?? {}, events.hit(creation.name).evidence);
           heldSince ??= now;
-          if (!state.serverError && !state.createdRecord && now - heldSince < noProgressMs && now < until) {
+          if (!state.serverError && state.createdRecords.size === 0 && now - heldSince < noProgressMs && now < until) {
             await waitSleep(100);
             continue;
           }
           const failure = outcomeWaitFailure(
             "outcome_unknown",
             " after " + (Date.now() - begun) + ' ms: "' + shown.name + '"' + (shown.kind === "locator" ? "" : " (" + shown.kind + ")") +
-              " showed " + (state.createdRecord ? "after a write response named a newly created record" :
+              " showed " + (state.createdRecords.size > 0 ? "after a write response named a newly created record" :
                 state.serverError ? "after a request that may write got a server error" : "while a request that may write had no answer") +
               "; " + progress.describe(),
             observations ?? last ?? {},
@@ -1928,8 +1934,9 @@ const waitForChange = async (fields, options = {}) => {
  *   text, or the whole text of a message or dialog it reads, said so before the click. A request
  *   that may write sent since the click keeps it `outcome_unknown` while it has no answer, unless
  *   it went to another site's beacon host, and once it got a server error, whatever its host.
- *   A non-beacon write that got `201 Created` with a `Location` also stays `outcome_unknown`
- *   when a page message alone would otherwise decide that it was refused. A refusal's `evidence` has the site's words:
+ *   A non-beacon write that got `201 Created` with a `Location` uses a matching response outcome
+ *   instead of a conflicting page message. Without a matching response outcome the message alone
+ *   leaves it `outcome_unknown`. A refusal's `evidence` has the site's words:
  *   `messages`, or the dialog's `type` and `message`. The runtime then puts the step back unsent,
  *   as `notCommitted(name, { siteRefused: true })` does. The wait takes its `action` for the commit's
  *   click, so pass the commit's click as the `action`: after a commit clicked outside a wait, the
