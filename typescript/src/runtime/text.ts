@@ -1017,3 +1017,39 @@ export const spellingsOf = (
   walk(0, []);
   return [...new Set([raw, ...forms.slice(1)])];
 };
+
+/**
+ * The one option among `options`, a site's own list of US states or Canadian provinces as it
+ * labels them, that is the place the caller's `value` names: the option written as the value, or
+ * the same state or province by its code or name, as `spellingsOf` reads a place, with case,
+ * accents, spaces and punctuation ignored. So MA names Massachusetts and Michigan names MI, while
+ * Massachusetts never names Maine and Michigan never names Massachusetts. It never takes a closest
+ * option: with none, it returns the refusal `pickRefusal` takes, listing every option as
+ * `available`. Options that are one place, such as MA and Massachusetts, take the first listed.
+ */
+export const matchState = (
+  value: string,
+  options: readonly string[],
+):
+  | { readonly picked: true; readonly label: string }
+  | {
+      readonly picked: false;
+      readonly reason: "option_missing";
+      readonly wanted: string;
+      readonly available: readonly string[];
+      readonly matches: readonly string[];
+    } => {
+  const key = (text: string) => foldChoiceText(text).replace(/&/gu, " and ").replace(/[^\p{L}\p{N}]/gu, "");
+  // A text's own key and, for a lone US state or Canadian province, its code's and names' keys: the
+  // forms `spellingsOf` adds for a place and for nothing else.
+  const names = (text: string) => {
+    const own = spellingsOf(text, { places: "never" });
+    const place = spellingsOf(text).filter((form) => !own.includes(form));
+    return [text, ...place].map(key).filter((name) => name !== "");
+  };
+  const wanted = names(value);
+  const label = options.find((option) => names(option).some((name) => wanted.includes(name)));
+  return label === undefined
+    ? { picked: false, reason: "option_missing", wanted: value, available: options, matches: [] }
+    : { picked: true, label };
+};

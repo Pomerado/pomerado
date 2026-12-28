@@ -384,6 +384,9 @@ exception: it is optional unless the task can't run without it (below).
   as the site labels it, with its group, and ask before taking one that may cost more than
   another. An
   address, pickup or drop-off value is the exception: only the address helpers choose it (above).
+- A US state or Canadian province is the exception to the fuzzy and looser matches above, a read's
+  included: match it against the site's own list with `matchState` from `pomerado/runtime`, never
+  with matching of your own, and with no match throw its `pickRefusal`.
 - In a product or catalog search, a result whose name has every word of the caller's value
   among words the value lacks is a looser match, which a read picks and a write asks about, as
   above: with no match, throw
