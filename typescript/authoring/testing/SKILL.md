@@ -160,7 +160,7 @@ little time. Root some cases in the inputs and some in your own code, as below. 
 - when the example runs in place of a caller's input the tool refused, that input, expecting
   `invalid_input`;
 - each of the caller's `otherExampleInputs`, expecting what the site gives it, or
-  `invalid_input` for one the site can't serve. A signed-in read's distinct inputs take them first;
+  `invalid_input` for one the site refuses. A signed-in read's distinct inputs take them first;
 - one query or filter with no results (`empty`, never a throw). Run it once and see what the
   site shows before you write its expectation: some sites answer it with a fallback grid or a
   "no exact matches" view rather than an empty list. When the tool takes a free-text input, one
@@ -171,7 +171,9 @@ little time. Root some cases in the inputs and some in your own code, as below. 
   apply, never another throw. Skip it for an input that takes a person's or account's name,
   number or code. For one that takes a record's own key, such as an order or ticket number, use
   one made-up key in the site's own format, with a serial past any the site lists, and expect
-  `invalid_input`. For a read with no results list whose answer is a count or total, the
+  `empty` when the tool returns a list, naming it as `resultsList`, else `result` with `noMatch: true`,
+  naming in its `purpose` the capture of the site's not-found answer for it (caller-input skill).
+  For a read with no results list whose answer is a count or total, the
   no-results case expects `result`, sets `noMatch: true` and returns the count or total as 0:
   prefer an input the site matches nothing for, and name in its `purpose` the capture where the
   site applied that input and showed zero. Without a no-results answer, move on: it needs no
