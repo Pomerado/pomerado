@@ -12,6 +12,8 @@ it("takes the state a full name names, never a look-alike listed before it", () 
 it("reads a state's code and name as one place, either way round", () => {
   expect(matchState("MA", states)).toEqual({ picked: true, label: "Massachusetts" });
   expect(matchState("co", states)).toEqual({ picked: true, label: "Colorado" });
+  expect(matchState("HI", ["Hawaiʻi", "Idaho"])).toEqual({ picked: true, label: "Hawaiʻi" });
+  expect(matchState("Hawaiʻi", ["HI", "ID"])).toEqual({ picked: true, label: "HI" });
   expect(matchState("Michigan", ["MA", "ME", "MI", "MS"])).toEqual({ picked: true, label: "MI" });
 });
 
