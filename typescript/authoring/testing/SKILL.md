@@ -263,7 +263,9 @@ Write them in `test/cases.json`, as in these four of a first batch:
 }
 ```
 
-`purpose` says in a sentence what the case establishes. `expect` is `result`, `empty`,
+`purpose` says in a sentence what the case establishes. `country`, the two-letter ISO code of
+the country a case's place, region or storefront is in, when the request, its examples or the
+case's input names one, lets the host run the case from there. `expect` is `result`, `empty`,
 `invalid_input` or `error`: a loud refusal the tool throws on purpose, `InputNotApplied`; any
 other throw is a bug and fails the case. Expect `empty`, `invalid_input` or `error` only for an
 input the site really has no results for, does not offer or cannot apply, or `invalid_input` for

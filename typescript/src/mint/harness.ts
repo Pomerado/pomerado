@@ -7050,6 +7050,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 ? { picks: true as const }
                 : {}),
               ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
+              ...(signedInBatch || testCase.country === undefined
+                ? {}
+                : { country: testCase.country }),
             })),
             workers,
             deadlineAt,
@@ -7343,6 +7346,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 : { answered: run.answered }),
               input: testCase.input,
               ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
+              ...(testCase.country === undefined ? {} : { country: testCase.country }),
               ...(runInput(testCase) === testCase.input ? {} : { screenedInput: true as const }),
               purpose: testCase.purpose,
               expect: testCase.expect,

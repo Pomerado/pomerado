@@ -1110,6 +1110,28 @@ it("does not excuse a failure with answers by a pass of the same input with othe
   expect(record.retired[0]).not.toHaveProperty("excusedBy");
 });
 
+// A run for another country tested other pages, so it never excuses a failure for this one.
+it("does not excuse a failure for one country by a pass of the same input for none", async () => {
+  const [storeCase] = (JSON.parse(otherStore("result")) as { cases: object[] }).cases;
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
+    [
+      {
+        "src/tool.ts": toolSource,
+        "test/cases.json": JSON.stringify({ cases: [{ ...storeCase, country: "MX" }] }),
+      },
+      {
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
+        "test/cases.json": JSON.stringify({ cases: [{ ...storeCase, id: "second-store" }] }),
+      },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", country: "MX", testRetired: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+});
+
 it("keeps a failure that passed when run again on the same code as flaky", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
@@ -1685,6 +1707,34 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
   expect(stillCounting(record)).toBe(0);
   // A case that expects a refusal runs its closest choice once more on a host that picks.
   expect(record.batches.map((batch) => batch.cases[0]?.picks)).toEqual([true, true]);
+});
+
+// A case for a place in another country names it, so a host that can leave from there runs it
+// from there; a case naming none leaves it out.
+it("hands the host each case's country with its input", async () => {
+  const abroad = JSON.stringify(
+    withPassing(
+      {
+        cases: [
+          {
+            id: "abroad",
+            purpose: "A store in another country.",
+            input: { query: "lamp", store: "Reforma" },
+            expect: "result",
+            country: "MX",
+          },
+        ],
+      },
+      3,
+    ),
+  );
+  const record = await batchesThenPublish({}, [{ "src/tool.ts": toolSource, "test/cases.json": abroad }]);
+  expect(record.batches[0]?.cases.map((testCase) => [testCase.id, testCase.country])).toEqual([
+    ["abroad", "MX"],
+    ["also-1", undefined],
+    ["also-2", undefined],
+    ["also-3", undefined],
+  ]);
 });
 
 // A tool that read a directory's categories only to its first page refused a value from later in
