@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Usage } from "@openai/agents";
 import type { ModelProvider, ModelRequest, ModelResponse } from "@openai/agents";
-import { Effect, Either, Schema } from "effect";
+import { Clock, Effect, Either, Schema } from "effect";
 import { afterEach, expect, it } from "vitest";
 import {
   MintFailure,
@@ -14,14 +14,15 @@ import {
   type PublicationDecision,
 } from "../../src/mint/contracts.js";
 import type { ReviewedLiveTestBatch } from "../../src/guardian/review.js";
-import type { LiveTestOutcome } from "../../src/mint/live-tests.js";
+import { publicationReviewReserveMs, type LiveTestOutcome } from "../../src/mint/live-tests.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
 import type { MintAgentSnapshot, MintRecoveryFactory } from "../../src/mint/recovery-contracts.js";
 import { Deadline } from "../../src/runtime/deadline.js";
 import type { FieldFill } from "../../src/runtime/output-lint.js";
 import { validateAnswer } from "../../src/runtime/input-request.js";
+import { resultHardCapBytes } from "../../src/mint/result-digest.js";
 import { makeMintContinuationFixture, readAllow } from "../support/mint-fixtures.js";
-import { portableJobSession } from "../support/portable-mint.js";
+import { portableJobSession, portableMintProjection } from "../support/portable-mint.js";
 
 // A read signed out designs its own live test cases, runs them as batches and reads every result;
 // publication review gets the host's own record of them. These drive the minter's live_tests tool
@@ -175,12 +176,18 @@ const liveTestHost = (
   {
     signedInBatches = true,
     schemasNow = () => schemas,
-  }: { readonly signedInBatches?: boolean; readonly schemasNow?: () => ToolSchemas } = {},
+    carriesPassedCases = false,
+  }: {
+    readonly signedInBatches?: boolean;
+    readonly schemasNow?: () => ToolSchemas;
+    readonly carriesPassedCases?: boolean;
+  } = {},
 ) => {
   const batches: LiveTestBatch[] = [];
   const host: LiveTestHost = {
     maxWorkers: 3,
     ...(signedInBatches ? { signedInBatches: true as const } : {}),
+    ...(carriesPassedCases ? { carriesPassedCases: true as const } : {}),
     schemas: () => Effect.sync(schemasNow),
     run: (batch) =>
       Effect.sync(() => {
@@ -254,6 +261,11 @@ it("runs the cases a read designed as one batch and hands publication the host's
     nothing: { status: "completed", output: { results: [], has_next_page: false, next_cursor: null } },
   });
   const published = publications();
+  const events: { name: string; details: unknown }[] = [];
+  const emit = (name: string, details: unknown) =>
+    Effect.sync(() => {
+      events.push({ name, details });
+    });
   let root = "";
   const f = await fixture(
     async (_request, index) => {
@@ -272,12 +284,18 @@ it("runs the cases a read designed as one batch and hands publication the host's
       deadline: Deadline.after(30 * 60_000),
       reviewAndExecute: completedExample,
       publish: published.publish,
+      diagnostics: { emit, retainModelTranscript: emit },
     },
     read,
   );
   root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, { "src/tool.ts": toolSource });
   const outcome = await f.run();
+
+  // The batch's diagnostic counts its passes as `passed`, a name no host masks as a password.
+  const batch = events.find((event) => event.name === "mint.live_tests")?.details;
+  expect(batch).toMatchObject({ cases: 4, passed: 3, fail: 1 });
+  expect(batch).not.toHaveProperty("pass");
 
   // Before any case exists, the plan lists none; the host builds no checklist from the schemas.
   const planned = resultOf(f.requests[1], "plan");
@@ -301,6 +319,8 @@ it("runs the cases a read designed as one batch and hands publication the host's
     inputField: "cursor",
     outputField: "next_cursor",
   });
+  // A case that expects results or none fails on a refusal, so it runs no closest choice.
+  expect(batches[0]?.cases.some((testCase) => testCase.picks !== undefined)).toBe(false);
 
   // The agent sees every result, a failure with the line that threw.
   const ran = resultOf(f.requests[3], "run");
@@ -350,14 +370,28 @@ it("runs the cases a read designed as one batch and hands publication the host's
   );
 });
 
-it("marks results stale in the publication record when the source changed after they ran", async () => {
-  const { host } = liveTestHost({});
+/*
+ * A live test's result is tied to the code that ran, never to what a schema tells readers: an
+ * edit of a description, a comment or the formatting keeps it current, on either version, so a
+ * publication review that asks for a field's description costs no batch. A code change stales
+ * every result, so the host runs every case again before the review. Ways this fails:
+ * - a code change keeps an earlier result current, and no batch runs it again;
+ * - a reworded description, a comment or a reflowed line stales every result and costs a batch.
+ */
+const describedTool = (description: string, extra = "") =>
+  `import { Schema } from "effect";\nexport default { name: 'search_catalog', input: Schema.Struct({ query: Schema.String.annotations({ description: ${JSON.stringify(description)} }) }) };\n${extra}`;
+it.each([
+  ["a code change", `${describedTool("What to search for.")}export const edited = 1;\n`, "stale"],
+  ["a reworded description", describedTool("The words to search the catalog for."), "pass"],
+  ["a comment and a reflowed line", describedTool("What to search for.", "// edited\n").replace("{ name", "{\n  name"), "pass"],
+])("judges results against the code that ran after %s", async (_edit, edited, status) => {
+  const { host, batches } = liveTestHost({});
   const published = publications();
   let root = "";
   const f = await fixture(
     async (_request, index) => {
       // The agent edits the source after the batch and publishes without running it again.
-      if (index === 3) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// edited\n` });
+      if (index === 3) await writeWorkspace(root, { "src/tool.ts": edited });
       return (
         [
           call("execute", example, "example"),
@@ -377,15 +411,16 @@ it("marks results stale in the publication record when the source changed after 
     read,
   );
   root = (f.workspace as unknown as { root: string }).root;
-  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
+  await writeWorkspace(root, {
+    "src/tool.ts": describedTool("What to search for."),
+    "test/cases.json": JSON.stringify(cases),
+  });
   await f.run();
   const record = published.seen[0]?.liveTests as { cases: { results: { playwright: { status: string } } }[] };
-  expect(record.cases.map((testCase) => testCase.results.playwright.status)).toEqual([
-    "stale",
-    "stale",
-    "stale",
-    "stale",
-  ]);
+  const statuses = record.cases.map((testCase) => testCase.results.playwright.status);
+  expect(statuses).toHaveLength(4);
+  expect(statuses).not.toContain("stale");
+  expect(batches).toHaveLength(status === "stale" ? 2 : 1);
 });
 
 it("gives the example's review each judged batch, and whether its source is still the one it ran", async () => {
@@ -410,7 +445,7 @@ it("gives the example's review each judged batch, and whether its source is stil
   const f = await fixture(
     async (_request, index) => {
       // After the first example passes, the agent edits the source and runs the example again.
-      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// edited\n` });
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
       return (
         [
           call("live_tests", runAll, "run"),
@@ -540,7 +575,7 @@ const failuresSeenByExample = async (
   root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, {
     "src/tool.ts": toolSource,
-    "src/other.ts": `${toolSource}// another version\n`,
+    "src/other.ts": `${toolSource}void "another version";\n`,
     "test/cases.json": JSON.stringify(cases),
   });
   await f.run();
@@ -574,7 +609,7 @@ it("keeps a failure in review when the case passes only on another entrypoint", 
 });
 
 it("shows the failure on the current source when the same case also failed on another", async () => {
-  const edited = `${toolSource}// edited\n`;
+  const edited = `${toolSource}void "edited";\n`;
   const failures = await failuresSeenByExample(
     [
       // `nothing` fails on the original source, again on the edited one, then the agent reverts
@@ -589,7 +624,7 @@ it("shows the failure on the current source when the same case also failed on an
 });
 
 it("keeps a failure in review when the source goes back to the one it failed on", async () => {
-  const edited = `${toolSource}// edited\n`;
+  const edited = `${toolSource}void "edited";\n`;
   const onEdited = (ids: readonly string[]) => ({ entrypoint: "src/tool.ts", cases: ids, source: edited });
   const failures = await failuresSeenByExample(
     [
@@ -642,6 +677,53 @@ it("tells the agent when the host could not read the schemas its verdicts and ne
   const ran = resultOf(f.requests[1], "run");
   expect(ran["status"]).toBe("ran");
   expect(ran).toHaveProperty("schemaProblem");
+});
+
+// Fails when a batch runs, or knows a case by, the agent's screened view of its cases: a value the
+// host's projection masks, such as one under a credential-like key, reached the tool masked, and an
+// edit to it alone left the case's earlier pass standing.
+const byId = (session_id: string) => ({
+  cases: [
+    {
+      id: "by-id",
+      purpose: "One record by its id.",
+      input: { query: "lamp", session_id },
+      expect: "result",
+    },
+  ],
+});
+it("runs each case on its file's value while the agent's view stays screened", async () => {
+  const { host, batches } = liveTestHost({}, undefined, { carriesPassedCases: true });
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1)
+        await writeWorkspace(root, { "test/cases.json": JSON.stringify(byId("40712")) });
+      return (
+        [call("live_tests", runAll, "first"), call("live_tests", runAll, "edited")][index] ??
+        prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      projection: portableMintProjection(["40711", "40712"]),
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(byId("40711")),
+  });
+  await f.run();
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.input))).toEqual([
+    [byId("40711").cases[0]?.input],
+    [byId("40712").cases[0]?.input],
+  ]);
+  expect(resultOf(f.requests[1], "first")).toMatchObject({ status: "ran" });
+  expect(resultOf(f.requests[2], "edited")).not.toHaveProperty("carried");
+  expect(JSON.stringify(f.requests.map((request) => request.input))).not.toMatch(/4071[12]/u);
 });
 
 // Fails when the source digest follows the host runtime's relative import out of the workspace:
@@ -814,7 +896,7 @@ it("flags a field no case filled on each case, and gives publication every case'
   expect(JSON.stringify(tested)).not.toContain("Prices for");
 });
 
-it("keeps a failing case in the publication record after the minter deletes or changes it", async () => {
+it("keeps a deleted or changed case's failure in the publication record, counting neither way", async () => {
   const { host, batches } = liveTestHost({
     "sort-price": { status: "failed", errorClass: "TimeoutError", frame: "src/tool.ts:12" },
   });
@@ -868,16 +950,21 @@ it("keeps a failing case in the publication record after the minter deletes or c
         frame: "src/tool.ts:12",
         input: { query: "lamp", sort: "price_low" },
         onPublishedSource: true,
+        testRetired: true,
       }),
       expect.objectContaining({
         id: "nothing",
         retiredBecause: "changed after it failed",
         lastVerdict: "fail",
         input: { query: "zzqx" },
+        testRetired: true,
       }),
     ]),
   );
-  expect(published.seen[0]?.coverage).toContain("2 retired cases (2 last failed)");
+  expect(record.retired.filter((entry) => "clearedBy" in entry)).toEqual([]);
+  expect(published.seen[0]?.coverage).toContain(
+    "2 retired cases (2 last failed). 0 of those failures still count.",
+  );
 });
 
 /**
@@ -888,9 +975,11 @@ const batchesThenPublish = async (
   outcomes: Outcomes,
   edits: readonly Readonly<Record<string, string>>[],
   schemasAt?: (batch: number) => ToolSchemas,
+  result?: LiveTestBatchResult,
+  projection?: ReturnType<typeof portableMintProjection>,
 ) => {
   let turn = 0;
-  const { host, batches } = liveTestHost(outcomes, undefined, {
+  const { host, batches } = liveTestHost(outcomes, result, {
     schemasNow: () => schemasAt?.(Math.min(turn, edits.length - 1)) ?? schemas,
   });
   const published = publications();
@@ -912,6 +1001,7 @@ const batchesThenPublish = async (
       deadline: Deadline.after(30 * 60_000),
       reviewAndExecute: completedExample,
       publish: published.publish,
+      ...(projection === undefined ? {} : { projection }),
     },
     read,
   );
@@ -920,7 +1010,12 @@ const batchesThenPublish = async (
   expect(batches).toHaveLength(edits.length);
   return {
     ...(published.seen[0]?.liveTests as { retired: Record<string, unknown>[] }),
+    batches,
     coverage: published.seen[0]?.coverage ?? "",
+    replies: runs.map((_run, index) => resultOf(f.requests[index + 1], `run_${index}`)),
+    instructions: runs.map((_run, index) =>
+      String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
+    ),
   };
 };
 const otherStore = (expectation: string) =>
@@ -939,9 +1034,9 @@ const emptyList = {
   output: { results: [], has_next_page: false, next_cursor: null },
 };
 
-// The review excuses a relabeled failure only when the captures show the site giving the new
-// answer for that input, so the host names the passing case for it and excuses nothing itself.
-it("never excuses a failure by a case that changed its expectation, and names that case for the review", async () => {
+// A case the minter made up can expect an answer the site never gives; once it expects another,
+// its old failure no longer counts.
+it("drops a failure out of the tally once its case expects another answer", async () => {
   // The second store's results come back empty; the agent relabels the case to expect that.
   const record = await batchesThenPublish({ "other-store": emptyList }, [
     { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
@@ -952,10 +1047,11 @@ it("never excuses a failure by a case that changed its expectation, and names th
       id: "other-store",
       lastVerdict: "fail",
       expect: "result",
-      changedExpectationBy: "other-store",
+      testRetired: true,
     }),
   ]);
-  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+  expect(record.retired[0]).not.toHaveProperty("changedExpectationBy");
+  expect(record.retired[0]).not.toHaveProperty("clearedBy");
 });
 
 it("names no case for a changed expectation that does not pass", async () => {
@@ -975,7 +1071,7 @@ it("excuses a failure only by a case passing its input and expectation after the
     [
       { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
       {
-        "src/tool.ts": `${toolSource}// fixed\n`,
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
         "test/cases.json": otherStore("result").replace('"other-store"', '"second-store"'),
       },
     ],
@@ -987,6 +1083,31 @@ it("excuses a failure only by a case passing its input and expectation after the
       excusedBy: "second-store",
     }),
   ]);
+});
+
+it("does not excuse a failure with answers by a pass of the same input with other answers", async () => {
+  const [storeCase] = (JSON.parse(otherStore("result")) as { cases: object[] }).cases;
+  const withSeason = (id: string, season: string) =>
+    JSON.stringify({ cases: [{ ...storeCase, id, answers: { season } }] });
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withSeason("other-store", "o2") },
+      {
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
+        "test/cases.json": withSeason("second-store", "o1"),
+      },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "deleted from the cases file",
+      answers: { season: "o2" },
+      testRetired: true,
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
 });
 
 it("keeps a failure that passed when run again on the same code as flaky", async () => {
@@ -1005,27 +1126,387 @@ it("keeps a failure that passed when run again on the same code as flaky", async
   expect(record.retired[0]).not.toHaveProperty("excusedBy");
 });
 
-// A challenge or a site block on the rerun tests nothing about the tool, so it neither shows the
-// failure was a race nor clears it: the failure keeps counting as the case's result.
-it("keeps a failure counting when its rerun on the same code is inconclusive", async () => {
-  const blocked = { status: "inconclusive" as const, reason: "challenge" as const };
-  const record = (await batchesThenPublish(
-    (batch) => ({ "other-store": batch === 0 ? emptyList : blocked }),
+// Publication review holds a flaky case as a missing wait, so the batch reply says so instead of
+// "Every case passes" until a pass after a code change.
+it("names a case that passed only when run again unchanged as flaky in the batch reply", async () => {
+  const { instructions, replies } = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
     [
-      {
-        "src/tool.ts": toolSource,
-        "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
-      },
+      { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
       {},
+      { "src/tool.ts": "export default { name: 'search_catalog', waits: true };\n" },
     ],
-  )) as unknown as {
-    readonly retired: readonly Record<string, unknown>[];
-    readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
-  };
-  expect(record.retired).toEqual([]);
-  expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
-    playwright: { status: "fail" },
+  );
+  expect(instructions[1]).toContain("other-store failed on this same source");
+  expect(instructions[1]).not.toMatch(/^Every case passes/);
+  expect(instructions[2]).toMatch(/^Every case passes on the current source/);
+  // Before the next full batch, the reply shows the retired failure that still counts, until a
+  // pass after a code change clears it.
+  expect(replies[1]?.["retiredStillCounting"]).toEqual([
+    expect.objectContaining({ version: "playwright", id: "other-store", expect: "result" }),
+  ]);
+  expect(replies[2]).not.toHaveProperty("retiredStillCounting");
+});
+
+// A host that retries a failed case runs it once more itself before the minter hears of it, and a
+// pass then is kept as flaky but holds nothing.
+it("runs a failure the host retries once more, and a pass there counts neither way", async () => {
+  const { host, batches } = liveTestHost((batch) =>
+    batch === 0 ? { "other-store": emptyList } : {},
+  );
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 0)
+        await writeWorkspace(root, {
+          "src/tool.ts": toolSource,
+          "test/cases.json": otherStore("result"),
+        });
+      return (
+        [
+          call("live_tests", runAll, "run_0"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: { ...host, retriesFailure: () => true },
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await f.run();
+  expect(batches.map((batch) => batch.cases.map(({ id }) => id))).toEqual([
+    ["other-store"],
+    ["other-store"],
+  ]);
+  // The host's retry is no rerun before a review.
+  expect(batches.every((batch) => batch.hostRerun === undefined)).toBe(true);
+  expect(String(resultOf(f.requests[1], "run_0")["instruction"])).toMatch(/^Every case passes/);
+  const { retired } = published.seen[0]?.liveTests as { retired: Record<string, unknown>[] };
+  expect(retired).toEqual([
+    expect.objectContaining({ id: "other-store", flaky: true, hostRetried: true }),
+  ]);
+  expect(retired[0]).not.toHaveProperty("clearedBy");
+});
+
+// The host runs a case once more only once per source: failing again there counts, and a pass on
+// the minter's own run after that is flaky as before.
+it("runs a failure the host retries once per source, then counts it as any other", async () => {
+  const { host, batches } = liveTestHost((batch) =>
+    batch === 0 || batch === 2 ? { "other-store": emptyList } : {},
+  );
+  let root = "";
+  const runs = [0, 1, 2].map((index) => call("live_tests", runAll, `run_${index}`));
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 0)
+        await writeWorkspace(root, {
+          "src/tool.ts": toolSource,
+          "test/cases.json": otherStore("result"),
+        });
+      return runs[index] ?? prose();
+    },
+    {
+      liveTests: { ...host, retriesFailure: () => true },
+      deadline: Deadline.after(30 * 60_000),
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await f.run();
+  expect(batches).toHaveLength(4);
+  const instructions = runs.map((_run, index) =>
+    String(resultOf(f.requests[index + 1], `run_${index}`)["instruction"]),
+  );
+  expect(instructions[0]).toMatch(/^Every case passes/);
+  expect(instructions[1]).toMatch(/^Fix the code/);
+  expect(instructions[2]).toContain("other-store failed on this same source");
+});
+
+const withOthers = JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3));
+const siteBlock = { status: "inconclusive" as const, reason: "site_block" as const };
+
+// On a host that carries passed cases, one that passed on the same case and source, with no failure
+// there, tests nothing new when run again: a batch naming it brings it back carried, code unchanged, and runs only the others,
+// until the code changes.
+it("carries a case that passed on the same case and source, and runs it again once the code changes", async () => {
+  const { host, batches } = liveTestHost(
+    (batch) => (batch === 0 ? { "also-1": emptyList } : {}),
+    undefined,
+    { carriesPassedCases: true },
+  );
+  let root = "";
+  const runs = [0, 1, 2].map((index) => call("live_tests", runAll, `run_${index}`));
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 0)
+        await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": withOthers });
+      if (index === 2)
+        await writeWorkspace(root, {
+          "src/tool.ts": "export default { name: 'search_catalog', waits: true };\n",
+        });
+      return runs[index] ?? prose();
+    },
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await f.run();
+  const all = ["other-store", "also-1", "also-2", "also-3"];
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
+    all,
+    ["also-1"],
+    all,
+  ]);
+  expect(resultOf(f.requests[2], "run_1")).toMatchObject({
+    status: "ran",
+    carried: ["other-store", "also-2", "also-3"],
   });
+  expect(statuses(resultOf(f.requests[2], "run_1"))).toEqual(
+    Object.fromEntries(all.map((id) => [id, "pass"])),
+  );
+  expect(resultOf(f.requests[3], "run_2")).not.toHaveProperty("carried");
+});
+
+// Without the flag the host sees every batch whole, passed cases included.
+it("runs a passed case again on unchanged code on a host that doesn't carry passed cases", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [call("live_tests", runAll, "first"), call("live_tests", runAll, "again")][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": withOthers });
+  await f.run();
+  const all = ["other-store", "also-1", "also-2", "also-3"];
+  expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([all, all]);
+  expect(resultOf(f.requests[2], "again")).not.toHaveProperty("carried");
+});
+
+// A failure in a batch where the site blocked or challenged a browser shows the site refusing the
+// browser, not a race, so a pass when run again unchanged retires it counting neither way.
+it.each(["site_block", "challenge"] as const)(
+  "retires a failure from a batch with a %s that passed when run again unchanged, never as flaky",
+  async (reason) => {
+    const record = await batchesThenPublish(
+      (batch) =>
+        batch === 0
+          ? { "other-store": emptyList, "also-1": { status: "inconclusive", reason } }
+          : {},
+      [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}],
+    );
+    expect(record.retired).toEqual([
+      expect.objectContaining({ id: "other-store", lastVerdict: "fail", siteBlocked: true }),
+    ]);
+    expect(record.retired[0]).not.toHaveProperty("flaky");
+    expect(record.retired[0]).not.toHaveProperty("clearedBy");
+    expect(record.coverage).toContain("0 of those failures still count.");
+    expect(record.instructions[1]).toMatch(/^Every case passes on the current source/);
+  },
+);
+
+// A blocked batch's failure whose case then changed is retired as changed, not siteBlocked.
+it("retires a blocked batch's failure whose case changed after it as changed", async () => {
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList, "also-1": siteBlock } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withOthers },
+      { "test/cases.json": withOthers.replace("Mill Street", "Elm Street") },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "changed after it failed",
+      lastVerdict: "fail",
+      testRetired: true,
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+});
+
+// A failure retired as siteBlocked that later fails again in a batch the site did not block, and
+// passes again on the same source, is flaky: flaky wins.
+it("keeps a failure as flaky once it fails unblocked after a siteBlocked retirement", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList, "also-1": siteBlock }
+        : batch === 2
+          ? { "other-store": emptyList }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+  expect(record.instructions[3]).toContain("other-store failed on this same source");
+});
+
+// The same, when the case changes after its unblocked failure: the failure is retired as changed.
+it("retires an unblocked failure after a siteBlocked retirement as changed once the case changes", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList, "also-1": siteBlock }
+        : batch === 2
+          ? { "other-store": emptyList }
+          : {},
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": withOthers },
+      {},
+      {},
+      { "test/cases.json": withOthers.replace("Mill Street", "Elm Street") },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({
+      id: "other-store",
+      retiredBecause: "changed after it failed",
+      lastVerdict: "fail",
+      testRetired: true,
+    }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+});
+
+// A failure in a batch the site did not block stays flaky, even when a blocked batch fails it again.
+it("keeps a failure from a batch the site did not block as flaky", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList }
+        : batch === 1
+          ? { "other-store": emptyList, "also-1": siteBlock }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("siteBlocked");
+  expect(record.instructions[2]).toContain("other-store failed on this same source");
+});
+
+// A failure judged by the list the host guessed, run again once the cases file names its list,
+// was the host's misjudgment, not a race: the new result replaces it.
+it("replaces a failure judged by another resultsList instead of keeping it as flaky", async () => {
+  const one = { status: "completed" as const, output: { name: "Desk lamp", price: "12", results: [] } };
+  const named = JSON.stringify({ ...JSON.parse(otherStore("result")), resultsList: null });
+  const record = await batchesThenPublish({ "other-store": one }, [
+    { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
+    { "test/cases.json": named },
+  ]);
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    resultsList: null,
+    cases: [{ id: "other-store", results: { playwright: { status: "pass" } } }],
+  });
+});
+
+// The same with a rerun the site blocked in between, which tested nothing.
+it("replaces a failure judged by another resultsList after a rerun the site blocked", async () => {
+  const output = { name: "Desk lamp", price: "12", results: [] };
+  const one = { status: "completed" as const, output };
+  const named = JSON.stringify({ ...JSON.parse(otherStore("result")), resultsList: null });
+  const record = await batchesThenPublish(
+    (batch) => ({ "other-store": batch === 1 ? siteBlock : one }),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": otherStore("result") },
+      {},
+      { "test/cases.json": named },
+    ],
+  );
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    cases: [{ id: "other-store", results: { playwright: { status: "pass" } } }],
+  });
+});
+
+// A next-page case the host judged by a one-row totals list that repeats on every page passes once
+// the cases file names the bookings list, on the same source: the new result replaces the failure.
+it("replaces a next-page failure judged by another resultsList instead of keeping it as flaky", async () => {
+  const rows = { type: "array", items: { type: "object" } };
+  const output = { type: "object", properties: { totals: rows, bookings: rows, next_cursor: { type: "string" } } };
+  const page = (time: string) => ({ totals: [{ count: "11" }], bookings: [{ time }], next_cursor: "2" });
+  const file = (more: object) =>
+    JSON.stringify({ cases: [cases.cases[3]], ...more });
+  const record = await batchesThenPublish(
+    {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": file({}) }, { "test/cases.json": file({ resultsList: "bookings" }) }],
+    () => ({ input: schemas.input, output }),
+    {
+      status: "ran",
+      lanes: 1,
+      cases: [
+        {
+          id: "page-2",
+          outcome: { status: "completed", output: page("9:00") },
+          followUp: { status: "completed", output: page("9:30") },
+          durationMs: 1,
+        },
+      ],
+    },
+  );
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({ cases: [{ id: "page-2", results: { playwright: { status: "pass" } } }] });
+});
+
+// A host fault on the rerun tests nothing about the tool, so the failure keeps counting as the
+// case's result. A challenge or a site block there is the site walling the case: the case is
+// inconclusive, as the batch counts it, and counts neither way.
+it.each([
+  { reason: "host", status: "fail" },
+  { reason: "challenge", status: "inconclusive" },
+  { reason: "site_block", status: "inconclusive" },
+] as const)(
+  "after a failure, a rerun on the same code inconclusive on $reason leaves the case $status",
+  async ({ reason, status }) => {
+    const rerun = { status: "inconclusive" as const, reason };
+    const record = (await batchesThenPublish(
+      (batch) => ({ "other-store": batch === 0 ? emptyList : rerun }),
+      [
+        {
+          "src/tool.ts": toolSource,
+          "test/cases.json": JSON.stringify(withPassing(JSON.parse(otherStore("result")), 3)),
+        },
+        {},
+      ],
+    )) as unknown as {
+      readonly retired: readonly Record<string, unknown>[];
+      readonly cases: readonly { readonly id: string; readonly results: Record<string, unknown> }[];
+    };
+    expect(record.retired).toEqual([]);
+    expect(record.cases.find((entry) => entry.id === "other-store")?.results).toMatchObject({
+      playwright: { status },
+    });
+  },
+);
+
+// A rerun the site walled tested nothing, so it drops out of the case's runs: a pass after it
+// shows the failure before it was flaky, as a pass right after it does.
+it("keeps a failure as flaky when it passes after a rerun the site blocked", async () => {
+  const record = await batchesThenPublish(
+    (batch) =>
+      batch === 0
+        ? { "other-store": emptyList }
+        : batch === 1
+          ? { "other-store": siteBlock }
+          : {},
+    [{ "src/tool.ts": toolSource, "test/cases.json": withOthers }, {}, {}],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", lastVerdict: "fail", flaky: true }),
+  ]);
 });
 
 const oneCase = (id: string, expectation: string, input: object) =>
@@ -1068,12 +1549,46 @@ const retiredUnder = (input: object, published: ToolSchemas, first: ToolSchemas 
     [
       { "src/tool.ts": toolSource, "test/cases.json": oneCase("old-input", "result", input) },
       {
-        "src/tool.ts": `${toolSource}// schema changed\n`,
+        "src/tool.ts": `${toolSource}void "schema changed";\n`,
         "test/cases.json": JSON.stringify(withPassing({ cases: [] }, 3)),
       },
     ],
     (batch) => (batch === 0 ? first : published),
   );
+
+// Fails when a retired failure that ran on a value the agent's view masks is matched by that view:
+// masked values read alike, so a pass on another value excused it, or the schema judged the mask.
+const sessionIdPattern = {
+  ...schemas,
+  input: {
+    ...schemas.input,
+    properties: {
+      ...schemas.input.properties,
+      session_id: { type: "string", pattern: "^[0-9]+$" },
+    },
+  },
+};
+it.each([
+  ["no bound", schemas],
+  ["an id pattern", sessionIdPattern],
+])("matches no retired failure by an input its view masks, under %s", async (_name, bound) => {
+  const masked = (session_id: string) => JSON.stringify(withPassing(byId(session_id), 3));
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "by-id": siteRefused } : {}),
+    [
+      { "src/tool.ts": toolSource, "test/cases.json": masked("40711") },
+      { "src/tool.ts": `${toolSource}void "fixed";\n`, "test/cases.json": masked("40712") },
+    ],
+    () => bound,
+    undefined,
+    portableMintProjection(["40711", "40712"]),
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "by-id", lastVerdict: "fail", testRetired: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+  expect(record.retired[0]).not.toHaveProperty("outsideSchema");
+});
 
 // A failure whose input the published schema now refuses tests an input the tool no longer
 // claims. The host reads that from the schema itself, so no relabelled case is involved.
@@ -1104,14 +1619,12 @@ it("marks a retired failure outsideSchema only where the schema bounds a value i
   };
   const newlyRequired = await retiredUnder({ query: "lamp" }, zipRequired);
   expect(newlyRequired.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(newlyRequired)).toBe(1);
 
   const eitherIdentifier = queryBoundedAt(1000, {
     anyOf: [{ required: ["zip"] }, { required: ["store_id"] }],
   });
   const wholeInputRule = await retiredUnder({ query: "lamp" }, eitherIdentifier);
   expect(wholeInputRule.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(wholeInputRule)).toBe(1);
 
   // The bound sits in one branch of a rule over the whole input, which the input breaks by lacking
   // both identifiers: the query's length is not why the schema rejects it.
@@ -1126,11 +1639,9 @@ it("marks a retired failure outsideSchema only where the schema bounds a value i
     },
   });
   expect(boundInBranch.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(boundInBranch)).toBe(1);
 
   const loosened = await retiredUnder(longQuery, schemas, queryBoundedAt(400));
   expect(loosened.retired[0]).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(loosened)).toBe(1);
 
   // Every error counts, not the first: the new required field beside the bound on the query.
   const boundedAndRequired = await retiredUnder(
@@ -1163,7 +1674,7 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
     [
       { "src/tool.ts": toolSource, "test/cases.json": oneCase("store-refused", "error", input) },
       {
-        "src/tool.ts": `${toolSource}// refuses an unlisted store\n`,
+        "src/tool.ts": `${toolSource}void "refuses an unlisted store";\n`,
         "test/cases.json": oneCase("store-not-listed", "invalid_input", input),
       },
     ],
@@ -1172,10 +1683,37 @@ it("excuses a failure that expected error by a later InvalidInput for the same i
     expect.objectContaining({ id: "store-refused", lastVerdict: "fail", excusedBy: "store-not-listed" }),
   ]);
   expect(stillCounting(record)).toBe(0);
+  // A case that expects a refusal runs its closest choice once more on a host that picks.
+  expect(record.batches.map((batch) => batch.cases[0]?.picks)).toEqual([true, true]);
+});
+
+// A tool that read a directory's categories only to its first page refused a value from later in
+// the list, and its refusal listed 100 choices from A to C.
+it("flags a refusal whose choices look like part of the site's list, and still passes the case", async () => {
+  const input = { query: "lamp", store: "Nowhere Street" };
+  // Names from A to C, in order.
+  const listed = (count: number) =>
+    Array.from({ length: count }, (_, index) => `${"ABC".charAt(Math.floor((index * 3) / count))} Street ${index}`);
+  const cut = (available: readonly string[]) =>
+    batchesThenPublish({ "store-not-listed": { status: "invalid_input", field: "store", available } }, [
+      { "src/tool.ts": toolSource, "test/cases.json": oneCase("store-not-listed", "invalid_input", input) },
+    ]);
+  const checksOf = (record: Awaited<ReturnType<typeof cut>>) =>
+    (record as unknown as { cases: { results: { playwright: Record<string, unknown> } }[] }).cases[0]?.results
+      .playwright;
+  for (const count of [50, 30])
+    expect(checksOf(await cut(listed(count)))).toMatchObject({
+      status: "pass",
+      outputChecks: [{ path: "available", check: "cut_choices", count: 1, blocking: false }],
+    });
+  expect(checksOf(await cut(["Elm Road", "Mill Street", "Zephyr Lane"]))).not.toHaveProperty("outputChecks");
+  // A refusal keeps at most 100 choices, so 100 alone is no sign of a cut list.
+  const hundred = Array.from({ length: 100 }, (_, index) => `Street ${index}`);
+  expect(checksOf(await cut(hundred))).not.toHaveProperty("outputChecks");
 });
 
 // On the same source the refusal and the failure come from the same code: the pass shows the
-// relabel, not a fix, so it is only a lead the review checks against the site.
+// relabel, not a fix.
 it("never excuses a failure by a refusal that passes on the same source", async () => {
   const input = { query: "lamp", store: "Nowhere Street" };
   const record = await batchesThenPublish(
@@ -1189,9 +1727,8 @@ it("never excuses a failure by a refusal that passes on the same source", async 
     ],
   );
   const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({ id: "store-refused", changedExpectationBy: "store-not-listed" });
+  expect(retired).toMatchObject({ id: "store-refused", testRetired: true });
   expect(retired).not.toHaveProperty("excusedBy");
-  expect(retired?.clearedBy?.siteAnswer).toBe("refusal");
 });
 
 // InputNotApplied passes a case that expects error, but a case that expects invalid_input passes
@@ -1206,132 +1743,14 @@ it("never excuses an invalid_input failure by an InputNotApplied pass", async ()
     [
       { "src/tool.ts": toolSource, "test/cases.json": oneCase("store-unlisted", "invalid_input", input) },
       {
-        "src/tool.ts": `${toolSource}// reports the store unapplied\n`,
+        "src/tool.ts": `${toolSource}void "reports the store unapplied";\n`,
         "test/cases.json": oneCase("store-not-applied", "error", input),
       },
     ],
   );
   const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "store-unlisted",
-    lastVerdict: "fail",
-    changedExpectationBy: "store-not-applied",
-  });
+  expect(retired).toMatchObject({ id: "store-unlisted", lastVerdict: "fail", testRetired: true });
   expect(retired).not.toHaveProperty("excusedBy");
-  expect(stillCounting(record)).toBe(1);
-});
-
-it("says how a retired failure that still counts can be cleared", async () => {
-  const record = await batchesThenPublish(
-    (batch) =>
-      batch === 0
-        ? {
-            "other-store": emptyList,
-            "sort-price": { status: "failed", errorClass: "TimeoutError", frame: "src/tool.ts:12" },
-          }
-        : { "other-store": emptyList },
-    [
-      {
-        "src/tool.ts": toolSource,
-        "test/cases.json": JSON.stringify({
-          cases: [
-            ...JSON.parse(otherStore("result")).cases,
-            { id: "sort-price", purpose: "Sort by price.", input: { query: "lamp", sort: "price_low" }, expect: "result" },
-          ],
-        }),
-      },
-      { "src/tool.ts": `${toolSource}// edited\n`, "test/cases.json": otherStore("empty") },
-    ],
-  );
-  const retired = record.retired as Retired[];
-  const relabelled = retired.find((entry) => entry.id === "other-store");
-  const deleted = retired.find((entry) => entry.id === "sort-price");
-  expect(relabelled).toMatchObject({
-    lastVerdict: "fail",
-    changedExpectationBy: "other-store",
-    clearedBy: { ways: ["changedExpectationBy", "excusedBy", "outsideSchema"], siteAnswer: "no_results" },
-  });
-  expect(relabelled).not.toHaveProperty("excusedBy");
-  expect(deleted).toMatchObject({
-    lastVerdict: "fail",
-    clearedBy: { ways: ["changedExpectationBy", "excusedBy", "outsideSchema"] },
-  });
-  expect(deleted?.clearedBy).not.toHaveProperty("siteAnswer");
-  expect(stillCounting(record)).toBe(2);
-});
-
-// A no-results case the site answers with near matches expects results once the minter sees
-// them; the lead stands on the site's own results for that input, as an empty lead does on its
-// no-results state.
-it("names the site's own results as what a lead that now expects results needs", async () => {
-  const misspelt = { query: "lmap" };
-  const record = await batchesThenPublish(
-    { "misspelt-query": oneResult },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("misspelt-query", "empty", misspelt) },
-      { "test/cases.json": oneCase("misspelt-query", "result", misspelt) },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "misspelt-query",
-    lastVerdict: "fail",
-    expect: "empty",
-    changedExpectationBy: "misspelt-query",
-    clearedBy: { siteAnswer: "results" },
-  });
-});
-
-// Changing a case to expect what a regression now returns is the minter's own account. It
-// excuses nothing: the old expectation still rejects the new result.
-it("never lets a case relabelled to a regression's result excuse the failure", async () => {
-  const input = { query: "lamp", store: "Mill Street" };
-  const refused = { status: "invalid_input" as const, field: "store", available: ["Elm Road"] };
-  const record = await batchesThenPublish(
-    { "listed-store": refused },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("listed-store", "result", input) },
-      {
-        "src/tool.ts": `${toolSource}// edited\n`,
-        "test/cases.json": oneCase("listed-store", "invalid_input", input),
-      },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "listed-store",
-    lastVerdict: "fail",
-    expect: "result",
-    changedExpectationBy: "listed-store",
-  });
-  expect(retired).not.toHaveProperty("excusedBy");
-  expect(retired).not.toHaveProperty("outsideSchema");
-  expect(stillCounting(record)).toBe(1);
-});
-
-// A refusal lead stands only on the site's own controls refusing the input, by a status that
-// says the input itself was refused. The failing run's own request is the tool's, so a bug in it
-// can draw the same status.
-it("names the site's own refusal, by an input-shaped status only, as what a refusal lead needs", async () => {
-  const record = await batchesThenPublish(
-    (batch) =>
-      batch === 0
-        ? { "long-query": siteRefused }
-        : { "long-query": { status: "failed", errorClass: "InputNotApplied", frame: "src/tool.ts:9" } },
-    [
-      { "src/tool.ts": toolSource, "test/cases.json": oneCase("long-query", "result", longQuery) },
-      {
-        "src/tool.ts": `${toolSource}// refuses what the site refuses\n`,
-        "test/cases.json": oneCase("long-query", "error", longQuery),
-      },
-    ],
-  );
-  const [retired] = record.retired as Retired[];
-  expect(retired).toMatchObject({
-    id: "long-query",
-    changedExpectationBy: "long-query",
-    clearedBy: { siteAnswer: "refusal", refusalStatuses: [400, 413, 414, 422] },
-  });
 });
 
 it("publishes with the gaps when too little time is left for a batch, and the record says so", async () => {
@@ -1393,6 +1812,56 @@ it("refuses a batch as no_time when less than the host's case limit is left, and
   expect(await attempt(150_000)).toEqual({ batches: 1, status: "ran" });
 });
 
+// A slow site's case can need longer than the host's own limit, so a batch may ask for more, up to
+// the host's maximum; the minter reads the limit each case ran with.
+it("runs a batch's cases at the longer limit it asks for, cut to the host's maximum", async () => {
+  const attempt = async (
+    caseSeconds: number | null | undefined,
+    maxCaseTimeoutMs?: number,
+    batchMs = 28 * 60_000,
+  ) => {
+    const { host, batches } = liveTestHost({});
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("live_tests", caseSeconds === undefined ? runAll : { ...runAll, caseSeconds }, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose(),
+      {
+        liveTests: {
+          ...host,
+          caseTimeoutMs: 120_000,
+          ...(maxCaseTimeoutMs === undefined ? {} : { maxCaseTimeoutMs }),
+        },
+        // The attempt keeps two minutes after the batch; `batchMs` is what the batch may use.
+        deadline: Deadline.after(2 * 60_000 + batchMs),
+        reviewAndExecute: completedExample,
+        publish: publications().publish,
+      },
+      read,
+    );
+    const root = (f.workspace as unknown as { root: string }).root;
+    await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
+    await f.run();
+    const result = resultOf(f.requests[1], "run");
+    // Every attempt runs its batch; only the limit differs.
+    expect({ status: result["status"], batches: batches.length }).toEqual({ status: "ran", batches: 1 });
+    return { batchMs: batches[0]?.caseTimeoutMs, reported: result["caseSeconds"] };
+  };
+  expect(await attempt(160, 180_000)).toEqual({ batchMs: 160_000, reported: 160 });
+  expect(await attempt(240, 180_000)).toEqual({ batchMs: 180_000, reported: 180 });
+  // No longer than the host's own limit, or a host that takes no longer one: the host's own.
+  expect(await attempt(90, 180_000)).toEqual({ batchMs: undefined, reported: 120 });
+  expect(await attempt(160)).toEqual({ batchMs: undefined, reported: 120 });
+  expect(await attempt(160, 100_000)).toEqual({ batchMs: undefined, reported: 120 });
+  // No request: the host's own limit, reported as no limit asked for.
+  expect(await attempt(null, 180_000)).toEqual({ batchMs: undefined, reported: undefined });
+  expect(await attempt(undefined, 180_000)).toEqual({ batchMs: undefined, reported: undefined });
+  // Too little left for the longer limit: the host's own, so its shorter cases still run.
+  expect(await attempt(160, 180_000, 150_000)).toEqual({ batchMs: undefined, reported: 120 });
+});
+
 it("says time ran out only when the attempt's end, not the batch's own cap, stopped a case", async () => {
   const stopped = { status: "inconclusive" as const, reason: "deadline" as const };
   const record = async (attemptMs: number) => {
@@ -1423,6 +1892,73 @@ it("says time ran out only when the attempt's end, not the batch's own cap, stop
   expect((await record(30 * 60_000)).outOfTime).toBeUndefined();
   // Five minutes left: the attempt's end set the batch's deadline.
   expect((await record(5 * 60_000)).outOfTime).toBe(true);
+});
+
+// A review that asked for evidence only a new live run could give, after the host's batch limit
+// left none, sent the build into a dead end. The record now tells the review no run is left.
+it("tells the publication review when no live test batch can run again", async () => {
+  const record = async (capped: boolean) => {
+    const { host, batches } = liveTestHost({});
+    const published = publications();
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose(),
+      {
+        // A capped host raises its case limit past any deadline once its last batch ran.
+        liveTests: {
+          ...host,
+          get caseTimeoutMs() {
+            return capped && batches.length > 0 ? Number.MAX_SAFE_INTEGER : 60_000;
+          },
+        },
+        deadline: Deadline.after(30 * 60_000),
+        reviewAndExecute: completedExample,
+        publish: published.publish,
+      },
+      read,
+    );
+    const root = (f.workspace as unknown as { root: string }).root;
+    await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
+    await f.run();
+    expect(batches).toHaveLength(1);
+    return published.seen[0]?.liveTests as { noRunsLeft?: boolean; outOfTime?: boolean };
+  };
+  expect(await record(true)).toMatchObject({ noRunsLeft: true });
+  expect((await record(true)).outOfTime).toBeUndefined();
+  expect((await record(false)).noRunsLeft).toBeUndefined();
+});
+
+// Once time runs out, the review keeps each gap a note; the batch cap's narrowing rule must not
+// turn those gaps back into findings.
+it("leaves noRunsLeft out once the attempt ran out of time for live tests", async () => {
+  const stopped = { status: "inconclusive" as const, reason: "deadline" as const };
+  const { host } = liveTestHost({ "sort-price": stopped, nothing: emptyResults });
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("live_tests", runAll, "run"),
+        call("execute", example, "example"),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(5 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
+  await f.run();
+  const record = published.seen[0]?.liveTests as { noRunsLeft?: boolean; outOfTime?: boolean };
+  expect(record.outOfTime).toBe(true);
+  expect(record.noRunsLeft).toBeUndefined();
 });
 
 it("never counts a case the site blocked on the browser's egress against the tool", async () => {
@@ -1456,6 +1992,65 @@ it("never counts a case the site blocked on the browser's egress against the too
   expect(published.seen[0]?.coverage).toContain("3 pass, 1 fail, 1 inconclusive;");
 });
 
+// A request that says to stop at blocks speaks of the tool's own runs, not of a test browser the
+// host opened on its own exit, so a site block there never ends the build as caller_input.
+it("refuses caller_input after the site blocked a test browser, and the build goes on to publish", async () => {
+  const { host } = liveTestHost({
+    "sort-price": { status: "inconclusive", reason: "site_block" },
+    nothing: { status: "completed", output: { results: [], has_next_page: false, next_cursor: null } },
+  });
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        // Two lanes: only the second lane's first case, sort-price, runs cold.
+        call("live_tests", { ...runAll, maxWorkers: 2 }, "run"),
+        call("execute", example, "example"),
+        call(
+          "report_blocked",
+          {
+            reason: "caller_input",
+            explanation: "The site blocked one test search, and the request says to stop at a block.",
+            intent: "The request says if the site shows a robot check, stop without getting around it.",
+          },
+          "blocked",
+        ),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    {
+      ...read,
+      intent:
+        "Search the catalog for a query. If the site shows a robot check or blocks access, stop without getting around it.",
+    },
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(withPassing(cases, 1)),
+  });
+  const outcome = await f.run();
+
+  const ran = resultOf(f.requests[1], "run")["cases"] as { id: string; status: string }[];
+  expect(ran.filter((testCase) => testCase.status === "pass")).toHaveLength(4);
+  expect(ran.find((testCase) => testCase.id === "sort-price")).toMatchObject({
+    status: "inconclusive",
+    got: "site_block",
+    start: "cold",
+  });
+  expect(resultOf(f.requests[3], "blocked")).toMatchObject({
+    status: "blocked_refused",
+    reason: "caller_input_site_block",
+  });
+  expect(published.seen).toHaveLength(1);
+  expect(outcome.build).toBe("published");
+});
+
 it("runs nothing when Guardian denies the batch, and says why", async () => {
   const { host, batches } = liveTestHost(
     {},
@@ -1484,6 +2079,7 @@ it("runs nothing when Guardian denies the batch, and says why", async () => {
   const root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
   await f.run();
+  // The host never sends Guardian the cases it denied again, before the review either.
   expect(batches).toHaveLength(1);
   expect(resultOf(f.requests[1], "run")).toMatchObject({
     status: "review_denied",
@@ -1585,6 +2181,35 @@ it("runs the cases as a batch on each version, and each version keeps its own re
   );
 });
 
+// An HTTP version's BrowserNeeded passes only on a case the Playwright version passed in this
+// attempt, which a host then runs for it; on any other case it is the tool's failure.
+it("passes an HTTP version's BrowserNeeded only on a case the Playwright version passed", async () => {
+  const handedOver = { status: "failed", errorClass: "BrowserNeeded", message: "Sorted only on the page" } as const;
+  const { host } = liveTestHost((batch) =>
+    batch === 0
+      ? { "sort-price": { status: "failed", errorClass: "TimeoutError", message: "Timed out" } }
+      : { "repeat-1": handedOver, "sort-price": handedOver },
+  );
+  const f = await fixture(
+    (_request, index) =>
+      [call("live_tests", runAll, "run_playwright"), call("live_tests", runHttp, "run_http")][index] ??
+      prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/tool-http.mjs": httpSource,
+    "test/cases.json": JSON.stringify(cases),
+  });
+  await f.run();
+  expect(statuses(resultOf(f.requests[2], "run_http"))).toMatchObject({
+    "repeat-1": "pass",
+    "sort-price": "fail",
+  });
+});
+
 /** A scripted minter that checkpoints before each model call, as a host's recovery store does. */
 const checkpointingMinter = (respondTo: (index: number) => ModelResponse) => {
   const requests: ModelRequest[] = [];
@@ -1683,7 +2308,10 @@ it("restores an older checkpoint's results as the Playwright version's", async (
   expect(record.cases.map((testCase) => testCase.results["playwright"]?.status)).toEqual(
     Object.values(pass),
   );
-  expect(record.cases.every((testCase) => testCase.results["http"]?.status === "not_run")).toBe(true);
+  // Before the review the host ran the HTTP version's cases, which had run nothing.
+  expect(record.cases.map((testCase) => testCase.results["http"]?.status)).toEqual(
+    Object.values(pass),
+  );
 });
 
 // A count's honest answer to an input that matches nothing is zero, a filled value the judge reads
@@ -1806,6 +2434,253 @@ it("keeps a case marked noMatch in the publication record, and marking a passed 
   );
 });
 
+// A read that left out most of the rows it read still returned results, so its case passes. Once
+// skipped_items is over a quarter of what it read, the minter is asked whether it means to, until
+// the case says why.
+it("flags, without failing, a case whose output left out over a quarter of the items it read", async () => {
+  const page = (names: readonly string[], skipped: number) => ({
+    status: "completed" as const,
+    output: {
+      results: names.map((name) => ({ name })),
+      has_next_page: false,
+      next_cursor: null,
+      skipped_items: skipped,
+    },
+  });
+  const note = "Three of the page's four tiles are ads with no name, id or link.";
+  const file = (noted: boolean) =>
+    JSON.stringify({
+      cases: [
+        {
+          id: "most-skipped",
+          purpose: "Four lamps.",
+          input: { query: "lamp" },
+          expect: "result",
+          ...(noted ? { skipped_note: note } : {}),
+        },
+        { id: "few-skipped", purpose: "Four seats, one ad.", input: { query: "seat" }, expect: "result" },
+      ],
+    });
+  const record = await batchesThenPublish(
+    { "most-skipped": page(["Lamp"], 3), "few-skipped": page(["Chair", "Stool", "Bench", "Sofa"], 1) },
+    [{ "src/tool.ts": toolSource, "test/cases.json": file(false) }, { "test/cases.json": file(true) }],
+  );
+  const [first, second] = record.replies.map((reply) => reply["cases"] as Record<string, unknown>[]);
+  const verdictOf = (cases: Record<string, unknown>[] | undefined, id: string) =>
+    cases?.find((testCase) => testCase["id"] === id);
+  expect(verdictOf(first, "most-skipped")).toMatchObject({
+    status: "pass",
+    got: "results (1)",
+    detail:
+      "Are you sure the tool should leave out 3 of the 4 items it read (skipped_items)? Keep every item whose name, id or link can be read.",
+  });
+  expect(verdictOf(first, "few-skipped")).toMatchObject({ status: "pass" });
+  expect(verdictOf(first, "few-skipped")).not.toHaveProperty("detail");
+  // Once the case says why, it is no longer flagged.
+  expect(verdictOf(second, "most-skipped")).toMatchObject({ status: "pass" });
+  expect(verdictOf(second, "most-skipped")).not.toHaveProperty("detail");
+  expect(record.retired).toEqual([]);
+  expect(record).toMatchObject({
+    cases: [
+      { id: "most-skipped", skipped_note: note, results: { playwright: { status: "pass" } } },
+      { id: "few-skipped", results: { playwright: { status: "pass" } } },
+    ],
+  });
+});
+
+// A whole-catalog read can return megabytes. The plan shows a named case's output
+// whole only while it is small; a larger one is saved as a workspace file and the plan shows its
+// digest, so one plan never carries more than the host returns for any result.
+it("shows a named case's multi-megabyte output as a digest naming the file that holds it", async () => {
+  const catalog = {
+    results: Array.from({ length: 12_000 }, (_unused, index) => ({
+      name: `Synthetic item ${index}`,
+      description: `A synthetic description of item ${index}. `.repeat(8),
+      price: { amount: 5 + (index % 40), currency: "USD" },
+    })),
+    has_next_page: false,
+    next_cursor: null,
+  };
+  const { host } = liveTestHost({
+    "repeat-1": { status: "completed", output: catalog },
+    nothing: { status: "completed", output: { results: [], has_next_page: false, next_cursor: null } },
+  });
+  const saved = new Map<string, string>();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+        call("live_tests", { ...plan, cases: ["repeat-1", "nothing"] }, "plan"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      saveResult: (path, text) =>
+        Effect.sync(() => {
+          saved.set(path, text);
+        }),
+    },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify(cases),
+  });
+  await f.run();
+
+  const catalogBytes = new TextEncoder().encode(JSON.stringify(catalog)).byteLength;
+  expect(catalogBytes).toBeGreaterThan(4_000_000);
+  const afterPlan = f.requests.find((request) =>
+    JSON.stringify(request.input).includes('"callId":"plan"'),
+  );
+  const planned = resultOf(afterPlan, "plan");
+  // The whole plan stays within the most the host returns for one result.
+  expect(new TextEncoder().encode(JSON.stringify(planned)).byteLength).toBeLessThan(
+    resultHardCapBytes,
+  );
+  const shown = planned["cases"] as Record<string, unknown>[];
+  // A small output comes back whole, as before.
+  expect(shown.find((testCase) => testCase["id"] === "nothing")).toMatchObject({
+    output: { results: [], has_next_page: false, next_cursor: null },
+  });
+  // A large one comes back as its size, shape and first items, naming the file with all of it.
+  const large = shown.find((testCase) => testCase["id"] === "repeat-1");
+  expect(large).not.toHaveProperty("output");
+  const digest = large?.["outputDigest"] as { totalBytes: number; path: string; shape: unknown };
+  expect(digest.totalBytes).toBe(catalogBytes);
+  expect(digest.shape).toMatchObject({ fields: { results: { type: "array", length: 12_000 } } });
+  expect(JSON.parse(saved.get(digest.path) ?? "null")).toEqual(catalog);
+  // Cases the plan did not name show no output at all.
+  expect(shown.find((testCase) => testCase["id"] === "sort-price")).not.toHaveProperty(
+    "outputDigest",
+  );
+});
+
+/** A list output of `count` synthetic items, about 190 bytes each. */
+const itemsOutput = (count: number, tag: string) => ({
+  results: Array.from({ length: count }, (_unused, index) => ({
+    name: `Synthetic ${tag} item ${index}`,
+    description: `A synthetic description of ${tag} item ${index}. `.repeat(3),
+  })),
+  has_next_page: false,
+  next_cursor: null,
+});
+
+/**
+ * Runs every case in `ids` once, each returning `outputs[id]`, then a plan naming them all, and
+ * returns the plan's cases by id and the files the host saved (none without `saveResult`).
+ */
+const planNaming = async (
+  outputs: Readonly<Record<string, unknown>>,
+  options: { readonly saves: boolean },
+) => {
+  const ids = Object.keys(outputs);
+  const { host } = liveTestHost(
+    Object.fromEntries(
+      ids.map((id) => [id, { status: "completed" as const, output: outputs[id] }]),
+    ),
+  );
+  const saved = new Map<string, string>();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+        call("live_tests", { ...plan, cases: ids }, "plan"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      ...(options.saves
+        ? {
+            saveResult: (path: string, text: string) =>
+              Effect.sync(() => {
+                saved.set(path, text);
+              }),
+          }
+        : {}),
+    },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "test/cases.json": JSON.stringify({
+      cases: ids.map((id) => ({
+        id,
+        purpose: "A query that returns many results.",
+        input: { query: id },
+        expect: "result",
+      })),
+    }),
+  });
+  await f.run();
+  const afterPlan = f.requests.find((request) =>
+    JSON.stringify(request.input).includes('"callId":"plan"'),
+  );
+  const planned = resultOf(afterPlan, "plan");
+  const byId = new Map(
+    (planned["cases"] as Record<string, unknown>[]).map((testCase) => [
+      String(testCase["id"]),
+      testCase,
+    ]),
+  );
+  return { planned, byId, saved };
+};
+
+it("shows a plan's outputs whole until their budget is spent, then only where each is saved", async () => {
+  // Four outputs of about 12 KiB, each small enough to come back whole on its own.
+  const outputs = Object.fromEntries(
+    ["first", "second", "third", "fourth"].map((id) => [id, itemsOutput(64, id)]),
+  );
+  const { planned, byId, saved } = await planNaming(outputs, { saves: true });
+
+  expect(new TextEncoder().encode(JSON.stringify(planned)).byteLength).toBeLessThan(
+    resultHardCapBytes,
+  );
+  expect(byId.get("first")?.["output"]).toEqual(outputs["first"]);
+  expect(byId.get("second")?.["output"]).toEqual(outputs["second"]);
+  // Past the budget a case shows its size and the file holding all of it, never the output.
+  for (const id of ["third", "fourth"]) {
+    const testCase = byId.get(id);
+    expect(testCase).not.toHaveProperty("output");
+    const digest = testCase?.["outputDigest"] as { kind: string; path: string };
+    expect(digest.kind).toBe("result_saved");
+    expect(JSON.parse(saved.get(digest.path) ?? "null")).toEqual(outputs[id]);
+  }
+});
+
+it("shows a large output's first part when the host saves no results, and omits it past the budget", async () => {
+  const outputs = { large: itemsOutput(20_000, "large"), later: itemsOutput(20_000, "later") };
+  const { planned, byId } = await planNaming(outputs, { saves: false });
+
+  expect(new TextEncoder().encode(JSON.stringify(planned)).byteLength).toBeLessThan(
+    resultHardCapBytes,
+  );
+  const first = byId.get("large")?.["outputDigest"] as { kind: string; excerpt: string };
+  expect(first.kind).toBe("result_truncated");
+  expect(first.excerpt).toContain("Synthetic large item 0");
+  // The first part fills most of the budget, so the next case shows only its size.
+  const next = byId.get("later")?.["outputDigest"] as { kind: string; totalBytes: number };
+  expect(next.kind).toBe("result_omitted");
+  expect(next.totalBytes).toBe(new TextEncoder().encode(JSON.stringify(outputs.later)).byteLength);
+  expect(byId.get("later")).not.toHaveProperty("output");
+});
+
+it("saves the outputs of two cases whose ids differ only in punctuation to files of their own", async () => {
+  const outputs = { "store.one": itemsOutput(200, "dotted"), store_one: itemsOutput(200, "plain") };
+  const { byId, saved } = await planNaming(outputs, { saves: true });
+
+  const paths = ["store.one", "store_one"].map(
+    (id) => (byId.get(id)?.["outputDigest"] as { path: string }).path,
+  );
+  expect(new Set(paths).size).toBe(2);
+  expect(JSON.parse(saved.get(paths[0] ?? "") ?? "null")).toEqual(outputs["store.one"]);
+  expect(JSON.parse(saved.get(paths[1] ?? "") ?? "null")).toEqual(outputs.store_one);
+});
+
 it("keeps a case's noMatch in its result across a takeover", async () => {
   const { host } = liveTestHost(
     { "busy-month": monthCount(4, 351), "quiet-month": monthCount(2, 0) },
@@ -1908,7 +2783,7 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
           "test/cases.json": JSON.stringify({ ...combined, cases: [...combined.cases, ...overLimitCases] }),
         });
       // The fix for the ignored filter.
-      if (index === 4) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// fixed\n` });
+      if (index === 4) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "fixed";\n` });
       return (
         [
           call("execute", signInStep, "sign_in"),
@@ -1953,10 +2828,13 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
     "every-filter": "pass",
     "other-sort": "pass",
   });
+  // Before the review the host runs again only other-sort, stale after the fix: an input the
+  // build already ran. The cases whose inputs never ran would spend the account's few.
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
     ["every-filter", "other-sort"],
     ["every-filter"],
     ["every-filter", "other-sort"],
+    ["other-sort"],
   ]);
   expect(batches.every((batch) => batch.signedIn === true && batch.workers === 1)).toBe(true);
   // Page two runs within the combined case, through the cursor page one returned.
@@ -1976,13 +2854,134 @@ it("runs a signed-in read's combined filter case on its signed-in browser and re
       ]),
     ),
   ).toEqual({
-    // other-sort ran on the source before the fix.
+    // other-sort ran on the source before the fix, and the host ran it again on the fixed one.
     "every-filter": ["pass", "pass"],
-    "other-sort": ["stale", "pass"],
+    "other-sort": ["pass", "pass"],
     third: ["not_run", "not_run"],
     fourth: ["not_run", "not_run"],
     fifth: ["not_run", "not_run"],
   });
+});
+
+// Fails when the signed-in limit counts the agent's screened view of each input: cases that differ
+// only in a value the projection masks counted as one input, and all of them ran.
+it("counts a signed-in read's inputs as its cases file names them", async () => {
+  const values = ["40711", "40712", "40713", "40714", "40715"];
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: signingIn,
+      projection: portableMintProjection(values),
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  const cases = values.map((session_id, index) => ({
+    id: `case-${index}`,
+    purpose: "One record by its id.",
+    input: { query: "lamp", session_id },
+    expect: "result",
+  }));
+  await writeWorkspace(root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ cases }),
+  });
+  await f.run();
+  expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
+  expect(batches).toEqual([]);
+});
+
+/** Five cases on one input, each with another answer to the tool's season question. */
+const seasonCases = ["o1", "o2", "o3", "o4", "o5"].map((season, index) => ({
+  id: `season-${index}`,
+  purpose: "Lamps for one season.",
+  input: { query: "lamp" },
+  answers: { season },
+  expect: "result",
+}));
+const signedInFiles = (cases: readonly object[]) => ({
+  "src/tool.ts": toolSource,
+  "src/sign-in.ts": toolSource,
+  "test/cases.json": JSON.stringify({ cases }),
+});
+
+it("counts a signed-in read's cases with other answers as inputs of their own", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, signedInFiles(seasonCases));
+  await f.run();
+  expect(resultOf(f.requests[3], "run")).toMatchObject({ status: "limit" });
+  expect(batches).toEqual([]);
+});
+
+it("keeps counting a signed-in read's answered inputs in its later batches", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", { ...runAll, cases: seasonCases.slice(0, 4).map(({ id }) => id) }, "four"),
+        call("live_tests", { ...runAll, cases: ["season-4"] }, "fifth"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, signedInFiles(seasonCases));
+  await f.run();
+  expect(batches).toHaveLength(1);
+  expect(resultOf(f.requests[4], "fifth")).toMatchObject({ status: "limit" });
+});
+
+it("runs a signed-in read's answered cases again before review once its source changed", async () => {
+  const { host, batches } = liveTestHost({});
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 3) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "fixed";\n` });
+      return (
+        [
+          call("execute", signInStep, "sign_in"),
+          call("execute", example, "example"),
+          call("live_tests", runAll, "run"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: signingIn,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, signedInFiles(seasonCases.slice(0, 2)));
+  await f.run();
+  expect(batches.map((batch) => batch.cases.map(({ id }) => id))).toEqual([
+    ["season-0", "season-1"],
+    ["season-0", "season-1"],
+  ]);
 });
 
 it("counts a signed-in read's test inputs across live_tests and execute", async () => {
@@ -2034,10 +3033,10 @@ it("counts a signed-in read's test inputs across live_tests and execute", async 
   ]);
 });
 
-// A takeover keeps a signed-in read's count: an input that ran before it runs again for free, and a
-// batch that would take it past four distinct inputs stays refused.
+// A takeover keeps a signed-in read's count: an input that ran before it runs again without adding
+// to it, and a batch that would take it past four distinct inputs stays refused.
 it("keeps a signed-in read's counted inputs across a takeover", async () => {
-  const { host, batches } = liveTestHost({});
+  const { host, batches } = liveTestHost({}, undefined, { carriesPassedCases: true });
   const checkpoints: { agent: MintAgentSnapshot; harness: MintHarnessSnapshot }[] = [];
   const files = {
     "src/tool.ts": toolSource,
@@ -2050,6 +3049,7 @@ it("keeps a signed-in read's counted inputs across a takeover", async () => {
         call("execute", signInStep, "sign_in"),
         call("execute", example, "example"),
         call("live_tests", { ...runAll, cases: ["every-filter", "other-sort"] }, "run"),
+        call("live_tests", { ...runAll, cases: ["every-filter"] }, "carry"),
       ][index] ?? prose(),
   );
   const first = await fixture(() => prose(), {
@@ -2089,8 +3089,12 @@ it("keeps a signed-in read's counted inputs across a takeover", async () => {
   }, read);
   await writeWorkspace((second.workspace as unknown as { root: string }).root, files);
   await second.run().catch(() => undefined);
+  // In the attempt that ran it, a case that passed on the same source comes back carried.
+  expect(resultOf(before.requests[4], "carry")).toMatchObject({ carried: ["every-filter"] });
   expect(statuses(resultOf(after.requests[1], "again"))).toEqual({ "every-filter": "pass" });
   expect(resultOf(after.requests[2], "third")).toMatchObject({ status: "limit" });
+  // A takeover holds no outputs from the case that passed before it, so the case runs again.
+  expect(resultOf(after.requests[1], "again")).not.toHaveProperty("carried");
   expect(batches.map((batch) => batch.cases.map((testCase) => testCase.id))).toEqual([
     ["every-filter", "other-sort"],
     ["every-filter"],
@@ -2149,6 +3153,32 @@ it("runs no live tests for a write, signed in or not", async () => {
   await f.run();
   expect(resultOf(f.requests[2], "run")).toMatchObject({ status: "unavailable" });
   expect(batches).toHaveLength(0);
+});
+
+// A host that guides a repair's or a change's tests itself sets `noMaintenanceTestPlan`: their
+// first passing example then carries no build test plan, while a build's still does.
+it("gives maintenance no build test plan on a host that sets noMaintenanceTestPlan", async () => {
+  const receiptIn = async (mode: "mint" | "maintenance") => {
+    const { host } = liveTestHost({});
+    const f = await fixture(
+      (_request, index) =>
+        [call("execute", example, "example"), call("finish_build", finish, "finish")][index] ??
+        prose(),
+      {
+        liveTests: { ...host, noMaintenanceTestPlan: true },
+        deadline: Deadline.after(30 * 60_000),
+        reviewAndExecute: completedExample,
+      },
+      { ...read, mode, observations: { failure: "The results list did not load." } },
+    );
+    await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+      "src/tool.ts": toolSource,
+    });
+    await f.run();
+    return resultOf(f.requests[1], "example");
+  };
+  expect((await receiptIn("maintenance"))["testPlan"]).toBeUndefined();
+  expect((await receiptIn("mint"))["testPlan"]).toMatchObject({ plannedCases: 0 });
 });
 
 // Testing scope follows what the tool is now. A repair of a read that starts signed out runs its
@@ -2944,8 +3974,8 @@ const pastTheCap = async (
   const published = publications();
   let root = "";
   const edits: Readonly<Record<number, Readonly<Record<string, string>>>> = {
-    1: { "src/tool.ts": `${toolSource}// pages fixed\n`, "test/cases.json": pageCases("page-30") },
-    2: { "src/tool.ts": `${toolSource}// pages fixed\n// filters fixed\n` },
+    1: { "src/tool.ts": `${toolSource}void "pages fixed";\n`, "test/cases.json": pageCases("page-30") },
+    2: { "src/tool.ts": `${toolSource}void "pages fixed";\nvoid "filters fixed";\n` },
   };
   const steps = [
     call("live_tests", runAll, "first"),
@@ -3048,7 +4078,7 @@ it("keeps the reserve while a case's failure is on the current source, and runs 
   ];
   const f = await fixture(
     async (_request, index) => {
-      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// pages fixed\n` });
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "pages fixed";\n` });
       return steps[index] ?? prose();
     },
     {
@@ -3258,7 +4288,7 @@ it("refuses host_refused while the host's reserved batch would still run, and en
   const f = await fixture(
     async (_request, index) => {
       // The fix after the failure, so its case is one a failure is pending on.
-      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// pages fixed\n` });
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "pages fixed";\n` });
       return steps[index] ?? prose();
     },
     {
@@ -3313,7 +4343,7 @@ it("refuses host_refused while the reserve is open with its case failing on the 
   const f = await fixture(
     async (_request, index) => {
       // The fix comes only after the refused report.
-      if (index === 5) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// pages fixed\n` });
+      if (index === 5) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "pages fixed";\n` });
       return steps[index] ?? prose();
     },
     {
@@ -3348,6 +4378,39 @@ it("refuses host_refused while the reserve is open with its case failing on the 
   expect(outcome.blocked).toEqual({ reason: "host_refused", explanation: spentExplanation });
 });
 
+// A reserve batch keeps its own small limit: a longer one a batch asks for would not fit the
+// reserve's time, so the host's maximum never applies to it.
+it("runs a reserve batch at the reserve's own limit, whatever longer limit it asks for", async () => {
+  const { host, batches } = liveTestHost((batch) => (batch === 0 ? { "page-30": pageTimeout } : {}));
+  const capped = cappedWithReserve({ ...host, maxCaseTimeoutMs: 180_000 }, batches, { regular: 1 });
+  let root = "";
+  const steps = [
+    call("live_tests", runAll, "first"),
+    call("live_tests", { ...runCases(["page-30"]), caseSeconds: 160 }, "reserved"),
+    call("execute", example, "example"),
+    call("finish_build", finish, "finish"),
+  ];
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "pages fixed";\n` });
+      return steps[index] ?? prose();
+    },
+    {
+      liveTests: capped,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: publications().publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": pageCases("page-30") });
+  await f.run();
+  expect(resultOf(f.requests[2], "reserved")).toMatchObject({ status: "ran", caseSeconds: 60 });
+  expect(batches).toHaveLength(2);
+  expect(batches[1]?.caseTimeoutMs).toBeUndefined();
+});
+
 // The reserve being open decides the report alone, so a cases file that cannot be read when the
 // minter reports never lets it stand: the minter fixes the file and runs the reserve first.
 it("refuses host_refused while the reserve is open and the cases file cannot be read", async () => {
@@ -3364,7 +4427,7 @@ it("refuses host_refused while the reserve is open and the cases file cannot be 
   ];
   const f = await fixture(
     async (_request, index) => {
-      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// pages fixed\n` });
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "pages fixed";\n` });
       if (index === 4) await writeWorkspace(root, { "test/cases.json": "{ not json" });
       return steps[index] ?? prose();
     },
@@ -3473,6 +4536,40 @@ it("holds a signed-in read to the bar on the cases it ran signed in", async () =
   });
 });
 
+// A signed-in read runs no input past its few, so no case it runs, a refusal it expects included,
+// runs a refusal's closest choice again.
+it("marks no case of a signed-in read to run a refusal's closest choice again", async () => {
+  const { host, batches } = liveTestHost({});
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", signInStep, "sign_in"),
+        call("execute", example, "example"),
+        call("live_tests", runAll, "run"),
+      ][index] ?? prose(),
+    { liveTests: host, deadline: Deadline.after(30 * 60_000), reviewAndExecute: signingIn },
+    read,
+  );
+  const refusal = {
+    id: "no-sort",
+    purpose: "A sort the site lacks.",
+    input: { query: "lamp", sort: "rating" },
+    expect: "invalid_input",
+  };
+  await writeWorkspace((f.workspace as unknown as { root: string }).root, {
+    "src/tool.ts": toolSource,
+    "src/sign-in.ts": toolSource,
+    "test/cases.json": JSON.stringify({ ...combined, cases: [...combined.cases, refusal] }),
+  });
+  await f.run();
+  expect(batches[0]?.signedIn).toBe(true);
+  expect(batches[0]?.cases.map((testCase) => [testCase.id, testCase.picks])).toEqual([
+    ["every-filter", undefined],
+    ["other-sort", undefined],
+    ["no-sort", undefined],
+  ]);
+});
+
 // Only the version finish_build publishes is held to the bar. An HTTP version beside a published
 // Playwright version is judged by the publication review from its own results, as before, so its
 // failures never keep the Playwright version from review.
@@ -3524,17 +4621,587 @@ it.each([
   },
 );
 
-// Only results on the source being published count. Once the source changes they are stale and
-// test nothing there, so they hold nothing back: the review judges the stale cases as before.
-it("counts no result that ran on an earlier source", async () => {
+// A host whose runs try another version first, here the HTTP version with the Playwright version
+// as its fallback, names it (`LiveTestHost.firstTriedVersion`): the bar judges that version's
+// cases, and the host's reruns before the review run only its cases. The fallback's cases, which a
+// run reaches only once the first version fails, never hold the review back by themselves.
+it.each([
+  { http: "passing", reviewed: true },
+  { http: "failing", reviewed: false },
+] as const)(
+  "holds the version a host's runs try first to the bar, and reruns only its cases: $http",
+  async ({ http, reviewed }) => {
+    const playwrightFailure = { ...httpFailure, frame: "src/tool.ts:9" };
+    const { host, batches } = liveTestHost((batch) =>
+      batch > 0
+        ? {
+            "repeat-1": playwrightFailure,
+            "sort-price": playwrightFailure,
+            nothing: playwrightFailure,
+            "page-2": playwrightFailure,
+          }
+        : http === "passing"
+          ? { nothing: emptyResults }
+          : { "repeat-1": httpFailure, "sort-price": httpFailure, nothing: httpFailure, "page-2": httpFailure },
+    );
+    const published = publications();
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("live_tests", runHttp, "run_http"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose(),
+      {
+        liveTests: { ...host, firstTriedVersion: () => Effect.succeed("http" as const) },
+        deadline: Deadline.after(30 * 60_000),
+        reviewAndExecute: completedExample,
+        publish: published.publish,
+      },
+      read,
+    );
+    const root = (f.workspace as unknown as { root: string }).root;
+    await writeWorkspace(root, {
+      "src/tool.ts": toolSource,
+      "src/tool-http.mjs": httpSource,
+      "test/cases.json": JSON.stringify(cases),
+    });
+    await f.run();
+    expect(batches.map(({ entrypoint }) => entrypoint)).toEqual(["src/tool-http.mjs"]);
+    if (reviewed) expect(published.seen).toHaveLength(1);
+    else {
+      expect(published.seen).toHaveLength(0);
+      expect(resultOf(f.requests[3], "finish")["instruction"]).toContain(
+        "only 0 of 4 live test cases on src/tool-http.mjs pass on this source (0%)",
+      );
+    }
+  },
+);
+
+// Only results on the source being published count. A result from earlier code, or a case that
+// never ran, tests nothing there, so before the review the host runs every such case again on the
+// source being published, while a batch fits: publication never rests on stale results.
+it("runs every stale or unrun case again on the published source before the review", async () => {
   const { file, outcomes } = scoredBatch({ pass: 8, fail: 15 });
-  const { host } = liveTestHost(outcomes);
+  // The first batch fails 15 cases; the agent's fix makes every case pass on the edited source.
+  const { host, batches } = liveTestHost((batch) => (batch === 0 ? outcomes : {}));
   const published = publications();
   let root = "";
   const f = await fixture(
     async (_request, index) => {
-      // The agent edits the source after the batch, then runs the example again on it.
-      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}// edited\n` });
+      // The agent edits the source after the batch and adds a case, then runs the example again.
+      if (index === 1)
+        await writeWorkspace(root, {
+          "src/tool.ts": `${toolSource}void "edited";\n`,
+          "test/cases.json": JSON.stringify({
+            cases: [
+              ...file.cases,
+              { id: "added", purpose: "Another query.", input: { query: "added" }, expect: "result" },
+            ],
+          }),
+        });
+      return (
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  const outcome = await f.run();
+  // The reruns, in as many batches as the time each case may take allows, run every case.
+  const reruns = batches.slice(1);
+  expect(reruns.flatMap((batch) => batch.cases.map(({ id }) => id))).toEqual([
+    ...file.cases.map(({ id }) => id),
+    "added",
+  ]);
+  expect(reruns.every((batch) => batch.sourceDigest !== batches[0]?.sourceDigest)).toBe(true);
+  // Marked as the host's own, so a host gating the minter's batches can tell them apart.
+  expect(reruns.every((batch) => batch.hostRerun === true)).toBe(true);
+  expect(batches[0]?.hostRerun).toBeUndefined();
+  expect(published.seen).toHaveLength(1);
+  expect(published.seen[0]?.coverage).toContain("24 pass, 0 fail, 0 inconclusive;");
+  expect(outcome.build).toBe("published");
+});
+
+// A stale case that fails once it runs on the published source holds the review back like any
+// failing case, before Guardian starts.
+it("holds the review on a stale case that fails when it runs again", async () => {
+  const { file } = scoredBatch({ pass: 7, fail: 0 });
+  const { host, batches } = liveTestHost((batch) =>
+    batch === 0
+      ? {}
+      : {
+          "case-3": {
+            status: "failed",
+            errorClass: "TimeoutError",
+            message: "locator.click: Timeout 5000ms exceeded",
+            frame: "src/tool.ts:12",
+          },
+        },
+  );
+  const guardian = guardianPublication();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: holdingReview(host),
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: guardian.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  const outcome = await f.run();
+  expect(batches).toHaveLength(2);
+  expect(guardian.events).toEqual([]);
+  expect(outcome.build).not.toBe("published");
+  expect(resultOf(f.requests[3], "finish")).toMatchObject({
+    status: "not_published",
+    reason: "live_test_cases_failing",
+  });
+});
+
+// The host's reruns run as batches of at most 50 cases, with the host's parallelism.
+it("splits the host's reruns into batches of at most 50 cases", async () => {
+  const { file } = scoredBatch({ pass: 60, fail: 0 });
+  const inner = liveTestHost({});
+  const batches = inner.batches;
+  // A short limit, so the reruns' time fits every case and only the batch size splits them.
+  const host: LiveTestHost = { ...inner.host, caseTimeoutMs: 5_000 };
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [call("execute", example, "example"), call("finish_build", finish, "finish")][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  expect(batches.map((batch) => batch.cases.length)).toEqual([50, 10]);
+  expect(batches.every((batch) => batch.workers === host.maxWorkers)).toBe(true);
+  expect(published.seen[0]?.coverage).toContain("60 pass, 0 fail, 0 inconclusive;");
+});
+
+// The reruns never take the time the publication review and a round of fixes need: with less
+// than that and one case left before the attempt ends, the review judges the record as it is.
+it("leaves stale cases as they are when a rerun would eat the review's time", async () => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const { host, batches } = liveTestHost({});
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      // A batch still fits, but not beside the review's reserve.
+      deadline: Deadline.after(publicationReviewReserveMs + 30_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  expect(batches).toHaveLength(1);
+  expect(published.seen[0]?.coverage).toContain("0 pass, 0 fail, 0 inconclusive, 4 stale");
+});
+
+// A denial holds a case back from the host's reruns only until a batch Guardian allows runs it.
+it("reruns a stale case Guardian denied once and allowed when run again unchanged", async () => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const inner = liveTestHost({});
+  let calls = 0;
+  const host: LiveTestHost = {
+    ...inner.host,
+    run: (batch) => {
+      calls += 1;
+      return calls === 1
+        ? Effect.succeed({ status: "review_denied" as const, rationale: "Guardian denied this once." })
+        : inner.host.run(batch);
+    },
+  };
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "denied"),
+          call("live_tests", runAll, "allowed"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  // The allowed batch, then the host's rerun of all four on the edited source.
+  expect(inner.batches.map((batch) => batch.cases.length)).toEqual([4, 4]);
+  expect(published.seen[0]?.coverage).toContain("4 pass, 0 fail, 0 inconclusive;");
+});
+
+/**
+ * Two cases that last ran with a longer limit, two with the host's own, all stale after an edit,
+ * reran by the host before the review: `deny` lists the rerun batches Guardian denies, by their
+ * limit, and `leftMs` is the attempt's time past the review's reserve.
+ */
+const rerunWithLimits = async (options: { readonly deny?: "long"; readonly leftMs: number }) => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const inner = liveTestHost({});
+  let calls = 0;
+  const host: LiveTestHost = {
+    ...inner.host,
+    maxCaseTimeoutMs: 300_000,
+    run: (batch) => {
+      calls += 1;
+      return calls > 2 && options.deny === "long" && batch.caseTimeoutMs !== undefined
+        ? Effect.succeed({ status: "review_denied" as const, rationale: "Denied." })
+        : inner.host.run(batch);
+    },
+  };
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 2) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", { ...runAll, cases: ["case-1", "case-2"], caseSeconds: 120 }, "slow"),
+          call("live_tests", { ...runAll, cases: ["case-3", "case-4"] }, "fast"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      deadline: Deadline.after(publicationReviewReserveMs + options.leftMs),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  return {
+    reruns: inner.batches.slice(2).map((batch) => ({
+      cases: batch.cases.map(({ id }) => id),
+      caseTimeoutMs: batch.caseTimeoutMs,
+    })),
+    coverage: published.seen[0]?.coverage,
+  };
+};
+
+it("reruns each case with the longer limit it last ran with, in a batch of its own", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ leftMs: 30 * 60_000 });
+  expect(reruns).toEqual([
+    { cases: ["case-1", "case-2"], caseTimeoutMs: 120_000 },
+    { cases: ["case-3", "case-4"], caseTimeoutMs: undefined },
+  ]);
+  expect(coverage).toContain("4 pass, 0 fail, 0 inconclusive;");
+});
+
+it("goes on to the next rerun batch when Guardian denies one", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ deny: "long", leftMs: 30 * 60_000 });
+  expect(reruns).toEqual([{ cases: ["case-3", "case-4"], caseTimeoutMs: undefined }]);
+  expect(coverage).toContain("2 pass, 0 fail, 0 inconclusive, 2 stale");
+});
+
+// With time for the host's own limit but not the longer one, those cases stay stale rather than
+// run short and fail on the limit.
+it("leaves a case whose longer limit no longer fits as it is", async () => {
+  const { reruns, coverage } = await rerunWithLimits({ leftMs: 90_000 });
+  expect(reruns).toEqual([{ cases: ["case-3", "case-4"], caseTimeoutMs: undefined }]);
+  expect(coverage).toContain("2 pass, 0 fail, 0 inconclusive, 2 stale");
+});
+
+/** A clock the test moves, for the harness and the attempt's deadline alike. */
+const manualClock = () => {
+  const base = Clock.make();
+  const time = { now: 1_000_000 };
+  const clock: Clock.Clock = {
+    [Clock.ClockTypeId]: Clock.ClockTypeId,
+    unsafeCurrentTimeMillis: () => time.now,
+    unsafeCurrentTimeNanos: () => BigInt(time.now) * 1_000_000n,
+    currentTimeMillis: Effect.sync(() => time.now),
+    currentTimeNanos: Effect.sync(() => BigInt(time.now) * 1_000_000n),
+    sleep: (duration) => base.sleep(duration),
+  };
+  return { time, clock };
+};
+
+// A host with one browser runs a batch's cases one at a time, starting each only while a full
+// case limit is left before the batch's deadline, as the local host does, and each case takes
+// that whole limit here. With 2.5 minutes for the reruns and a 60 s limit, two of five stale cases
+// can run: the host sends only those, and the other three stay stale for a later rerun, rather
+// than ending inconclusive on the reruns' own deadline and never running again.
+it("sends a one-browser host only the stale cases that can start before the reruns end", async () => {
+  const caseTimeoutMs = 60_000;
+  const { time, clock } = manualClock();
+  const batches: LiveTestBatch[] = [];
+  const host: LiveTestHost = {
+    maxWorkers: 1,
+    caseTimeoutMs,
+    schemas: () => Effect.succeed(schemas),
+    run: (batch) =>
+      Effect.sync(() => {
+        batches.push(batch);
+        return {
+          status: "ran" as const,
+          reviewId: "review_batch",
+          lanes: 1,
+          cases: batch.cases.map((testCase) => {
+            if (time.now + caseTimeoutMs > batch.deadlineAt)
+              return {
+                id: testCase.id,
+                outcome: { status: "inconclusive" as const, reason: "deadline" as const },
+                durationMs: 0,
+              };
+            time.now += caseTimeoutMs;
+            return {
+              id: testCase.id,
+              outcome: {
+                status: "completed" as const,
+                output: { results: [{ name: "Lamp" }], has_next_page: true, next_cursor: "c2" },
+              },
+              durationMs: caseTimeoutMs,
+              lane: 0,
+              start: "warm" as const,
+            };
+          }),
+        };
+      }),
+  };
+  const { file } = scoredBatch({ pass: 5, fail: 0 });
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
+      return (
+        [
+          call("live_tests", runAll, "run"),
+          call("execute", example, "example"),
+          call("finish_build", finish, "finish"),
+        ][index] ?? prose()
+      );
+    },
+    {
+      liveTests: host,
+      // The minter's batch takes five minutes, which leaves 2.5 minutes past the review's reserve.
+      deadline: Deadline.after(5 * caseTimeoutMs + publicationReviewReserveMs + 150_000, () => time.now),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run(undefined, clock);
+  expect(batches.slice(1).map((batch) => batch.cases.map(({ id }) => id))).toEqual([
+    ["case-1", "case-2"],
+  ]);
+  // The reruns end by their own deadline, which keeps the review's reserve, never later.
+  expect(batches[1]?.latestDeadlineAt).toBeUndefined();
+  const record = published.seen[0]?.liveTests as {
+    cases: { id: string; results: { playwright: { status: string } } }[];
+  };
+  expect(record.cases.map((testCase) => testCase.results.playwright.status)).toEqual([
+    "pass",
+    "pass",
+    "stale",
+    "stale",
+    "stale",
+  ]);
+});
+
+/**
+ * A host that runs every case of a batch one at a time on one browser, as a host may on a site
+ * that must see one session at a time: its review takes `reviewMs`, then each case takes its whole
+ * limit, and a case starts only while that limit is left before the end it gives the batch,
+ * `endOf`: by default its latest end (`latestDeadlineAt`), or its deadline when the harness offers
+ * none.
+ */
+const oneAtATimeHost = (
+  time: { now: number },
+  reviewMs: number,
+  endOf = (batch: LiveTestBatch) => batch.latestDeadlineAt ?? batch.deadlineAt,
+) => {
+  const caseTimeoutMs = 60_000;
+  const batches: LiveTestBatch[] = [];
+  const host: LiveTestHost = {
+    maxWorkers: 1,
+    caseTimeoutMs,
+    schemas: () => Effect.succeed(schemas),
+    run: (batch) =>
+      Effect.sync(() => {
+        batches.push(batch);
+        time.now += reviewMs;
+        const endAt = endOf(batch);
+        return {
+          status: "ran" as const,
+          reviewId: "review_batch",
+          lanes: 1,
+          cases: batch.cases.map((testCase) => {
+            if (time.now + caseTimeoutMs > endAt)
+              return {
+                id: testCase.id,
+                outcome: { status: "inconclusive" as const, reason: "deadline" as const },
+                durationMs: 0,
+              };
+            time.now += caseTimeoutMs;
+            return {
+              id: testCase.id,
+              outcome: {
+                status: "completed" as const,
+                output: { results: [{ name: "Lamp" }], has_next_page: true, next_cursor: "c2" },
+              },
+              durationMs: caseTimeoutMs,
+              lane: 0,
+              start: "warm" as const,
+            };
+          }),
+        };
+      }),
+  };
+  return { host, batches };
+};
+
+/** One batch of `count` cases on `oneAtATimeHost` in an attempt with `attemptMs` left. */
+const oneAtATimeBatch = async (
+  count: number,
+  attemptMs: number,
+  reviewMs = 0,
+  endOf?: (batch: LiveTestBatch) => number,
+) => {
+  const { time, clock } = manualClock();
+  const startedAt = time.now;
+  const { host, batches } = oneAtATimeHost(time, reviewMs, endOf);
+  const { file } = scoredBatch({ pass: count, fail: 0 });
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("live_tests", runAll, "run"),
+        call("execute", example, "example"),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(attemptMs, () => time.now),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run(undefined, clock);
+  const record = published.seen[0]?.liveTests as {
+    outOfTime?: boolean;
+    cases: { results: { playwright: { status: string } } }[];
+  };
+  return {
+    batch: batches[0],
+    startedAt,
+    reruns: batches.length - 1,
+    outOfTime: record.outOfTime,
+    statuses: record.cases.map((testCase) => testCase.results.playwright.status),
+  };
+};
+
+// A host that must run a batch's cases one after another, its review first, could fit no more
+// than about nine one-minute cases in the batch's ten minutes, so a batch of twelve left cases
+// unrun for another batch to pick up. Such a host may end the batch as late as two minutes before
+// the attempt's end, so every case runs in the one batch.
+it("lets a host that runs cases one at a time end a batch by the attempt's end, not ten minutes", async () => {
+  const ran = await oneAtATimeBatch(12, 30 * 60_000, 2 * 60_000);
+  expect(ran.batch?.deadlineAt).toBe(ran.startedAt + 10 * 60_000);
+  expect(ran.batch?.latestDeadlineAt).toBe(ran.startedAt + 28 * 60_000);
+  expect(ran.statuses).toEqual(Array.from({ length: 12 }, () => "pass"));
+  expect(ran.outOfTime).toBeUndefined();
+  // With less than ten minutes left, the attempt's end is the batch's deadline already.
+  const short = await oneAtATimeBatch(3, 8 * 60_000);
+  expect(short.batch?.deadlineAt).toBe(short.startedAt + 6 * 60_000);
+  expect(short.batch?.latestDeadlineAt).toBeUndefined();
+});
+
+// A case the attempt's own end stopped, in a batch its host ran past its ten minutes, means the
+// attempt ran out of time for live tests, as when the attempt's end set the batch's deadline.
+it("says time ran out when a batch run one case at a time reached the attempt's end", async () => {
+  const ran = await oneAtATimeBatch(12, 13 * 60_000);
+  expect(ran.batch?.latestDeadlineAt).toBe(ran.startedAt + 11 * 60_000);
+  expect(ran.statuses.filter((status) => status === "pass")).toHaveLength(11);
+  expect(ran.outOfTime).toBe(true);
+  expect(ran.reruns).toBe(0);
+  // A case its host's own end stopped, with time left in the attempt for more, spent nothing.
+  const own = await oneAtATimeBatch(12, 30 * 60_000, 0, (batch) => batch.deadlineAt + 60_000);
+  expect(own.statuses.filter((status) => status === "pass")).toHaveLength(11);
+  expect(own.outOfTime).toBeUndefined();
+});
+
+// A host with several browsers may still stop a case at the reruns' deadline, such as one whose
+// lane started late. That case tested nothing on the published source: it stays stale, its last
+// result kept, rather than becoming inconclusive and dropping out of later reruns.
+it("keeps a case the reruns' own deadline stopped as stale", async () => {
+  const { file } = scoredBatch({ pass: 4, fail: 0 });
+  const { host, batches } = liveTestHost((batch) =>
+    batch === 1 ? { "case-4": { status: "inconclusive", reason: "deadline" } } : {},
+  );
+  const published = publications();
+  let root = "";
+  const f = await fixture(
+    async (_request, index) => {
+      if (index === 1) await writeWorkspace(root, { "src/tool.ts": `${toolSource}void "edited";\n` });
       return (
         [
           call("live_tests", runAll, "run"),
@@ -3554,8 +5221,56 @@ it("counts no result that ran on an earlier source", async () => {
   root = (f.workspace as unknown as { root: string }).root;
   await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
   await f.run();
-  expect(published.seen).toHaveLength(1);
-  expect(published.seen[0]?.coverage).toContain("0 pass, 0 fail, 0 inconclusive, 23 stale");
+  expect(batches).toHaveLength(2);
+  const record = published.seen[0]?.liveTests as {
+    cases: { id: string; results: { playwright: { status: string; lastVerdict?: string } } }[];
+  };
+  expect(record.cases.find((testCase) => testCase.id === "case-4")?.results.playwright).toMatchObject({
+    status: "stale",
+    lastVerdict: "pass",
+  });
+  expect(published.seen[0]?.coverage).toContain("3 pass, 0 fail, 0 inconclusive, 1 stale");
+});
+
+// A rerun that fails partway reports the batches and cases that ran before it failed.
+it("reports the reruns that ran before one failed", async () => {
+  const { file } = scoredBatch({ pass: 60, fail: 0 });
+  const inner = liveTestHost({});
+  const host: LiveTestHost = {
+    ...inner.host,
+    // A short limit, so the reruns' time fits every case and only the batch size splits them.
+    caseTimeoutMs: 5_000,
+    run: (batch) =>
+      inner.batches.length === 1
+        ? Effect.fail(new MintFailure({ code: "Unavailable" }))
+        : inner.host.run(batch),
+  };
+  const events: { name: string; details: unknown }[] = [];
+  const emit = (name: string, details: unknown) =>
+    Effect.sync(() => {
+      events.push({ name, details });
+    });
+  const f = await fixture(
+    (_request, index) =>
+      [call("execute", example, "example"), call("finish_build", finish, "finish")][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(60 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: publications().publish,
+      diagnostics: { emit, retainModelTranscript: emit },
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run();
+  expect(inner.batches.map((batch) => batch.cases.length)).toEqual([50]);
+  expect(events.find((event) => event.name === "mint.live_tests_rerun")?.details).toMatchObject({
+    batches: 1,
+    cases: 50,
+    stopped: "failed",
+  });
 });
 
 // A host can hold publication review while a counted case fails on the source being published
@@ -3671,6 +5386,62 @@ it("names every failing case of the published version", async () => {
     reason: "live_test_cases_failing",
     instruction: `Publication review not started: live test cases case-9 and case-10 on src/tool.ts fail on this source, ${failingCasesGuidance}`,
   });
+});
+
+// A case whose output misses the tool's own output schema fails on every host with the runtime's
+// InvalidOutput, whose message names each place. finish_build lists every such mismatch of every
+// case together, before any review, on a host that holds the review for failing cases or not.
+it.each([
+  { label: "a host that holds the review", hold: true },
+  { label: "a host that does not", hold: false },
+])("lists every output schema mismatch of every case at once before the review: $label", async ({ hold }) => {
+  const cityMismatch = "The output does not match the tool's output schema at results[].city (invalid).";
+  const otherMismatch =
+    "The output does not match the tool's output schema at results[].founded (missing), total (invalid).";
+  const invalidOutput = (message: string) => ({
+    status: "failed" as const,
+    errorClass: "InvalidOutput",
+    message,
+  });
+  const { file } = scoredBatch({ pass: 10, fail: 0 });
+  const { host } = liveTestHost({
+    "case-2": invalidOutput(cityMismatch),
+    "case-5": invalidOutput(otherMismatch),
+    "case-9": invalidOutput(cityMismatch),
+  });
+  const guardian = guardianPublication();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("live_tests", runAll, "run"),
+        call("execute", example, "example"),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: hold ? holdingReview(host) : host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: guardian.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  const outcome = await f.run();
+  expect(guardian.events).toEqual([]);
+  expect(outcome.build).not.toBe("published");
+  const finished = resultOf(f.requests[3], "finish");
+  expect(finished).toMatchObject({
+    status: "not_published",
+    code: "PublicationUnavailable",
+    reason: "output_schema_mismatch",
+    userInputRequired: false,
+  });
+  // One answer names every case and every place, each group with its own cases.
+  const instruction = String(finished["instruction"]);
+  expect(instruction).toContain("3 live test cases");
+  expect(instruction).toContain(`${cityMismatch} (case-2 and case-9)`);
+  expect(instruction).toContain(`${otherMismatch} (case-5)`);
 });
 
 // A host that does not hold the review sends the same build to it, as before: the review starts
@@ -3863,4 +5634,54 @@ it("never holds a published Playwright version back on an HTTP version's failing
   const outcome = await f.run();
   expect(guardian.events).toEqual(["guardian.started", "guardian.completed:allow"]);
   expect(outcome.build).toBe("published");
+});
+
+// A live test batch since the host refused a submission is new evidence, so the same submission
+// sent again after a later finish_build got past that refusal is a new refusal, which a
+// host_refused report stands on.
+it("counts a host refusal of a resent submission after a live test batch since as a new refusal", async () => {
+  const { file, outcomes } = scoredBatch({ pass: 7, fail: 0 });
+  const { host, batches } = liveTestHost(outcomes);
+  const refusals = [
+    new MintFailure({ code: "PublicationUnavailable", reason: "autofill_recipe_not_verified" }),
+    new MintFailure({
+      code: "ReviewDenied",
+      review: {
+        outcome: "deny",
+        reason: "source_correction",
+        reviewId: "review_correction",
+        rationale: "Read the price from the result row.",
+        findings: [],
+      },
+    }),
+    new MintFailure({ code: "PublicationUnavailable", reason: "autofill_recipe_not_verified" }),
+  ];
+  let published = 0;
+  const explanation = "A Pomerado check refused publication, so no tool was published.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("live_tests", runAll, "run"),
+        call("execute", example, "example"),
+        call("finish_build", finish, "refused"),
+        call("finish_build", { ...finish, coverage: "Reviewed again." }, "denied"),
+        call("live_tests", runAll, "again"),
+        call("finish_build", finish, "resent"),
+        call("report_blocked", { reason: "host_refused", explanation }, "blocked"),
+      ][index] ?? prose(),
+    {
+      liveTests: host,
+      deadline: Deadline.after(30 * 60_000),
+      reviewAndExecute: completedExample,
+      publish: () => Effect.fail(refusals[published++] ?? refusals[0]!),
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  const outcome = await f.run();
+  expect(batches).toHaveLength(2);
+  expect(published).toBe(3);
+  expect(resultOf(f.requests[6], "resent")).toMatchObject({ reason: "autofill_recipe_not_verified" });
+  expect(outcome.blocked).toEqual({ reason: "host_refused", explanation });
 });

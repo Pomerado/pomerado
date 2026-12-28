@@ -23,6 +23,8 @@
  *   text alternative and leaving out what the page hides, and `title` last. A name it cannot
  *   compute, such as a form field's `<label>` or content holding a form control or embedded
  *   content, leaves the page unchecked. CSS-generated text (`::before`, `::after`) is not seen.
+ *   As the rules say, an `aria-labelledby` inside the elements another one names is not followed.
+ *   One in an element's content that names an element containing it leaves the page unchecked.
  * - The snapshot is the main document alone: a shadow root's content and frames are not in it.
  * - Visibility is estimated without layout or stylesheets: an element counts as hidden only
  *   under a `hidden` attribute, an inline `display: none` or `visibility: hidden`, a closed
@@ -728,7 +730,7 @@ const ownLabel = (element: SnapshotElement): string | undefined => {
 const authorName = (element: SnapshotElement): Name => {
   const referenced = labelledBy(element);
   if (referenced.length > 0) {
-    const name = joinNames(referenced.map((node) => ownLabel(node) ?? contentName(node)));
+    const name = joinNames(referenced.map((node) => ownLabel(node) ?? contentName(node, true)));
     if (name === unknownName || name.trim() !== "") return name;
   }
   return ownLabel(element) ?? "";
@@ -738,9 +740,12 @@ const authorName = (element: SnapshotElement): Name => {
  * The name an element's content gives, as the accessible-name rules build it: each child's own
  * text alternative (`aria-labelledby`, `aria-label`, `alt`, an svg's `<title>`), else its
  * content, leaving out what the page hides. A form control or embedded content in it makes the
- * name unknown.
+ * name unknown. Inside an `aria-labelledby` walk (`inLabelledBy`) a child's `aria-labelledby` is
+ * ignored, as the rules say. A child's `aria-labelledby` that names an element containing the
+ * child makes the name unknown: the rules then leave out the elements the walk is already
+ * reading, which this match does not track.
  */
-const contentName = (element: SnapshotElement): Name => {
+const contentName = (element: SnapshotElement, inLabelledBy = false): Name => {
   let name = "";
   for (const child of element.children) {
     if (!isElement(child)) {
@@ -751,11 +756,13 @@ const contentName = (element: SnapshotElement): Name => {
     const type = (child.attributes.get("type") ?? "").toLowerCase();
     const button = child.tag === "input" && ["button", "submit", "reset", "image"].includes(type);
     if (opaqueContent.has(child.tag) && !button) return unknownName;
-    const referenced = labelledBy(child);
+    const referenced = inLabelledBy ? [] : labelledBy(child);
+    for (let node = child.parent; node !== undefined; node = node.parent)
+      if (referenced.includes(node)) return unknownName;
     let part: Name =
       referenced.length > 0
-        ? joinNames(referenced.map((node) => ownLabel(node) ?? contentName(node)))
-        : (ownLabel(child) ?? (child.tag === "svg" ? "" : contentName(child)));
+        ? joinNames(referenced.map((node) => ownLabel(node) ?? contentName(node, true)))
+        : (ownLabel(child) ?? (child.tag === "svg" ? "" : contentName(child, inLabelledBy)));
     if (part === unknownName) return unknownName;
     if (part.trim() === "") part = child.attributes.get("title") ?? "";
     name += inlineTags.has(child.tag) ? part : ` ${part} `;

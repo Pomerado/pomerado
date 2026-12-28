@@ -7,6 +7,8 @@ import type { Dispatch } from "./errors.js";
 import type { BrowserActionTimeout } from "./browser-action-timeout.js";
 import { DialogFailure } from "./dialogs.js";
 import { ScriptInputFailure } from "./script-input.js";
+import { closestFirst } from "../browser/picker-rank.js";
+import { rankByWords } from "./text.js";
 
 /** Kernel's `stderr` for a failed call: the JavaScript stack of the call's own code. */
 class KernelCallStack extends Error {
@@ -19,8 +21,9 @@ class KernelCallStack extends Error {
 
 /**
  * What a site's answer was when code could not use it: the destination's own status or a body
- * that did not parse. `readText` and `readJson` attach it, so the agent's result says whether the
- * site answered and how, apart from a relay or provider failure.
+ * that did not parse. `readText` and `readJson` attach it, and `files.fetch` attaches the site's
+ * 403 with the transport `files.fetch`, so the agent's result says whether the site answered and
+ * how, apart from a relay or provider failure.
  */
 export interface HttpAnswerFailure {
   readonly class: "destination_status" | "parsing";
@@ -35,38 +38,117 @@ export interface HttpAnswerFailure {
 export const maximumRefusalChoices = 100;
 export const maximumRefusalChoiceLength = 200;
 
+/** The longest masked label a choice from the caller's own account may have. */
+const maximumMaskedChoiceLength = 64;
+
 /**
- * Which input a refusal names and every choice the page offers for it, exactly as shown. A host
- * tells the caller the choices, so the caller can pick one; a host that repairs has nothing to
- * check when the page listed them. An empty list beside the field says the page offers nothing
- * for that input.
+ * A choice taken from the caller's own account, such as a saved address or card, marked as a
+ * question's option is: a host that masks shows `maskedLabel`, or its own mask.
+ */
+export interface AccountChoice {
+  readonly label: string;
+  readonly accountSpecific: true;
+  readonly maskedLabel?: string;
+}
+
+/** A choice's value as a refusal lists it: text, or a true/false or finite number. */
+export type RefusalValue = string | number | boolean;
+
+/** A choice a refusal lists: its value, or one taken from the caller's own account. */
+export type RefusalChoice = RefusalValue | AccountChoice;
+
+/**
+ * Which input a refusal names and every choice the page offers for it, each a value the caller can
+ * send back as-is in that input. A host tells the caller the choices, so the caller can pick one; a
+ * host that repairs has nothing to check when the page listed them. An empty list beside the field
+ * says the page offers nothing for that input.
  */
 export interface InputRefusalDetail {
   readonly field?: string;
-  readonly available?: readonly string[];
+  readonly available?: readonly RefusalValue[];
   /**
    * The refusal's kind as a short token, lowercase words joined by underscores, such as a
-   * refused cursor's `expired`. Never page text.
+   * refused cursor's `expired`. Never page text. A kind ending `_unverified`, such as
+   * `total_unverified`, says the script stopped before sending anything because the page didn't
+   * show what it must check first, such as the final charge. That is never the caller's value, so
+   * a host may end it apart from the caller's input errors and check the tool. It is not for the
+   * account's own state, such as an email address the site hasn't verified.
    */
   readonly kind?: string;
+}
+
+/** The detail a script passes: a choice from the caller's own account is marked (`AccountChoice`). */
+export interface ScriptRefusalDetail extends Omit<InputRefusalDetail, "available"> {
+  readonly available?: readonly RefusalChoice[];
 }
 
 /** A refusal's kind: lowercase words joined by underscores. */
 const refusalKindPattern = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
 const maximumRefusalKindLength = 40;
 
-/** The detail as a host may carry it: a bounded field name and up to the most choices, each bounded. */
-export const boundedRefusalDetail = (detail: unknown): InputRefusalDetail => {
+/**
+ * A choice as a host may carry it, bounded: a true/false or finite number choice as itself, and
+ * one marked from the caller's own account with its label and masked label, a masked label longer
+ * than a question's left out. None for any other.
+ */
+const boundedChoice = (choice: unknown): RefusalChoice | undefined => {
+  if (typeof choice === "boolean" || (typeof choice === "number" && Number.isFinite(choice)))
+    return choice;
+  if (typeof choice === "string")
+    return choice.trim() === "" ? undefined : choice.slice(0, maximumRefusalChoiceLength);
+  if (typeof choice !== "object" || choice === null) return undefined;
+  const label: unknown = Reflect.get(choice, "label");
+  const masked: unknown = Reflect.get(choice, "maskedLabel");
+  return Reflect.get(choice, "accountSpecific") !== true ||
+    typeof label !== "string" ||
+    label.trim() === ""
+    ? undefined
+    : {
+        label: label.slice(0, maximumRefusalChoiceLength),
+        accountSpecific: true,
+        ...(typeof masked === "string" &&
+        masked.trim() !== "" &&
+        masked.length <= maximumMaskedChoiceLength
+          ? { maskedLabel: masked }
+          : {}),
+      };
+};
+
+/** Every choice a detail lists, each bounded (`boundedChoice`). */
+const givenChoices = (detail: unknown) => {
+  const available: unknown =
+    typeof detail === "object" && detail !== null ? Reflect.get(detail, "available") : undefined;
+  return Array.isArray(available)
+    ? available.map(boundedChoice).filter((choice) => choice !== undefined)
+    : [];
+};
+
+/** Up to the most choices a detail lists, each bounded (`boundedChoice`). */
+const boundedChoices = (detail: unknown) => givenChoices(detail).slice(0, maximumRefusalChoices);
+
+/**
+ * A choice as anyone but the account's owner reads it: one from the account by its masked label,
+ * or by its place in the list without one.
+ */
+const publicChoice = (choice: RefusalChoice, index: number) =>
+  typeof choice === "object" ? (choice.maskedLabel ?? `Saved option ${index + 1}`) : choice;
+
+/**
+ * The detail as a host may carry it: a bounded field name and up to the most choices, each bounded,
+ * a true/false or finite number choice as itself, and one from the caller's own account as its
+ * masked label, or "Saved option N" by its place without one, or with `fullLabels`, for a host that
+ * shows the account's own entries, as its label.
+ */
+export const boundedRefusalDetail = (
+  detail: unknown,
+  { fullLabels = false }: { readonly fullLabels?: boolean } = {},
+): InputRefusalDetail => {
   if (typeof detail !== "object" || detail === null) return {};
   const field: unknown = Reflect.get(detail, "field");
-  const available: unknown = Reflect.get(detail, "available");
   const kind: unknown = Reflect.get(detail, "kind");
-  const choices = Array.isArray(available)
-    ? available
-        .filter((choice): choice is string => typeof choice === "string" && choice.trim() !== "")
-        .slice(0, maximumRefusalChoices)
-        .map((choice) => choice.slice(0, maximumRefusalChoiceLength))
-    : [];
+  const choices = boundedChoices(detail).map((choice, index) =>
+    fullLabels && typeof choice === "object" ? choice.label : publicChoice(choice, index),
+  );
   return {
     ...(typeof field === "string" && field.trim() !== ""
       ? { field: field.slice(0, maximumRefusalChoiceLength) }
@@ -95,7 +177,9 @@ const offersNone = (detail: unknown) => {
  * anything (`blockingRequiredFields` with `unaskable: true`). When the value is not among the
  * choices the page offers, the script names the input and lists them:
  * `new errors.InvalidInput(message, { field: "size", available: ["One Size"] })`. The caller then
- * picks one of them, so nothing asks it for a replacement. A message that starts
+ * picks one of them, so nothing asks it for a replacement. A choice taken from the caller's own
+ * account, such as a saved address or card, is marked as a question's option is
+ * (`AccountChoice`): the error keeps it so a host masks it. A message that starts
  * "Caller input error:" marks an obvious refusal: the input alone breaks a rule of the task,
  * checked before any site action, or the page refused the value in its own words, which the
  * message quotes. A host may end such a run at once, with no repair and no question. An empty
@@ -108,17 +192,54 @@ class InputRejected extends Error {
   override readonly name = "InvalidInput";
   readonly _tag = "InvalidInput";
   readonly field?: string;
-  readonly available?: readonly string[];
+  readonly available?: readonly RefusalChoice[];
   readonly kind?: string;
-  constructor(message: string, detail?: InputRefusalDetail) {
+  constructor(message: string, detail?: ScriptRefusalDetail) {
     super(message.slice(0, 4096));
     const bounded = boundedRefusalDetail(detail);
+    const given = givenChoices(detail);
+    const choices = given.slice(0, maximumRefusalChoices);
     if (bounded.field !== undefined) this.field = bounded.field;
-    if (bounded.available !== undefined) this.available = bounded.available;
+    if (choices.length > 0) this.available = choices;
     else if (bounded.field !== undefined && offersNone(detail)) this.available = [];
     if (bounded.kind !== undefined) this.kind = bounded.kind;
+    if (given.length > choices.length) wholeLists.set(this, given);
   }
 }
+
+/** A refusal's every choice, kept only while it lists more than the most it keeps. */
+const wholeLists = new WeakMap<InputRejected, readonly RefusalChoice[]>();
+
+/**
+ * A refusal given more choices than it keeps with them again, those closest to the caller's value
+ * for the input it names first, by `closestFirst` with `rankByWords`, then cut to the most it
+ * lists, so a choice near that value past the first 100 the tool listed still reaches the caller.
+ * The value is the caller's top-level input the refusal's `field` names, when it is text. The
+ * runner calls it with the run's input when the run fails; any other error stays as it is.
+ */
+export const closestRefusal = <E>(error: E, input: unknown): E => {
+  const whole = error instanceof InputRejected ? wholeLists.get(error) : undefined;
+  const field = error instanceof InputRejected ? error.field : undefined;
+  const value: unknown =
+    field !== undefined && typeof input === "object" && input !== null
+      ? Reflect.get(input, field)
+      : undefined;
+  if (whole === undefined || typeof value !== "string") return error;
+  const byText = new Map<string, RefusalChoice[]>();
+  for (const choice of whole) {
+    const text = typeof choice === "object" ? choice.label : String(choice);
+    const same = byText.get(text);
+    if (same === undefined) byText.set(text, [choice]);
+    else same.push(choice);
+  }
+  const ranked = closestFirst([...byText.keys()], value, rankByWords);
+  Reflect.set(
+    error as object,
+    "available",
+    ranked.flatMap((text) => byText.get(text) ?? []).slice(0, maximumRefusalChoices),
+  );
+  return error;
+};
 
 /** The longest site message an unapplied input's detail may carry. */
 export const maximumSiteMessageLength = 1000;
@@ -175,13 +296,17 @@ export const boundedInputDetail = (detail: unknown): InputNotAppliedDetail | und
  * `new errors.InputNotApplied(message, { field: "sort", requested: input.sort, applied, step:
  * "apply_sort", siteMessage })`. `applied` is what the page kept, when it shows one;
  * `siteMessage` is the page's own error, when it showed one. A value the site does not offer is
- * the caller's to correct: that is `InvalidInput` with the values it offers.
+ * the caller's to correct: that is `InvalidInput` with the values it offers. Pass the detail, so
+ * the run names the value; a throw with a message alone is deprecated and leaves `unapplied` unset.
  * `errors.LocationNotApplied` is a deprecated alias of this class, kept for published tools.
  */
 class InputUnapplied extends Error {
   override readonly name = "InputNotApplied";
   readonly _tag = "InputNotApplied";
   readonly unapplied?: InputNotAppliedDetail;
+  constructor(message: string, detail: InputNotAppliedDetail);
+  /** @deprecated Pass the detail, so the run names the value the page did not apply. */
+  constructor(message: string, detail?: InputNotAppliedDetail);
   constructor(message: string, detail?: InputNotAppliedDetail) {
     super(message.slice(0, 4096));
     const bounded = boundedInputDetail(detail);
@@ -189,12 +314,60 @@ class InputUnapplied extends Error {
   }
 }
 
+/** What a `HandoffStateChanged` says when its script gives no words of its own. */
+export const handoffStateChangedMessage =
+  "The page changed while a person had the browser, so the tool stopped without acting further.";
+
+/**
+ * After a browser hand-off, the page is neither the step the script handed over nor a result it
+ * can read, such as the site's confirmation, so the run stops without acting further. Scripts
+ * throw it as `errors.HandoffStateChanged`, with their own short message or none; it never quotes
+ * page text. The run fails as `handoff_state_changed`, and a write whose hand-off may have
+ * submitted it reports a possible commit, since the journal marks its commit steps sent before
+ * the hand-off opens.
+ */
+export class HandoffStateChanged extends Error {
+  override readonly name = "HandoffStateChanged";
+  readonly _tag = "HandoffStateChanged";
+  constructor(message: string = handoffStateChangedMessage) {
+    super((message.trim() === "" ? handoffStateChangedMessage : message).slice(0, 4096));
+  }
+}
+
+/**
+ * The site's own answer says it is limiting requests, so the run stops on the site's limit rather
+ * than as the tool's failure. Scripts throw it as `errors.SiteRateLimited`, with the site's
+ * wording as the message. A host may end the run as the site's limit, with no repair.
+ */
+export class SiteRateLimited extends Error {
+  override readonly name = "SiteRateLimited";
+  readonly _tag = "SiteRateLimited";
+  constructor(message: string) {
+    super(message.slice(0, 4096));
+  }
+}
+
+/**
+ * An HTTP version's stop when the site won't do this input over HTTP, so only the browser version
+ * can, with a short reason why. HTTP versions throw it as `operationErrors.BrowserNeeded`. A host
+ * runs its browser version instead, as a fallback, and counts no failure of the HTTP version.
+ */
+export class BrowserNeeded extends Error {
+  override readonly name = "BrowserNeeded";
+  readonly _tag = "BrowserNeeded";
+  constructor(reason: string) {
+    super(reason.slice(0, 4096));
+  }
+}
+
 /** A site refused a sign-in value; its field kind contains no credential or page text. */
 export class CredentialsRejected extends Error {
   override readonly name = "CredentialsRejected";
   readonly _tag = "CredentialsRejected";
-  constructor(readonly field: CredentialRejectedField) {
+  readonly field: CredentialRejectedField;
+  constructor(field: CredentialRejectedField) {
     super("Sign-in credential rejected");
+    this.field = field;
     if (Option.isNone(Schema.decodeUnknownOption(CredentialRejectedField)(field)))
       throw new TypeError("Unknown sign-in field");
   }
@@ -247,6 +420,8 @@ export type ScriptFailure =
   | OperationFailure
   | InputRejected
   | InputUnapplied
+  | HandoffStateChanged
+  | SiteRateLimited
   | CredentialsRejected
   | BrowserActionTimeout
   | ChallengeFailure
@@ -259,6 +434,8 @@ const passThrough = (error: unknown): error is ScriptFailure =>
   error instanceof OperationFailure ||
   error instanceof InputRejected ||
   error instanceof InputUnapplied ||
+  error instanceof HandoffStateChanged ||
+  error instanceof SiteRateLimited ||
   error instanceof CredentialsRejected ||
   error instanceof ChallengeFailure ||
   error instanceof DialogFailure ||
@@ -291,4 +468,7 @@ export const operationErrors = {
   /** Deprecated: the same class as `InputNotApplied`, kept so published tools that throw it still run. */
   LocationNotApplied: InputUnapplied,
   CredentialsRejected,
+  HandoffStateChanged,
+  SiteRateLimited,
+  BrowserNeeded,
 } as const;

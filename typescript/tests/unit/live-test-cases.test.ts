@@ -1,7 +1,16 @@
-import { Either } from "effect";
+import { createHash } from "node:crypto";
+import { Effect, Either } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  guardianExecutionPolicy,
+  nativeExecutionEnvironment,
+} from "../../src/guardian/execution-policy.js";
+import {
+  type LiveTestOutcome,
+  type LiveTestRecord,
+  batchReviewInput,
   caseDigest,
+  countedTestInput,
   cursorPairOf,
   decodeCasesFile,
   failingCasesRefusal,
@@ -9,10 +18,13 @@ import {
   judgeCase,
   liveTestsEvidence,
   liveTestsEvidenceProblem,
+  pendingFailureCases,
   primaryListOf,
+  runLiveTestCase,
   signedInTestInputRefusal,
   testInputKey,
   uncountedTestInputs,
+  writtenInput,
 } from "../../src/mint/live-tests.js";
 
 // What the runner reads from a tool's schemas, and the verdicts, are pure and full of edge cases:
@@ -79,6 +91,16 @@ describe("primaryListOf", () => {
     });
     expect(primaryListOf(input, output)).toEqual({ field: "results" });
   });
+
+  // `missing` lists what a read could not return, so it is never the results list.
+  it("finds the results list beside a list of what the read could not return", () => {
+    const input = object({ query: { type: "string" } }, ["query"]);
+    const output = object({
+      papers: { type: "array", items: object({ title: { type: "string" } }) },
+      missing: { type: "array", items: object({ key: { type: "string" } }) },
+    });
+    expect(primaryListOf(input, output)).toEqual({ field: "papers" });
+  });
 });
 
 describe("judgeCase", () => {
@@ -124,6 +146,19 @@ describe("judgeCase", () => {
     ).toBe("pass");
   });
 
+  // A paged read whose output holds a one-row totals list before its bookings: the host guesses
+  // the first list, which repeats on every page, so the failure names it and asks for resultsList.
+  it("names the list it guessed when page two repeats it", () => {
+    const rows = (name: string) => ({ type: "array", items: object({ [name]: { type: "string" } }) });
+    const input = object({ date: { type: "string" }, cursor: { type: "string" } }, ["date"]);
+    const output = object({ totals: rows("count"), bookings: rows("time"), next_cursor: { type: "string" } });
+    const page = (time: string) => ({ totals: [{ count: "11" }], bookings: [{ time }], next_cursor: "2" });
+    const run = { ...completed(page("9:00")), followUp: { status: "completed" as const, output: page("9:30") } };
+    const { detail } = judgeCase({ expect: "result" }, run, primaryListOf(input, output));
+    expect(detail).toContain("totals");
+    expect(detail).toContain("resultsList");
+  });
+
   it("judges a details record by its values, never by its empty lists", () => {
     const record = { title: "Lamp", price: 10, images: [], variants: [] };
     expect(judgeCase({ expect: "result" }, completed(record), undefined).verdict).toBe("pass");
@@ -131,6 +166,52 @@ describe("judgeCase", () => {
       "fail",
     );
     expect(judgeCase({ expect: "invalid_input" }, completed(record), undefined).verdict).toBe("fail");
+  });
+
+  // A reservation lookup whose place takes no online bookings answers with a filled record and no
+  // times list, which its output schema allows.
+  it("judges a filled record whose nullable list is null as a result", () => {
+    const input = object({ place: { type: "string" }, date: { type: "string" } }, ["place", "date"]);
+    const times = { type: "array", items: object({ time: { type: "string" } }) };
+    const output = (list: unknown) =>
+      object({ status: { type: "string" }, address: { type: ["string", "null"] }, available_times: list });
+    const nullable = primaryListOf(input, output({ ...times, type: ["array", "null"] }));
+    const record = { status: "not on the reservation network", address: "1 Main St", available_times: null };
+    expect(judgeCase({ expect: "result" }, completed(record), nullable)).toMatchObject({
+      verdict: "pass",
+      got: "a result (no available_times)",
+    });
+    expect(judgeCase({ expect: "result" }, completed(record), primaryListOf(input, output(times))).verdict).toBe("fail");
+    expect(judgeCase({ expect: "result" }, completed({ status: "", available_times: null }), nullable).detail).toBe(
+      "The tool returned a record whose available_times is null. If the site lists no available_times for this input, expect empty for this case, or choose an input the site lists available_times for.",
+    );
+  });
+
+  // A one-record read whose only list is a side list, empty for this record, is judged by that list
+  // unless the cases file says it returns one record.
+  it("judges a one-record read by its values when the cases file sets resultsList null", () => {
+    const input = object({ address: { type: "string" } }, ["address"]);
+    const output = object({
+      found: { type: "boolean" },
+      price: { type: "string" },
+      details: object({ beds: { type: "integer" } }),
+      related: { type: "array", items: object({ address: { type: "string" } }) },
+    });
+    const record = { found: true, price: "1", details: { beds: 3 }, related: [] };
+    const judge = (text: string) => {
+      const file = Either.getOrThrow(decodeCasesFile(text));
+      return judgeCase({ expect: "result" }, completed(record), primaryListOf(input, output, file.resultsList));
+    };
+    expect(judge('{"cases":[]}')).toMatchObject({ verdict: "fail", got: "empty" });
+    expect(judge('{"cases":[],"resultsList":null}')).toMatchObject({ verdict: "pass", got: "a result" });
+    expect(
+      liveTestsEvidence({ file: { cases: [], resultsList: null }, versions: [] }).record,
+    ).toMatchObject({ resultsList: null });
+    // A result judged by another resultsList is stale.
+    const testCase = { id: "a", purpose: "One record.", input: { address: "a" }, expect: "result" as const };
+    const ran = { id: "a", caseDigest: caseDigest(testCase), sourceDigest: "s", verdict: "pass" as const, got: "a result", durationMs: 1, resultsList: null };
+    const versions = [{ version: "playwright" as const, sourceDigest: "s", records: new Map([["a", ran]]) }];
+    expect(liveTestsEvidence({ file: { cases: [testCase], resultsList: "related" }, versions }).record.versions[0]?.counts).toMatchObject({ stale: 1 });
   });
 
   it("passes a refusal only where one was expected, and a loud failure but not a timeout", () => {
@@ -162,6 +243,197 @@ describe("judgeCase", () => {
     });
   });
 
+  it("fails a refusal whose choices the input schema takes none of, or that lists one twice", () => {
+    const inputSchema = {
+      type: "object",
+      required: ["bedrooms", "city"],
+      properties: {
+        bedrooms: { type: "integer" },
+        city: { type: "string" },
+        size: { type: "string", enum: ["1", "2"] },
+        ids: { type: "array", items: { type: "integer" } },
+      },
+      additionalProperties: false,
+    };
+    const verdict = (field: string, available: readonly (string | number)[]) =>
+      judgeCase(
+        { expect: "invalid_input" },
+        { id: "case", outcome: { status: "invalid_input", field, available }, durationMs: 1 },
+        undefined,
+        false,
+        inputSchema,
+      ).verdict;
+    expect(verdict("bedrooms", ["1 Bed", "2 Beds"])).toBe("fail");
+    expect(verdict("bedrooms", [1, 2, 2])).toBe("fail");
+    // A number is judged as itself or as one item of a list, never read as text.
+    expect(verdict("size", [1, 2])).toBe("fail");
+    expect(verdict("ids", [1, 2])).toBe("pass");
+    // Text stands for the value it reads as, and only case and spacing fold for a repeat.
+    expect(verdict("bedrooms", ["1", "2"])).toBe("pass");
+    expect(verdict("city", ["Men's", "Mens"])).toBe("pass");
+    // A list of 20 or more, and a field the schema doesn't declare, are left to the host.
+    expect(verdict("bedrooms", Array.from({ length: 20 }, (_, index) => `${index + 1} Beds`))).toBe("pass");
+    expect(verdict("rooms", ["1 Bed"])).toBe("pass");
+  });
+
+  // Callers build sample requests from the fields' examples, so a tool that refuses one fails them.
+  it("fails a refusal of the input schema's own sample of examples", () => {
+    const inputSchema = {
+      $ref: "#/$defs/Input",
+      $defs: {
+        Input: {
+          type: "object",
+          properties: {
+            city: { type: "string", examples: ["Springfield"] },
+            cabin: { $ref: "#/$defs/Cabin" },
+            dates: { anyOf: [{ type: "array", items: { type: "string" }, examples: [["2030-01-02"]] }, { type: "null" }] },
+            tags: { type: "array", items: { type: "string", examples: ["quiet"] } },
+            note: { type: "string" },
+          },
+        },
+        Cabin: { type: "string", enum: ["economy", "first"], examples: ["economy"] },
+      },
+    };
+    const judged = (
+      input: Record<string, unknown>,
+      field: string | undefined,
+      expectation: "invalid_input" | "error" = "invalid_input",
+      kind?: string,
+    ) =>
+      judgeCase(
+        { expect: expectation, input },
+        {
+          id: "case",
+          outcome: {
+            status: "invalid_input",
+            ...(field === undefined ? {} : { field }),
+            available: [],
+            ...(kind === undefined ? {} : { kind }),
+          },
+          durationMs: 1,
+        },
+        undefined,
+        false,
+        inputSchema,
+      );
+    expect(judged({ city: "Springfield" }, "city").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "error").verdict).toBe("fail");
+    expect(judged({ city: "Springfield" }, "city", "invalid_input", "closed").verdict).toBe("fail");
+    // Read through local references, a nullable branch and an array's items, compared as values.
+    expect(judged({ city: "Springfield", cabin: "economy" }, "cabin").verdict).toBe("fail");
+    expect(judged({ dates: ["2030-01-02"] }, "dates").verdict).toBe("fail");
+    expect(judged({ tags: ["quiet"] }, "tags").verdict).toBe("fail");
+    // Another value anywhere, which may be what the tool refused, or a refusal that names no field.
+    expect(judged({ city: "Ogdenville" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", cabin: "first" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield", note: "late" }, "city").verdict).toBe("pass");
+    expect(judged({ city: "Springfield" }, undefined).verdict).toBe("pass");
+    // The value the case ran is judged, not a masked view of it.
+    const masked = { expect: "invalid_input" as const, input: { city: "••••" }, [writtenInput]: { city: "Springfield" } };
+    expect(
+      judgeCase(
+        masked,
+        { id: "case", outcome: { status: "invalid_input", field: "city", available: [] }, durationMs: 1 },
+        undefined,
+        false,
+        inputSchema,
+      ).verdict,
+    ).toBe("fail");
+  });
+
+  // An empty list can be honest, so it still passes, with a detail the publication review checks.
+  it("marks a passing refusal that lists no choices for the field it names", () => {
+    const detail = (outcome: Omit<Extract<LiveTestOutcome, { status: "invalid_input" }>, "status">) => {
+      const judged = judgeCase(
+        { expect: "invalid_input" },
+        { id: "case", outcome: { status: "invalid_input", ...outcome }, durationMs: 1 },
+        undefined,
+      );
+      expect(judged.verdict).toBe("pass");
+      return judged.detail;
+    };
+    expect(detail({ field: "city", available: [] })).toBeDefined();
+    expect(detail({ field: "city", message: "Caller input error: no such city." })).toBeDefined();
+    // Choices listed, no field to list them for, or a refusal of another kind, as a cursor's.
+    expect(detail({ field: "city", available: ["Springfield"] })).toBeUndefined();
+    expect(detail({ available: [] })).toBeUndefined();
+    expect(detail({ field: "cursor", available: [], kind: "expired" })).toBeUndefined();
+  });
+
+  // A caller who picks a refusal's choice sends it back: a tool that refuses it then, or throws,
+  // breaks that caller's run.
+  it("runs a refusal's closest choice again, and fails a case whose tool refuses it or throws", () => {
+    const refused = {
+      status: "invalid_input" as const,
+      message: "No city Pari.",
+      field: "city",
+      available: ["Paris", "Lyon"],
+    };
+    const ran = (again: LiveTestOutcome, picks = true, first: LiveTestOutcome = refused) =>
+      Effect.runSync(
+        runLiveTestCase(
+          { id: "case", input: { city: "Pari" }, ...(picks ? { picks: true as const } : {}) },
+          (input) => Effect.succeed(input["city"] === "Pari" ? first : again),
+          // The host gives no choice once the run could no longer end in time.
+          (input, refusal) =>
+            Effect.succeed(
+              again.status === "inconclusive" && again.reason === "deadline"
+                ? undefined
+                : { choice: "Paris", input: { ...input, [refusal.field]: "Paris" } },
+            ),
+        ),
+      );
+    const completed = { status: "completed" as const, output: { results: [] } };
+    expect(ran(completed).picked).toEqual({ choice: "Paris", outcome: completed });
+    expect(ran({ status: "inconclusive", reason: "deadline" }).picked).toBeUndefined();
+    expect(ran(completed, true, { ...refused, available: [] }).picked).toBeUndefined();
+    const judged = (again: LiveTestOutcome, picks = true, browserPassed = false) =>
+      judgeCase({ expect: "invalid_input" }, ran(again, picks), undefined, browserPassed);
+    const verdict = (again: LiveTestOutcome, picks = true, browserPassed = false) =>
+      judged(again, picks, browserPassed).verdict;
+    expect(verdict(completed)).toBe("pass");
+    expect(verdict(refused)).toBe("fail");
+    const threw = judged({ status: "failed", errorClass: "TypeError", frame: "src/tool.mjs:9" });
+    expect(threw).toMatchObject({ verdict: "fail", got: "TypeError", frame: "src/tool.mjs:9" });
+    // The first refusal's message is not the throw's.
+    expect(threw.message).toBeUndefined();
+    // A refusal the tool declares, as not applying the choice, is the choice refused too.
+    const notApplied = {
+      status: "failed" as const,
+      errorClass: "InputNotApplied",
+      message: "Not set.",
+    };
+    expect(judged(notApplied)).toMatchObject({
+      verdict: "fail",
+      got: "InputNotApplied",
+      message: "Not set.",
+      detail: expect.stringContaining("refused it too"),
+    });
+    // Another field refused, a run that tested nothing, and a case that doesn't pick, as before.
+    expect(verdict({ ...refused, field: "date" })).toBe("pass");
+    expect(verdict({ status: "inconclusive", reason: "challenge" })).toBe("pass");
+    expect(verdict(refused, false)).toBe("pass");
+    // The HTTP version hands a case to the browser only when the Playwright version passed it.
+    expect(verdict({ status: "failed", errorClass: "BrowserNeeded" }, true, true)).toBe("pass");
+    expect(verdict({ status: "failed", errorClass: "BrowserNeeded" })).toBe("fail");
+  });
+
+  // Guardian heard that each case runs once, so a rerun with the picked choice went unreviewed.
+  it("tells Guardian which case may run a refusal's closest choice once more", () => {
+    expect(
+      batchReviewInput([
+        { id: "refused", input: { city: "Pari" }, picks: true },
+        { id: "plain", input: { city: "Paris" } },
+      ]).cases,
+    ).toEqual([
+      { id: "refused", input: { city: "Pari" }, picks: true },
+      { id: "plain", input: { city: "Paris" } },
+    ]);
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      "A case with picks that the tool refuses, listing choices, may run once more with the refused input set to the listed choice closest to the value it refused.",
+    );
+  });
+
   it("judges a next-page case on page 2, and never fails it for a challenge", () => {
     const paged = {
       id: "case",
@@ -186,6 +458,20 @@ describe("caseDigest", () => {
     expect(caseDigest({ ...testCase, purpose: "Another." })).toBe(caseDigest(testCase));
     expect(caseDigest({ ...testCase, noMatch: true })).toBe(caseDigest(testCase));
     expect(caseDigest({ ...testCase, expect: "empty" })).not.toBe(caseDigest(testCase));
+  });
+
+  // Answers change what runs, but a case without them keeps the digest it had before cases took
+  // answers, so its earlier result stands.
+  it("counts a case's answers only when it gives them", () => {
+    const testCase = { id: "a", purpose: "One.", input: { query: "lamp" }, expect: "result" as const };
+    const earlier = createHash("sha256")
+      .update(JSON.stringify([{ query: "lamp" }, "result", false]))
+      .digest("hex")
+      .slice(0, 16);
+    expect(caseDigest(testCase)).toBe(earlier);
+    const first = caseDigest({ ...testCase, answers: { season: "o1" } });
+    expect(first).not.toBe(earlier);
+    expect(caseDigest({ ...testCase, answers: { season: "o2" } })).not.toBe(first);
   });
 });
 
@@ -248,6 +534,15 @@ describe("the signed-in test input bound", () => {
     expect(new Set(keys).size).toBe(4);
   });
 
+  it("counts a case's input with its answers when it gives them", () => {
+    const testCase = { id: "a", purpose: "One.", input: combined, expect: "result" as const };
+    expect(testInputKey(countedTestInput(testCase))).toBe(testInputKey(combined));
+    const answered = [{ season: "o1" }, { season: "o2" }].map((answers) =>
+      countedTestInput({ ...testCase, answers }),
+    );
+    expect(uncountedTestInputs([testInputKey(combined)], answered)).toHaveLength(2);
+  });
+
   it("counts an input named by several cases of one batch once", () => {
     expect(uncountedTestInputs([], [combined, reordered, { query: "desk" }])).toHaveLength(2);
     expect(signedInTestInputRefusal([], [combined, reordered, { query: "desk" }])).toBeUndefined();
@@ -272,9 +567,16 @@ describe("the signed-in test input bound", () => {
 });
 
 describe("liveTestsEvidence", () => {
+  // A case rebuilt under a new id still runs the deleted case's test, so its failure counts.
+  const rebuilt = {
+    id: "sort-by-price",
+    purpose: "Sort by price.",
+    input: { query: "lamp", sort: "price_low" },
+    expect: "result" as const,
+  };
   const failedThenDeleted = {
     id: "sort-price",
-    caseDigest: "case",
+    caseDigest: caseDigest(rebuilt),
     sourceDigest: "earlier",
     verdict: "fail" as const,
     got: "TimeoutError",
@@ -288,7 +590,7 @@ describe("liveTestsEvidence", () => {
   // and a passing case of its input still clear it, so it keeps counting.
   it("keeps a deleted failure counting, with a source fix as its way out, when time ran out", () => {
     const { record, coverage } = liveTestsEvidence({
-      file: { cases: [] },
+      file: { cases: [rebuilt] },
       outOfTime: true,
       versions: [
         {
@@ -331,8 +633,9 @@ describe("liveTestsEvidence", () => {
       input: quiet.input,
       expect: "empty" as const,
     };
-    const leadOf = (noMatch: boolean) => {
-      const testCase = noMatch ? { ...quiet, noMatch: true } : quiet;
+    const leadOf = (noMatch: boolean, expectation: "result" | "invalid_input" = "result") => {
+      const asked = { ...quiet, expect: expectation };
+      const testCase = noMatch ? { ...asked, noMatch: true } : asked;
       const passing = {
         id: quiet.id,
         caseDigest: caseDigest(testCase),
@@ -341,8 +644,9 @@ describe("liveTestsEvidence", () => {
         got: "a result",
         durationMs: 1,
       };
+      // A case still runs the failed empty test, so its failure counts.
       return liveTestsEvidence({
-        file: { cases: [testCase] },
+        file: { cases: [testCase, { ...quiet, id: "quiet-month-empty", expect: "empty" }] },
         versions: [
           {
             version: "playwright",
@@ -361,23 +665,89 @@ describe("liveTestsEvidence", () => {
       changedExpectationBy: quiet.id,
       clearedBy: { siteAnswer: "results" },
     });
+    // A lead that now expects a refusal needs the site's own, by an input-shaped status only.
+    expect(leadOf(false, "invalid_input")).toMatchObject({
+      clearedBy: { siteAnswer: "refusal", refusalStatuses: [400, 413, 414, 422] },
+    });
+  });
+
+  // A deleted case's failure on one answer is excused only by a passing case that ran the same
+  // answers: one that ran another answer, or none, tested another branch.
+  it("matches a retired failure's answers to a passing case's", () => {
+    const branch = {
+      id: "second-season",
+      purpose: "The second season, as a caller who picks it.",
+      input: { query: "lamp" },
+      expect: "result" as const,
+    };
+    const failed = (answers: Readonly<Record<string, unknown>>) => ({
+      id: "old-second-season",
+      caseDigest: caseDigest({ ...branch, answers }),
+      sourceDigest: "earlier",
+      verdict: "fail" as const,
+      got: "TimeoutError",
+      durationMs: 1,
+      input: branch.input,
+      answers,
+      expect: "result" as const,
+    });
+    const retiredWith = (answers: Readonly<Record<string, unknown>> | undefined) => {
+      const testCase = answers === undefined ? branch : { ...branch, answers };
+      const passing = {
+        id: branch.id,
+        caseDigest: caseDigest(testCase),
+        sourceDigest: "published",
+        verdict: "pass" as const,
+        got: "results (2)",
+        durationMs: 1,
+      };
+      return liveTestsEvidence({
+        file: { cases: [testCase] },
+        versions: [
+          {
+            version: "playwright",
+            sourceDigest: "published",
+            records: new Map<string, LiveTestRecord>([
+              [branch.id, passing],
+              ["old-second-season", failed({ season: "o2" })],
+            ]),
+          },
+        ],
+      }).record.retired[0];
+    };
+    expect(retiredWith({ season: "o2" })).toMatchObject({
+      excusedBy: branch.id,
+      answers: { season: "o2" },
+    });
+    for (const other of [{ season: "o1" }, undefined]) {
+      expect(retiredWith(other)).not.toHaveProperty("excusedBy");
+      expect(retiredWith(other)).toMatchObject({ testRetired: true });
+    }
+  });
+
+  // A cases file the host could not read shows no case, so it retires no test.
+  it("keeps a failure counting while the cases file can't be read", () => {
+    const { record } = liveTestsEvidence({
+      file: { cases: [] },
+      fileProblem: "test/cases.json is not valid JSON.",
+      versions: [
+        {
+          version: "playwright",
+          sourceDigest: "published",
+          records: new Map([[failedThenDeleted.id, failedThenDeleted]]),
+        },
+      ],
+    });
+    expect(record.retired[0]).toHaveProperty("clearedBy");
+    expect(record.retired[0]).not.toHaveProperty("testRetired");
   });
 
   // A host that read no input schema cannot mark a failure outsideSchema, so the record never
   // offers that way out.
   it("offers no schema bound as a way out when the host read no input schema", () => {
-    const failed = {
-      id: "deleted-case",
-      caseDigest: "case",
-      sourceDigest: "earlier",
-      verdict: "fail" as const,
-      got: "TimeoutError",
-      durationMs: 1,
-      input: { query: "lamp" },
-      expect: "result" as const,
-    };
+    const failed = { ...failedThenDeleted, id: "deleted-case" };
     const { record } = liveTestsEvidence({
-      file: { cases: [] },
+      file: { cases: [rebuilt] },
       versions: [
         { version: "playwright", sourceDigest: "published", records: new Map([[failed.id, failed]]) },
       ],
@@ -442,5 +812,25 @@ describe("failingLiveTestCases", () => {
     expect(failingCasesRefusal({ version: "playwright", ids: ["a", "b", "c"] })).toContain(
       "live test cases a, b and c fail on this source,",
     );
+  });
+});
+
+describe("pendingFailureCases", () => {
+  // A failure retired as siteBlocked was the site refusing a browser, so no code change is pending
+  // on it; a flaky one is.
+  it("leaves out a case whose only failure is retired as siteBlocked", () => {
+    const testCase = { id: "a", purpose: "One query.", input: { query: "lamp" }, expect: "result" as const };
+    const file = { cases: [testCase] };
+    const failure = {
+      id: "a",
+      caseDigest: caseDigest(testCase),
+      sourceDigest: "earlier",
+      verdict: "fail" as const,
+      got: "an error",
+      durationMs: 1,
+      retired: true as const,
+    };
+    expect(pendingFailureCases(file, new Map(), [{ ...failure, siteBlocked: true }], "now")).toEqual([]);
+    expect(pendingFailureCases(file, new Map(), [{ ...failure, flaky: true }], "now")).toEqual(["a"]);
   });
 });

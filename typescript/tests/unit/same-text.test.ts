@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { sameText } from "../../src/runtime/text.js";
+import { rankByWords, readReferences, sameText } from "../../src/runtime/text.js";
 
 type Pairs = readonly (readonly [string, string])[];
 
@@ -114,9 +114,91 @@ it("drops characters that never show, as normalizeText does", () => {
   expect(sameText("Jo\u00ADhn Smith", "\uFEFFJohn\u2060 Smith")).toBe(true);
 });
 
+it("drops left-to-right and right-to-left marks, written or as references", () => {
+  expectEach(
+    [
+      ["Acme Pens\u200e", "Acme Pens"],
+      ["\u200fAcme\u200e Pens", "Acme Pens"],
+      ["&lrm;Acme Pens&rlm;", "Acme Pens"],
+    ],
+    true,
+  );
+});
+
+/** A numbered character reference to `code`, in decimal. */
+const numbered = (code: number) => `&\u0023${code};`;
+
+it("reads named and numbered character references as the characters they stand for", () => {
+  expectEach(
+    [
+      [`L${numbered(39)}&eacute;t&eacute; au jardin`, "L’été au jardin"],
+      ["L&#X27;&Eacute;T&#XE9;", "l'été"],
+      [`Caf${numbered(233)} cr&egrave;me`, "Cafe\u0301 crème"],
+      ["Na&iuml;ve&nbsp; Art", "Naïve Art"],
+      ["Joe&rsquo;s Diner", "Joe&apos;s Diner"],
+      ["Fran&ccedil;ois &amp; Fils", "François & Fils"],
+      ["Pens &AMP; Pencils", "pens and pencils"],
+      ["Acme&ensp;Pens&emsp;&thinsp;Co", "Acme Pens Co"],
+    ],
+    true,
+  );
+  expectEach(
+    [
+      ["Caf&eacute; cr&egrave;me", "Café noir"],
+      ["L&#x27;&eacute;t&eacute; au jardin", "L'été au jardin d'hiver"],
+      // A reference escaped twice decodes once, as a page shows it.
+      ["&amp;eacute;t&amp;eacute;", "été"],
+      // A reference no longer reads as the word and followed by its name.
+      ["Pens &amp; Pencils", "pens and amp; pencils"],
+    ],
+    false,
+  );
+  expect(sameText("12 Elm &amp; Oak Pkwy", "12 Elm & Oak Parkway", { rewrite: true })).toBe(true);
+});
+
+it("reads a numbered reference from 128 to 159 as the Windows-1252 character a browser shows", () => {
+  expectEach(
+    [
+      [`Joe${numbered(146)}s Diner`, "Joe’s Diner"],
+      [`Joe${numbered(146)}s Diner`, "Joes Diner"],
+      [`${numbered(147)}Acme${numbered(148)} ${numbered(151)} Pens`, "“Acme” — Pens"],
+      [`${numbered(128)}5 ${numbered(138)}kola`, "€5 Škola"],
+      ["&#x99;Acme", "™Acme"],
+    ],
+    true,
+  );
+});
+
+it("reads zero, a surrogate or a number past the last character as the replacement character", () => {
+  expectEach(
+    [
+      [`Acme${numbered(0)} Pens`, "Acme\ufffd Pens"],
+      ["Acme&#xD800; Pens", "Acme\ufffd Pens"],
+      [`Acme${numbered(99999999)} Pens`, "Acme\ufffd Pens"],
+    ],
+    true,
+  );
+});
+
+it("leaves a name it doesn't know as written, an object's own key names included", () => {
+  expect(sameText("&eacute;t&eacute; &constructor; &toString;", "été &constructor; &toString;")).toBe(true);
+  expect(sameText("&eacute;t&eacute; &constructor;", "été function Object() { [native code] }")).toBe(false);
+  expect(sameText("AT&T; &eacute;t&eacute;", "AT&T; été")).toBe(true);
+});
+
 it("still matches a page that shows a short word for a different longer wanted word, a known limit", () => {
   expect(sameText("Ms", "Miss")).toBe(true);
-  expect(sameText("XL", "XXXL")).toBe(true);
+});
+
+it("never reads a word as short for one that only repeats its letters", () => {
+  const pairs: Pairs = [
+    ["X-Large", "XX-Large"],
+    ["X-Small", "XXX-Small"],
+    ["XL", "XXXL"],
+    ["Row A", "Row AA"],
+  ];
+  for (const [shown, wanted] of pairs)
+    expect(sameText(shown, wanted), `shown ${shown} | wanted ${wanted}`).toBe(false);
 });
 
 it("needs the same number of words in the same order", () => {
@@ -445,6 +527,86 @@ it("keeps text of punctuation alone as it is, never blank", () => {
   expectEach([["-", "  "]], false);
 });
 
+// A choice's time can move with the clock, such as a delivery window or an arrival estimate, while
+// its kind and price stay. With ignoreClockTimes each time of day and each count of minutes or
+// hours leaves both texts, and every other word and number still counts.
+it("leaves out times that move with the clock only when asked", () => {
+  const moved: Pairs = [
+    ["Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm"],
+    ["Priority 7:21 PM - 8:51 PM $3.99", "Priority 7:40 PM - 9:10 PM $3.99"],
+    ["Standard ride, 6 min away, pickup 7:21pm, $23.10", "Standard ride, 3 mins away, pickup 7:24pm, $23.10"],
+    ["Arrives 19:21", "Arrives 19:40:05"],
+    ["Delivery 7–8pm", "Delivery 8–9 p.m."],
+    ["Ready in 25–40 min", "Ready in 30-45 minutes"],
+    ["Ready in 1 hr", "Ready in 2 hours"],
+    ["Arrives 7:21\u202fPM", "Arrives 7:40\u202fPM"],
+  ];
+  for (const [shown, wanted] of moved) {
+    expect(sameText(shown, wanted, { ignoreClockTimes: true }), `${shown} | ${wanted}`).toBe(true);
+    expect(sameText(wanted, shown, { ignoreClockTimes: true }), `${wanted} | ${shown}`).toBe(true);
+    expect(sameText(shown, wanted), `${shown} | ${wanted}`).toBe(false);
+  }
+  for (const [shown, wanted] of [
+    ["Express 7:21pm–8:51pm", "Standard 7:23pm–8:53pm"],
+    ["Priority 7:21pm $3.99", "Priority 7:40pm $4.99"],
+    ["Nov 21 7pm", "Nov 22 7pm"],
+    ["Nov 21-22 Amber Room", "Nov 20-22 Amber Room"],
+    ["$10 min order", "$15 min order"],
+    ["$ 10 min order", "$ 15 min order"],
+    ["Nov 21 - 7:00 PM", "Nov 22 - 7:00 PM"],
+    ["Nov 5 - 7 PM", "Nov 6 - 7 PM"],
+    ["Gate 12", "Gate 12 pm"],
+  ] as const)
+    expect(sameText(shown, wanted, { ignoreClockTimes: true }), `${shown} | ${wanted}`).toBe(false);
+  // A price or a decimal stays, and so does a word that only starts like am or pm.
+  expect(sameText("Total $3.99", "Total $3.59", { ignoreClockTimes: true })).toBe(false);
+  expect(sameText("7 amps", "8 amps", { ignoreClockTimes: true })).toBe(false);
+});
+
+it("reads a search query's echo with its quotation marks dropped, only with { query: true }", () => {
+  const pairs = [
+    ['"Acme Select" Pens & Pencils', "Acme Select pens and pencils"],
+    ["“Acme Select” pens", '"acme select" pens'],
+    ["« Acme Select » pens ＆ pencils", '"acme select" pens & pencils'],
+    ['65" TV', "65 tv"],
+  ] as const;
+  for (const [shown, wanted] of pairs) {
+    expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(true);
+    expect(sameText(shown, wanted), `${shown} | ${wanted}`).toBe(false);
+  }
+  expect(sameText("desk lamp", "desk lammp", { query: true })).toBe(false);
+  expect(sameText('"desk lamp"', "desk", { query: true })).toBe(false);
+});
+
+it("reads letters split by periods in a search query's echo as the letters joined, only with { query: true }", () => {
+  for (const [shown, wanted] of [
+    ["RT Linen shirts", "R.T. Linen shirts"],
+    ["R.T. Linen shirts", "RT Linen shirts"],
+    ["abc kids", "A.B.C. Kids"],
+    ["R.T. Linen shirts", "R T Linen shirts"],
+  ] as const) {
+    expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(true);
+    expect(sameText(wanted, shown, { query: true }), `${wanted} | ${shown}`).toBe(true);
+  }
+  expect(sameText("RT Linen shirts", "R.T. Linen shirts")).toBe(false);
+});
+
+it("still tells a different search from a query's echo with letters split by periods", () => {
+  for (const [shown, wanted] of [
+    ["RK Linen shirts", "R.T. Linen shirts"],
+    ["R.T. Linen shirts", "R.T. Wool shirts"],
+    ["RT Linen shirts", "R T Linen shirts"],
+    ["RT Linen shirts", "R.T.S. Linen shirts"],
+    ["RK Linen shirts", "R.T.S.K. Linen shirts"],
+    ["R.T. Linen shirts", "Root Linen shirts"],
+    ["AB C1 shirts", "A.B.C1 shirts"],
+    ["ab.com", "a.b.com"],
+  ] as const) {
+    expect(sameText(shown, wanted, { query: true }), `${shown} | ${wanted}`).toBe(false);
+    expect(sameText(wanted, shown, { query: true }), `${wanted} | ${shown}`).toBe(false);
+  }
+});
+
 it("embeds as self-contained source, so page code can use it", () => {
   const embedded = new Function(`return ${String(sameText)};`)() as typeof sameText;
   expect(embedded("St-Jean", "Saint Jean")).toBe(true);
@@ -455,4 +617,29 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("13 ELM PKWY", "12 Elm Parkway", { rewrite: true })).toBe(false);
   expect(embedded("+1 (555) 123-4567", "555.123.4567", { rewrite: true })).toBe(true);
   expect(embedded("1420 Lark Rd Apt 2", "1420 Larkspur Road", { rewrite: true })).toBe(false);
+  expect(embedded("Express 7:21pm–8:51pm", "Express 7:23pm–8:53pm", { ignoreClockTimes: true })).toBe(true);
+});
+
+it("reads character references with the same function as rankByWords and readReferences", () => {
+  // The function's own source, from its name to the brace that closes its body.
+  const decoderOf = (helper: (...args: never[]) => unknown) => {
+    const source = String(helper);
+    const start = source.indexOf("const decodeReferences");
+    let depth = 0;
+    for (let at = source.indexOf("{", source.indexOf("=>", start)); start >= 0 && at < source.length; at++) {
+      if (source[at] === "{") depth++;
+      else if (source[at] === "}" && --depth === 0) return source.slice(start, at + 1);
+    }
+    return "";
+  };
+  expect(decoderOf(sameText)).toContain("windows1252");
+  expect(decoderOf(rankByWords)).toBe(decoderOf(sameText));
+  expect(decoderOf(readReferences)).toBe(decoderOf(sameText));
+});
+
+it("embeds with its reading of character references", () => {
+  const embedded = new Function(`return ${String(sameText)};`)() as typeof sameText;
+  expect(embedded(`L${numbered(39)}&eacute;t&eacute; au jardin`, "L’été au jardin")).toBe(true);
+  expect(embedded(`Joe${numbered(146)}s &amp; Co&lrm;`, "Joe’s & Co")).toBe(true);
+  expect(embedded("&eacute;t&eacute; &constructor;", "été function Object() { [native code] }")).toBe(false);
 });

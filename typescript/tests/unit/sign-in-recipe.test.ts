@@ -127,6 +127,10 @@ describe("decodeSignInRecipe", () => {
       },
     ],
     [
+      "version 5 with a screen that asks for the password again right after the screen that took it",
+      { version: 5, steps: [...steps, { ...steps[1], refills: ["password"] }], signedIn },
+    ],
+    [
       "version 5 with a code step its key submits",
       {
         version: 5,
@@ -171,7 +175,7 @@ describe("decodeSignInRecipe", () => {
   });
 
   it("refuses a version it does not know, so a run never drops what that version adds", () => {
-    expect(decodeSignInRecipe(JSON.stringify({ version: 8, steps, signedIn }))).toBe(
+    expect(decodeSignInRecipe(JSON.stringify({ version: 16, steps, signedIn }))).toBe(
       "unknown_version",
     );
   });
@@ -288,14 +292,6 @@ describe("decodeSignInRecipe", () => {
       }),
     ],
     [
-      "a version 5 step that refills the password with no second factor",
-      JSON.stringify({
-        version: 5,
-        steps: [...steps, { ...steps[1], refills: ["password"] }],
-        signedIn,
-      }),
-    ],
-    [
       "a version 5 step that refills a field it does not take",
       JSON.stringify({
         version: 5,
@@ -311,18 +307,18 @@ describe("decodeSignInRecipe", () => {
       }),
     ],
     [
-      "a version 5 step that refills a code",
+      "a version 5 step that refills a recovery code",
       JSON.stringify({
         version: 5,
         steps: [
           ...steps,
           {
-            page: "https://example.test/login/code",
+            page: "https://example.test/login/recovery",
             fields: [
               { selector: "#password", slot: "password" },
-              { selector: "#code", slot: "code" },
+              { selector: "#recovery", slot: "recovery_code" },
             ],
-            refills: ["code"],
+            refills: ["recovery_code"],
           },
         ],
         signedIn,
@@ -482,6 +478,24 @@ describe("signInRecipe", () => {
       "steps",
       "signedIn",
     ]);
+  });
+
+  it("writes version 14 only for a method choice that names a way in, which version 13 refuses", () => {
+    const twoFactor = {
+      page: "https://example.test/login",
+      fields: [],
+      submit: "#by-email",
+      methods: [{ method: "email" as const, selector: "#by-email" }],
+    };
+    const ways = {
+      ...twoFactor,
+      methods: [{ method: "password" as const, selector: "#by-password" }, ...twoFactor.methods],
+    };
+    expect(signInRecipe([twoFactor], signedIn).version).toBe(1);
+    const recipe = signInRecipe([ways], signedIn);
+    expect(recipe.version).toBe(14);
+    expect(decodeSignInRecipe(signInRecipeText(recipe))).toEqual(recipe);
+    expect(decodeSignInRecipe(JSON.stringify({ ...recipe, version: 13 }))).toBe("invalid");
   });
 
   it("holds no value, question text, label or after-submit control", () => {

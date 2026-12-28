@@ -265,7 +265,8 @@ export type DroppedListCursor = Extract<
 /**
  * Signs the `next_cursor` a run's output holds and fills `next_cursor_expires_at`,
  * `listCursorTtlMs` (ten minutes) from `now`. `input` is the caller's input for the run, as sent.
- * Only a runtime draft is signed; an absent or null next cursor leaves the output unchanged. A
+ * Only a runtime draft is signed; an absent or null next cursor leaves the output unchanged,
+ * apart from an expiry beside a null one, which becomes null. A
  * next cursor in any other form or of any other type, which `admitListCursor` would refuse if a
  * caller sent it back, a draft that does not decode, and a draft whose site link is off the
  * tool's site are dropped: `next_cursor` becomes null and `dropped` says why. `has_more` stays as
@@ -281,6 +282,8 @@ export const sealListOutput = (
   if (typeof output !== "object" || output === null || Array.isArray(output)) return { output };
   const fields = output as Record<string, unknown>;
   const next = fields["next_cursor"];
+  if (next === null && fields["next_cursor_expires_at"] != null)
+    return { output: { ...fields, next_cursor_expires_at: null } };
   if (next === undefined || next === null) return { output };
   const drop = (dropped: DroppedListCursor) => {
     const hasMore = fields["has_more"] !== false;

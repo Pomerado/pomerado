@@ -1,8 +1,10 @@
 import { Schema } from "effect";
 import { timeoutDefaults } from "../runtime/deadline.js";
 import { operationErrors } from "../runtime/operation-failure.js";
-import { foldChoiceText } from "../runtime/text.js";
-import { pickerRanks, rankChoices } from "./picker-rank.js";
+import { foldChoiceText, rankByWords, spellingsOf, unitAmount } from "../runtime/text.js";
+import { typeKeys, typingPauses } from "../runtime/typing-pace.js";
+import { addressRequest } from "./picker-address.js";
+import { cleanRanks, closestFirst, pickerRanks, rankChoices } from "./picker-rank.js";
 
 /**
  * The page's state for one picker, read in the control's own frame: every `phase` runs this one
@@ -291,7 +293,18 @@ const pickerPageCode = String.raw`(element, args) => {
       }
       return null;
     }
+    // A list read as it already shows, with no snapshot from before it opened: a popup by its role
+    // first, then the list closest to the control.
+    const reach = new Map();
+    if (args.opened)
+      for (const node of pool) {
+        let steps = 0;
+        for (let at = element; at && !holds(at, node); at = up(at)) steps++;
+        reach.set(node, steps);
+      }
     pool.sort((a, b) => {
+      const closer = args.opened ? Math.min(rankOf(a), 3) - Math.min(rankOf(b), 3) || reach.get(a) - reach.get(b) : 0;
+      if (closer !== 0) return closer;
       const order = rankOf(a) - rankOf(b);
       if (order !== 0) return order;
       if (kindOf(a) === "dialog" && kindOf(b) === "dialog") return holds(a, b) ? 1 : holds(b, a) ? -1 : 0;
@@ -411,6 +424,10 @@ const pickerPageCode = String.raw`(element, args) => {
       const actions = [...node.querySelectorAll("a[href], button, [role=button], [role=link]")].filter(shown);
       if (actions.length === 1) actions[0].setAttribute("data-pomerado-pick-hit", tag);
     }
+    // A category the site shows the row with, such as a venue type, as args.category finds it: the
+    // row itself, or an element in it, whose own text is no part of the row's place.
+    const badge = typeof args.category === "string" && args.category !== "" ? (node.matches(args.category) ? node : node.querySelector(args.category)) : null;
+    const category = badge && badge !== node ? clean(badge.innerText ?? badge.textContent ?? "") : "";
     const base = names.join("\u0001") + "\u0000" + value;
     const seen = counts.get(base) ?? 0;
     counts.set(base, seen + 1);
@@ -418,10 +435,14 @@ const pickerPageCode = String.raw`(element, args) => {
       tag,
       key: base + "\u0000" + seen,
       label: lines[0] || clean(node.getAttribute("aria-label")) || clean(node.getAttribute("title")) || value,
+      text,
+      lines,
       names,
       value,
       disabled,
       creation: creation(node, text),
+      categorized: Boolean(badge),
+      category,
       selected: node.getAttribute("aria-selected") === "true" || node.getAttribute("aria-checked") === "true",
       top: scroller ? scroller.scrollTop : 0,
     };
@@ -507,49 +528,132 @@ const pickerPageCode = String.raw`(element, args) => {
  *   `"add"` (default: keep the chips already there) or `"replace"` (remove the others), and
  *   `options.create` types a value the list lacks and presses Enter to make a free-entry tag.
  * - `pickerOptions(control, options?)` opens the picker (typing `options.query` when given) and
- *   returns `{ kind, options: [{ label, value, disabled }] }`, every option it lists, scrolled
+ *   returns `{ kind, options: [{ label, text, value, disabled }] }` (`text` the option's whole text,
+ *   every line of it), every option it lists, scrolled
  *   through when the list renders as it scrolls, then closes it: the page's live options for a
  *   caller question or an `available` list.
+ * - `pickerTypeAddress(control, address, options?)` types the address into the field as
+ *   `matchAddressRows` asks for it, its unit split off (`addressRequest`), key by key as `pickValue`
+ *   types, and returns that text as `query`. It reads and picks nothing.
+ * - `pickerAddressRows(control, options?)` reads the rows the field's list shows now (the list the
+ *   field names, else an ARIA popup, else the list closest to the field, unless `listbox` names
+ *   it), without typing, scrolling or opening more, and returns `{ rows: [{ text, categorized }],
+ *   read }`: each row's whole text, its lines joined by commas, and whether it shows a category of
+ *   its own, which `options.category` finds, a CSS selector matching the row or an element in it,
+ *   such as a venue type a map pin lacks; that element's text is left out of the row's. `read` is
+ *   the run's effect. Return it from the call and pass it to `matchAddressRows` from
+ *   `pomerado/runtime` in the script, which matches with PlaceMatch there, never on the page.
+ * - `pickerMatchAddress(control, match, options?)` takes `matchAddressRows`'s answer in the next call,
+ *   with the options `pickerAddressRows` had: it finds the row it took in the list open now, at its
+ *   place with its text, else the first with its text, and returns `{ picked: true, row, label, unit }`, `row` that row's element, for the
+ *   tool to click in the same call, and `unit` for the site's own unit field; or the refusal as it
+ *   is, or `option_missing` when the list no longer shows the row.
  *
  * The kind is detected from the control, or set as `options.kind`: `select`, `datalist`,
  * `typeahead` (an editable field: type, then choose a suggestion), `dropdown` (a button or div
- * that opens a list, typing into the search box the list brings when its first view lacks an
- * exact match) or `dialog` (the same, for a launcher that opens a dialog; it clicks the dialog's
- * Select or OK button, or double-clicks the row, when a click alone leaves the dialog open).
+ * that opens a list, typing into the search box the list brings when the options it read lack an
+ * exact match or are only part of a longer list) or `dialog` (the same, for a launcher that opens a
+ * dialog; it clicks the dialog's Select or OK button, or double-clicks the row, when a click alone
+ * leaves the dialog open).
  *
  * Matching (see `rankChoices`): a name or value as written, then ignoring case and spacing, then
- * accents and punctuation, then, only for `pickValue` with `tie: "first"`, a name whose text
- * before its first comma (not one between digits) is the value, ignoring the same (rank `leading`:
- * York, UK for York), then a name holding the value as whole words (New York for York), then,
- * only with `options.stem` set to true (as a read sets it; `pickValues` takes it too), a name with
+ * accents and punctuation, then a name whose text
+ * before one of its commas (not one between digits) is the value, ignoring the same (rank
+ * `leading`: York, UK for York, or Austin, TX, USA for Austin, TX), then an option whose first line
+ * is the value's text before one of its commas and whose other lines' comma parts hold each of the
+ * value's later parts, in their order, any of them left out (rank `place`: Example Square,
+ * Exampleton, CA for a row Example Square above Main St, Exampleton, CA, US), then the same name
+ * written another way, word for word, each word as written, a ZIP for its own ZIP+4, a singular or
+ * plural, or an abbreviation of the other with no vowel either way, such as Sq for Square, or with
+ * one as the first or last of its three letters or more before a unit's number, or, for a value
+ * that is a number followed only by its unit, such as 2 lb, a name that is that number followed
+ * only by the same unit in another usual spelling, spacing or case, such as 2lb, 2 lbs or 2 pounds
+ * (`unitAmount`), while a value of 2 alone never names 2 lb, or, when no name matches so far, a
+ * name that is the value read joined, as `rankChoices` reads names, such as Zorb150 for Zorb-150
+ * (rank `alike`),
+ * then a
+ * name holding the value as whole words (New York for York), or, when none does, holding it read
+ * joined from the start of one of its words to the end of one, then a
+ * name made of the value's words, no more and no fewer, with the parts its or the value's commas or
+ * spaced dashes separate in another order and the numbers in the value's order (rank `allWords`:
+ * Harbor Street Station, Example City for Example City Harbor Street Station), then a name some of
+ * whose whole parts, each keeping its words' order, hold the value's words one for one, each
+ * equal or written short in the name, such as Plz for Plaza (rank `anyOrder`: Transit - Lakeside
+ * Station, 12 Main St for Lakeside Transit Station), then, for a value with a Korean, Chinese,
+ * Japanese or Thai word, a name holding each such word with no digit inside a compound, where a
+ * Latin letter or number at its ends runs on into no other, its other words whole and its numbers
+ * in order (rank `compound`: 손젤제거 for 젤 제거, never XL码 for L码; in a typeahead's results,
+ * ties leave the pick to the first result when it is one of them), then, only with
+ * `options.stem` set to true (`pickValues` takes it too), a name with
  * as many words as the value whose words each equal the value's in order or, for words of Latin
  * letters only, begin the value's or begin with them, the shorter of five or more letters, such as
- * Dentistry for Dentist (rank `stem`). An option's names are its text, first line, accessible name,
+ * Dentistry for Dentist (rank `stem`), then, only with `options.extraWords` set to true and a
+ * value with no digit, a name holding every word of the value, in any order and among words the
+ * value lacks, each as written or in its singular or plural form, such as Green Seedless Grapes
+ * for green grape but not Lemonade for lemon (rank `extraWords`). An option's names are its text, first line, accessible name,
  * `title` and, for a table row, each cell, and its value is `data-value`, `value`, `data-id`,
- * `data-key` or `data-code` (put others first with `options.valueAttributes`). Two options at the
- * best rank are ambiguous; an "Add ..." or "Create ..." row is never matched.
+ * `data-key` or `data-code` (put others first with `options.valueAttributes`). At each rank, once
+ * the value as given matches no name there, its other written forms (`spellingsOf`: 5th and Fifth,
+ * St and Street or Saint, Ave and Avenue, a state's code and name where a place ends the value
+ * (as whole words, only after the value's other words and ending the name or one of its parts),
+ * and the like) are tried against names, so Fifth Avenue for 5th Avenue outranks an option with
+ * the same words in another order. In a typeahead's or search box's list, when no rank matches,
+ * the site's first enabled result is the match when it shares a word with the value (rank
+ * `searched`). A best match as written, ignoring case and spacing, ignoring accents and
+ * punctuation (from here on a leading "the" makes no other name), at `leading`, at `place` or at
+ * `alike` is clean (`cleanRanks`), unless, in a typeahead's results, it matched an option of
+ * several lines by its first line alone and an enabled option listed before it holds the value's
+ * text before its first comma as whole words in its first line and the value's later comma parts in
+ * its text: a search lists the place it means first, so those options tie loosely. In a read, as the
+ * runtime declares it for each call, the best match at any rank is picked; in a write, or in code
+ * run without the runtime, only a clean one, and one at a looser rank is refused as
+ * `option_unclear`, alone or tied. Two options at the best rank are ambiguous, unless they are
+ * copies with one label, text and a value, such as a country listed twice, which are one option, so
+ * the first enabled copy is picked; an "Add ..." or "Create ..." row is never matched.
  *
- * Waits follow the page, never a fixed pause: after typing, the options count once no loading
+ * The query is typed key by key, as a person types it, never filled at once, after clearing any
+ * text the field holds. Waits follow the page, never a fixed pause: after typing, the options count once no loading
  * sign shows (a busy region, an indeterminate progress bar, a loading or spinner class, a
  * "Loading" or "Searching" row), no request the picker's actions started is in flight, and they
- * have held still for `settleMs`; with no reaction at all, the field is typed again key by key
- * (a popup's search box first gets its Search button, or Enter when it is in no form).
- * A list for a stale query that lacks the value is typed once more. A list that ends empty, or
+ * have held still for `settleMs`; with no reaction at all, the field is typed again
+ * (a popup's search box then gets its Search button, or Enter when it is in no form).
+ * A list for a stale query that lacks the value is typed once more, its last key only once the
+ * page's own requests go quiet, so that key's answer lands last. A list that ends empty, or
  * with no row `option` keeps, as on a page still starting up that dropped the typing, is typed
- * once more key by key, once a call, after the page's own requests go quiet (2 s at most), when
+ * once more, once a call, after the page's own requests go quiet (2 s at most), when
  * more than a third of the budget is left; never with `create` or `type`. A list that renders or loads
- * as it scrolls is read to its end before matching, so a tie further down is never missed; one too
- * long for two thirds of the budget is narrowed with its search box, or fails as `options_loading`.
+ * as it scrolls is read to its end before matching, so a tie further down is never missed; a scroll
+ * that shows no new option counts as its end only once no loading sign shows and the requests the
+ * scroll caused have ended and held quiet for `settleMs`. A list with a search box is read up to 50
+ * options instead: when it may hold more, the search box narrows it and the narrowed list is read to
+ * its end, so options that tie show there, unless `tie: "first"` takes one of those 50 that matches
+ * as written or ignoring case and spacing. A narrowed list that lacks the value, or matches it only
+ * at a looser rank, leaves a match among the options first read, shown again once the search box is
+ * emptied, so a tie the search box does not show can then be missed. A list without
+ * a search box that is not read to its end within two thirds of the budget fails as
+ * `options_loading`, never as `option_missing`.
  * Requests count only when the action caused them: a repeat of an earlier identical request, such
  * as a heartbeat or poller, never holds a wait open.
+ * A native select's or datalist's list that lacks the value or holds it greyed out, or shows a
+ * loading sign (the control disabled or `aria-busy`, a "Loading" or "Searching" option), as after
+ * a field its options depend on was set, is read again until it holds the value with no sign, or
+ * shows no sign once it and the page's own requests have held still for 2 s, within two thirds of
+ * the budget; one still showing a sign then fails as `options_loading`. `pickerOptions` waits the
+ * same way while a native list holds no option.
  *
  * The pick is clicked (a row's one link or button when it has one); `options.commit` set to
  * `"keyboard"` moves to it with ArrowDown and presses Enter. After it, focus left in the
  * control is blurred (`options.blur`: `"auto"`, `"tab"`, `"blur"` or `"none"`). Then the field must
  * show the choice (its own value or text, the wrapper around it that holds no other field, or a
  * hidden input's value; `options.committed`, a locator or a function of `{ label, value }`,
- * replaces that read) and keep showing it for `holdMs` after the page's requests end. A click
- * or Enter counts only once the page shows it did something (the popup closed, the field's text
+ * replaces that read) and keep showing it for `holdMs` after the page's requests end. Once the
+ * choice has shown for `holdMs`, a request still open 2 s after it started whose method, path and,
+ * for one that isn't a GET, GraphQL operation name also started apart from the picks, as a page's
+ * own long-poll or beacon recurs, holds it no longer; a save the pick sent still does, for up to
+ * 8 s. A save to an endpoint that tells actions apart only by a body with no operation name
+ * (JSON-RPC, an anonymous operation), on a page that also sends that endpoint other requests, may
+ * not hold it past 2 s. A click or Enter counts only once the
+ * page shows it did something (the popup closed, the field's text
  * changed or the option became selected), since a field holding the typed text already shows a
  * label equal to it. A pick that did not hold, such as an editor a grid refresh resets, is picked
  * again up to `options.refills` times (2), leaving the field with Tab; a click that did nothing is
@@ -558,7 +662,10 @@ const pickerPageCode = String.raw`(element, args) => {
  * marked selected or active), so it never submits a form with nothing chosen.
  *
  * Hooks for a site's quirks: `query` (text to type, when the site searches by something other
- * than the value), `open()` (open the picker instead of clicking the control), `type(field,
+ * than the value), `more` (a typeahead's control that lists more results, clicked when it shows, or
+ * a function that opens them: the list shown for the typed text is ranked first, and more is
+ * opened only when that list has no clean match, after which both lists count, the shown one
+ * first), `open()` (open the picker instead of clicking the control), `type(field,
  * query, step)` (type instead of the helper), `answered(popup, query)` (true once the popup shows
  * the answer to this query, such as a site's query marker), `listbox` (the popup's locator),
  * `option` (a CSS selector for its options), `search` (the search box's locator), `confirm` (the
@@ -568,15 +675,26 @@ const pickerPageCode = String.raw`(element, args) => {
  *
  * A caller's value the picker lacks is not an error of the page: they return
  * `{ picked: false, reason, wanted, available, matches }`, where `reason` is `option_missing`,
- * `option_ambiguous` (`matches` lists the options that tie) or `option_disabled`, and
- * `available` every enabled option it listed. Decode with `PickOutcome` and throw
+ * `option_ambiguous` (`matches` lists the options that tie), `option_disabled` or
+ * `option_unclear` (in a write, `matches` lists the options that match only loosely), and
+ * `available` every enabled option it listed, up to 100, options with one label told apart as
+ * `matches` tells them (one listed with its value in brackets, passed back as listed, is the
+ * option its text names that holds that value) and an option listed twice once, for
+ * `option_missing` and `option_unclear` those closest to the value first (`rankByWords`), and for
+ * `option_unclear` each option by its whole text, its lines joined with commas, as `matches` lists
+ * them. A typeahead value with no clean match whose text before its first comma, or its value in
+ * brackets, is shorter, as such a text passed back is, is typed once, then as that text alone
+ * while more than a third of the budget is
+ * left, unless `query` is set, and that list ranked against the whole value, so the option is found
+ * by its first line, where its text as listed matches as written; that second typing failing
+ * leaves the first one's answer. Decode with `PickOutcome` and throw
  * `pickRefusal(outcome, field)` (`InvalidInput` with `field` and `available`, which for options
- * that tie is `matches`), or ask the caller to choose among `matches`. In a tool that takes the
- * first of options that tie instead (each tool decides), pass `tie: "first"`, so the picker takes
+ * that tie is `matches`), or ask the caller to choose among `matches`. In a read that takes the
+ * first of options that tie instead, pass `tie: "first"`, so the picker takes
  * the first of them in the site's order and returns the one it used, which the tool returns in
  * its output. Success is
  * `{ picked: true, kind, label, value, rank, refills }`, plus `tied`, the options that tied, when
- * `tie: "first"` took one.
+ * `tie: "first"` took one, and `loose: true` when a read took a match looser than `cleanRanks`.
  * Everything else throws an Error named `PickerFailure` whose message is a fixed reason, never a
  * value: `wanted_missing`, `popup_missing` (the control opened nothing), `options_loading` (still
  * loading, or more list to read, at the timeout), `not_committed` (the field never kept the
@@ -589,9 +707,34 @@ const pickerPageCode = String.raw`(element, args) => {
  */
 export const pickerCode = String.raw`
 const pickerFailure = (reason) => Object.assign(new Error(reason), { name: "PickerFailure" });
+// Playwright's own check of a locator, such as count(), past the look a call's optional screens take
+// before a tool's own (optionalScreens in waitCode).
+const pickerCheck = (locator, name) => (locator[name][Symbol.for("pomerado.optionalScreens.ownCheck")] ?? locator[name]).call(locator);
 const pickerFold = ${String(foldChoiceText)};
 const pickerRankChoices = ${String(rankChoices)};
-const pickerRank = (s, list, wanted) => pickerRankChoices(list, wanted, pickerFold, { leading: s.tie === true, stem: s.options.stem === true });
+const pickerSpellings = ${String(spellingsOf)};
+const pickerUnits = ${String(unitAmount)};
+const pickerRankByWords = ${String(rankByWords)};
+const pickerClosestFirst = ${String(closestFirst)};
+// A typeahead lists its results by how well they match, so a place it lists first is the one it means.
+// searched says the list is the site's answer to typed text. A value no option cleanly names that
+// is an option as a refusal lists it, its text and then its value in brackets (pickerMatches),
+// names the options that text cleanly names that hold that value.
+const pickerRank = (s, list, wanted, listedFirst = s.kind === "typeahead", searched = false) => {
+  const rank = (spellings) =>
+    pickerRankChoices(list, spellings, pickerFold, { leading: true, stem: s.options.stem === true, extraWords: s.options.extraWords === true, listedFirst, searched, spellings: pickerSpellings, units: pickerUnits });
+  const ranking = rank(wanted);
+  const [, text, value] = (!pickerCleanly(ranking) && /^(.+) \[(.+)\]$/u.exec(wanted[0])) || [];
+  if (!text) return ranking;
+  const named = rank([text]);
+  const indexes = (pickerCleanly(named) ? (named.indexes ?? [named.index]) : []).filter((index) => list[index].value === value);
+  if (indexes.length === 0) return ranking;
+  if (indexes.length > 1) return { status: "ambiguous", indexes, rank: named.rank };
+  return { status: list[indexes[0]].disabled ? "disabled" : "picked", index: indexes[0], rank: named.rank };
+};
+// The run's effect, which the runtime declares around each call: a read takes its best match at
+// any rank; a write, or code run without the runtime, only a clean one.
+const pickerReads = () => typeof __pomeradoEffect === "string" && __pomeradoEffect === "read";
 const pickerPage = ${pickerPageCode};
 const pickerLimits = Object.freeze(${JSON.stringify({
   timeout: 10_000,
@@ -599,18 +742,24 @@ const pickerLimits = Object.freeze(${JSON.stringify({
   settle: timeoutDefaults.settle,
   inflight: timeoutDefaults.answer,
   quiet: 2_000,
+  longOpen: 2_000,
+  beforeSearch: 50,
+  gone: 300,
 })});
 // A Playwright action that ran out of the call's budget fails as the fixed reason "timeout".
 const pickerTimedOut = (error, s) =>
   error?.name === "TimeoutError" || (error?.name !== "PickerFailure" && s && Date.now() >= s.until) ? pickerFailure("timeout") : error;
 const pickerSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const pickerPauses = ${String(typingPauses)};
+const pickerTypeKeys = ${String(typeKeys)};
 const pickerWanted = (wanted) => {
   const spellings = (Array.isArray(wanted) ? wanted : [wanted]).map((item) => String(item ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
   if (spellings.length === 0) throw pickerFailure("wanted_missing");
   return [...new Set(spellings)];
 };
 // The site's own requests a picker's action caused: xhr, fetch and documents to the page's site
-// (any host when the page has none) that started within causedMs of the action, counted until
+// (any host when the page has none) that started from the action to causedMs after the picker's
+// latest mark, such as the end of its typing, counted until
 // they end or for the inflight budget. A poll, one request (same method, URL and body) started
 // four times at a steady interval outside every window the picker's own actions opened, such as
 // a heartbeat, is the page's own and never counts. A request starting right after one of the
@@ -622,6 +771,8 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   const starts = new Map();
   const polls = new Set();
   const marks = [];
+  const picks = [];
+  const routes = new Map();
   const siteOf = (host) => {
     const labels = host.split(".");
     if (labels.length <= 2 || /^\d+$/.test(labels.at(-1))) return host;
@@ -656,8 +807,14 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
       const gaps = [times[1] - times[0], times[2] - times[1], times[3] - times[2]];
       if (Math.min(...gaps) >= 50 && Math.max(...gaps) - Math.min(...gaps) <= Math.max(...gaps) / 2) polls.add(key);
     }
-    const entry = { at, endAt: null, key, type: request.resourceType() };
+    // A request that isn't a GET may name its GraphQL operation, in its body or its address, which
+    // tells a save apart from a search or a poll sent to the same address.
+    const op = request.method() === "GET" ? "" : (/"operationName"\s*:\s*"([^"]*)"/.exec(String(request.postData() ?? "").slice(0, 2048))?.[1] ?? new URL(request.url()).searchParams.get("operationName") ?? "");
+    const route = request.method() + " " + request.url().split(/[?#]/)[0] + " " + op;
+    const entry = { at, endAt: null, key, route, type: request.resourceType() };
     entries.push(entry);
+    if (!routes.has(route)) routes.set(route, []);
+    routes.get(route).push(entry);
     byRequest.set(request, entry);
     if (!polls.has(key)) lastSeen = at;
   };
@@ -670,11 +827,21 @@ const pickerNetwork = (page, causedMs, siteDomain) => {
   page.on("request", onRequest);
   page.on("requestfinished", onDone);
   page.on("requestfailed", onDone);
-  const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= since + causedMs);
+  const caused = (since) => entries.filter((entry) => !polls.has(entry.key) && entry.at >= since && entry.at <= Math.max(since, marks.at(-1) ?? since) + causedMs);
   const pending = (since) => caused(since).filter((entry) => entry.endAt === null && Date.now() - entry.at < pickerLimits.inflight);
+  // Whether a request's method, path and GraphQL operation name also started apart from the picks,
+  // outside every pick's own window, as a page's own long-poll or beacon recurs. A save a pick
+  // sent, again on each refill, never does, unless its endpoint tells actions apart only by a body
+  // with no operation name (JSON-RPC, an anonymous operation) and the page also sends it others.
+  const recurs = (entry) =>
+    routes.get(entry.route).some((other) => other !== entry && !picks.some((pick) => other.at >= pick && other.at <= pick + causedMs));
   return {
     mark: (at) => marks.push(at),
+    pick: (at) => picks.push(at),
     inflight: (since) => pending(since).length,
+    // The requests in flight that may still answer a pick: one open longOpen or more that recurs
+    // is set aside.
+    answering: (since) => pending(since).filter((entry) => Date.now() - entry.at < pickerLimits.longOpen || !recurs(entry)).length,
     pending,
     // When the action's last caused request started or ended, or 0.
     lastAt: (since) => Math.max(0, ...caused(since).map((entry) => entry.endAt ?? entry.at)),
@@ -729,19 +896,35 @@ const pickerRun = (element, args) => {
   if (args.phase === "cleanup") delete element.ownerDocument.defaultView[Symbol.for("pomerado.picker.page")];
   return { installed: true, value };
 };
-const pickerEval = async (s, phase, extra = {}) => {
-  const popup = s.options.listbox ? await s.options.listbox.elementHandle({ timeout: s.act().timeout }).catch(() => null) : null;
+// The given listbox is waited for in the reads that find or act on its options once the picker
+// opened it or typed into it, while the page may still be adding them. The other reads
+// (waitListbox false), before the open and around the pick or close, and cleanup look for it
+// once, its one match or none: the page may add it only once open and remove it once closed.
+const pickerListbox = async (s, waitListbox) => {
+  if (waitListbox) return s.options.listbox.elementHandle({ timeout: s.act().timeout }).catch(() => null);
+  const found = await s.options.listbox.elementHandles().catch(() => []);
+  if (found.length === 1) return found[0];
+  await Promise.all(found.map((handle) => handle.dispose()));
+  return null;
+};
+const pickerEval = async (s, phase, extra = {}, waitListbox = true) => {
+  const popup = s.options.listbox ? await pickerListbox(s, waitListbox && phase !== "cleanup") : null;
   const args = {
     token: s.token,
     phase,
     popup,
     option: s.options.option ?? null,
+    category: s.options.category ?? null,
     valueAttributes: s.options.valueAttributes ?? [],
     ...extra,
   };
-  // The control's element is kept between reads and found again once the page replaced it.
+  // The control's element is kept between reads and found again once the page replaced it. After
+  // a pick (s.url, the frame's address before it), a control that went with a page that navigated,
+  // or is not back within one short read, means the page moved on with the pick, as a suggestion
+  // that opens its own page does: the pick is done (s.moved), and every later read ends at once.
   const wait = phase === "cleanup" ? 500 : s.act().timeout;
   const run = async () => {
+    if (s.moved) throw pickerFailure("timeout");
     s.handle ??= await s.control.elementHandle({ timeout: wait });
     const answer = await s.handle.evaluate(pickerRun, args).catch((error) => {
       if (/not attached|detached|context was destroyed|Target closed/i.test(String(error?.message))) return { installed: true, detached: true };
@@ -749,7 +932,15 @@ const pickerEval = async (s, phase, extra = {}) => {
     });
     if (!answer.detached) return answer;
     await s.handle.dispose().catch(() => undefined);
-    s.handle = await s.control.elementHandle({ timeout: wait });
+    s.handle = null;
+    const picked = s.url !== undefined;
+    s.moved = picked && (s.frame.isDetached() || s.frame.url() !== s.url);
+    if (!s.moved) s.handle = await s.control.elementHandle({ timeout: picked ? Math.min(wait, pickerLimits.gone) : wait }).catch((error) => {
+      if (!picked) throw error;
+      s.moved = true;
+      return null;
+    });
+    if (s.moved) throw pickerFailure("timeout");
     return s.handle.evaluate(pickerRun, args);
   };
   try {
@@ -777,7 +968,7 @@ const pickerMark = (s) => {
 // read when the list was not read to its end (listRead).
 const pickerLoadingText = (loading) => {
   const plural = (count, word) => count + " " + word + (count === 1 ? "" : "s");
-  const signs = { busy: "busy region", progressbar: "progress bar", loading: "loading class", spinner: "spinner class", searching: "searching class", skeleton: "skeleton class" };
+  const signs = { busy: "busy region", progressbar: "progress bar", loading: "loading class", spinner: "spinner class", searching: "searching class", skeleton: "skeleton class", disabled: "disabled control" };
   const places = { field: "on the field", page: "on the page", list: "in the list", outside_list: "outside the list" };
   const parts = [];
   if (loading.signs > 0)
@@ -816,15 +1007,19 @@ const pickerLoadingFailure = (s, scan, since, answered, listRead) => {
   return failure;
 };
 const pickerTag = (s, name, value) => s.frame.locator("[" + name + "=" + JSON.stringify(value) + "]");
-const pickerChoices = (options) => options.map((option) => ({ names: option.names, value: option.value, disabled: option.disabled, key: option.key }));
+const pickerChoices = (options) => options.map((option) => ({ names: option.names, value: option.value, disabled: option.disabled, key: option.key, lines: option.lines }));
 // Waits for the picker's options to answer an action: no loading sign, no request the action
 // started in flight, the author's answered() true, and the list unchanged for settleMs (or for
-// idleMs when nothing reacted at all). Returns the last scan and whether anything reacted.
+// idleMs when nothing reacted at all), counted from the action's end, so typing a long query
+// uses none of it. Returns the last scan and whether anything reacted. answered() looks after
+// each scan, so an answer that lands between the two makes it true for options read before the
+// answer: a scan counts only when answered() was already true at the look before it.
 const pickerSettle = async (s, since, before, query) => {
   let last = null;
-  let changedAt = since;
+  let changedAt = Date.now();
   let reacted = false;
   let looks = 0;
+  let answeredBefore = !s.options.answered;
   while (true) {
     const scan = await pickerEval(s, "scan", { near: s.kind === "dropdown" });
     looks++;
@@ -837,8 +1032,10 @@ const pickerSettle = async (s, since, before, query) => {
     const busy = scan.loading || s.net.inflight(since) > 0;
     const quiet = now - Math.max(changedAt, s.net.lastAt(since));
     const answered = s.options.answered ? scan.popup && Boolean(await s.options.answered(pickerTag(s, "data-pomerado-pick-popup", s.token), query)) : true;
+    const scannedAnswered = answered && answeredBefore;
+    answeredBefore = answered;
     // No reaction needs a few looks across the idle window, so one slow read cannot end it.
-    if (!busy && answered && quiet >= (reacted ? s.settleMs : s.idleMs) && (reacted || looks >= 3)) return { scan, reacted };
+    if (!busy && scannedAnswered && quiet >= (reacted ? s.settleMs : s.idleMs) && (reacted || looks >= 3)) return { scan, reacted };
     if (now >= s.until) {
       if (busy || !answered) throw pickerLoadingFailure(s, scan, since, answered);
       return { scan, reacted };
@@ -846,11 +1043,11 @@ const pickerSettle = async (s, since, before, query) => {
     await pickerSleep(40);
   }
 };
-// Every option the list holds: a list that renders or loads as it scrolls is scrolled a page at a
-// time to its end, remembering where each option showed, so a tie further down is never missed.
-// complete says the whole list was read; scrolling stops with a third of the budget left, for
-// the pick itself.
-const pickerCollect = async (s, scan, wanted) => {
+// Every option the list holds, up to cap: a list that renders or loads as it scrolls is scrolled a
+// page at a time to its end, remembering where each option showed, so a tie further down is never
+// missed. complete says the whole list was read; scrolling stops at cap, or with a third of the
+// budget left, for the pick itself. searched says the list is the site's answer to typed text.
+const pickerCollect = async (s, scan, wanted, cap = Infinity, searched = false) => {
   const seen = new Map();
   const add = (found) => {
     for (const option of found.options) if (!seen.has(option.key)) seen.set(option.key, option);
@@ -860,7 +1057,7 @@ const pickerCollect = async (s, scan, wanted) => {
   let latest = scan;
   let stuck = 0;
   let complete = !scan.scroll || scan.scroll.end;
-  while (!complete && Date.now() < reserve && seen.size < 2000) {
+  while (!complete && Date.now() < reserve && seen.size < cap) {
     const size = seen.size;
     const at = latest.scroll.top;
     const scrolledAt = pickerMark(s);
@@ -872,42 +1069,82 @@ const pickerCollect = async (s, scan, wanted) => {
       if (latest.loading || s.net.inflight(scrolledAt) > 0) continue;
       if (latest.options.some((option) => !seen.has(option.key)) || look >= 3) break;
     }
+    // With none new, the site may still be asked for more a moment late: as pickerSettle waits,
+    // the scroll counts as the end only once no loading sign shows, no request it caused is in
+    // flight, and none has started or ended for settleMs.
+    const settled = () => !latest.loading && s.net.inflight(scrolledAt) === 0 && Date.now() - Math.max(scrolledAt, s.net.lastAt(scrolledAt)) >= s.settleMs;
+    while (!latest.options.some((option) => !seen.has(option.key)) && !settled() && Date.now() < reserve) {
+      await pickerSleep(40);
+      latest = await pickerEval(s, "scan");
+    }
     add(latest);
     if (latest.scroll === null) complete = true;
     else if (seen.size > size) stuck = 0;
-    else if (latest.scroll.end || latest.scroll.top === at || ++stuck >= 3) complete = !latest.loading;
+    else if (latest.scroll.end || latest.scroll.top === at || ++stuck >= 3) complete = settled();
   }
   const list = [...seen.values()].filter((option) => !option.creation);
-  const ranking = wanted ? pickerRank(s, pickerChoices(list), wanted) : { status: "missing" };
-  return { list, ranking, scan: latest, complete: complete || seen.size >= 2000 };
+  const ranking = wanted ? pickerRank(s, pickerChoices(list), wanted, undefined, searched) : { status: "missing" };
+  return { list, ranking, scan: latest, complete };
 };
-// The enabled options as shown, never a native select's empty-valued prompt such as "Choose...".
-const pickerAvailable = (list) =>
-  [...new Set(list.filter((option) => !option.disabled && !(option.native && option.value === "")).map((option) => option.label).filter(Boolean))].slice(0, 100);
-// Options that tie, each as the caller can tell it apart: its label, else its whole text, else
-// that and its value.
-const pickerMatches = (options) => {
-  const labels = options.map((option) => option.label);
-  const texts = options.map((option, index) => (labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index]) ? labels[index] : option.names?.[1] ?? labels[index]));
+// The enabled options as shown, never a native select's empty-valued prompt such as "Choose...",
+// copies (one label, names and value) once and options that share a name told apart as
+// pickerMatches tells them. For a value it lacks (wanted given), those closest to it first, so
+// they survive the cap.
+const pickerClosest = (labels, wanted) => pickerClosestFirst([...new Set(labels)], wanted?.[0] ?? "", pickerRankByWords).slice(0, 100);
+const pickerAvailable = (list, wanted, name = (option) => option.label) => {
+  const shown = list.filter((option) => !option.disabled && !(option.native && option.value === "") && name(option));
+  const kept = [...new Map(shown.map((option) => [JSON.stringify([option.label, option.names, option.value]), option])).values()];
+  return pickerClosest(pickerMatches(kept, name), wanted);
+};
+// An option's whole text, every line of it.
+const pickerText = (option) => option.text || option.label;
+// An option as a refusal lists it: its whole text with its lines joined by commas, so a caller who
+// passes it back matches it and its first line is its first comma part.
+const pickerCandidate = (option) =>
+  option.lines?.length > 1 ? option.lines.map((line) => line.replace(/[\s,;]+$/u, "")).join(", ") : pickerText(option);
+// Ranks that match the value itself, written another way at most. A write picks no looser match.
+const pickerClean = ${JSON.stringify(cleanRanks)};
+// Every rank, the closest first.
+const pickerRankOrder = ${JSON.stringify(pickerRanks)};
+const pickerCleanly = (ranking) => ranking.status !== "missing" && pickerClean.includes(ranking.rank);
+// Options that tie, each as the caller can tell it apart: its label (or name), else its whole text
+// (its lines joined with commas) or other name, else that and its value.
+const pickerMatches = (options, name = (option) => option.label) => {
+  const labels = options.map(name);
+  const texts = options.map((option, index) => (labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index]) ? labels[index] : option.lines?.length > 1 ? pickerCandidate(option) : option.names?.[1] ?? labels[index]));
   return texts.map((text, index) => (texts.indexOf(text) === texts.lastIndexOf(text) || !options[index].value ? text : text + " [" + options[index].value + "]"));
 };
 // With tie "first", options that tie give the first enabled one in the list's order, kept by its
 // position (its key or index), never found again by a label another option may share; every
-// tied option greyed out is a value the site does not offer now.
-const pickerOutcome = (found, wanted, tie = false) => {
+// tied option greyed out is a value the site does not offer now. Options that tie as copies, with
+// one label, text and value, such as a country listed twice, are one option, taken the same way
+// without tie "first". Options with no value are never copies: what holds them, such as a group,
+// can tell them apart. A best match at a looser rank than pickerClean's is picked only in a read,
+// marked loose; in a write it is refused as option_unclear, alone or tied, with those options as
+// matches and every enabled option, closest first, as available, each by its whole text.
+const pickerOutcome = (found, wanted, tie = false, reads = false) => {
   const { ranking, list } = found;
-  if (ranking.status === "picked") return { status: "picked", option: list[ranking.index], rank: ranking.rank };
+  const loose = ranking.status !== "missing" && !pickerClean.includes(ranking.rank) ? { loose: true } : {};
+  if (loose.loose && !reads) {
+    const loose = ranking.status === "ambiguous" ? ranking.indexes.map((index) => list[index]) : [list[ranking.index]];
+    return {
+      status: "refused",
+      refusal: { picked: false, reason: "option_unclear", wanted: wanted[0], available: pickerAvailable(list, wanted, pickerCandidate), matches: [...new Set(loose.filter((option) => !option.disabled).map(pickerCandidate))] },
+    };
+  }
+  if (ranking.status === "picked") return { status: "picked", option: list[ranking.index], rank: ranking.rank, ...loose };
   const tied = ranking.status === "ambiguous" ? ranking.indexes.map((index) => list[index]) : [];
-  const first = tie ? tied.find((option) => !option.disabled) : undefined;
-  if (first) return { status: "picked", option: first, rank: ranking.rank, tied: pickerMatches(tied) };
-  const reason = ranking.status === "ambiguous" ? (tie ? "option_disabled" : "option_ambiguous") : ranking.status === "disabled" ? "option_disabled" : "option_missing";
+  const copies = new Set(tied.map((option) => JSON.stringify([option.label, option.names, option.value]))).size === 1 && tied[0].value !== "";
+  const first = tie || copies ? tied.find((option) => !option.disabled) : undefined;
+  if (first) return { status: "picked", option: first, rank: ranking.rank, ...(tie ? { tied: pickerMatches(tied) } : {}), ...loose };
+  const reason = ranking.status === "ambiguous" ? (tie || copies ? "option_disabled" : "option_ambiguous") : ranking.status === "disabled" ? "option_disabled" : "option_missing";
   return {
     status: "refused",
     refusal: {
       picked: false,
       reason,
       wanted: wanted[0],
-      available: pickerAvailable(list),
+      available: pickerAvailable(list, reason === "option_missing" ? wanted : undefined),
       matches: ranking.status === "ambiguous" ? pickerMatches(tied) : ranking.status === "disabled" ? [list[ranking.index].label] : [],
     },
   };
@@ -921,34 +1158,28 @@ const pickerPicked = (kind, found, refills) => ({
   rank: found.rank,
   refills,
   ...(found.tied ? { tied: found.tied } : {}),
+  ...(found.loose ? { loose: true } : {}),
 });
 const pickerFieldValue = (field, s) =>
   field.evaluate((node) => (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement ? node.value : node.textContent ?? ""), undefined, s.act());
-// Types a query three ways, each a fallback for a field that ignored the one before: filled at
-// once (one input event, so no race of answers); then, in a popup's search box, filled and run
-// with the popup's Search button, or with Enter when the box is in no form (Enter in a form can
-// submit it), and otherwise all but its last character filled and the last pressed as a key;
-// then cleared and typed key by key.
+// Clears the field when it holds text and types a query key by key, as a person does, never
+// filled at once, so a page that listens only to keys still answers; a line break or tab in it is
+// typed as a space, so it never presses Enter or Tab. The keys come at a person's varied pace
+// (typingPauses), sped up so the pauses take at most a third of the call's time left. It marks the
+// typing's end, so a request a page sends after its own pause, such as a debounce, still counts.
+// On the second try, a popup's search box is then run with the popup's Search button, or with
+// Enter when the box is in no form (Enter in a form can submit it).
 const pickerType = async (s, field, query, step, scan) => {
   if (s.options.type) return s.options.type(field, query, step);
-  if (step === 0) {
-    if ((await pickerFieldValue(field, s).catch(() => "")) === query) await field.fill("", s.act());
-    return field.fill(query, s.act());
-  }
-  if (step === 1 && field !== s.control && scan?.go) {
-    await field.fill(query, s.act());
-    return pickerTag(s, "data-pomerado-pick-go", s.token).click(s.act());
-  }
-  if (step === 1 && field !== s.control && scan && !scan.inForm) {
-    await field.fill(query, s.act());
-    return field.press("Enter", s.act());
-  }
-  if (step === 1) {
-    await field.fill(query.slice(0, -1), s.act());
-    return field.pressSequentially(query.slice(-1), s.act());
-  }
-  await field.fill("", s.act());
-  return field.pressSequentially(query, { ...s.act(), delay: 10 });
+  if ((await pickerFieldValue(field, s).catch(() => null)) !== "") await field.fill("", s.act());
+  const text = query.replace(/\s+/g, " ");
+  // The keys' own pauses add to the time one action may take, so a long value typed at a person's
+  // pace never times out for its length.
+  const pauses = pickerPauses(text, s.left() / 3);
+  await pickerTypeKeys(field, text, pauses, { timeout: Math.min(s.left(), pickerLimits.action + pauses.reduce((sum, pause) => sum + pause, 0)) });
+  s.net.mark(Date.now());
+  if (step === 1 && field !== s.control && scan?.go) return pickerTag(s, "data-pomerado-pick-go", s.token).click(s.act());
+  if (step === 1 && field !== s.control && scan && !scan.inForm) return field.press("Enter", s.act());
 };
 // Waits, up to maxMs, for the page's own requests to go quiet for settleMs from now (see quiet).
 const pickerPageQuiet = async (s, maxMs) => {
@@ -957,15 +1188,17 @@ const pickerPageQuiet = async (s, maxMs) => {
   while (Date.now() < until && !s.net.quiet(since, s.settleMs)) await pickerSleep(40);
 };
 // Types each query in turn into the field and reads what the list answers. A field that shows
-// no reaction is typed the next way; a list that reacted but lacks the value may hold the answer
-// to an older query that landed last, so the value is typed once more. A list left empty, or with
+// no reaction is typed again; a list that reacted but lacks the value may hold the answer to an
+// older query that landed last, so the value is typed once more, its last key only once the
+// page's own requests go quiet. A list left empty, or with
 // no row the author's option selector keeps, after the last query may come from a page still
 // starting up, which dropped the typing: once a call, with more than a third of its time left,
 // the field is typed once more key by key once the page's own requests go quiet (up to the quiet
 // limit), never with the Enter or Search button of step 1. Never for a free-entry field or the
 // author's own typing. Typing again that fails, such as out of time, refuses as the empty list did.
-const pickerQuery = async (s, field, wanted, seenAvailable = []) => {
-  const queries = s.options.query ? [String(s.options.query)] : wanted;
+// Typed once, a query is never typed again, as when another typing follows it.
+const pickerQuery = async (s, field, wanted, seenAvailable = [], typing = undefined, once = false) => {
+  const queries = typing ?? (s.options.query ? [String(s.options.query)] : wanted);
   let lastFound = null;
   const available = [...seenAvailable];
   for (const [index, query] of queries.entries()) {
@@ -974,23 +1207,32 @@ const pickerQuery = async (s, field, wanted, seenAvailable = []) => {
     for (let step = 0; step < 3; step++) {
       let scan, reacted, found;
       try {
-        const snapshot = await pickerEval(s, "snapshot", { near: s.kind === "dropdown" });
+        const snapshot = await pickerEval(s, "snapshot", { near: s.kind === "dropdown" }, false);
         const before = snapshot.signature;
-        const since = pickerMark(s);
-        await pickerType(s, field, query, step, snapshot);
+        let since = pickerMark(s);
+        if (retyped && !again && step === 0 && query.length > 1) {
+          // Typed key by key, an older, slower answer can land last again: all but the last key,
+          // then, once the page's own requests go quiet, the last key alone, so its answer lands last.
+          await pickerType(s, field, query.slice(0, -1), step, snapshot);
+          await pickerPageQuiet(s, Math.min(pickerLimits.quiet, s.left() / 2));
+          since = pickerMark(s);
+          await field.pressSequentially(query.slice(-1).replace(/\s/, " "), s.act());
+        } else await pickerType(s, field, query, step, snapshot);
         ({ scan, reacted } = await pickerSettle(s, since, before, query));
-        found = await pickerCollect(s, scan, wanted);
+        found = await pickerCollect(s, scan, wanted, Infinity, true);
         if (!found.complete) throw pickerLoadingFailure(s, found.scan, s.markedAt, undefined, found.list.length);
       } catch (error) {
         if (again) break;
         throw error;
       }
       lastFound = found;
-      if (found.ranking.status !== "missing") return { found, field };
-      available.push(...pickerAvailable(found.list));
+      // The site's first result alone may be a stale list's, so it is typed again first.
+      if (found.ranking.status !== "missing" && found.ranking.rank !== "searched") return { found, field };
+      available.push(...pickerAvailable(found.list, wanted));
+      if (once) break;
       // A tag input that may create values and shows nothing for the text is a free-entry field.
       if (!reacted && s.options.create) break;
-      if (!reacted && step < 2) continue;
+      if (!reacted && step < 1) continue;
       if (!retyped && scan.options.length > 0 && !s.options.type) {
         retyped = true;
         step = -1;
@@ -1010,11 +1252,11 @@ const pickerQuery = async (s, field, wanted, seenAvailable = []) => {
     }
   }
   const found = lastFound ?? { ranking: { status: "missing" }, list: [] };
-  return { found, field, available: [...new Set(available)].slice(0, 100) };
+  return { found, field, available: pickerClosest(available, wanted) };
 };
 const pickerOpen = async (s) => {
-  await pickerEval(s, "snapshot");
-  const first = await pickerEval(s, "scan", { near: false });
+  await pickerEval(s, "snapshot", {}, false);
+  const first = await pickerEval(s, "scan", { near: false }, false);
   if (first.popup && first.options.length > 0 && (first.expanded || ["given", "kept", "owned"].includes(first.via))) return first;
   const before = first.signature;
   const since = pickerMark(s);
@@ -1024,27 +1266,83 @@ const pickerOpen = async (s) => {
   if (!scan.popup && !scan.search) throw pickerFailure("popup_missing");
   return scan;
 };
+// With options.more, a list shown for the typed text that has no clean match is followed by the
+// site's further results, which more opens (a locator it clicks when visible, or a function), and
+// the two lists are ranked as one, the shown list first.
+const pickerMore = async (s, typed, wanted, query) => {
+  const more = s.options.more;
+  if (!more || pickerCleanly(typed.found.ranking)) return typed;
+  if (typeof more !== "function" && !(await pickerCheck(more, "isVisible").catch(() => false))) return typed;
+  const before = (await pickerEval(s, "snapshot", { near: false })).signature;
+  const since = pickerMark(s);
+  if (typeof more === "function") await more();
+  else await more.click(s.act());
+  const { scan } = await pickerSettle(s, since, before, query);
+  const further = await pickerCollect(s, scan, wanted);
+  if (!further.complete) throw pickerLoadingFailure(s, further.scan, s.markedAt, undefined, further.list.length);
+  const list = [...typed.found.list, ...further.list];
+  return { ...typed, found: { list, ranking: pickerRank(s, pickerChoices(list), wanted, undefined, true), scan: further.scan, complete: true } };
+};
+// Types the value, then, with no clean match for it and more than a third of the budget left, its
+// first comma part alone, without a value in brackets a refusal listed it with, as an option's
+// first line that a refusal's candidate begins with, ranking
+// that list against the whole value; with no clean match then either, both lists are the
+// candidates. Each is typed once, the second typing standing for typing the value again, and the
+// second never fails the call: when it does, the first typing's answer stands. After the first list
+// withdrew a clean match, as an option listed before it names the place, only both lists ranked
+// together, the first list first, decide, since the site may list its results for the shorter text
+// in another order.
+const pickerTypeahead = async (s, wanted) => {
+  const value = String(wanted[0] ?? "").trim();
+  const head = value.replace(/ \[.+\]$/u, "").split(/(?<!\p{N}),|,(?!\p{N})/u)[0].trim();
+  const retry = !s.options.query && head !== "" && head !== value;
+  const typed = await pickerMore(s, await pickerQuery(s, s.control, wanted, [], undefined, retry), wanted, String(s.options.query ?? value));
+  if (!retry || pickerCleanly(typed.found.ranking) || s.left() <= (s.until - s.started) / 3) return typed;
+  const withdrew = pickerCleanly(pickerRank(s, pickerChoices(typed.found.list), wanted, false));
+  let again;
+  try {
+    again = await pickerMore(s, await pickerQuery(s, s.control, wanted, [], [head], true), wanted, head);
+  } catch (error) {
+    if (pickerTimedOut(error, s)?.name === "PickerFailure") return typed;
+    throw error;
+  }
+  if (!withdrew && pickerCleanly(again.found.ranking)) return again;
+  const list = [...typed.found.list, ...again.found.list];
+  return { ...again, found: { ...again.found, list, ranking: pickerRank(s, pickerChoices(list), wanted, undefined, true) }, available: [...(typed.available ?? []), ...(again.available ?? [])] };
+};
 // Opens or types, then ranks: { status: "picked", option, rank, field } or { status: "refused" }.
 const pickerFind = async (s, wanted) => {
   if (s.kind === "typeahead") {
-    const { found, field, available } = await pickerQuery(s, s.control, wanted);
-    const outcome = pickerOutcome(found, wanted, s.tie);
+    const { found, field, available } = await pickerTypeahead(s, wanted);
+    const outcome = pickerOutcome(found, wanted, s.tie, pickerReads());
     if (outcome.status === "refused" && available && outcome.refusal.reason === "option_missing")
-      outcome.refusal.available = [...new Set([...outcome.refusal.available, ...available])].slice(0, 100);
+      outcome.refusal.available = pickerClosest([...outcome.refusal.available, ...available], wanted);
     return { ...outcome, field, scan: found.scan };
   }
   const scan = await pickerOpen(s);
-  const found = await pickerCollect(s, scan, wanted);
-  const strong = found.complete && found.ranking.status !== "missing" && ["exact", "normalized"].includes(found.ranking.rank);
+  // A list with a search box is read up to its first 50 options; one that may hold more is narrowed
+  // with the search box, where options that tie show, unless tie "first" takes one of those 50 that
+  // matches as written or ignoring case and spacing.
+  const found = await pickerCollect(s, scan, wanted, s.options.search || scan.search ? pickerLimits.beforeSearch : Infinity);
+  const strong =
+    (found.complete || (s.tie && found.ranking.status === "picked")) && found.ranking.status !== "missing" && ["exact", "normalized"].includes(found.ranking.rank);
   const search = s.options.search ?? (found.scan.search || scan.search ? pickerTag(s, "data-pomerado-pick-search", s.token) : null);
   // A list too long to read whole is narrowed with its search box, or not judged at all.
   if (!found.complete && search === null) throw pickerLoadingFailure(s, found.scan, s.markedAt, undefined, found.list.length);
-  if (strong || search === null) return { ...pickerOutcome(found, wanted, s.tie), field: s.control, scan: found.scan, popupKind: scan.kind };
-  const queried = await pickerQuery(s, search, wanted, pickerAvailable(found.list));
-  const outcome = pickerOutcome(queried.found.ranking.status === "missing" && found.complete && found.ranking.status !== "missing" ? found : queried.found, wanted, s.tie);
+  if (strong || search === null) return { ...pickerOutcome(found, wanted, s.tie, pickerReads()), field: s.control, scan: found.scan, popupKind: scan.kind };
+  const queried = await pickerQuery(s, search, wanted, pickerAvailable(found.list, wanted));
+  // A search that finds nothing, or only a looser match, such as a first result sharing a word,
+  // leaves the match the list's first read held, shown again once the search box is emptied.
+  const order = (ranking) => (ranking.status === "missing" ? Infinity : pickerRankOrder.indexOf(ranking.rank));
+  let chosen = queried.found;
+  if (order(found.ranking) < order(queried.found.ranking)) {
+    const emptied = await pickerQuery(s, search, wanted, [], [""], true).catch(() => null);
+    chosen = emptied && order(emptied.found.ranking) <= order(found.ranking) ? emptied.found : found;
+  }
+  const outcome = pickerOutcome(chosen, wanted, s.tie, pickerReads());
   if (outcome.status === "refused" && queried.available && outcome.refusal.reason === "option_missing")
-    outcome.refusal.available = [...new Set([...outcome.refusal.available, ...queried.available])].slice(0, 100);
-  return { ...outcome, field: search, scan: queried.found.scan ?? found.scan, popupKind: scan.kind };
+    outcome.refusal.available = pickerClosest([...outcome.refusal.available, ...queried.available], wanted);
+  return { ...outcome, field: search, scan: chosen.scan ?? queried.found.scan ?? found.scan, popupKind: scan.kind };
 };
 // Brings the chosen option into the rendered list (a list that renders as it scrolls may have
 // dropped it) and returns its current tag.
@@ -1059,7 +1357,7 @@ const pickerLocate = async (s, option) => {
 };
 const pickerClick = async (s, tag, double = false) => {
   const hit = pickerTag(s, "data-pomerado-pick-hit", tag);
-  const target = (await hit.count()) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag);
+  const target = (await pickerCheck(hit, "count")) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag);
   await target.scrollIntoViewIfNeeded({ timeout: Math.min(2000, s.left()) });
   if (double) await target.dblclick({ timeout: Math.min(2000, s.left()) });
   else await target.click({ timeout: Math.min(2000, s.left()) });
@@ -1099,15 +1397,17 @@ const pickerCommit = async (s, found, method) => {
       return false;
     }
   }
-  // A dialog a click leaves open wants its Select or OK button, or a double click on the row.
+  // A dialog a click leaves open wants its Select or OK button, or a double click on the row. A
+  // page that moved on with the pick (s.moved) shows no dialog.
   if (found.popupKind === "dialog") {
+    const look = () => pickerEval(s, "scan", {}, false).catch((error) => (s.moved ? {} : Promise.reject(error)));
     const until = Math.min(s.until, Date.now() + s.settleMs * 2);
     while (Date.now() < until) {
-      const scan = await pickerEval(s, "scan");
+      const scan = await look();
       if (!scan.popup || scan.kind !== "dialog") return true;
       await pickerSleep(40);
     }
-    const scan = await pickerEval(s, "scan");
+    const scan = await look();
     if (!scan.popup) return true;
     if (s.options.confirm) await s.options.confirm.click(s.act());
     else if (scan.confirm) await pickerTag(s, "data-pomerado-pick-confirm", s.token).click(s.act());
@@ -1119,12 +1419,12 @@ const pickerCommit = async (s, found, method) => {
   return true;
 };
 const pickerBlur = async (s, mode, field) => {
-  if (mode === "none") return;
+  if (mode === "none" || s.moved) return;
   if (mode === "tab") {
     await (field ?? s.control).press("Tab", s.act()).catch(() => undefined);
     return;
   }
-  if (mode === "blur" || (await pickerEval(s, "focus-inside").catch(() => false)))
+  if (mode === "blur" || (await pickerEval(s, "focus-inside", {}, false).catch(() => false)))
     await s.control.blur(s.act()).catch(() => undefined);
 };
 const pickerPhrase = (text) => " " + pickerFold(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ") + " ";
@@ -1148,14 +1448,14 @@ const pickerShows = async (s, option) => {
       .catch(() => null);
     return text !== null && (pickerHas(text, names) || (option.value !== "" && text.trim() === option.value));
   }
-  const read = await pickerEval(s, "readback").catch(() => null);
+  const read = await pickerEval(s, "readback", {}, false).catch(() => null);
   if (read === null) return false;
   return pickerHas(read.own + " " + read.around, names) || (option.value !== "" && read.hidden.includes(option.value));
 };
 // The page's state around the field: its read-back, and whether the popup is open.
 const pickerState = async (s) => {
-  const read = s.options.committed ? null : await pickerEval(s, "readback").catch(() => null);
-  const scan = await pickerEval(s, "scan").catch(() => null);
+  const read = s.options.committed ? null : await pickerEval(s, "readback", {}, false).catch(() => null);
+  const scan = await pickerEval(s, "scan", {}, false).catch(() => null);
   return { text: JSON.stringify(read), popup: Boolean(scan?.popup), expanded: Boolean(scan?.expanded), options: scan?.options ?? [] };
 };
 // Whether a click or Enter did anything: the popup closed or collapsed, the field's read-back
@@ -1175,18 +1475,23 @@ const pickerEvidence = async (s, pre, option) => {
   }
 };
 // Confirms the choice holds: shown, then still shown holdMs after the page's last request.
+// Once it has shown for holdMs, a request open for longOpen (2 s) or more whose method, path and
+// GraphQL operation name also started apart from the picks, such as a long-poll or a beacon of
+// the page's own that started just after the pick, is not the pick's answer and holds it no longer.
 // Returns "kept", "reverted" (shown, then lost) or "absent" (never shown in time).
 const pickerConfirm = async (s, option, since, shows = () => pickerShows(s, option)) => {
+  s.net.pick(since);
   let okSince = null;
   let firstUntil = Date.now() + Math.max(s.holdMs * 2, 1000);
   while (true) {
+    if (s.moved) return "kept";
     const ok = await shows();
     const now = Date.now();
     const busy = s.net.inflight(since) > 0;
     if (ok) {
       okSince ??= now;
       const lastRequest = s.net.lastAt(since);
-      if (!busy && now - okSince >= s.holdMs && now - lastRequest >= s.holdMs) return "kept";
+      if (now - okSince >= s.holdMs && s.net.answering(since) === 0 && now - lastRequest >= s.holdMs) return "kept";
     } else {
       if (okSince !== null) return "reverted";
       if (busy) firstUntil = Math.max(firstUntil, now + s.holdMs);
@@ -1206,11 +1511,13 @@ const pickerTry = (options, attempt, switches) => {
   const blur = options.blur ?? "auto";
   return { method, blur: blur === "auto" && attempt > 0 ? "tab" : blur };
 };
-const pickerDetect = async (s) => s.options.kind ?? (await pickerEval(s, "detect"));
-const pickerNativeOptions = (control, s) =>
+const pickerDetect = async (s) => s.options.kind ?? (await pickerEval(s, "detect", {}, false));
+// A native select's or datalist's options, and its loading signs: the control disabled,
+// aria-busy on it or the three elements around it, and "Loading" or "Searching" options.
+const pickerNativeState = (control, s) =>
   control.evaluate((select) => {
     const list = select instanceof HTMLSelectElement ? [...select.options] : [...(select.list?.options ?? [])];
-    return list.map((option, index) => ({
+    const options = list.map((option, index) => ({
       index,
       label: (option.label || option.textContent || option.value || "").replace(/\s+/g, " ").trim(),
       names: [option.label, option.textContent, option.title].map((name) => String(name ?? "").replace(/\s+/g, " ").trim()).filter(Boolean),
@@ -1219,10 +1526,51 @@ const pickerNativeOptions = (control, s) =>
       key: String(index),
       native: true,
     }));
+    let busy = false;
+    for (let node = select, depth = 0; node instanceof Element && depth < 4; node = node.parentElement, depth++)
+      if (node.getAttribute("aria-busy") === "true") busy = true;
+    const rows = options.filter((option) => /^(loading|searching)( results| options)?[.!…]*$/i.test(option.label)).length;
+    return { options, disabled: select.disabled === true, busy, rows, tag: select.tagName.toLowerCase() };
   }, undefined, s.act());
+const pickerNativeSign = (state) => state.disabled || state.busy || state.rows > 0;
+// A native list the page fills after a field its options depend on was set, such as times after a
+// date, can still hold the old options, or show a loading sign, when the call starts. It is read
+// again while it shows a sign or lacks(options) is true, until it holds what the call needs with
+// no sign, or shows no sign once it and the page's own requests have held still for the quiet
+// limit, within two thirds of the budget; one still showing a sign then fails as options_loading.
+// A request already in flight when the call starts shows only by its end, so a list with no sign
+// that answers later than the quiet limit after the page went still is still refused. A list that
+// already holds the value with no sign is read once.
+const pickerNativeRead = async (s, lacks) => {
+  const since = Date.now();
+  const reserve = s.until - (s.until - s.started) / 3;
+  let state = await pickerNativeState(s.control, s);
+  let signature = JSON.stringify(state.options.map((option) => [option.label, option.value, option.disabled]));
+  let changedAt = since;
+  while (pickerNativeSign(state) || lacks(state.options)) {
+    const now = Date.now();
+    if (!pickerNativeSign(state) && now - changedAt >= pickerLimits.quiet && s.net.quiet(since, pickerLimits.quiet)) break;
+    if (now >= reserve) {
+      if (!pickerNativeSign(state)) break;
+      const signs = state.disabled ? [{ sign: "disabled", tag: state.tag, where: "field" }] : [];
+      throw pickerLoadingFailure(s, { why: { signs: signs.length, kinds: signs, rows: state.rows, listBusy: state.busy } }, since);
+    }
+    await pickerSleep(40);
+    state = await pickerNativeState(s.control, s);
+    const next = JSON.stringify(state.options.map((option) => [option.label, option.value, option.disabled]));
+    if (next !== signature) {
+      signature = next;
+      changedAt = Date.now();
+    }
+  }
+  return state.options;
+};
+// A list lacks the value when it does not hold it, or holds it greyed out, as an old date's full
+// slot that the new date offers; options that tie are a choice, never a lack.
+const pickerLacks = (s, wanted) => (list) => ["missing", "disabled"].includes(pickerRank(s, list, wanted).status);
 const pickerNative = async (s, wanted) => {
-  const list = await pickerNativeOptions(s.control, s);
-  const outcome = pickerOutcome({ ranking: pickerRank(s, list, wanted), list }, wanted, s.tie);
+  const list = await pickerNativeRead(s, pickerLacks(s, wanted));
+  const outcome = pickerOutcome({ ranking: pickerRank(s, list, wanted), list }, wanted, s.tie, pickerReads());
   if (outcome.status === "refused") return outcome.refusal;
   const option = outcome.option;
   const force = !(await pickerEval(s, "select-shown"));
@@ -1238,8 +1586,8 @@ const pickerNative = async (s, wanted) => {
   throw pickerFailure("not_committed");
 };
 const pickerDatalist = async (s, wanted) => {
-  const list = await pickerNativeOptions(s.control, s);
-  const outcome = pickerOutcome({ ranking: pickerRank(s, list, wanted), list }, wanted, s.tie);
+  const list = await pickerNativeRead(s, pickerLacks(s, wanted));
+  const outcome = pickerOutcome({ ranking: pickerRank(s, list, wanted), list }, wanted, s.tie, pickerReads());
   if (outcome.status === "refused") return outcome.refusal;
   const option = outcome.option;
   for (let attempt = 0; attempt <= s.refills; attempt++) {
@@ -1253,7 +1601,7 @@ const pickerDatalist = async (s, wanted) => {
 };
 // Closes a popup a refused pick left open: Escape, then for a dropdown that ignores it, its control.
 const pickerClose = async (s, field) => {
-  const open = async () => (await pickerEval(s, "scan").catch(() => null))?.popup;
+  const open = async () => (await pickerEval(s, "scan", {}, false).catch(() => null))?.popup;
   if (!(await open())) return;
   await (field ?? s.control).press("Escape", s.act()).catch(() => undefined);
   if (s.kind === "dropdown" && (await open())) await s.control.click(s.act()).catch(() => undefined);
@@ -1271,6 +1619,7 @@ const pickValue = async (control, wanted, options = {}) => {
     let acted = false;
     for (let attempt = 0; ; attempt++) {
       const { method, blur } = pickerTry(options, attempt, switches);
+      s.url = undefined;
       const found = await pickerFind(s, spellings);
       if (found.status === "refused") {
         await pickerClose(s, found.field);
@@ -1278,6 +1627,7 @@ const pickValue = async (control, wanted, options = {}) => {
       }
       const pre = await pickerState(s);
       const since = pickerMark(s);
+      s.url = s.frame.url();
       const committed = await pickerCommit(s, found, method);
       acted ||= committed;
       const did = committed && (await pickerEvidence(s, pre, found.option));
@@ -1297,13 +1647,13 @@ const pickValue = async (control, wanted, options = {}) => {
     await s.handle?.dispose().catch(() => undefined);
   }
 };
-const pickerChips = (s) => pickerEval(s, "chips", { chips: s.options.chips ?? null });
+const pickerChips = (s) => pickerEval(s, "chips", { chips: s.options.chips ?? null }, false);
 // A chip is the value only by its whole name (as written, or ignoring case, spacing, accents and
-// punctuation), never because its name holds the value as a word or shares its stem: "Blue Grey"
-// is not "Blue".
+// punctuation, or written another way), never because its name holds the value as a word or
+// shares its stem: "Blue Grey" is not "Blue".
 const pickerChipIs = (chips, wanted) => {
-  const ranking = pickerRankChoices(chips, wanted, pickerFold);
-  return ranking.status === "picked" && ["exact", "normalized", "folded"].includes(ranking.rank) ? ranking : null;
+  const ranking = pickerRankChoices(chips, wanted, pickerFold, { spellings: pickerSpellings, units: pickerUnits });
+  return ranking.status === "picked" && ["exact", "normalized", "folded", "alike"].includes(ranking.rank) ? ranking : null;
 };
 const pickValues = async (control, values, options = {}) => {
   const list = (Array.isArray(values) ? values : [values]).map(pickerWanted);
@@ -1312,12 +1662,12 @@ const pickValues = async (control, values, options = {}) => {
   try {
     s.kind = await pickerDetect(s);
     if (s.kind === "select" || s.kind === "select-multiple") {
-      const all = await pickerNativeOptions(s.control, s);
+      const all = await pickerNativeRead(s, (options) => list.some((wanted) => pickerLacks(s, wanted)(options)));
       const picked = [];
       for (const wanted of list) {
-        const outcome = pickerOutcome({ ranking: pickerRank(s, all, wanted), list: all }, wanted);
+        const outcome = pickerOutcome({ ranking: pickerRank(s, all, wanted), list: all }, wanted, false, pickerReads());
         if (outcome.status === "refused") return { ...outcome.refusal, values: [] };
-        picked.push(outcome.option);
+        picked.push({ ...outcome.option, loose: outcome.loose });
       }
       const current = await s.control.evaluate((select) => [...select.selectedOptions].map((option) => option.index), undefined, s.act());
       const indexes = [...new Set([...(mode === "replace" ? [] : current), ...picked.map((option) => option.index)])];
@@ -1334,7 +1684,7 @@ const pickValues = async (control, values, options = {}) => {
       return {
         picked: true,
         kind: "select",
-        values: picked.map((option) => ({ label: option.label, value: option.value, added: !current.includes(option.index) })),
+        values: picked.map((option) => ({ label: option.label, value: option.value, added: !current.includes(option.index), ...(option.loose ? { loose: true } : {}) })),
         removed: mode === "replace" ? all.filter((option) => current.includes(option.index) && !indexes.includes(option.index)).map((option) => option.label) : [],
       };
     }
@@ -1351,9 +1701,9 @@ const pickValues = async (control, values, options = {}) => {
       for (let attempt = 0; attempt <= s.refills && !done; attempt++) {
         const { method } = pickerTry(options, attempt, attempt);
         let found = await pickerFind(s, wanted);
-        // A free-entry value is created rather than replaced by a suggestion that only holds it
-        // or shares its stem.
-        if (options.create && found.status === "picked" && ["leading", "words", "stem"].includes(found.rank))
+        // A free-entry value is created rather than replaced by a suggestion that names it any
+        // other way than as written, ignoring case, spacing, accents and punctuation.
+        if (options.create && (found.status === "refused" ? found.refusal.reason === "option_unclear" : !["exact", "normalized", "folded"].includes(found.rank)))
           found = { status: "refused", field: found.field, refusal: { picked: false, reason: "option_missing", wanted: wanted[0], available: [], matches: [] } };
         const since = pickerMark(s);
         const showsChip = (label) => async () => {
@@ -1361,14 +1711,14 @@ const pickValues = async (control, values, options = {}) => {
           return pickerChipIs(now.map(chipNames), [label]) !== null;
         };
         if (found.status === "refused") {
-          // A site that stops suggesting a chosen option no longer lists a chip an earlier call
-          // picked by stem or as whole words, so the chips are ranked as the options were.
-          if (!options.create && found.refusal.reason === "option_missing") {
+          // A read's site that stops suggesting a chosen option no longer lists a chip an earlier
+          // call picked loosely, so the chips are ranked as the options were.
+          if (!options.create && found.refusal.reason === "option_missing" && pickerReads()) {
             const chips = await pickerChips(s);
             const chosen = pickerRank(s, chips.map(chipNames), wanted);
             if (chosen.status === "picked") {
               await pickerClose(s, found.field);
-              results.push({ label: chips[chosen.index].label, value: chips[chosen.index].value, added: false });
+              results.push({ label: chips[chosen.index].label, value: chips[chosen.index].value, added: false, ...(pickerClean.includes(chosen.rank) ? {} : { loose: true }) });
               done = true;
               continue;
             }
@@ -1387,7 +1737,7 @@ const pickValues = async (control, values, options = {}) => {
         }
         if (await pickerCommit(s, found, method)) {
           if ((await pickerConfirm(s, found.option, since, showsChip(found.option.label))) === "kept") {
-            results.push({ label: found.option.label, value: found.option.value, added: true });
+            results.push({ label: found.option.label, value: found.option.value, added: true, ...(found.loose ? { loose: true } : {}) });
             done = true;
           }
         }
@@ -1398,7 +1748,7 @@ const pickValues = async (control, values, options = {}) => {
     if (mode === "replace") {
       for (let round = 0; round < 50 && Date.now() < s.until; round++) {
         const chips = await pickerChips(s);
-        // A chip this call chose stays, even one it picked by stem or as whole words.
+        // A chip this call chose stays, found by its value or by the label of the option it chose.
         const chosen = [...list, ...results.map((result) => [result.label])];
         const extra = chips.find((chip) => !chosen.some((wanted) => pickerChipIs([chipNames(chip)], wanted)));
         if (!extra) break;
@@ -1423,20 +1773,21 @@ const pickValues = async (control, values, options = {}) => {
     await s.handle?.dispose().catch(() => undefined);
   }
 };
-const pickerOptions = async (control, options = {}) => {
+// The options a picker lists, each with its lines, for pickerOptions.
+const pickerList = async (control, options = {}) => {
   const s = await pickerStart(control, options);
   try {
     s.kind = await pickerDetect(s);
     if (["select", "select-multiple", "datalist"].includes(s.kind)) {
-      const list = await pickerNativeOptions(s.control, s);
-      return { kind: s.kind, options: list.map((option) => ({ label: option.label, value: option.value, disabled: option.disabled })) };
+      const list = await pickerNativeRead(s, (options) => pickerAvailable(options).length === 0);
+      return { kind: s.kind, list: list.map((option) => ({ label: option.label, text: option.label, value: option.value, disabled: option.disabled })) };
     }
     let scan;
     let field = s.control;
     if (s.kind === "typeahead") {
       if (!options.query) throw pickerFailure("wanted_missing");
-      await pickerEval(s, "snapshot");
-      const before = (await pickerEval(s, "scan")).signature;
+      await pickerEval(s, "snapshot", {}, false);
+      const before = (await pickerEval(s, "scan", {}, false)).signature;
       const since = pickerMark(s);
       await pickerType(s, s.control, String(options.query), 0);
       scan = (await pickerSettle(s, since, before, String(options.query))).scan;
@@ -1453,7 +1804,78 @@ const pickerOptions = async (control, options = {}) => {
     const found = await pickerCollect(s, scan, null);
     if (!found.complete) throw pickerLoadingFailure(s, found.scan, s.markedAt, undefined, found.list.length);
     await pickerClose(s, field);
-    return { kind: s.kind, options: found.list.map((option) => ({ label: option.label, value: option.value, disabled: option.disabled })) };
+    return { kind: s.kind, list: found.list };
+  } catch (error) {
+    throw pickerTimedOut(error, s);
+  } finally {
+    s.net.stop();
+    await pickerEval(s, "cleanup").catch(() => undefined);
+    await s.handle?.dispose().catch(() => undefined);
+  }
+};
+const pickerOptions = async (control, options = {}) => {
+  const { kind, list } = await pickerList(control, options);
+  return { kind, options: list.map((option) => ({ label: option.label, text: pickerText(option), value: option.value, disabled: option.disabled })) };
+};
+const pickerAddressRequest = ${String(addressRequest)};
+// Types the text matchAddressRows asks the site for first: the address with its unit split off.
+const pickerTypeAddress = async (control, address, options = {}) => {
+  const { query } = pickerAddressRequest(String(address ?? ""), pickerFold);
+  const s = await pickerStart(control, options);
+  try {
+    await pickerType(s, s.control, query, 0);
+    return { query };
+  } catch (error) {
+    throw pickerTimedOut(error, s);
+  } finally {
+    s.net.stop();
+  }
+};
+// An address row as matchAddressRows reads it: its lines as comma parts, so a place's name on the line
+// above its address stays out of its street, without the category the site shows it with.
+const pickerAddressRow = (option) => {
+  const lines = option.category ? (option.lines ?? []).filter((line) => line !== option.category) : option.lines;
+  const text = pickerCandidate({ ...option, lines, text: lines?.length === 1 ? lines[0] : option.text }).replace(/\s+/g, " ").trim();
+  return { text, categorized: option.categorized === true };
+};
+// The usable rows of the list open now, read once as it shows, in the site's order.
+const pickerAddressScan = async (s) =>
+  (await pickerEval(s, "scan", { opened: true })).options.filter((option) => !option.disabled && !option.creation);
+// The rows the field's list shows now, for matchAddressRows in the script, with the run's effect.
+const pickerAddressRows = async (control, options = {}) => {
+  const s = await pickerStart(control, options);
+  try {
+    const rows = (await pickerAddressScan(s)).map(pickerAddressRow);
+    return { rows, read: pickerReads() };
+  } catch (error) {
+    throw pickerTimedOut(error, s);
+  } finally {
+    s.net.stop();
+    await pickerEval(s, "cleanup").catch(() => undefined);
+    await s.handle?.dispose().catch(() => undefined);
+  }
+};
+// The element of the row matchAddressRows took, found again in the list open now at its place with its
+// text (else the first with its text), for the tool to click in the same call; its refusal as it is.
+const pickerMatchAddress = async (control, match, options = {}) => {
+  if (match === null || typeof match !== "object" || typeof match.picked !== "boolean" || (match.picked && typeof match.wanted !== "string"))
+    throw new TypeError("pickerMatchAddress takes matchAddressRows's answer: read the list with pickerAddressRows in one call, match it with matchAddressRows in the script, then pass its answer here in the next call");
+  if (!match.picked) return match;
+  const s = await pickerStart(control, options);
+  try {
+    const rows = await pickerAddressScan(s);
+    const texts = rows.map((option) => pickerAddressRow(option).text);
+    const at = texts[match.index] === match.label ? match.index : texts.indexOf(match.label);
+    // The row is gone: the refusal quotes the caller's address, never the site's row.
+    if (at < 0)
+      return { picked: false, reason: "option_missing", wanted: match.wanted, available: [...new Set(texts)].slice(0, 100), matches: [], unit: match.unit };
+    const tag = rows[at].tag;
+    const hit = pickerTag(s, "data-pomerado-pick-hit", tag);
+    const row = await ((await pickerCheck(hit, "count")) > 0 ? hit : pickerTag(s, "data-pomerado-pick", tag)).elementHandle(s.act());
+    // Marked as every core pick is (pickedOptionMark), with no token, so cleanup leaves it for the
+    // script's click.
+    await row.evaluate((element) => element.setAttribute("data-pomerado-pick", ""));
+    return { picked: true, row, label: match.label, unit: match.unit };
   } catch (error) {
     throw pickerTimedOut(error, s);
   } finally {
@@ -1466,17 +1888,24 @@ const pickerOptions = async (control, options = {}) => {
 
 const NotPicked = Schema.Struct({
   picked: Schema.Literal(false),
-  reason: Schema.Literal("option_missing", "option_ambiguous", "option_disabled"),
+  reason: Schema.Literal("option_missing", "option_ambiguous", "option_disabled", "option_unclear"),
   wanted: Schema.String,
   available: Schema.Array(Schema.String),
   matches: Schema.Array(Schema.String),
 });
 
-const PickedValue = Schema.Struct({ label: Schema.String, value: Schema.String, added: Schema.Boolean });
+const PickedValue = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  added: Schema.Boolean,
+  // Only when a read took a match looser than `cleanRanks`.
+  loose: Schema.optional(Schema.Literal(true)),
+});
 
 /**
- * What `pickValue` returns, for decoding a call's result: the option it committed, or why the
- * caller's value is not among the options (`pickRefusal` turns that into `InvalidInput`).
+ * What `pickValue` returns, for decoding a call's result: the option it
+ * committed, or why the caller's value is not among the options (`pickRefusal` turns that into
+ * `InvalidInput`).
  */
 export const PickOutcome = Schema.Union(
   Schema.Struct({
@@ -1488,6 +1917,8 @@ export const PickOutcome = Schema.Union(
     refills: Schema.Number,
     // Only after `tie: "first"` took the first of several: the options that tied, as `matches` lists them.
     tied: Schema.optional(Schema.Array(Schema.String)),
+    // Only when a read took a match looser than `cleanRanks`: the option is not the value itself.
+    loose: Schema.optional(Schema.Literal(true)),
   }),
   NotPicked,
 );
@@ -1510,6 +1941,19 @@ export const PickManyOutcome = Schema.Union(
 export type PickManyOutcome = typeof PickManyOutcome.Type;
 
 /**
+ * The options of a choice question that asks the caller which of the site's options a write's
+ * loose match means: the refusal's `matches` first, then the rest of `available`, each by the
+ * site's text, which `pickValue` matches as written when the answer is passed back, at most 50.
+ * Ask it with `ask` or `askOne` (caller-input skill): `askOne("pickup", pickChoices(outcome))`.
+ */
+export const pickChoices = (outcome: Pick<typeof NotPicked.Type, "available" | "matches">) => ({
+  options: [...new Set([...outcome.matches, ...outcome.available])]
+    .filter((text) => text.trim() !== "")
+    .slice(0, 50)
+    .map((text) => ({ value: text, label: text })),
+});
+
+/**
  * The `InvalidInput` for a value a picker does not offer, naming the input `field` and listing
  * what the picker offered as `available` (for an ambiguous value, the options that tie), with the
  * reason as its `kind`. Throw it: `throw pickRefusal(outcome, "store")`.
@@ -1526,7 +1970,9 @@ export const pickRefusal = (
       ? `Several ${field} options match ${quoted}; choose one of: ${(outcome.matches ?? []).join("; ")}`
       : outcome.reason === "option_disabled"
         ? `The site lists ${field} ${quoted} but does not offer it now`
-        : `The site offers no ${field} matching ${quoted}`;
+        : outcome.reason === "option_unclear"
+          ? `The site offers no ${field} that clearly matches ${quoted}`
+          : `The site offers no ${field} matching ${quoted}`;
   const available =
     outcome.reason === "option_ambiguous" ? (outcome.matches ?? []) : (outcome.available ?? []);
   return new operationErrors.InvalidInput(message, { field, available, kind: outcome.reason });

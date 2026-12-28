@@ -4,8 +4,19 @@ import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { Effect, type Scope } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { makeIntegrationMcp, makePomeradoMcp } from "../../src/standalone/mcp-server.js";
+
+// A mint here launches no browser and asks no model: it stops without an integration.
+vi.mock("../../src/standalone/pomerado.js", async () => {
+  const { Effect } = await import("effect");
+  const stopped = {
+    build: "incomplete",
+    summary: "The site was unavailable.",
+    stopReason: "site_unavailable",
+  };
+  return { createPomerado: () => Effect.succeed({ mint: () => Effect.succeed(stopped) }) };
+});
 
 const artifact = {
   entrypoint: "src/tool.mjs",
@@ -71,6 +82,7 @@ const listed = (effect: "read" | "write") =>
 it("marks a write tool as neither idempotent nor read-only", async () => {
   const tool = await listed("write");
   expect(tool.annotations).toEqual({
+    title: "Write fixture",
     readOnlyHint: false,
     openWorldHint: true,
     idempotentHint: false,
@@ -81,6 +93,7 @@ it("marks a write tool as neither idempotent nor read-only", async () => {
 it("marks a read tool as read-only and idempotent, so clients may run several at once", async () => {
   const tool = await listed("read");
   expect(tool.annotations).toEqual({
+    title: "Read fixture",
     readOnlyHint: true,
     openWorldHint: true,
     idempotentHint: true,
@@ -115,16 +128,62 @@ const writeHints = {
 it("marks a job's answer and cancel tools as writes, and its read as read-only", async () => {
   const tools = await listedTools(makeIntegrationMcp({ artifact, deployment: deployment("read") }));
   const hints = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
-  expect(hints["get_job"]).toEqual({ readOnlyHint: true });
-  expect(hints["provide_input"]).toEqual(writeHints);
-  expect(hints["cancel_job"]).toEqual(writeHints);
+  expect(hints["get_job"]).toEqual({ title: "Get job", readOnlyHint: true });
+  expect(hints["provide_input"]).toEqual({ title: "Provide input", ...writeHints });
+  expect(hints["cancel_job"]).toEqual({ title: "Cancel job", ...writeHints });
+  expect(tools.map((tool) => tool.title)).toEqual(tools.map((tool) => tool.annotations?.title));
 });
 
 it("marks the mint tool as a write", async () => {
   const tools = await listedTools(
     makePomeradoMcp({ prepare: () => Effect.die("A listing prepares nothing") }),
   );
-  expect(tools.find((tool) => tool.name === "mint")?.annotations).toEqual(writeHints);
+  expect(tools.find((tool) => tool.name === "mint")?.annotations).toEqual({
+    title: "Mint integration",
+    ...writeHints,
+  });
+});
+
+/** Starts a mint and reads its job through get_job. */
+const mintedJob = (prepare: Parameters<typeof makePomeradoMcp>[0]["prepare"]) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* makePomeradoMcp({ prepare });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        yield* Effect.promise(() => server.connect(serverTransport));
+        const client = new Client({ name: "pomerado-unit", version: "1.0.0" });
+        yield* Effect.acquireRelease(
+          Effect.promise(() => client.connect(clientTransport)),
+          () => Effect.promise(() => client.close()),
+        );
+        const started = yield* Effect.promise(() =>
+          client.callTool({
+            name: "mint",
+            arguments: { name: "fixture", ...deployment("read").request },
+          }),
+        );
+        const { job_id } = started.structuredContent as { job_id: string };
+        return yield* Effect.promise(() =>
+          client.callTool({ name: "get_job", arguments: { job_id, wait_seconds: 5 } }),
+        );
+      }),
+    ),
+  );
+
+it("answers a failed job read through get_job as an error", async () => {
+  const result = await mintedJob(() => Effect.fail(new Error("Nothing to prepare")));
+  expect(result.structuredContent).toMatchObject({ status: "failed" });
+  expect(result.isError).toBe(true);
+});
+
+it("answers a mint that stopped without an integration as an error that says why", async () => {
+  const result = await mintedJob(() => Effect.succeed(() => Effect.die("Nothing to publish")));
+  expect(result.structuredContent).toMatchObject({
+    status: "completed",
+    output: { build: "incomplete", stopReason: "site_unavailable" },
+  });
+  expect(result.isError).toBe(true);
 });
 
 it("describes a tool's input by its own description, its fields listed beside it", async () => {

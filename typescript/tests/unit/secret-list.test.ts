@@ -362,6 +362,7 @@ describe("providerKeyRefusal", () => {
     expect(JSON.stringify(refused)).not.toContain(key);
     const feedback = publicationBlockFeedback(
       refused?.publicationBlock ?? { file: "", check: "invalid_text" },
+      false,
     );
     expect(feedback.instruction).toContain(
       "Not published: src/tool.mjs (line 2, column 14) holds a provider API key or private key.",

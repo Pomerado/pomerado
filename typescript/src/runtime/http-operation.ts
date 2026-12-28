@@ -41,7 +41,28 @@ const headerOf = (response: Pick<SiteHttpResult, "headers">, name: string) =>
     .find(([key]) => key.toLowerCase() === name)?.[1]
     .join(", ") ?? "";
 
-const textOf = (body: Uint8Array) => new TextDecoder().decode(body);
+/**
+ * An answer's text: UTF-8 when its bytes are, as they are when a transport hands over its own
+ * UTF-8 copy under the site's header, and otherwise in the charset `contentType` declares, such as
+ * windows-1252. A charset `TextDecoder` does not know reads as UTF-8. `cut` bytes may end inside a
+ * character, which UTF-8 holds back. Self-contained: `batchFetchCode` pastes it into the page.
+ */
+export function answerText(body: Uint8Array, contentType: string, cut = false): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(body, { stream: cut });
+  } catch {
+    const declared = /;\s*charset\s*=\s*"?([^";,\s]+)/iu.exec(contentType)?.[1];
+    try {
+      return new TextDecoder(declared).decode(body);
+    } catch {
+      return new TextDecoder().decode(body);
+    }
+  }
+}
+
+/** The answer's text, or its first `end` bytes'. */
+const textOf = (response: Pick<SiteHttpResult, "headers" | "body">, end?: number) =>
+  answerText(response.body.subarray(0, end), headerOf(response, "content-type"), end !== undefined);
 
 /**
  * Whether the host found a bot-protection challenge page in this answer, in place of the site's
@@ -79,7 +100,7 @@ export const requestPastChallenge = (
 
 /** One line that says what came back, for an error the agent can act on. */
 export const described = (request: SiteHttpRequest, response: SiteHttpResult) => {
-  const snippet = textOf(response.body.subarray(0, snippetLength * 4))
+  const snippet = textOf(response, snippetLength * 4)
     .replace(/\s+/g, " ")
     .slice(0, snippetLength);
   return `${request.method} ${response.requestUrl} answered ${response.status} ${
@@ -134,7 +155,7 @@ export const readText = (
       return yield* Effect.fail(
         unexpected(described(request, response), answer("destination_status", request, response)),
       );
-    return { text: textOf(response.body), response };
+    return { text: textOf(response), response };
   });
 
 /**

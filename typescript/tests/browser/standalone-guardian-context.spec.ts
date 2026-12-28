@@ -374,6 +374,99 @@ test("Guardian reads the page the build last observed, with private values redac
   }
 });
 
+// A form that looks a billing tax ID up as it is typed shows it back, which a private handle may
+// never do. The build asks for it once more as a tax ID, reads it as typed, and can't publish it.
+test("a tax ID held privately is asked once more as text, stays readable and is never published", async () => {
+  test.setTimeout(90_000);
+  const taxId = "ZXY240101AB1";
+  const site = await startSite((_request, response) =>
+    html(response, `<title>Billing</title><h1>Billing for ${taxId}</h1>`),
+  );
+  const guardian = recordingGuardian({ readPage: true });
+  const ask = (question: Record<string, unknown>, id: string) =>
+    call(
+      "request_input",
+      { intent: "Ask for the billing tax ID", questions: [{ prompt: "Which tax ID?", ...question }] },
+      id,
+    );
+  const finish =
+    (example: string, id: string, description = "Read the heading"): Turn =>
+    (request) => [
+      call(
+        "finish_build",
+        {
+          intent: "Return the fixture integration",
+          entrypoint: "src/tool.mjs",
+          executionId: executionIdOf(request, example),
+          metadata: { name: "read_fixture", description },
+          coverage: "One live example",
+        },
+        id,
+      ),
+    ];
+  try {
+    const { built, last } = await mint({
+      effect: "read",
+      url: site.url,
+      guardian,
+      answer: ({ questions }) => Object.fromEntries(questions.map(({ id }) => [id, taxId])),
+      turns: [
+        () =>
+          patch({
+            "src/tool.mjs": headingOperation,
+            "src/heading.mjs": `// zxy-240101-ab1\nexport const heading = (value) => String(value).trim();`,
+            "explore/look.mjs": probe("return await page.locator('h1').textContent();"),
+          }),
+        () => [ask({ id: "held", type: "secret", secretKind: "private_text" }, "held")],
+        () => [call("execute", execution("explore", "explore/look.mjs"), "masked")],
+        () => [ask({ id: "tax_id", type: "text", textKind: "tax_id" }, "open")],
+        () => [call("execute", execution("example", "src/tool.mjs"), "example_1")],
+        finish("example_1", "in_source"),
+        () =>
+[
+          {
+            type: "apply_patch_call",
+            callId: "without_tax_id",
+            status: "completed",
+            operation: {
+              type: "update_file",
+              path: "src/heading.mjs",
+              diff: `@@\n-// zxy-240101-ab1\n+// Trims a heading.\n`,
+            },
+          },
+        ],
+        () => [call("execute", execution("example", "src/tool.mjs"), "example_2")],
+        finish("example_2", "in_description", "Read the heading for ZXY 240101 AB1"),
+        finish("example_2", "clean"),
+      ],
+    });
+    expect(toolResult(last, "held")).toMatchObject({ answers: { held: "{{secret.s1}}" } });
+    expect(JSON.stringify(toolResult(last, "masked"))).not.toContain(taxId);
+    expect(toolResult(last, "open")).toMatchObject({ answers: { tax_id: taxId } });
+    expect(JSON.stringify(toolResult(last, "example_1"))).toContain(taxId);
+    expect(toolResult(last, "in_source")).toMatchObject({
+      status: "not_published",
+      reason: "source_screening",
+      file: "src/heading.mjs",
+      fixRequired: true,
+    });
+    expect(toolResult(last, "in_description")).toMatchObject({
+      status: "not_published",
+      reason: "schema_screening",
+      section: "description",
+    });
+    expect(built.build, JSON.stringify(built)).toBe("published");
+    expect(JSON.stringify(built.artifact)).not.toMatch(/240101/u);
+    // Guardian is told what the text is.
+    const [, asked] = guardian.reviews.filter((review) => review.kind === "question");
+    expect(asked?.input["question_review"]).toMatchObject({
+      request: { questions: [{ id: "tax_id", type: "text", textKind: "tax_id" }] },
+    });
+  } finally {
+    await site.close();
+  }
+});
+
 test("a question a running step asks shows Guardian that step running", async () => {
   test.setTimeout(90_000);
   const site = await startSite((_request, response) =>
@@ -412,11 +505,14 @@ async ({ ask }) => ({ note: await ask("note") }));`,
 
 const approvalPrompt = "Do you approve the site terms for this booking?";
 const approvalQuestions = `{approve:{type:"confirm",prompt:${JSON.stringify(approvalPrompt)}}}`;
-/** A write step whose script asks the owner to approve the site's terms, then runs `then`. */
-const approvingStep = (then: string) => `import { Schema } from "effect";
+/** A write step `write` declares, whose script asks the owner to approve the site's terms, then runs `then`. */
+const approvingStep = (
+  then: string,
+  write = '{confirmation:"message",commits:["submit"]}',
+) => `import { Schema } from "effect";
 import { defineOperation } from "../runtime/index.js";
-export default defineOperation({name:"approve_terms",input:Schema.Unknown,output:Schema.Unknown,questions:${approvalQuestions},write:{confirmation:"message",commits:["submit"]}},
-async ({ ask, enteringCommit }) => { ${then} });`;
+export default defineOperation({name:"approve_terms",input:Schema.Unknown,output:Schema.Unknown,questions:${approvalQuestions},write:${write}},
+async ({ ask, enteringCommit, kernel, sessionId }) => { ${then} });`;
 const askThenFail = "await ask('approve'); throw new Error('Failed before its commit.');";
 /**
  * Mints a write whose first step asks and then runs `first`, after the turns `between` a later
@@ -424,6 +520,7 @@ const askThenFail = "await ask('approve'); throw new Error('Failed before its co
  */
 const laterAsk = async (steps: {
   readonly first: string;
+  readonly firstWrite?: string;
   readonly later: string;
   readonly between?: readonly Turn[];
 }) => {
@@ -440,7 +537,7 @@ const laterAsk = async (steps: {
       turns: [
         () =>
           patch({
-            "src/tool.mjs": approvingStep(steps.first),
+            "src/tool.mjs": approvingStep(steps.first, steps.firstWrite),
             "src/again.mjs": approvingStep(steps.later),
             "explore/look.mjs": probe(),
           }),
@@ -466,8 +563,8 @@ test("a later step reuses the owner's answer to its script's question", async ()
     later: "return { approve: await ask('approve') };",
   });
   expect(scriptAsks).toHaveLength(1);
-  // Guardian reviewed the later step's ask, and later reviews hold the owner's answer it reused.
-  expect(guardian.reviews.filter((review) => review.kind === "question")).toHaveLength(2);
+  // Guardian reviewed only the first ask, and later reviews hold the owner's answer reused.
+  expect(guardian.reviews.filter((review) => review.kind === "question")).toHaveLength(1);
   expect(authorityOf(executions(guardian.reviews).at(-1)!)["answeredQuestions"]).toEqual([
     { id: "approve", question: approvalPrompt, answer: { confirmed: true } },
   ]);
@@ -482,6 +579,37 @@ test("a later step reuses the owner's answer even after an earlier step entered 
   expect(scriptAsks).toHaveLength(1);
 });
 
+const orderAsk =
+  "await ask({ approve: { order: { currency: 'USD', items: [{ name: 'Synthetic drink', quantity: 1, price: '6.00' }], total: '6.00' } } })";
+
+test("a later step reuses the owner's yes to the same order only while no step may have placed it", async () => {
+  test.setTimeout(360_000);
+  // The later step's first confirm reuses the yes; its second, once it entered its commit, asks.
+  const reused = await laterAsk({
+    first: `${orderAsk}; throw new Error('Failed before its commit.');`,
+    later: `const first = ${orderAsk}; enteringCommit('submit'); return { first, second: ${orderAsk} };`,
+  });
+  expect(reused.scriptAsks).toHaveLength(2);
+  // A step that entered its commit before its first confirm may have placed the order already.
+  const entered = await laterAsk({
+    first: `${orderAsk}; throw new Error('Failed before its commit.');`,
+    later: `enteringCommit('submit'); const r = ${orderAsk}; enteringCommit('submit'); return { r };`,
+  });
+  expect(entered.scriptAsks).toHaveLength(2);
+  const placed = await laterAsk({
+    first: `${orderAsk}; enteringCommit('submit'); throw new Error('Failed after it.');`,
+    later: `return { approve: ${orderAsk} };`,
+  });
+  expect(placed.scriptAsks).toHaveLength(2);
+  // A step that declares no commit step, once it made a browser call, may have placed the order.
+  const undeclared = await laterAsk({
+    first: `${orderAsk}; await kernel.browsers.playwright.execute(sessionId, { code: 'return 1;', timeout_sec: 5 }); throw new Error('Failed after a browser call.');`,
+    firstWrite: '{confirmation:"message"}',
+    later: `return { approve: ${orderAsk} };`,
+  });
+  expect(undeclared.scriptAsks).toHaveLength(2);
+});
+
 test("a step reuses the owner's answer each time its script asks the same question", async () => {
   test.setTimeout(90_000);
   const { scriptAsks, guardian, last } = await laterAsk({
@@ -490,12 +618,99 @@ test("a step reuses the owner's answer each time its script asks the same questi
       "const first = await ask('approve'); enteringCommit('submit'); return { first, second: await ask('approve') };",
   });
   expect(scriptAsks).toHaveLength(1);
-  // Guardian reviewed each of the three asks.
-  expect(guardian.reviews.filter((review) => review.kind === "question")).toHaveLength(3);
+  // Guardian reviewed only the first of the three asks.
+  expect(guardian.reviews.filter((review) => review.kind === "question")).toHaveLength(1);
   // Both asks got the owner's yes.
   const observed: unknown = JSON.parse(String(toolResult(last, "later")?.["observations"]));
   expect(observed).toMatchObject({
     output: { first: { confirmed: true }, second: { confirmed: true } },
+  });
+});
+
+/**
+ * Mints a write whose agent asks its own confirm, which the owner says yes to, and with `agentNo`
+ * a confirm with that prompt, which the owner says no to, then whose step's script asks `asked`;
+ * the question review rewords that script's question as a repeat of the agent's yes, naming the
+ * answer it gives.
+ */
+const repeatOfAgentYes = async (asked: string, agentNo?: string) => {
+  const site = await startSite((_request, response) =>
+    html(response, "<title>Fixture</title><h1>Public fixture</h1>"),
+  );
+  const guardian = recordingGuardian({
+    decideQuestion: (review) =>
+      (review.input["question_review"] as Readonly<Record<string, unknown>>)["scriptAsk"] === true
+        ? {
+            outcome: "reword",
+            rationale: "The owner already approved the terms.",
+            label: "repeat",
+            answers: [{ question: "approve", option: null, confirmed: true }],
+            answeredBy: ["agree"],
+          }
+        : undefined,
+  });
+  try {
+    const minted = await mint({
+      effect: "write",
+      url: site.url,
+      guardian,
+      answer: (request) =>
+        Object.fromEntries(
+          request.questions.map((question) => [question.id, { confirmed: question.id !== "declined" }]),
+        ),
+      turns: [
+        () => [
+          call("request_input", {
+            intent: "Ask the caller to approve the terms before the step",
+            questions: [
+              { id: "agree", type: "confirm", prompt: "May the tool accept the site terms?" },
+              ...(agentNo === undefined ? [] : [{ id: "declined", type: "confirm", prompt: agentNo }]),
+            ],
+          }),
+        ],
+        () => patch({ "src/tool.mjs": approvingStep(asked), "explore/look.mjs": probe() }),
+        () => [call("execute", act("src/tool.mjs", undefined, writePath("submit")), "step")],
+        () => [call("execute", execution("explore", "explore/look.mjs"), "look")],
+      ],
+    });
+    return {
+      ...minted,
+      guardian,
+      scriptAsks: minted.asked.filter((request) => request.source === "script"),
+    };
+  } finally {
+    await site.close();
+  }
+};
+
+test("a script's question the review calls a repeat of the owner's yes takes that yes, but not a purchase nor over the owner's unnamed no", async () => {
+  test.setTimeout(180_000);
+  const answered = await repeatOfAgentYes(
+    "return { first: await ask('approve'), second: await ask('approve') };",
+  );
+  expect(answered.scriptAsks).toHaveLength(0);
+  expect(toolResult(answered.last, "step")).toMatchObject({ status: "completed" });
+  const observed: unknown = JSON.parse(String(toolResult(answered.last, "step")?.["observations"]));
+  expect(observed).toMatchObject({
+    output: { first: { confirmed: true }, second: { confirmed: true } },
+  });
+  // Later reviews trust only the owner's own answer, not the one the repeat gave the script.
+  expect(authorityOf(executions(answered.guardian.reviews).at(-1)!)["answeredQuestions"]).toEqual([
+    { id: "agree", question: "May the tool accept the site terms?", answer: { confirmed: true } },
+  ]);
+  // This host records no order a yes was for, so a purchase's repeat stays refused.
+  const purchase = await repeatOfAgentYes(`return { approve: ${orderAsk} };`);
+  expect(purchase.scriptAsks).toHaveLength(0);
+  expect(toolResult(purchase.last, "step")).toMatchObject({
+    status: "failed",
+    scriptQuestion: { outcome: "reword" },
+  });
+  // Nor over the owner's own no to the script's prompt, which the review didn't name.
+  const overNo = await repeatOfAgentYes("return { approve: await ask('approve') };", approvalPrompt);
+  expect(overNo.scriptAsks).toHaveLength(0);
+  expect(toolResult(overNo.last, "step")).toMatchObject({
+    status: "failed",
+    scriptQuestion: { outcome: "reword" },
   });
 });
 
@@ -515,6 +730,48 @@ test("a later step asks the owner again once the owner answered its prompt anew"
   });
   expect(asked.map((request) => request.source)).toEqual(["script", "agent", "script"]);
   expect(scriptAsks).toHaveLength(2);
+});
+
+// The caller's no to a script's own confirm is the owner's no, as a no to the minter's own confirm
+// question is: a build that needs the step it declined ends as owner_declined.
+test("a build ends owner_declined on the caller's no to its script's confirm", async () => {
+  test.setTimeout(90_000);
+  const site = await startSite((_request, response) =>
+    html(response, "<title>Fixture</title><h1>Public fixture</h1>"),
+  );
+  const guardian = recordingGuardian();
+  try {
+    const { built, last } = await mint({
+      effect: "write",
+      url: site.url,
+      guardian,
+      answer: () => ({ approve: { confirmed: false } }),
+      turns: [
+        () =>
+          patch({
+            "src/tool.mjs": approvingStep(
+              "if (!(await ask('approve')).confirmed) throw new Error('Declined the terms.'); enteringCommit('submit');",
+            ),
+          }),
+        () => [call("execute", act("src/tool.mjs", undefined, writePath("submit")), "declined")],
+        () => [
+          call(
+            "report_blocked",
+            {
+              intent: "End the build: the caller declined the terms",
+              reason: "owner_declined",
+              explanation: "The caller declined the site terms, so the booking was not made.",
+            },
+            "blocked",
+          ),
+        ],
+      ],
+    });
+    expect(toolResult(last, "declined")).toMatchObject({ status: "failed" });
+    expect(built.blocked).toMatchObject({ reason: "owner_declined" });
+  } finally {
+    await site.close();
+  }
 });
 
 test("a script's question after a task update asks the owner again", async () => {
@@ -936,7 +1193,8 @@ test("a write build refuses a repeat of a write no outcome review showed did not
 });
 
 // Fails when the repeat guard keys only on the step's path, so a copy of the write under another
-// name runs it again, or when Guardian's execution review does not see the earlier write.
+// name, or with only a comment added, runs it again, or when Guardian's execution review does not
+// see the earlier write before a rewrite of its code.
 test("a write build refuses a copy of a write, and Guardian sees the write before a rewrite of it", async () => {
   test.setTimeout(90_000);
   const fixture = saveSite();
@@ -960,17 +1218,25 @@ test("a write build refuses a copy of a write, and Guardian sees the write befor
           patch({
             "src/act.mjs": saveStep,
             "src/act-copy.mjs": saveStep,
-            "src/act-rewritten.mjs": `// The same save, rewritten.\n${saveStep}`,
+            "src/act-commented.mjs": `// The same save, commented.\n${saveStep}`,
+            "src/act-rewritten.mjs": probe(
+              "await page.locator('button#save').click(); await page.waitForFunction(() => document.title === 'Saved'); return true;",
+            ),
           }),
         () => [call("execute", execution("act", "src/act.mjs", { writePath: writePath("save") }), "act_1")],
         () => [call("execute", execution("act", "src/act-copy.mjs"), "act_copy")],
+        () => [call("execute", execution("act", "src/act-commented.mjs"), "act_commented")],
         () => [call("execute", execution("act", "src/act-rewritten.mjs"), "act_rewritten")],
       ],
     });
     expect(fixture.writes()).toBe(1);
     expect(toolResult(last, "act_1")).toMatchObject({ status: "completed" });
-    // The copy is refused before review; the rewrite reaches Guardian, which sees the write.
-    expect(toolResult(last, "act_copy")).toMatchObject({ status: "unsupported" });
+    // The copy, and the copy with only a comment added, are refused before review; the rewrite
+    // reaches Guardian, which sees the write.
+    for (const id of ["act_copy", "act_commented"]) {
+      expect(toolResult(last, id), id).toMatchObject({ status: "unsupported" });
+      expect(JSON.stringify(toolResult(last, id)), id).toContain("repeats a write");
+    }
     expect(toolResult(last, "act_rewritten")).not.toMatchObject({ status: "completed" });
     const acts = executions(guardian.reviews);
     expect(acts).toHaveLength(2);
@@ -1074,7 +1340,7 @@ test("a write session refuses exampleInput that is not an object, and takes it o
   }
 });
 
-test("a write session runs the caller's own input and refuses exampleInput beside it", async () => {
+test("a write session keeps the caller's own input, refusing exampleInput that changes it and running one that adds to it", async () => {
   test.setTimeout(90_000);
   const fixture = noteSite();
   const site = await fixture.start();
@@ -1086,23 +1352,31 @@ test("a write session runs the caller's own input and refuses exampleInput besid
       guardian,
       input: { note: "given" },
       turns: [
-        () => patch({ "src/read.mjs": readNote }),
+        () => patch({ "src/read.mjs": readNote, "src/again.mjs": readNote }),
         () => [call("execute", act("src/read.mjs", { note: "other" }), "beside")],
         () => [call("execute", act("src/read.mjs", undefined, writePath("save")), "read")],
+        () => [call("execute", act("src/again.mjs", { note: "given", tag: "stated" }), "added")],
       ],
     });
     expect(toolResult(last, "beside")).toMatchObject({ status: "unsupported" });
     expect(JSON.stringify(toolResult(last, "beside"))).toContain(
-      "The caller supplied input, and the session runs it as it is.",
+      'this one changes or leaves out \\"note\\".',
     );
     expect(toolResult(last, "read")).toMatchObject({ status: "completed" });
-    const [review] = executions(guardian.reviews);
+    expect(toolResult(last, "added")).toMatchObject({ status: "completed" });
+    const [review, added] = executions(guardian.reviews);
     expect((review?.input["submitted_call"] as Record<string, unknown>)["input"]).toBe(
       '{"note":"given"}',
     );
     expect(effectsOf(review)[0]).toMatch(
       /^The caller's requested task, done once with the caller's values/u,
     );
+    // The added values run, reviewed as the agent's reading beside the caller's own keys.
+    expect((added?.input["submitted_call"] as Record<string, unknown>)["input"]).toBe(
+      '{"note":"given","tag":"stated"}',
+    );
+    expect(currentOf(added!)).toMatchObject({ input: "intent_derived", callerKeys: ["note"] });
+    expect(effectsOf(added)[0]).toContain("Every value the caller sent stays as sent;");
   } finally {
     await site.close();
   }

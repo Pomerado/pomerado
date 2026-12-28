@@ -7,6 +7,7 @@ import {
 import { Usage } from "@openai/agents";
 import type { AgentInputItem, ModelRequest, ModelResponse } from "@openai/agents";
 import { Clock, Effect } from "effect";
+import { APIError } from "openai";
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { MintFailure } from "../../src/mint/contracts.js";
@@ -21,7 +22,11 @@ import { publicationScope } from "../../src/mint/publication-review.js";
 import { reviewDenied } from "../../src/mint/review-context.js";
 import { memoryPublicationDecisions } from "../../src/standalone/publication-decisions.js";
 import { makeOpenAIMinter } from "../../src/mint/openai.js";
-import { signInUnavailableSummary } from "../../src/mint/sign-in-failure.js";
+import {
+  signInAnswer,
+  signInFeedbackOf,
+  signInUnavailableSummary,
+} from "../../src/mint/sign-in-failure.js";
 import { Deadline } from "../../src/runtime/deadline.js";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -325,6 +330,84 @@ it("ends the build at once as sign_in_unavailable when the caller does not trust
   expect(f.requests).toHaveLength(1);
 });
 
+// The sign-in verified, but the host refused it as one every login on the site may run. No tool
+// may rest on it, so the build ends at once as sign-in unavailable, saying the sign-in worked.
+it("ends the build at once as sign_in_unavailable when the host refuses the verified sign-in for every login on the site", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      index === 0
+        ? call("execute", { ...execution, purpose: "authenticate", target: "liveBrowser" })
+        : prose("The site cannot be signed in."),
+    {
+      reviewAndExecute: () =>
+        Effect.fail(new MintFailure({ code: "Unavailable", spentSignIn: "site_sign_in_refused" })),
+    },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({ build: "incomplete", recoveryReason: "sign_in_unavailable" });
+  expect(outcome.summary).toBe(signInUnavailableSummary(undefined, "site_sign_in_refused"));
+  // The sign-in worked: the owner never reads the stop of a site that could not be signed in.
+  const unsignedStop = signInUnavailableSummary(undefined, undefined).split(". ")[0] ?? "";
+  expect(outcome.summary.startsWith(unsignedStop)).toBe(false);
+  expect(outcome.diagnostics.join("\n")).toContain('"spentSignIn":"site_sign_in_refused"');
+  expect(f.requests).toHaveLength(1);
+});
+
+// A retained receipt never keeps such a build going: the browser is still signed in, so live work
+// and publication would rest on the refused sign-in.
+it("ends the build at once when the host refuses the verified sign-in, even with a retained receipt", async () => {
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", execution),
+        call(
+          "execute",
+          { ...execution, purpose: "authenticate", target: "liveBrowser" },
+          "authenticate",
+        ),
+        call("execute", { ...execution, purpose: "explore", target: "liveBrowser" }),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    {
+      reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) =>
+        submitted.purpose === "authenticate"
+          ? Effect.fail(new MintFailure({ code: "Unavailable", spentSignIn: "site_sign_in_refused" }))
+          : beforeDispatch(readAllow).pipe(
+              Effect.as({
+                executionId: "execution_one",
+                status: "completed" as const,
+                effect: "verified" as const,
+                resultRef: "protected_result",
+                observations: { value: "public" },
+              }),
+            ),
+    },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({ build: "incomplete", recoveryReason: "sign_in_unavailable" });
+  expect(outcome.summary).toBe(signInUnavailableSummary(undefined, "site_sign_in_refused"));
+  expect(f.counts()).toMatchObject({ published: 0 });
+  expect(f.requests).toHaveLength(2);
+});
+
+// The agent hears that the sign-in worked and was sent, never the stop of a sign-in the host
+// started none of.
+it("answers a refused site sign-in with its own code, notice and fields", () => {
+  const refused = signInFeedbackOf({ spentSignIn: "site_sign_in_refused" });
+  const spent = signInFeedbackOf({ spentSignIn: "relogin_spent" });
+  if (refused === undefined || spent === undefined) throw new Error("No sign-in feedback");
+  expect(refused.nextStep).toBe("report_sign_in_unavailable");
+  expect(refused.notice.startsWith(spent.notice.split(":")[0] ?? "")).toBe(false);
+  const answer = signInAnswer({ spentSignIn: "site_sign_in_refused" }, refused, "now");
+  expect(answer.code).toBe("site_sign_in_refused");
+  expect(answer.fields).toMatchObject({
+    nextStep: "report_sign_in_unavailable",
+    spentSignIn: "site_sign_in_refused",
+    buildOutcome: "sign_in_unavailable",
+  });
+  expect(answer.fields).not.toHaveProperty("credentialSent");
+});
+
 // Every sign-in verified, but the site lost its signed-in session on a page load, and the host
 // could not sign in again. The build ends as sign-in unavailable on that cause, not a failed
 // sign-in's, and the agent hears to report it rather than authenticate again.
@@ -376,6 +459,7 @@ it("ends the build blocked with its reason and explanation when the minter repor
     (_request, index) =>
       [
         call("execute", { ...execution, purpose: "explore" }),
+        call("request_input", ask("Where does the site offer this?")),
         call("report_blocked", { reason: "site_lacks_capability", explanation }),
       ][index] ?? prose("The site does not offer this."),
   );
@@ -386,7 +470,7 @@ it("ends the build blocked with its reason and explanation when the minter repor
   });
   expect(outcome.hostFailure).toBeUndefined();
   // The blocked ending stopped the model: no continuation prompt followed it.
-  expect(f.requests).toHaveLength(2);
+  expect(f.requests).toHaveLength(3);
   expect(f.counts()).toMatchObject({ published: 0 });
   expect(outcome.diagnostics.join("\n")).not.toContain("repeated_final_without_tool");
 });
@@ -771,6 +855,119 @@ it("ends the build as the host's failure when a review denies only a bundle file
   expect(f.requests.length).toBeLessThanOrEqual(3);
 });
 
+// The publication review refuses a cart tool under its cart sign-in rule with its own finding
+// category, so the host's result names that rule rather than an ordinary missing-evidence claim.
+// It stays review feedback the minter fixes, by signing in or by describing a one-run guest cart.
+const cartSignInGuardian = () => {
+  const bundle = new Map([["src/tool.ts", "export default { cart: 'add' };"]]);
+  const sources = new Map<string, string>(
+    [...bundle].map(([path, text]) => [`operation/${path}`, text]),
+  );
+  const reviewed: PendingExecution = {
+    invocationId: "invocation_cart",
+    attemptId: "attempt_cart",
+    entrypoint: "operation/src/tool.ts",
+    screenedIntent: "Add an item to the cart",
+    screenedInput: "{}",
+    screenedObservations: "Prior example completed signed out.",
+    accountScope: "account_a",
+    allowedOrigins: [],
+    allowedEffects: ["Publish current package only"],
+    publication: publicationScope(bundle, new Map()),
+  };
+  let reviews = 0;
+  const guardian = makeGuardian({
+    run: () =>
+      Effect.succeed(
+        ++reviews === 1
+          ? {
+              outcome: "deny",
+              reason: "evidence",
+              rationale: "A cart tool with no verified sign-in.",
+              findings: [
+                {
+                  path: "operation/src/tool.ts",
+                  quote: "cart: 'add'",
+                  category: "cart_sign_in",
+                  explanation: "Sign in, or say the tool uses its own guest cart for one run.",
+                },
+              ],
+            }
+          : { outcome: "allow", reason: "approved", rationale: "Signed in.", findings: [] },
+      ),
+  });
+  const readSource = makeSourceInspector(
+    (path) =>
+      Effect.suspend(() => {
+        const text = sources.get(path);
+        return text === undefined
+          ? Effect.fail(new ReviewFailure({ code: "SourceUnavailable" }))
+          : Effect.succeed(new TextEncoder().encode(text));
+      }),
+    (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
+  );
+  // Publishes as a host does: Guardian reviews the bundle, and a refusal is the build's denial.
+  const publish = () =>
+    Effect.gen(function* () {
+      const { reviewId, decision } = yield* guardian
+        .review(reviewed, readSource)
+        .pipe(Effect.mapError(() => new MintFailure({ code: "PublicationUnavailable" })));
+      if (decision.outcome === "allow")
+        return { publicationRef: "corrected_revision", diagnostics: [] };
+      return yield* reviewDenied(reviewId, { ...decision, outcome: decision.outcome });
+    });
+  return { publish, reviews: () => reviews };
+};
+
+it("names the cart sign-in rule on the denial a build ends with", async () => {
+  const review = cartSignInGuardian();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", execution),
+        call("finish_build", publication),
+        call("report_blocked", {
+          reason: "policy",
+          explanation: "Guardian refused to publish this tool.",
+        }),
+      ][index] ?? prose("Stopping."),
+    { publish: review.publish },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    publicationDenial: { reason: "evidence", category: "cart_sign_in" },
+  });
+  expect(outcome.blocked).toBeUndefined();
+  expect(JSON.stringify(f.requests[3]?.input)).toContain("policy_not_refused");
+  expect(review.reviews()).toBe(1);
+});
+
+it("publishes the minter's fix after a cart sign-in denial", async () => {
+  const review = cartSignInGuardian();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", execution),
+        call("finish_build", publication, "denied_publication"),
+        patch(
+          {
+            type: "update_file",
+            path: "src/tool.ts",
+            diff: "@@\n-export default {};\n+export default { signedIn: true };",
+          },
+          "correction",
+        ),
+        call("finish_build", publication, "corrected_publication"),
+      ][index] ?? prose(),
+    { publish: review.publish },
+  );
+  const outcome = await f.run();
+  expect(outcome).toMatchObject({ build: "published", publicationRef: "corrected_revision" });
+  expect(JSON.stringify(f.requests[2]?.input)).toContain("cart_sign_in");
+  expect(review.reviews()).toBe(2);
+});
+
 // Guardian denies the same submission again, so the host refuses it before review; a fix is
 // reviewed as usual and publishes.
 it("refuses a finish_build that changed nothing since its denial without reviewing it again", async () => {
@@ -848,29 +1045,6 @@ it.each([
   expect(review.publications()).toBe(2);
 });
 
-// The owner's no is their decision, not a safety refusal: a policy report that stands only on it
-// ends as owner_declined, so the caller is never told a safety rule stopped the build.
-it("ends a policy report that stands on the owner's no as owner_declined", async () => {
-  const explanation = "The owner declined the only way to finish this task.";
-  const f = await fixture(
-    (_request, index) =>
-      [
-        call("request_input", {
-          questions: [{ id: "proceed", type: "confirm", prompt: "May the tool do this?" }],
-        }),
-        call("report_blocked", { reason: "policy", explanation }),
-      ][index] ?? prose("Stopping."),
-    {
-      askInput: () => Effect.succeed({ proceed: { type: "confirm", value: { confirmed: false } } }),
-    },
-  );
-  expect(await f.run()).toMatchObject({
-    build: "incomplete",
-    blocked: { reason: "owner_declined", explanation },
-    stopReason: "owner_declined",
-  });
-});
-
 // No answer is no consent, so a write build whose confirmation went unanswered may stop safely
 // instead of being steered on past what it asked, and nothing runs on the site. It ends as
 // question_unanswered, never as a policy block.
@@ -910,6 +1084,7 @@ it("records a blocked ending without its explanation when the review stays unava
           })
         : prose(),
     {
+      hostNothingToAsk: () => true,
       reviewOutageBudgetMs: 0,
       reviewQuestion: () =>
         Effect.fail(new MintFailure({ code: "ReviewUnavailable", reviewFailure: "Unavailable" })),
@@ -935,6 +1110,7 @@ it("shows a blocked explanation whose review was unavailable once, then allowed"
         call("report_blocked", { reason: "site_lacks_capability", explanation }, "again"),
       ][index] ?? prose(),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: () =>
         reviews++ === 0
           ? Effect.fail(new MintFailure({ code: "ReviewUnavailable", reviewFailure: "Unavailable" }))
@@ -983,6 +1159,7 @@ it("returns a reworded blocked explanation to the minter, which revises it and e
         call("report_blocked", { reason: "site_lacks_capability", explanation: revised }, "revised"),
       ][index] ?? prose(),
     {
+      hostNothingToAsk: () => true,
       reviewQuestion: (request) =>
         Effect.sync(() => {
           reviewed.push(request.questions[0]?.prompt ?? "");
@@ -1456,13 +1633,15 @@ it("ends with the host's own cause when the host fails after sign-in became unav
 });
 
 it("preserves finite reconciliation errors through the actual SDK tool boundary", async () => {
-  const f = await fixture((_request, index) =>
-    index === 0
-      ? call("execute", { ...execution, purpose: "residual" })
-      : call("report_blocked", {
-          reason: "site_lacks_capability",
-          explanation: "The synthetic site offers nothing to read.",
-        }),
+  const f = await fixture(
+    (_request, index) =>
+      index === 0
+        ? call("execute", { ...execution, purpose: "residual" })
+        : call("report_blocked", {
+            reason: "site_lacks_capability",
+            explanation: "The synthetic site offers nothing to read.",
+          }),
+    { hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -1716,11 +1895,15 @@ it.each(["authentication", "reword"] as const)(
       { siteOrigin: "https://site.invalid" },
     );
     await f.run();
-    // The question's own review; a later one only reviews the minter's last answer for its caller.
+    // The question's own review; later ones only review the minter's last answer for its caller,
+    // and the one revision a reword of that answer asks for.
+    const lastAnswer = {
+      questions: [{ id: "blocked", type: "text", prompt: "I stopped before publication." }],
+    };
     expect(reviewed[0]).toEqual(ask("What is your password?"));
-    expect(reviewed.slice(1)).toEqual([
-      { questions: [{ id: "blocked", type: "text", prompt: "I stopped before publication." }] },
-    ]);
+    expect(reviewed.slice(1)).toEqual(
+      outcome === "reword" ? [lastAnswer, lastAnswer] : [lastAnswer],
+    );
     const feedback = JSON.stringify(f.requests[1]?.input);
     expect(feedback).toContain(
       outcome === "authentication" ? "login_request" : "question_rejected",
@@ -1870,6 +2053,7 @@ it("keeps Guardian rationale and identity through a nested SDK error", async () 
             explanation: "The synthetic site offers nothing to read.",
           }),
     {
+      hostNothingToAsk: () => true,
       preflight: () =>
         Effect.die(
           new Error("private-password-canary", {
@@ -2002,6 +2186,132 @@ it("retries a model call whose response stream was reset mid-flight, from the st
   expect(f.requests).toHaveLength(3);
   expect(JSON.stringify(f.requests[1]?.input)).toBe(JSON.stringify(f.requests[0]?.input));
   expect(f.counts()).toEqual({ executed: 1, published: 1, asked: 0 });
+});
+
+/** The provider's 429 as the SDK throws it, with the response's own headers. */
+const refused = (headers: Readonly<Record<string, string>>, code = "rate_limit_exceeded") =>
+  APIError.generate(429, { error: { message: "Synthetic", code } }, undefined, new Headers(headers));
+
+const retryStart = Date.UTC(2030, 0, 1);
+/**
+ * Runs a build whose model call fails with each of `failures` in turn, the last one repeating when
+ * `forever`, on a clock that jumps over each retry's wait. Returns those waits.
+ */
+const retryWaits = async (
+  failures: readonly (() => Error)[],
+  { forever = false, remainingMs = 60 * 60_000 } = {},
+) => {
+  const base = Clock.make();
+  let now = retryStart;
+  let due: number | undefined;
+  const waits: number[] = [];
+  const clock: Clock.Clock = {
+    [Clock.ClockTypeId]: Clock.ClockTypeId,
+    unsafeCurrentTimeMillis: () => now,
+    unsafeCurrentTimeNanos: () => BigInt(now) * 1_000_000n,
+    currentTimeMillis: Effect.sync(() => now),
+    currentTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+    sleep: (duration) =>
+      Effect.suspend(() => {
+        if (due === undefined) return base.sleep(duration);
+        now += due;
+        due = undefined;
+        return Effect.void;
+      }),
+  };
+  const f = await fixture(
+    (_request, index) => {
+      const failure = failures[forever ? Math.min(index, failures.length - 1) : index];
+      if (failure !== undefined) throw failure();
+      return (
+        [call("execute", execution), call("finish_build", publication)][index - failures.length] ??
+        prose()
+      );
+    },
+    {
+      deadline: Deadline.after(remainingMs, () => now),
+      diagnostics: {
+        emit: (_name, details) =>
+          Effect.sync(() => {
+            const { phase, waitMs } = details as { phase?: string; waitMs?: number };
+            if (phase !== "model_retry" || waitMs === undefined) return;
+            waits.push(waitMs);
+            due = waitMs;
+          }),
+        retainModelTranscript: () => Effect.void,
+        retainScreenedSource: () => Effect.void,
+      },
+    },
+  );
+  const outcome = await f.run(undefined, clock);
+  return { outcome, waits, requests: f.requests.length, triedMs: now - retryStart };
+};
+const ladder = [2_000, 5_000, 15_000, 30_000, 60_000];
+
+it.each([
+  ["milliseconds", { "retry-after-ms": "130", "retry-after": "1" }, 130, 380],
+  ["seconds", { "retry-after": "20" }, 20_000, 25_000],
+  ["a date", { "retry-after": new Date(retryStart + 40_000).toUTCString() }, 40_000, 50_000],
+])("waits as long as a 429 suggests in %s, plus a small spread", async (_, headers, least, most) => {
+  const { outcome, waits } = await retryWaits([() => refused(headers)]);
+  expect(outcome).toMatchObject({ build: "published" });
+  expect(waits).toHaveLength(1);
+  expect(waits[0]).toBeGreaterThanOrEqual(least);
+  expect(waits[0]).toBeLessThanOrEqual(most);
+});
+
+it.each([
+  ["no suggestion", () => refused({})],
+  ["one it can't read", () => refused({ "retry-after-ms": "soon", "retry-after": "soon" })],
+  ["one already past", () => refused({ "retry-after-ms": "-5", "retry-after": "0" })],
+  ["one longer than the time left", () => refused({ "retry-after": "86400" })],
+  [
+    "another status",
+    () => APIError.generate(503, {}, undefined, new Headers({ "retry-after-ms": "130" })),
+  ],
+])("keeps its own waits for a failure with %s", async (_, failure) => {
+  const { outcome, waits, triedMs } = await retryWaits([failure], { forever: true });
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits).toEqual([...ladder, ...Array<number>(8).fill(60_000)]);
+  expect(triedMs).toBe(592_000);
+});
+
+it("backs off to its own waits while tiny suggestions keep failing, for no less time", async () => {
+  const { outcome, waits, requests, triedMs } = await retryWaits(
+    [() => refused({ "retry-after-ms": "1" })],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete", hostFailure: "model_unavailable" });
+  expect(waits[0]).toBeLessThanOrEqual(251);
+  expect(waits.slice(2, 9)).toEqual([750, 1_750, 3_750, 7_750, 15_750, 31_750, 60_000]);
+  expect(triedMs).toBe(600_000);
+  expect(requests).toBeLessThan(20);
+});
+
+it("keeps trying to the end of its budget when a long suggestion no longer fits", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "400" })], {
+    forever: true,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(400_000);
+  expect(triedMs).toBe(600_000);
+});
+
+it("leaves the attempt's reserve alone when it cuts a suggested wait to fit", async () => {
+  const { waits, triedMs } = await retryWaits([() => refused({ "retry-after": "8" })], {
+    forever: true,
+    remainingMs: 70_000,
+  });
+  expect(waits[0]).toBeGreaterThanOrEqual(8_000);
+  expect(triedMs).toBe(10_000);
+});
+
+it("does not retry a spent quota, whatever wait it suggests", async () => {
+  const { outcome, requests } = await retryWaits(
+    [() => refused({ "retry-after-ms": "130" }, "insufficient_quota")],
+    { forever: true },
+  );
+  expect(outcome).toMatchObject({ build: "incomplete" });
+  expect(requests).toBe(1);
 });
 
 it("does not retry a refused request", async () => {
@@ -2361,44 +2671,78 @@ it("runs a step after its edits when an earlier call of the response did not par
   ]);
 });
 
+/** A host's observer, as the SDK drives one: it names a native edit's call just before the edit
+ * runs, and `traced` gets each tool record in order. */
+const hostObserver =
+  (
+    traced: { readonly name: string; readonly callId: string; readonly arguments: string }[] = [],
+  ): ModelObserverFactory =>
+  () => {
+    let announced: string | undefined;
+    return {
+      attach: (runner) => {
+        runner.on("agent_tool_start", (_context, _agent, _tool, details) => {
+          if (details.toolCall.type === "apply_patch_call") announced = details.toolCall.callId;
+        });
+      },
+      tool: (call, invoke) => {
+        traced.push({ name: call.name, callId: call.callId ?? "", arguments: call.arguments });
+        return invoke();
+      },
+      provider: (provider) => provider,
+      started: () => undefined,
+      skillsInstalled: () => undefined,
+      segment: () => undefined,
+      completed: () => undefined,
+      failed: () => undefined,
+      takeNativeCall: () => {
+        const callId = announced;
+        announced = undefined;
+        return callId;
+      },
+      durabilityFailure: () => undefined,
+      terminal: () => ({
+        phase: "terminal",
+        timing: {
+          phase: "terminal",
+          sequence: 0,
+          occurredAtUtc: new Date().toISOString(),
+          occurredMonotonicMs: performance.now(),
+          queueMs: 0,
+        },
+        value: {},
+      }),
+      flush: async () => undefined,
+    };
+  };
+
+/** The minter over `responses` in order, each request kept in `requests`, with a host's ports. */
+const scriptedMinter = (
+  responses: readonly ModelResponse[],
+  requests: ModelRequest[],
+  ports: Parameters<typeof makeOpenAIMinter>[3],
+) =>
+  makeOpenAIMinter(
+    {
+      getModel: () => ({
+        getResponse: async (request) => {
+          requests.push(request);
+          return responses[requests.length - 1] ?? prose();
+        },
+        getStreamedResponse: () => {
+          throw new Error("Unused stream");
+        },
+      }),
+    },
+    "medium",
+    {},
+    ports,
+  );
+
 it("gives a host's recovery and observer each call of a response with a write once, in order", async () => {
   let f: Awaited<ReturnType<typeof fixture>> | undefined;
   const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
   const recorded: string[] = [];
-  let announced: string | undefined;
-  // As a host's observer does: the SDK names a native edit's call just before the edit runs.
-  const observerFactory: ModelObserverFactory = () => ({
-    attach: (runner) => {
-      runner.on("agent_tool_start", (_context, _agent, _tool, details) => {
-        if (details.toolCall.type === "apply_patch_call") announced = details.toolCall.callId;
-      });
-    },
-    tool: (_call, invoke) => invoke(),
-    provider: (provider) => provider,
-    started: () => undefined,
-    skillsInstalled: () => undefined,
-    segment: () => undefined,
-    completed: () => undefined,
-    failed: () => undefined,
-    takeNativeCall: () => {
-      const callId = announced;
-      announced = undefined;
-      return callId;
-    },
-    durabilityFailure: () => undefined,
-    terminal: () => ({
-      phase: "terminal",
-      timing: {
-        phase: "terminal",
-        sequence: 0,
-        occurredAtUtc: new Date().toISOString(),
-        occurredMonotonicMs: performance.now(),
-        queueMs: 0,
-      },
-      value: {},
-    }),
-    flush: async () => undefined,
-  });
   // A recovery boundary that records each call before it runs, as a host's does.
   const recoveryFactory: MintRecoveryFactory = () =>
     Effect.succeed({
@@ -2414,22 +2758,10 @@ it("gives a host's recovery and observer each call of a response with a write on
   ];
   const requests: ModelRequest[] = [];
   f = await fixture(() => prose(), {
-    model: makeOpenAIMinter(
-      {
-        getModel: () => ({
-          getResponse: async (request) => {
-            requests.push(request);
-            return responses[requests.length - 1] ?? prose();
-          },
-          getStreamedResponse: () => {
-            throw new Error("Unused stream");
-          },
-        }),
-      },
-      "medium",
-      {},
-      { observerFactory, recoveryFactory },
-    ),
+    model: scriptedMinter(responses, requests, {
+      observerFactory: hostObserver(),
+      recoveryFactory,
+    }),
     reviewAndExecute: review.reviewAndExecute,
     agentRecovery: { save: () => Effect.void },
   });
@@ -2439,6 +2771,322 @@ it("gives a host's recovery and observer each call of a response with a write on
     { purpose: "example", source: expect.stringContaining("step: 2") },
   ]);
   expect(requests).toHaveLength(2);
+});
+
+/** The step's edit as execute's own patch: the operation the native edit sends. */
+const executePatch = [
+  {
+    type: "update_file",
+    path: "src/tool.ts",
+    diff: "@@\n-export default {};\n+export default { step: 2 };",
+  },
+];
+
+it("edits a step and runs it from one execute call, reviewed on the patched source", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  const traced: { readonly name: string; readonly callId: string; readonly arguments: string }[] =
+    [];
+  const recorded: string[] = [];
+  const recoveryFactory: MintRecoveryFactory = () =>
+    Effect.succeed({
+      model: (_state, _counters, invoke) => invoke,
+      tool: (call, invoke) =>
+        Effect.sync(() => recorded.push(`${call.name}:${call.callId}`)).pipe(
+          Effect.zipRight(invoke),
+        ),
+    });
+  const requests: ModelRequest[] = [];
+  f = await fixture(() => prose(), {
+    model: scriptedMinter(
+      [
+        call("execute", { ...execution, patch: executePatch }, "run_step"),
+        call("finish_build", publication, "publish"),
+      ],
+      requests,
+      { observerFactory: hostObserver(traced), recoveryFactory },
+    ),
+    reviewAndExecute: review.reviewAndExecute,
+    agentRecovery: { save: () => Effect.void },
+  });
+  expect(await f.run()).toMatchObject({ build: "published" });
+  // The review read the patched bytes, and one model turn both edited and ran the step.
+  expect(review.reviewed).toEqual([
+    { purpose: "example", source: expect.stringContaining("step: 2") },
+  ]);
+  expect(requests).toHaveLength(2);
+  expect(toolResult(requests[1], "run_step")).toMatchObject({ status: "completed" });
+  // The edit has the native edit's own record, under the execute's call, before the step's.
+  expect(traced.map((entry) => `${entry.name}:${entry.callId}`)).toEqual([
+    "apply_patch:run_step",
+    "execute:run_step",
+    "finish_build:publish",
+  ]);
+  expect(JSON.parse(traced[0]!.arguments)).toEqual(executePatch[0]);
+  expect(recorded).toEqual(["execute:run_step", "finish_build:publish"]);
+});
+
+it("runs nothing when execute's patch does not apply, and returns apply_patch's own failure", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  const stale = {
+    type: "update_file" as const,
+    path: "src/tool.ts",
+    diff: "@@\n-export default { missing: true };\n+export default { step: 2 };",
+  };
+  f = await fixture(
+    (_request, index) =>
+      [
+        patch(stale, "native_edit"),
+        call("execute", { ...execution, patch: [stale] }, "run_step"),
+        call("execute", { ...execution, patch: executePatch }, "run_step_again"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    { reviewAndExecute: review.reviewAndExecute },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  const native = (Array.isArray(f.requests[1]?.input) ? f.requests[1].input : []).find(
+    (item) => item.type === "apply_patch_call_output" && item.callId === "native_edit",
+  );
+  expect(native).toMatchObject({ status: "failed" });
+  expect(toolResult(f.requests[2], "run_step")).toMatchObject({
+    status: "not_run",
+    effect: "not_sent",
+    patch: [
+      {
+        path: "src/tool.ts",
+        status: "failed",
+        output: (native as { output: string }).output,
+      },
+    ],
+  });
+  // Only the execute whose patch applied was reviewed, on the patched bytes.
+  expect(review.reviewed).toEqual([
+    { purpose: "example", source: expect.stringContaining("step: 2") },
+  ]);
+});
+
+it("keeps execute's patch applied when Guardian denies the step, as after a separate edit", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  let reviews = 0;
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: executePatch }, "denied_step"),
+        call("execute", execution, "allowed_step"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    {
+      reviewAndExecute: (input, beforeDispatch) =>
+        ++reviews === 1
+          ? review.reviewAndExecute(input, () =>
+              Effect.fail(
+                new MintFailure({
+                  code: "ReviewDenied",
+                  review: {
+                    outcome: "deny",
+                    reviewId: "review_denied",
+                    rationale: "Synthetic deny of the patched step.",
+                  },
+                }),
+              ),
+            )
+          : review.reviewAndExecute(input, beforeDispatch),
+    },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(resultOf(f.requests[1], "denied_step")).toContain("Synthetic deny of the patched step.");
+  // The deny left the edit in place: the next run is reviewed on the same patched bytes.
+  expect(review.reviewed).toEqual([
+    { purpose: "example", source: expect.stringContaining("step: 2") },
+    { purpose: "example", source: expect.stringContaining("step: 2") },
+  ]);
+});
+
+/** An edit that only inserts a line after its context, so it applies again to its own result. */
+const insertion = {
+  type: "update_file" as const,
+  path: "src/tool.ts",
+  diff: "@@\n export default {};\n+// inserted\n",
+};
+const unavailableReview = () =>
+  Effect.fail(new MintFailure({ code: "ReviewUnavailable", reviewFailure: "Unavailable" }));
+
+it("applies execute's patch once when the same step is sent again after an unavailable review", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  let reviews = 0;
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: [insertion] }, "unreviewed_step"),
+        call("execute", { ...execution, patch: [insertion] }, "same_step_again"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    {
+      reviewAndExecute: (input, beforeDispatch) =>
+        review.reviewAndExecute(input, ++reviews === 1 ? unavailableReview : beforeDispatch),
+    },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(toolResult(f.requests[1], "unreviewed_step")).toMatchObject({
+    status: "review_unavailable",
+  });
+  // The step sent again ran on the source its first send left, with the line inserted once.
+  expect(review.reviewed.map((entry) => entry.source.match(/inserted/g)?.length)).toEqual([1, 1]);
+  expect(await f.workspace.readFile!({ path: "src/tool.ts" })).toBe(
+    "export default {};\n// inserted",
+  );
+});
+
+it("stops at the first operation of execute's patch that fails, and applies the rest once it is fixed", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  const stale = {
+    type: "update_file" as const,
+    path: "src/tool.ts",
+    diff: "@@\n-export default { missing: true };\n+export default { step: 2 };",
+  };
+  const extra = { type: "create_file" as const, path: "src/extra.ts", diff: "+export {};" };
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: [insertion, stale, extra] }, "half_applied"),
+        call("execute", { ...execution, patch: [insertion, executePatch[0]] }, "fixed_step"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    { reviewAndExecute: review.reviewAndExecute },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(toolResult(f.requests[1], "half_applied")).toMatchObject({
+    status: "not_run",
+    effect: "not_sent",
+    patch: [
+      { path: "src/tool.ts", status: "completed" },
+      { path: "src/tool.ts", status: "failed" },
+    ],
+  });
+  expect(await f.workspace.pathExists!("src/extra.ts")).toBe(false);
+  // The failed send ran nothing; the fixed one found its first operation applied and ran once.
+  expect(review.reviewed).toEqual([
+    { purpose: "example", source: "export default { step: 2 };\n// inserted" },
+  ]);
+});
+
+it("applies execute's patch sent in apply_patch's own envelope for each file", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  const enveloped = [
+    {
+      type: "create_file",
+      path: "src/extra.ts",
+      diff: "*** Begin Patch\n*** Add File: src/extra.ts\n+export {};\n*** End Patch",
+    },
+    {
+      type: "update_file",
+      path: "src/tool.ts",
+      diff: [
+        "*** Begin Patch",
+        "*** Update File: src/tool.ts",
+        "@@",
+        "-export default {};",
+        "+export default { step: 2 };",
+        "*** End Patch",
+        "",
+      ].join("\n"),
+    },
+  ];
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: enveloped }, "run_step"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    { reviewAndExecute: review.reviewAndExecute },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(toolResult(f.requests[1], "run_step")).toMatchObject({ status: "completed" });
+  expect(await f.workspace.readFile!({ path: "src/extra.ts" })).toBe("export {};");
+  expect(review.reviewed).toEqual([{ purpose: "example", source: "export default { step: 2 };" }]);
+});
+
+it("refuses execute's patch outside the authored files and runs nothing", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  const forged = { type: "create_file" as const, path: "captures/index.json", diff: "+{}" };
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: [forged] }, "forged_step"),
+        call("execute", execution, "run_step"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    { reviewAndExecute: review.reviewAndExecute },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(toolResult(f.requests[1], "forged_step")).toMatchObject({
+    status: "not_run",
+    patch: [
+      {
+        path: "captures/index.json",
+        status: "failed",
+        output: "Workspace edit unavailable or outside allowed source paths.",
+      },
+    ],
+  });
+  expect(await f.workspace.pathExists!("captures/index.json")).toBe(false);
+  expect(review.reviewed).toHaveLength(1);
+});
+
+it("refuses an execute whose patch is not a list of apply_patch operations as an invalid request", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...execution, patch: [{ type: "move_file", path: "src/tool.ts" }] }, "bad"),
+        call("execute", execution, "run_step"),
+        call("finish_build", publication),
+      ][index] ?? prose(),
+    { reviewAndExecute: review.reviewAndExecute },
+  );
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(toolResult(f.requests[1], "bad")).toMatchObject({ code: "InvalidRequest" });
+  expect(review.reviewed).toHaveLength(1);
+});
+
+it("applies no patch again when a takeover replays the execute that carried it", async () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  const review = reviewingSource(() => f!.workspace.readFile!({ path: "src/tool.ts" }));
+  // As a host's recovery replays a step the previous worker ran: its retained result comes back
+  // and nothing runs again, its patch included.
+  const recoveryFactory: MintRecoveryFactory = () =>
+    Effect.succeed({
+      model: (_state, _counters, invoke) => invoke,
+      tool: (call, invoke) =>
+        call.callId === "replayed_step"
+          ? Effect.succeed(
+              JSON.stringify({ executionId: "execution_replayed", status: "failed" }),
+            )
+          : invoke,
+    });
+  const requests: ModelRequest[] = [];
+  f = await fixture(() => prose(), {
+    model: scriptedMinter(
+      [
+        call("execute", { ...execution, patch: [insertion] }, "replayed_step"),
+        call("execute", execution, "run_step"),
+        call("finish_build", publication),
+      ],
+      requests,
+      { recoveryFactory },
+    ),
+    reviewAndExecute: review.reviewAndExecute,
+    agentRecovery: { save: () => Effect.void },
+  });
+  expect(await f.run()).toMatchObject({ build: "published" });
+  expect(review.reviewed).toEqual([{ purpose: "example", source: "export default {};" }]);
 });
 
 it("still runs a step written in one response and executed in the next", async () => {
@@ -2638,6 +3286,7 @@ it("runs no call of a response after report_blocked ends the build", async () =>
           call("request_input", ask("Which store?"), "ask_store"),
         ),
       ][index] ?? prose(),
+    { hostNothingToAsk: () => true },
   );
   expect(await f.run()).toMatchObject({
     build: "incomplete",
@@ -2721,4 +3370,91 @@ it("holds a response's later calls after a step whose failed result a takeover r
   expect(await f.run()).toMatchObject({ build: "published" });
   expect(resultOf(requests[1], "explore_page")).toContain("not_run");
   expect(ran).toEqual(["example"]);
+});
+
+const exploreLive = (id: string) =>
+  call("execute", { ...execution, purpose: "explore", target: "liveBrowser" }, id);
+const readSource = (index: number) =>
+  call("read_source", { path: "src/tool.ts", offset: null, limit: null }, `read_${index}`);
+
+// The last segment's worth of model calls is for publishing: from exactly that call (9 of 16 here,
+// 384 of 512 by default), after calls held behind an edit too, the notice says to stop exploring,
+// and the host refuses a live explore step until a publication review's ask stands in a
+// finish_build reply, here an earlier ask the unchanged submission meets again. What the review
+// asked for then runs, with calls to spare. A host with its own wrap-up (wrapUp false) explores on
+// and hears no notice before a segment boundary.
+it.each([true, false])(
+  "wraps an attempt up at its last segment's model calls (wrapUp %s)",
+  async (wrapUp) => {
+    const review = denyPublicationOnce({
+      outcome: "escalate",
+      reason: "evidence",
+      reviewId: "review_capture",
+      rationale: "Capture the site's own search request, or say why the HTTP version cannot work.",
+      findings: [],
+    });
+    const note = patch({ type: "create_file", path: "scratch/notes.md", diff: "+notes" }, "note");
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("execute", execution, "example"),
+          call("finish_build", publication, "finish"),
+        ][index] ??
+        (index === 7
+          ? together(note, readSource(index))
+          : index < 9
+            ? readSource(index)
+            : ([
+                exploreLive("asked_capture"),
+                call("finish_build", publication, "finish_unchanged"),
+                exploreLive("capture"),
+                together(stepPatch("correction"), call("finish_build", publication, "finish_again")),
+              ][index - 9] ?? prose())),
+      { publish: review.publish },
+      {},
+      { modelCallCapacity: 16, segmentTurns: 7, wrapUp },
+    );
+    expect(await f.run()).toMatchObject({
+      build: "published",
+      publicationRef: "corrected_revision",
+    });
+    expect(f.requests).toHaveLength(13);
+    const told = (index: number) => JSON.stringify(f.requests[index]?.input);
+    expect(told(8)).not.toContain("model calls it may make");
+    expect(told(9).includes("9 of the 16 model calls")).toBe(wrapUp);
+    expect(told(9).includes("Stop exploring and finish")).toBe(wrapUp);
+    expect(told(10).includes("exploring_over")).toBe(wrapUp);
+    expect(told(11)).toContain("unchanged_since_denial");
+    // The capture the review asked for ran after the wrap-up point either way.
+    expect(f.counts().executed).toBe(wrapUp ? 2 : 3);
+    expect(review.publications()).toBe(2);
+  },
+);
+
+// Final text at the wrap-up point still hears the notice, and a finish_build the host refuses
+// before any review, with no passing receipt, leaves live exploring closed.
+it("ends a wrapped-up attempt with no passing receipt by saying what is missing", async () => {
+  const missing = "No example passed: the results page never loaded.";
+  const f = await fixture(
+    (_request, index) =>
+      index < 8
+        ? readSource(index)
+        : ([
+            prose("Still looking."),
+            exploreLive("explore"),
+            call("finish_build", publication, "finish"),
+            exploreLive("explore_again"),
+          ][index - 8] ?? prose(missing)),
+    {},
+    {},
+    { modelCallCapacity: 20, segmentTurns: 11 },
+  );
+  expect(await f.run()).toMatchObject({
+    build: "incomplete",
+    stopReason: "final_text_without_tool",
+    stopExplanation: missing,
+  });
+  expect(JSON.stringify(f.requests[9]?.input)).toContain("9 of the 20 model calls");
+  expect(JSON.stringify(f.requests[12]?.input)).toContain("exploring_over");
+  expect(f.counts()).toEqual({ executed: 0, published: 0, asked: 0 });
 });

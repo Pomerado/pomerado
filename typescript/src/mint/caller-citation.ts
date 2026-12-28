@@ -5,15 +5,26 @@ import type { ReviewedTaskUpdate } from "../guardian/task-update.js";
  * cite the caller's instruction; a shorter request is cited whole.
  */
 const quotedWords = 4;
+/**
+ * A Chinese, Japanese or Korean character. Chinese and Japanese put no spaces between words, and a
+ * Korean word holds several syllables, so each character is its own word and counts as half of
+ * one: a quote needs eight in a row.
+ */
+const cjk = /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+const halves = (word: string) => (cjk.test(word) ? 1 : 2);
 /** The most input field names read, and how deep, so a large input stays cheap to check. */
 const maximumFields = 2_000;
 const maximumDepth = 12;
 
-/** Lowercase words, with a camelCase or snake_case name split into its words. */
+/**
+ * Lowercase words, with a camelCase or snake_case name split into its words and each Chinese,
+ * Japanese or Korean character a word of its own.
+ */
 const words = (text: string): readonly string[] =>
   text
     .normalize("NFKC")
     .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, "$1 $2")
+    .replace(new RegExp(cjk.source, "gu"), " $& ")
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu) ?? [];
 
@@ -44,14 +55,23 @@ const says = (said: string, run: readonly string[]) =>
 
 /**
  * Whether the spoken intent repeats four words in a row of the text, or all of it when the text is
- * shorter but holds at least `fewest` words.
+ * shorter but holds at least `fewest` words, a Chinese, Japanese or Korean character counting as
+ * half a word.
  */
 const quotes = (said: string, text: string, fewest = 1): boolean => {
   const asked = words(text);
-  if (asked.length < fewest) return false;
-  const length = Math.min(quotedWords, asked.length);
-  for (let start = 0; start + length <= asked.length && length > 0; start++)
-    if (says(said, asked.slice(start, start + length))) return true;
+  const total = asked.reduce((sum, word) => sum + halves(word), 0);
+  if (total < fewest * 2) return false;
+  const needed = Math.min(quotedWords * 2, total);
+  for (let start = 0; start < asked.length; start++) {
+    let end = start;
+    for (let count = 0; count < needed; end++) {
+      const word = asked[end];
+      if (word === undefined) return false;
+      count += halves(word);
+    }
+    if (says(said, asked.slice(start, end))) return true;
+  }
   return false;
 };
 

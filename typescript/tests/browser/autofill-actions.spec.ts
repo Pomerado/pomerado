@@ -211,6 +211,36 @@ test("a fieldless anchor choice sends only the chosen verification method", asyn
   expect(received.map((form) => Object.fromEntries(form))).toEqual([{ method: "sms" }]);
 });
 
+test("a method choice in a native drop-down chooses the method's option", async ({ page }) => {
+  const received = await serve(
+    page,
+    `<label>Send my code by<select id="method" name="method" onchange="document.getElementById('code-box').hidden = this.value === ''">
+<option value="">Choose a method</option><option value="app">Authenticator app</option><option value="mail">Email</option>
+</select></label>
+<p id="code-box" hidden><label>Code<input id="code" name="code"></label><button>Verify</button></p>`,
+    false,
+  );
+  const methods: AutofillStep["methods"] = [
+    { method: "totp", selector: "#method", option: "app" },
+    { method: "email", selector: "#method", option: "mail" },
+  ];
+  // An option the drop-down does not list is refused before anything is chosen.
+  expect(
+    await inspect(page, { fields: [], methods, submit: "#method", option: "sms" }),
+  ).toMatchObject({ outcome: "refused", reason: "not_found", target: "submit" });
+  const step: AutofillStep = { fields: [], methods, submit: "#method", option: "app" };
+  const inspection = await inspect(page, step);
+  if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+  expect(await fill(page, inspection, step, [])).toMatchObject({
+    outcome: "filled",
+    fields: [],
+    submit: "clicked",
+  });
+  expect(await page.locator("#method").inputValue()).toBe("app");
+  await expect(page.locator("#code")).toBeVisible();
+  expect(received).toEqual([]);
+});
+
 for (const [name, control, reason] of [
   [
     "off-site anchor",
@@ -224,9 +254,6 @@ for (const [name, control, reason] of [
     '<a id="continue" href="javascript:send()">Sign in</a>',
     "credential_target_refused",
   ],
-  // An inert control takes no interaction at all: it marks a form in the background, not one the
-  // page enables on input.
-  ["submit inside an inert region", '<div inert><button id="continue">Sign in</button></div>', "not_editable"],
 ] as const)
   test(`the host refuses a ${name} before any password is filled`, async ({ page }) => {
     const received = await serve(page, control);
@@ -234,6 +261,20 @@ for (const [name, control, reason] of [
     expect(await page.locator("#password").inputValue()).toBe("");
     expect(received).toEqual([]);
   });
+
+// An inert field takes no typing, as a form in the background does: only its submit may wait.
+test("the host refuses a password field inside an inert region before anything is typed", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    '<div inert><label>Password<input id="password" name="password" type="password"></label></div><button id="continue">Sign in</button>',
+    false,
+  );
+  expect(await inspect(page)).toMatchObject({ outcome: "refused", reason: "not_editable", target: 0 });
+  expect(await page.locator("#password").inputValue()).toBe("");
+  expect(received).toEqual([]);
+});
 
 // A form's elements leave out an image submit, so its own formaction is read beside them.
 test("the host refuses a sign-in whose image submit posts off the site before any password is filled", async ({
@@ -270,6 +311,21 @@ form.addEventListener('input', () => enable(form.username.value !== '' && form.p
 // Many sign-in forms keep their submit disabled until the fields hold input. The host fills them
 // and clicks the submit once the page enables it, never while it is disabled.
 for (const [name, controls] of [
+  ["a plain button", enabledOnInput('<button id="continue">Sign in</button>', "")],
+  [
+    "an inert button until both fields hold input",
+    enabledOnInput(
+      '<button id="continue" inert>Sign in</button>',
+      "document.getElementById('continue').inert = !both;",
+    ),
+  ],
+  [
+    "an inert link until both fields hold input",
+    enabledOnInput(
+      `<a id="continue" href="#" inert onclick="event.preventDefault(); this.closest('form').requestSubmit()">Sign in</a>`,
+      "document.getElementById('continue').inert = !both;",
+    ),
+  ],
   [
     "a disabled button until both fields hold input",
     enabledOnInput(
@@ -334,6 +390,10 @@ for (const [name, controls] of [
   [
     "an aria-disabled ARIA button that never enables",
     `<div id="continue" role="button" tabindex="0" aria-disabled="true" onclick="this.closest('form').requestSubmit()">Sign in</div>`,
+  ],
+  [
+    "a button inside an inert region that stays inert",
+    '<div inert><button id="continue">Sign in</button></div>',
   ],
   [
     "a button the page disables once the password is typed",
@@ -766,6 +826,42 @@ const fillCode = async (page: Page, code: string, onclick: string, action = "/se
   const report = await fill(page, inspection, codeStep, [code]);
   return { report, received, requested };
 };
+
+// A page that enables its submit only on digit key presses, read by their legacy `which`, never on
+// the host's native insertion, gets the code typed again key by key, then clicked once.
+test("a code screen whose submit only a keyup enables is typed again key by key and sent once", async ({
+  page,
+}) => {
+  const code = "246810";
+  const received = await serve(
+    page,
+    `<label>Code<input id="code" name="code" inputmode="numeric"></label>
+<button id="continue" disabled>Verify</button>
+<script>document.getElementById('code').addEventListener('keyup', ({ target, which }) => { if (which >= 48 && which <= 57) document.getElementById('continue').disabled = !/^[0-9]{6}$/.test(target.value); });</script>`,
+    false,
+  );
+  const inspection = await inspect(page, codeStep);
+  if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+  const host = await hostPage(page);
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step: codeStep,
+      values: [code],
+      inspection,
+      page: host,
+      keyboard: (await hostKeyboard(page)).keyboard,
+      settleMs: 500,
+    }),
+  );
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: [{ slot: "code", status: "filled" }],
+    submit: "clicked",
+  });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([{ code }]);
+  expect(JSON.stringify(report)).not.toContain(code);
+  expectNotCarried(host.calls, code);
+});
 
 // A code adjoined by digits is not found, since a short one turns up inside a timestamp by chance,
 // and one the site's own address held before typing is no leak.
@@ -1255,7 +1351,8 @@ test("a frame's form judged GET, submitted by a control in no form on the page, 
   ).toHaveLength(1);
 });
 
-// No value but a date of birth enters a Kernel call. Page code may copy what the
+// No value but a date of birth, and the selected choices of a sign-in code picked from named
+// choices, enters a Kernel call. Page code may copy what the
 // host typed into a form's action or a frame's address; no call reports such a URL, and the host
 // hands none back to Kernel in a later call's code.
 test("a password the page copies into the form action's query while typing reaches no Kernel call or answer", async ({

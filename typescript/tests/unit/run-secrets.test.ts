@@ -1,6 +1,6 @@
 import { Effect, Either } from "effect";
 import { describe, expect, it } from "vitest";
-import { makeRunSecrets } from "../../src/inputs/secrets.js";
+import { makeRunSecrets, registerSecretAnswer } from "../../src/inputs/secrets.js";
 
 const secret = "  correct  horse\tbattery  ";
 const registered = (value = secret) => {
@@ -121,5 +121,83 @@ describe("makeRunSecrets", () => {
     expect(
       registered("correct  horse  battery").redactCut('textbox "Code": correct horse ba'),
     ).toBe('textbox "Code": ');
+  });
+
+  const publishable = (secrets: ReturnType<typeof registered>, text: string) =>
+    Either.isRight(Effect.runSync(Effect.either(secrets.assertPublishable(text))));
+  const withTaxId = (value: string) => {
+    const secrets = makeRunSecrets();
+    secrets.registerTaxId(value);
+    return secrets;
+  };
+
+  it.each([
+    ["zxy-240101-ab1", "ZXY240101AB1"],
+    ["ZXY240101AB1", "zxy-240101-ab1"],
+    ["ZXY240101AB1", "q=zxy%2D240101%2Dab1"],
+    ["ZXY240101AB1", "q=%20ZXY 240101 AB1"],
+    ["12-3456789", "id = 123456789;"],
+    ["123456789", "q=%2012-3456789"],
+    ["12.345.678/0001-95", "12345678000195"],
+    ["12345678000195", "12.345.678%2F0001-95"],
+    ["ES B12345678", "ESB12345678"],
+    ["ES B12345678", "B-12345678"],
+    ["ESB12345678", "B12345678"],
+    ["EIN 12-3456789", "id = 123456789;"],
+    ["12-3456789", "EIN: 123456789"],
+    ["Tax ID: 12-3456789", "id = 123456789;"],
+    ["VAT no. (EU): ESB12345678", "b-12345678"],
+    ["(12-3456789).", "id = 123456789;"],
+    ['Tax ID: "ZXY240101AB1"', "zxy-240101-ab1"],
+    ["[12-345].", "id = 12345;"],
+    ["A&B-010101-XY1", "a&amp;b010101xy1"],
+    ["12-345", "id = 12345;"],
+  ])("keeps the billing tax ID %s out of a published file that writes %s", (typed, shown) => {
+    const secrets = withTaxId(typed);
+    expect(publishable(secrets, shown)).toBe(false);
+    expect(secrets.redact(shown)).toBe(shown);
+  });
+
+  it("leaves innocent code publishable beside a tax ID question's answer", () => {
+    const code = "const none = 0; if (1) return 'same'; // no, skip 2024 N/A";
+    for (const answer of ["none", "no", "skip", "same", "N/A", "0", "1", "2024"])
+      expect(publishable(withTaxId(answer), code)).toBe(true);
+    for (const answer of ["9".repeat(6_000), `1${"\u00f1".repeat(4_000)}`, `12345${" ".repeat(200)}67`])
+      expect(publishable(withTaxId(answer), answer)).toBe(true);
+    for (const answer of ["9".repeat(64), `1${"\u00f1".repeat(63)}`, `1${"&".repeat(100)}2345`])
+      expect(publishable(withTaxId(answer), answer)).toBe(false);
+    for (const [answer, text] of [
+      ["ES12345", "id = 12345;"],
+      ["Not until later: 2024", "const year = 2024;"],
+      ["Same as before: 12345", "id = 12345;"],
+      ["(none for 2024).", "none; 2024"],
+    ] as const)
+      expect(publishable(withTaxId(answer), text), answer).toBe(true);
+    const short = withTaxId("12-345");
+    for (const text of ["123456", "12.345", "x12345", "1.2345"])
+      expect(publishable(short, text)).toBe(true);
+    expect(publishable(withTaxId("12-34567"), "t = 1712345678;")).toBe(true);
+  });
+
+  it("opens only a private text the caller also gives as a tax ID, whichever comes first", () => {
+    const value = "4111111111111111";
+    const masks = (...kinds: readonly string[]) => {
+      const secrets = makeRunSecrets();
+      for (const kind of kinds)
+        if (kind === "tax_id") secrets.registerTaxId(value);
+        else registerSecretAnswer(secrets, kind, value);
+      return secrets.redact(value) !== value;
+    };
+    expect(masks("private_text", "tax_id")).toBe(false);
+    expect(masks("tax_id", "private_text")).toBe(false);
+    for (const kind of ["one_time_code", "totp", "card_number"])
+      for (const order of [
+        [kind, "tax_id"],
+        ["tax_id", kind],
+        ["private_text", kind, "tax_id"],
+        [kind, "private_text", "tax_id"],
+        ["private_text", "tax_id", kind],
+      ])
+        expect(masks(...order), order.join()).toBe(true);
   });
 });

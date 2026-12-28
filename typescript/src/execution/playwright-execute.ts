@@ -1,18 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import type { Browser, BrowserServer } from "playwright";
-import { Cause, Effect, Exit, Fiber, Schema, type Scope } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Fiber, FiberId, Schema, type Scope } from "effect";
 import {
   CredentialReadBack,
   type CredentialKeyboard,
 } from "../destinations/credential-keyboard.js";
 import { BrowserExecuteResponse, type BrowserExecute } from "../runtime/browser-execution.js";
+import type { Dispatch } from "../runtime/errors.js";
 import type { HostExecute } from "../runtime/host-execute.js";
 import {
+  NativeWorkerAttach,
+  NativeWorkerLoaded,
   NativeWorkerOptions,
   NativeWorkerReply,
+  NativeWorkerWarm,
   NativeWorkerRequest,
   PlaywrightLibrary,
+  makeCallGate,
 } from "./playwright-protocol.js";
 
 type WithoutId<A> = A extends { readonly id: string } ? Omit<A, "id"> : never;
@@ -21,7 +26,9 @@ export type { PlaywrightLibrary };
 
 /**
  * A running Chromium reached through its DevTools websocket, such as one started with
- * `--remote-debugging-port` or a cloud browser's CDP URL.
+ * `--remote-debugging-port` or a cloud browser's CDP URL. The executor leaves each `alert`,
+ * `confirm` and `prompt` in the browser's own context open for the host or a script's own listener
+ * to answer, and accepts a `beforeunload` no listener takes.
  */
 export interface PlaywrightCdpAttach {
   /** The websocket URL. The executor connects to it once, so a URL that works once will do. */
@@ -46,6 +53,34 @@ export interface PlaywrightOptions {
    * and names the limit. Console output keeps its own 1 MiB limit.
    */
   readonly resultLimitBytes?: number;
+  /**
+   * How many plain page calls (`execute`, `executeResponse`) may run on the page at once, for a
+   * caller whose calls don't depend on each other, such as several fetches each in a context of its
+   * own. An integer from 1 to 64; 1 when absent, so calls take turns. A typing watch or credential
+   * call always runs alone, and calls sent after it wait for it. The calls share one `page`, so give
+   * each its own context and don't navigate the shared page. A call that runs past its time still
+   * stops the executor, and every other call running on it then fails as uncertain, never replayed.
+   */
+  readonly callsAtOnce?: number;
+  /**
+   * Keeps one worker thread started, with its Playwright library loaded, for the next executor
+   * opened with the same library, which then skips that load (most of an open over CDP). The spare
+   * is started once the executor opened with this is ready, not while its own worker still loads,
+   * and only when the open succeeds; it holds no browser and never keeps the process running. A
+   * host that limits how many executors open at once can count the spare's load as part of an
+   * open by awaiting `prewarmPlaywrightSpare` after it, which waits for that same spare.
+   */
+  readonly warmSpare?: boolean;
+  /**
+   * The most the executor's worker thread lets its young generation grow to, in MiB, for a host
+   * that keeps many executors open at once. V8 grows a thread's young generation with its
+   * allocation rate, up to its default ceiling, and keeps that size once grown, so a thread that
+   * only allocated quickly for a while keeps the memory it needed then. A low limit keeps each
+   * thread's resident size small at the cost of more frequent minor garbage collections. An
+   * integer from 1 to 1024; the engine's default when absent. A warm spare serves only executors
+   * opened with its limit.
+   */
+  readonly workerYoungGenerationMb?: number;
 }
 /**
  * An answered script and which watched values its typing calls delivered, by index, each with the
@@ -74,10 +109,59 @@ export interface TypingWatch {
   readonly typed: () => ReadonlySet<number>;
 }
 
+/** An answer to a native call: Kernel's, with `timedOut` on the answer to a call past its time. */
+const NativeResponse = Schema.Struct({
+  ...BrowserExecuteResponse.fields,
+  timedOut: Schema.optionalWith(Schema.Literal(true), { exact: true }),
+});
+
+/**
+ * `BrowserExecute` with the grace Kernel's client waits past Kernel's own `timeout_sec`. Given
+ * `graceSec`, a call whose code is still running at `timeoutSec` while the browser answers gets
+ * Kernel's answer to it, `{ success: false, error: "Execution timed out" }`, with `timedOut: true`
+ * so a host can tell it from a script's own error of those words, and the executor stops, which
+ * ends the code, as Kernel ends the call; only a call left unanswered `graceSec` longer fails, as
+ * uncertain. Without it, a call still running at `timeoutSec` fails then.
+ */
+export type NativeExecute = (
+  code: string,
+  timeoutSec?: number,
+  graceSec?: number,
+) => Effect.Effect<typeof NativeResponse.Type, Error>;
+
+/** Why a native executor stopped; `failed` is another failure, such as a malformed worker reply. */
+export type NativeStopReason =
+  | "timeout"
+  | "cancelled"
+  | "disconnected"
+  | "worker_exited"
+  | "closed"
+  | "failed";
+
+/**
+ * A call that failed because its executor stopped, with fixed codes beside its message, which
+ * stays as it was. `dispatch` is `not_sent` for a call refused because the executor had already
+ * stopped, which reached no page, and `unknown` for one that may have run. `reason` says why the
+ * executor stopped: a call ran past its time or was cancelled, the browser disconnected, the worker
+ * thread ended (out of memory too), or the executor was closed. A stop whose cleanup is unconfirmed
+ * fails as an `AggregateError` whose first error is this one.
+ */
+export class NativeExecutorStopped extends Data.TaggedError("NativeExecutorStopped")<{
+  readonly message: string;
+  readonly dispatch: Exclude<Dispatch, "sent">;
+  readonly reason: NativeStopReason;
+  /** The worker's own error, when its thread ended on one. */
+  readonly cause?: unknown;
+}> {}
+const stoppedBy = (reason: NativeStopReason, message: string) =>
+  new NativeExecutorStopped({ message, dispatch: "unknown", reason });
+
 export interface PlaywrightExecutor {
   readonly sessionId: string;
   readonly targetId: string;
-  readonly executeResponse: BrowserExecute;
+  /** The IANA zone the page ran in when the executor started, a script's `browserTimeZone`. */
+  readonly timeZone?: string;
+  readonly executeResponse: NativeExecute;
   /** Runs page code as `executeResponse` does, watching which of `values` it types `where`. */
   readonly watchTyping: (
     values: readonly string[],
@@ -104,6 +188,18 @@ const resultLimit = (value: number) => {
   return value;
 };
 
+const youngGenerationLimit = (value: number) => {
+  if (!Number.isInteger(value) || value < 1 || value > 1024)
+    throw new Error("workerYoungGenerationMb must be an integer from 1 to 1024");
+  return value;
+};
+
+const callsLimit = (value: number) => {
+  if (!Number.isInteger(value) || value < 1 || value > 64)
+    throw new Error("callsAtOnce must be an integer from 1 to 64");
+  return value;
+};
+
 type PendingResponse = (result: Effect.Effect<unknown, Error>) => void;
 interface NativeOwnership {
   readonly remote: boolean;
@@ -113,7 +209,8 @@ interface NativeOwnership {
   supervisor?: Browser;
   worker?: Worker;
   contextId?: string;
-  stopped: boolean;
+  /** Why the executor stopped, once it has. */
+  stopped?: NativeStopReason;
   stopFiber?: Fiber.RuntimeFiber<void, Error>;
 }
 
@@ -150,7 +247,8 @@ const verifyOwnedContextClosed = (owner: NativeOwnership) =>
     );
   });
 
-const releaseNativeOwnership = (owner: NativeOwnership, reason: Error) =>
+/** Stops the executor for `reason`; any other call still running on it fails with `others`. */
+const releaseNativeOwnership = (owner: NativeOwnership, reason: Error, others: Error) =>
   Effect.gen(function* () {
     const failures: Error[] = [];
     const release = (run: Effect.Effect<unknown, Error>, operation: string) =>
@@ -190,20 +288,21 @@ const releaseNativeOwnership = (owner: NativeOwnership, reason: Error) =>
         "Owned Chromium shutdown",
       );
     }
-    const failure =
+    const unconfirmed = (error: Error) =>
       failures.length > 0
-        ? new AggregateError([reason, ...failures], "Native execution stopped; cleanup unconfirmed")
-        : reason;
-    for (const resume of owner.pending.values()) resume(Effect.fail(failure));
+        ? new AggregateError([error, ...failures], "Native execution stopped; cleanup unconfirmed")
+        : error;
+    const othersFailure = unconfirmed(others);
+    for (const resume of owner.pending.values()) resume(Effect.fail(othersFailure));
     owner.pending.clear();
-    if (failures.length > 0) return yield* Effect.fail(failure);
+    if (failures.length > 0) return yield* Effect.fail(unconfirmed(reason));
   });
 
-const stopNative = (owner: NativeOwnership, reason: Error) =>
+const stopNative = (owner: NativeOwnership, reason: Error, others = reason) =>
   Effect.suspend(() => {
-    owner.stopped = true;
+    owner.stopped ??= reason instanceof NativeExecutorStopped ? reason.reason : "failed";
     owner.stopFiber ??= Effect.runFork(
-      releaseNativeOwnership(owner, reason).pipe(Effect.interruptible),
+      releaseNativeOwnership(owner, reason, others).pipe(Effect.interruptible),
     );
     return Fiber.join(owner.stopFiber);
   }).pipe(Effect.uninterruptible);
@@ -212,14 +311,26 @@ const stopFromCallback = <A>(
   owner: NativeOwnership,
   reason: Error,
   resume: (result: Effect.Effect<A, Error>) => void,
+  others = reason,
 ) =>
-  Effect.runCallback(stopNative(owner, reason), {
+  Effect.runCallback(stopNative(owner, reason, others), {
     onExit: (exit) =>
       resume(Effect.fail(Exit.isFailure(exit) ? asError(Cause.squash(exit.cause)) : reason)),
   });
 
+/** Kernel's answer to a call still running at its limit: the executor stops, ending its code. */
+const answeredTimeout = (owner: NativeOwnership) =>
+  stopNative(
+    owner,
+    stoppedBy("timeout", "Native browser execution timed out and was stopped"),
+    stoppedBy(
+      "timeout",
+      "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
+    ),
+  ).pipe(Effect.as({ success: false, error: "Execution timed out", timedOut: true }));
+
 const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeoutMs: number) =>
-  Effect.async<{ targetId: string }, Error>((resume) => {
+  Effect.async<{ targetId: string; timeZone?: string }, Error>((resume) => {
     const fail = (error: Error) => {
       clearTimeout(timer);
       stopFromCallback(owner, error, resume);
@@ -238,9 +349,17 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
       if (reply.kind === "ready") {
         clearTimeout(timer);
         if (reply.contextId !== undefined) owner.contextId = reply.contextId;
-        resume(Effect.succeed({ targetId: reply.targetId }));
+        resume(
+          Effect.succeed({
+            targetId: reply.targetId,
+            ...(reply.timeZone === undefined ? {} : { timeZone: reply.timeZone }),
+          }),
+        );
       } else if (reply.kind === "disconnected") {
-        if (!owner.stopped) fail(new Error("Native browser disconnected; completion uncertain"));
+        if (!owner.stopped)
+          fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
+      } else if (reply.kind === "loaded") {
+        // A warm worker's library load, which a spare's own listener tracks.
       } else {
         if (owner.stopped) return;
         const complete = owner.pending.get(reply.id);
@@ -248,17 +367,35 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
         complete?.(
           reply.kind === "failure"
             ? Effect.fail(new Error(reply.error))
-            : Effect.succeed(reply.value),
+            : reply.kind === "timeout"
+              ? answeredTimeout(owner)
+              : Effect.succeed(reply.value),
         );
       }
     });
-    worker.on("error", fail);
+    // The thread ends after an error it didn't catch, such as running out of memory.
+    worker.on("error", (error) =>
+      fail(
+        new NativeExecutorStopped({
+          message: asError(error).message,
+          dispatch: "unknown",
+          reason: "worker_exited",
+          cause: error,
+        }),
+      ),
+    );
     worker.on("exit", (code) => {
       if (!owner.stopped)
-        fail(new Error(`Native execution worker exited (${code}); completion uncertain`));
+        fail(
+          stoppedBy(
+            "worker_exited",
+            `Native execution worker exited (${code}); completion uncertain`,
+          ),
+        );
     });
     owner.supervisor?.on("disconnected", () => {
-      if (!owner.stopped) fail(new Error("Native browser disconnected; completion uncertain"));
+      if (!owner.stopped)
+        fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
     });
     return Effect.sync(() => clearTimeout(timer)).pipe(
       Effect.zipRight(stopNative(owner, new Error("Native browser startup cancelled"))),
@@ -271,51 +408,241 @@ const dispatchNative = (
   worker: Worker,
   payload: NativePayload,
   timeoutSec: number,
+  graceSec?: number,
 ) =>
   Effect.gen(function* () {
     yield* Effect.try({
       try: () => {
         if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 300)
           throw new Error("timeout_sec must be an integer between 1 and 300");
+        if (
+          graceSec !== undefined &&
+          (!Number.isInteger(graceSec) || graceSec < 1 || graceSec > 300)
+        )
+          throw new Error("graceSec must be an integer between 1 and 300");
         if (owner.stopped)
-          throw new Error("Native executor invalidated; execution was not replayed");
+          throw new NativeExecutorStopped({
+            message: "Native executor invalidated; execution was not replayed",
+            dispatch: "not_sent",
+            reason: owner.stopped,
+          });
       },
       catch: asError,
     });
     return yield* Effect.async<unknown, Error>((resume) => {
       const id = randomUUID();
+      // A call that ends early stops the executor; the other calls running on it say why.
       const timer = setTimeout(() => {
+        owner.pending.delete(id);
         stopFromCallback(
           owner,
-          new Error(
+          stoppedBy(
+            "timeout",
             "Native browser execution timed out; completion uncertain; call was not replayed",
           ),
           resume,
+          stoppedBy(
+            "timeout",
+            "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
+          ),
         );
-      }, timeoutSec * 1_000);
+      }, (timeoutSec + (graceSec ?? 0)) * 1_000);
       owner.pending.set(id, (result) => {
         clearTimeout(timer);
         resume(result);
       });
       try {
-        worker.postMessage({ id, ...payload });
+        // Given a grace, the worker answers at `timeoutSec` itself, as Kernel does.
+        worker.postMessage({ id, ...payload, ...(graceSec === undefined ? {} : { timeoutSec }) });
       } catch (cause) {
         clearTimeout(timer);
         owner.pending.delete(id);
         stopFromCallback(owner, asError(cause), resume);
       }
-      return Effect.sync(() => clearTimeout(timer)).pipe(
+      return Effect.sync(() => {
+        clearTimeout(timer);
+        owner.pending.delete(id);
+      }).pipe(
         Effect.zipRight(
           stopNative(
             owner,
-            new Error(
+            stoppedBy(
+              "cancelled",
               "Native browser execution cancelled; completion uncertain; call was not replayed",
+            ),
+            stoppedBy(
+              "cancelled",
+              "Native browser execution stopped because another call was cancelled; completion uncertain; call was not replayed",
             ),
           ),
         ),
         Effect.orDie,
       );
     });
+  });
+
+const workerUrl = new URL(
+  import.meta.url.endsWith(".ts") ? "./playwright-worker.ts" : "./playwright-worker.js",
+  import.meta.url,
+);
+/**
+ * A worker thread for an executor; its options come with it, or later for a warm one. Its young
+ * generation is limited to `youngGenerationMb` when set.
+ */
+const startWorker = (workerData: unknown, youngGenerationMb: number | undefined) =>
+  new Worker(workerUrl, {
+    // Generated browser code must not inherit host model or provider credentials.
+    env: {},
+    // Parent entrypoint flags such as --input-type do not apply to this file entrypoint.
+    execArgv: [],
+    workerData,
+    ...(youngGenerationMb === undefined
+      ? {}
+      : { resourceLimits: { maxYoungGenerationSizeMb: youngGenerationMb } }),
+  });
+
+/** A warm worker waiting for its executor, and whether it ended before one took it. */
+interface SpareWorker {
+  readonly worker: Worker;
+  /** The young generation limit it was started with, fixed for its life. */
+  readonly youngGenerationMb: number | undefined;
+  /** Done once its library has loaded, or failed once it ended before that. */
+  readonly loaded: Deferred.Deferred<void, Error>;
+  /** How many `prewarmPlaywrightSpare` calls await its load; it holds the process while any do. */
+  waiters: number;
+  /** Whether an executor took it, which then holds the process through it. */
+  taken: boolean;
+  ended: boolean;
+}
+/** One spare per library, for executors opened with `warmSpare`. */
+const spareWorkers = new Map<PlaywrightLibrary, SpareWorker>();
+
+/**
+ * Starts the library's spare. It leaves the map when it ends, unless an executor took it or a
+ * newer spare replaced it first. Its `loaded` keeps tracking the load after an executor takes it,
+ * so a host awaiting the load learns of it either way.
+ */
+const startSpare = (library: PlaywrightLibrary, youngGenerationMb: number | undefined) => {
+  const worker = startWorker(
+    { warm: { library } } satisfies typeof NativeWorkerWarm.Encoded,
+    youngGenerationMb,
+  );
+  const spare: SpareWorker = {
+    worker,
+    youngGenerationMb,
+    loaded: Deferred.unsafeMake<void, Error>(FiberId.none),
+    waiters: 0,
+    taken: false,
+    ended: false,
+  };
+  const onMessage = (message: unknown) => {
+    if (!Schema.is(NativeWorkerLoaded)(message)) return;
+    worker.off("message", onMessage);
+    Deferred.unsafeDone(spare.loaded, Effect.void);
+  };
+  const end = (error: Error) => {
+    spare.ended = true;
+    if (spareWorkers.get(library) === spare) spareWorkers.delete(library);
+    // A no-op once the library has loaded.
+    Deferred.unsafeDone(spare.loaded, Effect.fail(error));
+  };
+  worker.on("message", onMessage);
+  worker.once("error", (cause) =>
+    end(new Error("Warm worker failed before its library loaded", { cause })),
+  );
+  worker.once("exit", (code) =>
+    end(new Error(`Warm worker exited (${code}) before its library loaded`)),
+  );
+  worker.unref();
+  spareWorkers.set(library, spare);
+  return spare;
+};
+
+/**
+ * The library's spare for `youngGenerationMb`: the one waiting or still loading with that limit,
+ * else a new one. A spare with another limit is ended unused, since it serves no executor opened
+ * with this one.
+ */
+const ensureSpare = (library: PlaywrightLibrary, youngGenerationMb: number | undefined) => {
+  const current = spareWorkers.get(library);
+  if (current !== undefined && !current.ended) {
+    if (current.youngGenerationMb === youngGenerationMb) return current;
+    void current.worker.terminate().catch(() => 0);
+  }
+  return startSpare(library, youngGenerationMb);
+};
+
+/**
+ * The worker for an executor with `options`: the library's spare when one is waiting with the same
+ * young generation limit, sent them as its attach message, else a new one started with them; a
+ * spare with another limit is ended unused. It starts no spare: an executor opened with
+ * `warmSpare` starts the next one once its worker is ready. A spare whose library fails to load
+ * exits, which drops it before an executor takes it.
+ */
+const takeWorker = (
+  options: typeof NativeWorkerOptions.Encoded,
+  youngGenerationMb: number | undefined,
+) => {
+  const spare = spareWorkers.get(options.library);
+  spareWorkers.delete(options.library);
+  const fits = spare !== undefined && !spare.ended && spare.youngGenerationMb === youngGenerationMb;
+  // A spare is started for one limit and keeps it, so one for another limit only holds memory.
+  if (spare !== undefined && !spare.ended && !fits) void spare.worker.terminate().catch(() => 0);
+  return fits ? attachSpare(spare, options) : startWorker(options, youngGenerationMb);
+};
+
+/** A spare an executor takes, out of the map already, and sent the executor's options. */
+const attachSpare = (spare: SpareWorker, options: typeof NativeWorkerOptions.Encoded) => {
+  spare.taken = true;
+  spare.worker.ref();
+  spare.worker.postMessage({ kind: "attach", options } satisfies typeof NativeWorkerAttach.Encoded);
+  return spare.worker;
+};
+
+/**
+ * Starts a warm spare for the next executor opened with `library` (`playwright` when absent) and
+ * `workerYoungGenerationMb`, as `warmSpare` leaves one, and waits until its Playwright library has
+ * loaded. With a spare for them already waiting or loading, it starts nothing and waits for that
+ * one. A host that limits how many executors open at once can call it before the first open, so
+ * that open skips the load, and await it after each open made with `warmSpare`, so the next
+ * spare's load counts against the same limit. It fails when the spare ends before its library
+ * loads; the ended spare is dropped, so the next call or open starts another. While a call waits,
+ * the spare keeps the process running, so a process with nothing else to do still sees the load
+ * finish. Once the last waiting call stops, resolved, failed or interrupted, the spare stays
+ * loading or loaded for the next open, unreferenced, so it never keeps the process running.
+ */
+export const prewarmPlaywrightSpare = (
+  options: Pick<PlaywrightOptions, "library" | "workerYoungGenerationMb"> = {},
+): Effect.Effect<void, Error> =>
+  Effect.gen(function* () {
+    const youngGenerationMb = yield* Effect.try({
+      try: () =>
+        options.workerYoungGenerationMb === undefined
+          ? undefined
+          : youngGenerationLimit(options.workerYoungGenerationMb),
+      catch: asError,
+    });
+    const library = yield* Schema.decodeUnknown(PlaywrightLibrary)(
+      options.library ?? "playwright",
+    ).pipe(Effect.mapError(() => new Error("library must be playwright or patchright")));
+    const spare = yield* Effect.try({
+      try: () => ensureSpare(library, youngGenerationMb),
+      catch: asError,
+    });
+    // The first waiter references the spare and the last one to stop waiting, however it stops,
+    // unreferences it, unless an executor took it meanwhile.
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        spare.waiters += 1;
+        if (spare.waiters === 1 && !spare.taken) spare.worker.ref();
+      }),
+      () => Deferred.await(spare.loaded),
+      () =>
+        Effect.sync(() => {
+          spare.waiters -= 1;
+          if (spare.waiters === 0 && !spare.taken) spare.worker.unref();
+        }),
+    );
   });
 
 /**
@@ -341,6 +668,17 @@ export const makePlaywrightExecutor = (
         options.resultLimitBytes === undefined ? undefined : resultLimit(options.resultLimitBytes),
       catch: asError,
     });
+    const callsAtOnce = yield* Effect.try({
+      try: () => callsLimit(options.callsAtOnce ?? 1),
+      catch: asError,
+    });
+    const youngGenerationMb = yield* Effect.try({
+      try: () =>
+        options.workerYoungGenerationMb === undefined
+          ? undefined
+          : youngGenerationLimit(options.workerYoungGenerationMb),
+      catch: asError,
+    });
     if (options.endpoint !== undefined && options.cdp !== undefined)
       return yield* Effect.fail(new Error("endpoint and cdp cannot both be set"));
     const library = yield* Schema.decodeUnknown(PlaywrightLibrary)(
@@ -349,10 +687,9 @@ export const makePlaywrightExecutor = (
     const owner: NativeOwnership = {
       remote: options.endpoint !== undefined || options.cdp !== undefined,
       cleanupTimeoutMs,
-      stopped: false,
       pending: new Map(),
     };
-    const close = stopNative(owner, new Error("Native browser executor closed"));
+    const close = stopNative(owner, stoppedBy("closed", "Native browser executor closed"));
     yield* Effect.addFinalizer(() => close.pipe(Effect.orDie));
     // Over CDP the worker's connection is the only one: it reports its own disconnection.
     const endpoint =
@@ -377,40 +714,41 @@ export const makePlaywrightExecutor = (
         : options.cdp.url;
     const worker = yield* Effect.try({
       try: () =>
-        new Worker(
-          new URL(
-            import.meta.url.endsWith(".ts") ? "./playwright-worker.ts" : "./playwright-worker.js",
-            import.meta.url,
-          ),
+        takeWorker(
           {
-            // Generated browser code must not inherit host model or provider credentials.
-            env: {},
-            // Parent entrypoint flags such as --input-type do not apply to this file entrypoint.
-            execArgv: [],
-            workerData: {
-              endpoint,
-              startupTimeoutMs,
-              library,
-              ...(resultLimitBytes === undefined ? {} : { resultLimitBytes }),
-              ...(options.cdp === undefined
-                ? {}
-                : {
-                    cdp:
-                      options.cdp.targetId === undefined ? {} : { targetId: options.cdp.targetId },
-                  }),
-            } satisfies typeof NativeWorkerOptions.Encoded,
+            endpoint,
+            startupTimeoutMs,
+            library,
+            ...(resultLimitBytes === undefined ? {} : { resultLimitBytes }),
+            ...(callsAtOnce === 1 ? {} : { callsAtOnce }),
+            ...(options.cdp === undefined
+              ? {}
+              : {
+                  cdp: options.cdp.targetId === undefined ? {} : { targetId: options.cdp.targetId },
+                }),
           },
+          youngGenerationMb,
         ),
       catch: asError,
     });
     owner.worker = worker;
     const ready = yield* bindNativeWorker(owner, worker, startupTimeoutMs);
-    const semaphore = yield* Effect.makeSemaphore(1);
-    const call = (payload: NativePayload, timeoutSec: number) =>
-      dispatchNative(owner, worker, payload, timeoutSec).pipe(semaphore.withPermits(1));
-    const executeResponse: BrowserExecute = (code, timeoutSec = 60) =>
-      call({ kind: "execute", code }, timeoutSec).pipe(
-        Effect.flatMap((response) => Schema.decodeUnknown(BrowserExecuteResponse)(response)),
+    // The next spare loads only once this worker is ready, so an open never runs two loads at once.
+    // A failed open starts none: its cause may fail the next load too, and the next open starts its
+    // own worker. A spare that fails to start never fails this executor.
+    if (options.warmSpare === true)
+      try {
+        ensureSpare(library, youngGenerationMb);
+      } catch {
+        // The next executor starts its own worker instead.
+      }
+    // A plain call takes one place; a typing watch or credential call takes them all and runs alone.
+    const gate = yield* makeCallGate(callsAtOnce);
+    const call = (payload: NativePayload, timeoutSec: number, graceSec?: number) =>
+      dispatchNative(owner, worker, payload, timeoutSec, graceSec).pipe(gate(payload));
+    const executeResponse: NativeExecute = (code, timeoutSec = 60, graceSec) =>
+      call({ kind: "execute", code }, timeoutSec, graceSec).pipe(
+        Effect.flatMap((response) => Schema.decodeUnknown(NativeResponse)(response)),
         Effect.mapError(asError),
       );
     const watchTyping = (
@@ -444,8 +782,18 @@ export const makePlaywrightExecutor = (
     const keyboard: CredentialKeyboard = {
       insertText: (target, text, options) =>
         call(
-          { kind: "credential", target, text, ...(options?.phone === true ? { phone: true } : {}) },
-          15,
+          {
+            kind: "credential",
+            target,
+            text,
+            ...(options?.phone === true ? { phone: true } : {}),
+            ...(options?.keys === true ? { keys: true } : {}),
+            ...(options?.trustedKeys === true ? { trustedKeys: true } : {}),
+            ...(options?.held === true ? { held: true } : {}),
+            ...(options?.across === undefined ? {} : { across: options.across }),
+          },
+          // Typed by trusted keys, each character takes a person's pause: a second each bounds it.
+          options?.trustedKeys === true ? 15 + Array.from(text).length : 15,
         ).pipe(
           Effect.flatMap((value) => Schema.decodeUnknown(CredentialReadBack)(value)),
           Effect.mapError(asError),
@@ -454,6 +802,7 @@ export const makePlaywrightExecutor = (
     return {
       sessionId: randomUUID(),
       targetId: ready.targetId,
+      ...(ready.timeZone === undefined ? {} : { timeZone: ready.timeZone }),
       executeResponse,
       watchTyping,
       execute,

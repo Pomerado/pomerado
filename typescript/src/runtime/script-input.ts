@@ -1,19 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { Context, Data, Effect, Either, Schema, SchemaAST } from "effect";
+import { Context, Data, Effect, Either, Option, ParseResult, Schema, SchemaAST } from "effect";
 import { isCardSlot } from "../destinations/payment-frames.js";
 import type { Deadline } from "./deadline.js";
 import {
+  Amount,
   ConfirmQuestion,
+  DeliveryTo,
   InputRequest,
+  longestItemName,
+  mostOrderLabels,
+  longestPrompt,
+  OrderFacts,
+  OrderItem,
+  orderNotice,
   QuestionId,
   questionIdPattern,
   SecretQuestion,
+  ShownInputs,
   TextQuestion,
   validateAnswer,
   type InputAnswers,
   type Question,
   type ValidAnswer,
 } from "./input-request.js";
+import { readReferences } from "./text.js";
 
 /**
  * A script asks its caller through the one input request (source `script`). It declares each
@@ -55,6 +65,16 @@ export const ScriptQuestionDeclaration = Schema.Union(
     maxLength: SecretQuestion.fields.maxLength,
   }),
   /**
+   * Hands the live browser to a person, who does the task `prompt` describes, such as reviewing
+   * the filled form before it is submitted, and marks it done. `show_inputs` names the operation
+   * inputs the host may show beside the browser, never a secret or a file. It is asked alone.
+   */
+  Schema.Struct({
+    type: Schema.Literal("browser_handoff"),
+    prompt: Prompt,
+    show_inputs: Schema.optional(ShownInputs),
+  }),
+  /**
    * A required field the site's form adds that no input covers. It has no prompt of its own: each
    * ask passes the field's label from the page, and its options when it is a select, so it is asked
    * as a text question or a choice and never as any other kind.
@@ -91,57 +111,121 @@ export type ScriptQuestionDeclarations = Readonly<Record<string, ScriptQuestionD
 export const ScriptOption = Schema.Struct({
   /** What `ask` returns when the caller picks it. It never leaves the sandbox. */
   value: Schema.String.pipe(Schema.minLength(1)),
-  /** The option as the site shows it. A long one reaches the caller shortened (`shownLabel`). */
+  /**
+   * The option as the site shows it. A long one reaches the caller shortened (`cutTo`), and a
+   * site field's prompt adds its full text (`siteFieldPrompt`).
+   */
   label: Schema.String.pipe(Schema.minLength(1)),
   /**
-   * A detail of the caller's own account, such as a saved card, a passenger or an address. Its
-   * full label appears only on the protected page; the API and MCP show it masked.
+   * A detail of the caller's own account, such as a saved card, a passenger or an address. A host
+   * that masks shows `maskedLabel` in place of its full label.
    */
   accountSpecific: Schema.optional(Schema.Boolean),
-  /** How an account-specific option reads outside the protected page, like "Visa •••• 4242". */
-  maskedLabel: Schema.optional(Schema.String.pipe(Schema.minLength(1), Schema.maxLength(64))),
+  /**
+   * How an account-specific option reads where a host masks, like "Visa •••• 4242". One over 64
+   * characters is left out, so the host masks the option itself, rather than stopping the question
+   * after the script already ran part of its write; it is never cut, since a host screens it whole.
+   */
+  maskedLabel: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
+  /** Picking it is the caller's no to the write, as a confirm's no is. */
+  declines: Schema.optional(Schema.Boolean),
 });
 export type ScriptOption = typeof ScriptOption.Type;
 
+const NameLine = Schema.String.pipe(Schema.pattern(/\S/u));
+const ScriptDelivery = Schema.Struct({
+  method: Schema.optional(NameLine),
+  date: Schema.optional(NameLine),
+  to: Schema.optional(NameLine),
+});
+/** An amount from the page, left out unless it is decimal text (`Amount`). */
+const PageAmount = Schema.optionalToOptional(Schema.UndefinedOr(Schema.String), Amount, {
+  decode: Option.filter(Schema.is(Amount)),
+  encode: (amount) => amount,
+});
+/**
+ * A purchase confirm's order as the checkout shows it (`OrderFacts`): an item or fee name, a
+ * delivery's method, date and city and state, and a preselected or unticked option's label, reach
+ * the caller on one line, its character references read (`readReferences`), and a long one
+ * shortened (`cutTo`); of more labels than an order lists, the first are kept. An order that ships
+ * in several gives a list of deliveries, one per shipment. Only its currency and total stop the
+ * question when they break their rules: any other amount that isn't decimal text, with a fee
+ * that has one, and a city and state with a digit are left out, and so is a shipment left with
+ * nothing.
+ */
+const ScriptOrder = Schema.Struct({
+  ...OrderFacts.fields,
+  items: Schema.Array(
+    Schema.Struct({ ...OrderItem.fields, name: NameLine, price: PageAmount, lineTotal: PageAmount }),
+  ),
+  fees: Schema.optional(Schema.Array(Schema.Struct({ name: NameLine, amount: Schema.String }))),
+  discount: PageAmount,
+  shipping: PageAmount,
+  tax: PageAmount,
+  tip: PageAmount,
+  delivery: Schema.optional(Schema.Union(ScriptDelivery, Schema.Array(ScriptDelivery))),
+  noFinalTotal: Schema.optional(Schema.Boolean),
+  selected: Schema.optional(Schema.Array(NameLine)),
+  unticked: Schema.optional(Schema.Array(NameLine)),
+  /**
+   * An existing order shown for context, such as one a cancel, return or change acts on, which
+   * buys nothing. A host that publishes the tool reads it from the script's text; it is never sent.
+   */
+  existing: Schema.optional(Schema.Boolean),
+});
+export type ScriptOrder = typeof ScriptOrder.Encoded;
+
 /**
  * A question asked now: choices carry the page's options; nothing else carries any. A site field
- * carries its label from the page, with options when it is a select.
+ * carries its label from the page, with options when it is a select. A choice or a confirm may
+ * carry the order it confirms, which the host shows unmasked.
  */
 interface AskSpec {
   readonly options?: ReadonlyArray<ScriptOption>;
   readonly label?: string;
+  readonly order?: ScriptOrder;
+}
+
+/** What `ask` returns for a browser hand-off, once the person marked the step done. */
+export interface HandoffDone {
+  readonly done: true;
 }
 
 /** What `ask` returns for one question, by its declaration. */
 export type ScriptAnswerOf<Declaration> = Declaration extends { readonly type: "multi_choice" }
   ? readonly string[]
-  : Declaration extends { readonly type: "confirm" }
-    ? { readonly confirmed: boolean; readonly text?: string }
-    : Declaration extends { readonly type: "text" | "secret" }
-      ? string
-      : "allowOther" extends keyof Declaration
-        ? Declaration extends { readonly allowOther: false }
-          ? string
-          : string | { readonly other: string }
-        : string;
+  : Declaration extends { readonly type: "browser_handoff" }
+    ? HandoffDone
+    : Declaration extends { readonly type: "confirm" }
+      ? { readonly confirmed: boolean; readonly text?: string }
+      : Declaration extends { readonly type: "text" | "secret" }
+        ? string
+        : "allowOther" extends keyof Declaration
+          ? Declaration extends { readonly allowOther: false }
+            ? string
+            : string | { readonly other: string }
+          : string;
 /** Any answer `ask` returns, before its declaration narrows it. */
 export type ScriptAnswer =
   | string
   | { readonly other: string }
   | readonly string[]
-  | { readonly confirmed: boolean; readonly text?: string };
+  | { readonly confirmed: boolean; readonly text?: string }
+  | HandoffDone;
 
 /**
  * What each asked question needs at ask time: the page's options for a choice, a site field's
- * label and any options from the page, else nothing.
+ * label and any options from the page, else nothing. A choice or a confirm may add its order.
  */
 export type AskSpecOf<Declaration> = Declaration extends { readonly type: "site_field" }
   ? { readonly label: string; readonly options?: ReadonlyArray<ScriptOption> }
-  : Declaration extends {
-        readonly type: "text" | "secret" | "confirm";
-      }
-    ? { readonly options?: never }
-    : { readonly options: ReadonlyArray<ScriptOption> };
+  : Declaration extends { readonly type: "confirm" }
+    ? { readonly options?: never; readonly order?: ScriptOrder }
+    : Declaration extends { readonly type: "text" | "secret" | "browser_handoff" }
+      ? { readonly options?: never }
+      : Declaration extends { readonly type: "multi_choice" }
+        ? { readonly options: ReadonlyArray<ScriptOption> }
+        : { readonly options: ReadonlyArray<ScriptOption>; readonly order?: ScriptOrder };
 
 /**
  * `NoResponse`: the caller did not answer in time, and the run fails as `no_response`.
@@ -150,19 +234,33 @@ export type AskSpecOf<Declaration> = Declaration extends { readonly type: "site_
  * site field's label missing, empty or given for another type.
  * The others mean the question could not be asked or its answer could not be used.
  *
- * `message`, when set, names the declared question, the option that stopped it by its number
- * from 1, and what is wrong with that option in fixed words. It never holds an option's value or
- * label. A failure the fixed words don't cover keeps only its code.
+ * `InvalidOptions` always sets `message`. It names the declared question, or every question asked
+ * when the ask as a whole broke a rule, then the option by its number from 1 or the field, such as
+ * `order.items[0].price`, and the rule it broke in fixed words, with a length or count when the
+ * rule is one. It never holds an option's value or label, or any other value the script gave,
+ * and names a field an order does not take only by a plain name.
  */
 export class ScriptInputFailure extends Data.TaggedError("ScriptInputFailure")<{
   readonly code: "Unavailable" | "NoResponse" | "Unauthorized" | "Undeclared" | "InvalidOptions";
   readonly message?: string;
 }> {}
 
-/** The runner's way to the host: the request out, the caller's raw answers back. */
+/**
+ * The runner's way to the host: the request out, the caller's raw answers back. The handler calls
+ * `opened` once the host shows the request to its caller, before the caller can act on it: a
+ * browser hand-off marks a write's commit steps sent then, since the person may submit. A host
+ * that refuses the request before showing it never calls it. Calling it again does nothing.
+ */
 export type ScriptQuestionHandler = (
   request: InputRequest,
+  opened: () => void,
 ) => Effect.Effect<InputAnswers, ScriptInputFailure>;
+
+/** What a caller of `ask` learns while its request waits. */
+export interface ScriptAskHooks {
+  /** Told once the host shows the request to its caller (`ScriptQuestionHandler`). */
+  readonly opened?: () => void;
+}
 
 /** The sandbox's own side of one asked question: the option value behind each host id. */
 interface Asked {
@@ -170,7 +268,12 @@ interface Asked {
   readonly values: ReadonlyMap<string, string>;
 }
 
-const invalidOptions = () => new ScriptInputFailure({ code: "InvalidOptions" });
+/** Names the declared questions and why they could not be asked, in fixed words. */
+const invalidOptions = (ids: ReadonlyArray<string>, reason: string) =>
+  new ScriptInputFailure({
+    code: "InvalidOptions",
+    message: `Script ${ids.length === 1 ? "question" : "questions"} ${ids.join(", ")} could not be asked because ${reason}.`,
+  });
 
 /** What can be wrong with one option, in the fixed words a run's error may carry. */
 const optionProblem = {
@@ -183,13 +286,133 @@ type OptionProblem = (typeof optionProblem)[keyof typeof optionProblem];
 
 /** Names the declared question, the option by its number from 1 and the fixed words. */
 const invalidOption = (id: string, index: number, problem: OptionProblem) =>
-  new ScriptInputFailure({
-    code: "InvalidOptions",
-    message: `Script question ${id} could not be asked because option ${index + 1} ${problem}.`,
-  });
+  invalidOptions([id], `option ${index + 1} ${problem}`);
+
+/** Where a decode failed, as the keys and positions that lead there, and the rule it broke. */
+interface Broken {
+  readonly path: ReadonlyArray<PropertyKey>;
+  readonly rule: string;
+}
+
+/** What a schema takes, in words for a value of another type. */
+const expected = (ast: SchemaAST.AST): string => {
+  switch (ast._tag) {
+    case "StringKeyword":
+      return "text";
+    case "NumberKeyword":
+      return "a number";
+    case "BooleanKeyword":
+      return "true or false";
+    case "TypeLiteral":
+      return "an object";
+    case "TupleType":
+      return "a list";
+    case "Literal":
+      return typeof ast.literal === "string" ? JSON.stringify(ast.literal) : String(ast.literal);
+    case "Union": {
+      // An optional field's union takes `undefined` too, which the caller of `ask` never passes.
+      const types = ast.types.filter((type) => !SchemaAST.isUndefinedKeyword(type));
+      const [only] = types;
+      return types.length === 1 && only !== undefined
+        ? expected(only)
+        : `one of ${types.map(expected).join(", ")}`;
+    }
+    default:
+      return Option.getOrElse(SchemaAST.getDescriptionAnnotation(ast), () => "another type");
+  }
+};
+
+/**
+ * The rule a refinement states, in its schema's words: a length or count with the given one's,
+ * else its message or description. These schemas' messages are fixed words.
+ */
+const ruleOf = (issue: ParseResult.Refinement): string => {
+  const { ast, actual } = issue;
+  const message = Option.getOrUndefined(SchemaAST.getMessageAnnotation(ast))?.(issue);
+  if (typeof message === "string") return `breaks the rule that ${message}`;
+  const limits = Option.getOrElse(SchemaAST.getJSONSchemaAnnotation(ast), () => ({}));
+  const text = typeof actual === "string";
+  if (text || Array.isArray(actual)) {
+    const most: unknown = Reflect.get(limits, text ? "maxLength" : "maxItems");
+    const least: unknown = Reflect.get(limits, text ? "minLength" : "minItems");
+    const size = text ? `is ${actual.length} characters` : `has ${actual.length} entries`;
+    if (typeof most === "number") return `${size}; the limit is ${most}`;
+    if (typeof least === "number")
+      return actual.length === 0 ? "is empty" : `${size}; it needs at least ${least}`;
+  }
+  const description = SchemaAST.getDescriptionAnnotation(ast);
+  return Option.isSome(description) ? `must be ${description.value}` : "does not pass its check";
+};
+
+/**
+ * A field name a failure may say: a plain identifier, as a field's name is. Any other key goes
+ * unnamed.
+ */
+const plainName = /^[A-Za-z_$][\w$]{0,63}$/u;
+
+/** Whether a member failed on the value's type, before any check its schema adds. */
+const wrongType = (issue: ParseResult.ParseIssue): boolean =>
+  issue._tag === "Type" ||
+  (issue._tag === "Refinement" && issue.kind === "From" && wrongType(issue.issue));
+
+/**
+ * Where a decode failed first and the rule it broke, in fixed words. It never holds a given value:
+ * only the schema's field names, positions, lengths and counts.
+ */
+const brokenRule = (
+  issue: ParseResult.ParseIssue,
+  path: ReadonlyArray<PropertyKey> = [],
+): Broken => {
+  switch (issue._tag) {
+    case "Pointer":
+      return brokenRule(issue.issue, path.concat(issue.path));
+    case "Composite": {
+      const issues = Array.isArray(issue.issues) ? issue.issues : [issue.issues];
+      const tried = issues.filter(
+        (member) => !(member._tag === "Type" && SchemaAST.isUndefinedKeyword(member.ast)),
+      );
+      // A member that matched the value's type and failed deeper says more than its type does.
+      const deeper =
+        tried.find((member) => !wrongType(member)) ??
+        tried.find((member) => member._tag !== "Type");
+      return deeper === undefined
+        ? { path, rule: `must be ${expected(issue.ast)}` }
+        : brokenRule(deeper, path);
+    }
+    case "Refinement":
+      return issue.kind === "Predicate"
+        ? { path, rule: ruleOf(issue) }
+        : brokenRule(issue.issue, path);
+    case "Transformation":
+      return brokenRule(issue.issue, path);
+    case "Type":
+      return { path, rule: `must be ${expected(issue.ast)}` };
+    case "Missing":
+      return { path, rule: "is missing" };
+    case "Unexpected": {
+      const field = path.at(-1);
+      return {
+        path: path.slice(0, -1),
+        rule:
+          typeof field === "string" && plainName.test(field)
+            ? `has a field it does not take: ${field}`
+            : "has a field it does not take",
+      };
+    }
+    case "Forbidden":
+      return { path, rule: "does not pass its check" };
+  }
+};
+
+/** A path as code writes it, such as `order.items[0].price`. */
+const pathText = (path: ReadonlyArray<PropertyKey>) =>
+  path
+    .map((key, at) =>
+      typeof key === "number" ? `[${key}]` : at === 0 ? String(key) : `.${String(key)}`,
+    )
+    .join("");
 
 const optionFields = new Set(Object.keys(ScriptOption.fields));
-const decodeOption = Schema.decodeUnknownEither(ScriptOption, { onExcessProperty: "error" });
 /** What the fixed words say is wrong with an option `ScriptOption` refuses, when they cover it. */
 const problemOf = (option: unknown): OptionProblem | undefined => {
   if (typeof option !== "object" || option === null || Array.isArray(option)) return undefined;
@@ -198,42 +421,94 @@ const problemOf = (option: unknown): OptionProblem | undefined => {
   if (Reflect.get(option, "label") === "") return optionProblem.emptyLabel;
   return undefined;
 };
-/** The failure for refused options, named after the first refused one when the words cover it. */
-const refusedOptions = (id: string, given: unknown) => {
-  if (!Array.isArray(given)) return invalidOptions();
-  const index = given.findIndex((option) => Either.isLeft(decodeOption(option)));
-  const problem = index < 0 ? undefined : problemOf(given[index]);
-  return problem === undefined ? invalidOptions() : invalidOption(id, index, problem);
+/**
+ * The failure for refused options, named after the first refused one: in the fixed words when
+ * they cover it, else by its field and the rule that field broke.
+ */
+const refusedOptions = (id: string, given: unknown, issue: ParseResult.ParseIssue) => {
+  const { path, rule } = brokenRule(issue);
+  const [index, ...field] = path;
+  if (typeof index !== "number") return invalidOptions([id], `options ${rule}`);
+  const problem = Array.isArray(given) ? problemOf(given[index]) : undefined;
+  if (problem !== undefined) return invalidOption(id, index, problem);
+  const option = `option ${index + 1}${field.length === 0 ? "" : `'s ${pathText(field)}`}`;
+  return invalidOptions([id], `${option} ${rule}`);
+};
+
+/**
+ * The failure for a request its schema refuses, named after the question whose part broke a
+ * rule, or the question that carries the order, else every question asked.
+ */
+const refusedRequest = (
+  questions: ReadonlyArray<Asked>,
+  orderedBy: string | undefined,
+  issue: ParseResult.ParseIssue,
+) => {
+  const { path, rule } = brokenRule(issue);
+  const [first, at, ...field] = path;
+  const question = first === "questions" && typeof at === "number" ? questions[at] : undefined;
+  if (question !== undefined)
+    return invalidOptions(
+      [question.question.id],
+      `${field.length === 0 ? "it" : pathText(field)} ${rule}`,
+    );
+  // The notice is the order's own text, which the runtime writes from it.
+  if ((first === "order" || first === "notice") && orderedBy !== undefined)
+    return invalidOptions(
+      [orderedBy],
+      `${first === "notice" ? "the order's notice" : pathText(path)} ${rule}`,
+    );
+  return invalidOptions(
+    questions.map((asked) => asked.question.id),
+    `${path.length === 0 ? "the request" : pathText(path)} ${rule}`,
+  );
 };
 
 type GivenSpec = AskSpec | ReadonlyArray<ScriptOption>;
 /** The pre-unification call passed a choice's options directly. */
 const isOptionList = (spec: GivenSpec): spec is ReadonlyArray<ScriptOption> => Array.isArray(spec);
 
-/**
- * The longest label the host takes (`InputOption`), and the longest site-field prompt, in UTF-16
- * code units as it counts them.
- */
+/** The longest label the host takes (`InputOption`), in UTF-16 code units as it counts them. */
 export const longestLabel = 256;
+/** The longest masked label the host takes (`InputOption`), counted as `longestLabel` is. */
+const longestMaskedLabel = 64;
 /**
- * A label the host can show: one past `longestLabel` keeps its start and ends in "…". The cut
+ * Text the host can show within `limit`: longer text keeps its start and ends in "…". The cut
  * never splits a surrogate pair, so the start may be one code unit shorter. Options that read
  * the same once cut stay apart, since the host names each by its own id.
  */
-const shownLabel = (label: string) => {
-  if (label.length <= longestLabel) return label;
-  const end = longestLabel - 1;
-  const last = label.charCodeAt(end - 1);
-  return `${label.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}…`;
+const cutTo = (text: string, limit: number) => {
+  if (text.length <= limit) return text;
+  const end = limit - 1;
+  const last = text.charCodeAt(end - 1);
+  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)}…`;
 };
+
+/**
+ * A site field's prompt: the page's label whole, and after it the full text of each option its
+ * label had to cut, by the option's number from 1, all cut only past `longestPrompt`. An
+ * account-specific option's text never joins it: a host that masks shows that label masked.
+ */
+const siteFieldPrompt = (label: string, options: ReadonlyArray<ScriptOption> = []) =>
+  cutTo(
+    [
+      label,
+      ...options.flatMap((option, index) =>
+        option.label.length > longestLabel && option.accountSpecific !== true
+          ? [`Option ${index + 1} in full: ${option.label.trim()}`]
+          : [],
+      ),
+    ].join("\n\n"),
+    longestPrompt,
+  );
 
 /** The page's options with host-opaque ids, and the value behind each id. */
 const offeredOptions = (id: string, given: ReadonlyArray<ScriptOption> | undefined) => {
-  if (given === undefined) return Either.left(invalidOptions());
+  if (given === undefined) return Either.left(invalidOptions([id], "it has no options"));
   const decoded = Schema.decodeUnknownEither(Schema.Array(ScriptOption), {
     onExcessProperty: "error",
   })(given);
-  if (Either.isLeft(decoded)) return Either.left(refusedOptions(id, given));
+  if (Either.isLeft(decoded)) return Either.left(refusedOptions(id, given, decoded.left.issue));
   const options = decoded.right;
   const seen = new Set<string>();
   const repeated = options.findIndex(({ value }) => {
@@ -242,13 +517,21 @@ const offeredOptions = (id: string, given: ReadonlyArray<ScriptOption> | undefin
     return false;
   });
   if (repeated >= 0) return Either.left(invalidOption(id, repeated, optionProblem.repeatedValue));
+  // An entry with no text names nothing to pick, so the caller never sees it.
+  const kept = options.filter((option) => option.label.trim() !== "");
   return Either.right({
-    values: new Map(options.map((option, index) => [`o${index + 1}`, option.value])),
-    offered: options.map((option, index) => ({
+    kept,
+    values: new Map(kept.map((option, index) => [`o${index + 1}`, option.value])),
+    offered: kept.map((option, index) => ({
       id: `o${index + 1}`,
-      label: shownLabel(option.label),
+      label: cutTo(option.label, longestLabel),
       ...(option.accountSpecific === undefined ? {} : { accountSpecific: option.accountSpecific }),
-      ...(option.maskedLabel === undefined ? {} : { maskedLabel: option.maskedLabel }),
+      // A masked label over the host's limit is left out whole, never cut: a host screens a
+      // masked label as a whole text before it shows one, and masks the option itself without it.
+      ...(option.maskedLabel === undefined || option.maskedLabel.length > longestMaskedLabel
+        ? {}
+        : { maskedLabel: option.maskedLabel }),
+      ...(option.declines === undefined ? {} : { declines: option.declines }),
     })),
   });
 };
@@ -263,12 +546,12 @@ const askedQuestion = (
   const label = isOptionList(spec) ? undefined : spec.label;
   // Only a site field takes a label from the page; every other prompt is the declared one.
   if (label !== undefined && !("type" in declaration && declaration.type === "site_field"))
-    return Either.left(invalidOptions());
+    return Either.left(invalidOptions([id], "only a site field takes a label"));
   /** A question that takes no options; giving any is a mistake. */
   const plain = (question: Question) =>
     given === undefined
       ? Either.right({ question, values: new Map<string, string>() })
-      : Either.left(invalidOptions());
+      : Either.left(invalidOptions([id], `a ${question.type} question takes no options`));
   if (!("type" in declaration))
     return Either.map(offeredOptions(id, given), ({ values, offered }) => ({
       question: { id, type: "choice" as const, prompt: declaration.prompt, options: offered },
@@ -297,12 +580,26 @@ const askedQuestion = (
         secretKind: declaration.secretKind,
         ...(declaration.maxLength === undefined ? {} : { maxLength: declaration.maxLength }),
       });
+    case "browser_handoff":
+      return plain({
+        id,
+        type: "browser_handoff",
+        prompt: declaration.prompt,
+        show_inputs: declaration.show_inputs ?? [],
+      });
     case "multi_choice":
       return Either.flatMap(offeredOptions(id, given), ({ values, offered }) => {
         const minSelections = declaration.minSelections ?? 1;
         const maxSelections = Math.min(declaration.maxSelections ?? offered.length, offered.length);
         return minSelections > maxSelections
-          ? Either.left(invalidOptions())
+          ? Either.left(
+              invalidOptions(
+                [id],
+                offered.length === 0
+                  ? "options is empty"
+                  : `minSelections is ${minSelections} but at most ${maxSelections} can be selected`,
+              ),
+            )
           : Either.right({
               question: {
                 id,
@@ -327,15 +624,21 @@ const askedQuestion = (
         values,
       }));
     case "site_field": {
-      const prompt = shownLabel(typeof label === "string" ? label.trim() : "");
-      if (prompt === "") return Either.left(invalidOptions());
+      const pageLabel = typeof label === "string" ? label.trim() : "";
+      if (pageLabel === "")
+        return Either.left(invalidOptions([id], "its label is missing, empty or not text"));
       if (given === undefined)
         return Either.right({
-          question: { id, type: "text" as const, prompt },
+          question: { id, type: "text" as const, prompt: siteFieldPrompt(pageLabel) },
           values: new Map<string, string>(),
         });
-      return Either.map(offeredOptions(id, given), ({ values, offered }) => ({
-        question: { id, type: "choice" as const, prompt, options: offered },
+      return Either.map(offeredOptions(id, given), ({ kept, values, offered }) => ({
+        question: {
+          id,
+          type: "choice" as const,
+          prompt: siteFieldPrompt(pageLabel, kept),
+          options: offered,
+        },
         values,
       }));
     }
@@ -366,6 +669,8 @@ const scriptValue = (asked: Asked, answer: ValidAnswer): ScriptAnswer | undefine
     case "text":
     case "secret":
       return answer.value;
+    case "browser_handoff":
+      return { done: true };
     case "credential":
       return undefined;
   }
@@ -385,25 +690,115 @@ export const makeScriptInput = (
   declared: ScriptQuestionDeclarations | undefined,
   handle: ScriptQuestionHandler | undefined,
   deadline?: Deadline,
+  /**
+   * Told the code of each ask the runtime refuses itself, before any request reaches `handle`:
+   * `Undeclared`, `InvalidOptions`, or `Unavailable` when there is no `handle`. A host that never
+   * sees those requests can record each one by its code, even when the script catches the failure.
+   */
+  refused?: (code: ScriptInputFailure["code"]) => void,
 ) => {
-  const askAll = (asked: Readonly<Record<string, GivenSpec>>) =>
-    Effect.gen(function* () {
+  const askAll = (asked: Readonly<Record<string, GivenSpec>>, hooks: ScriptAskHooks = {}) => {
+    // Set once the request goes to `handle`, so only a failure before then reaches `refused`.
+    let sent = false;
+    return Effect.gen(function* () {
       const questions: Asked[] = [];
+      let order: OrderFacts | undefined;
+      let orderedBy: string | undefined;
       for (const [id, spec] of Object.entries(asked)) {
         const declaration = declared && Object.hasOwn(declared, id) ? declared[id] : undefined;
         if (declaration === undefined) return yield* new ScriptInputFailure({ code: "Undeclared" });
         const built = askedQuestion(id, declaration, spec);
         if (Either.isLeft(built)) return yield* built.left;
         questions.push(built.right);
+        const given = isOptionList(spec) ? undefined : spec.order;
+        if (given === undefined) continue;
+        // One order per request, with a choice or a confirm, and only the facts it names.
+        const type: string = "type" in declaration ? declaration.type : "choice";
+        if (order !== undefined)
+          return yield* invalidOptions([id], "only one question in an ask may carry an order");
+        if (type !== "choice" && type !== "confirm")
+          return yield* invalidOptions(
+            [id],
+            `a ${type} question takes no order; only a choice or a confirm does`,
+          );
+        const decoded = Schema.decodeUnknownEither(ScriptOrder, { onExcessProperty: "error" })(
+          given,
+        );
+        if (Either.isLeft(decoded)) {
+          const { path, rule } = brokenRule(decoded.left.issue);
+          return yield* invalidOptions([id], `${pathText(["order", ...path])} ${rule}`);
+        }
+        // Character references read first, so a cut never splits one.
+        const oneLine = (text: string) =>
+          cutTo(readReferences(text).replace(/\s+/gu, " ").trim(), longestItemName);
+        const named = <Line extends { readonly name: string }>(line: Line) => ({
+          ...line,
+          name: oneLine(line.name),
+        });
+        // `existing` is never sent, so the order keeps its shape for any host.
+        const {
+          fees,
+          delivery,
+          noFinalTotal,
+          selected,
+          unticked,
+          existing: _readFromText,
+          ...facts
+        } = decoded.right;
+        // Each shipment's method, date and city and state is its own line.
+        const [shipment, ...more] = (delivery === undefined ? [] : [delivery].flat()).flatMap(
+          (given) => {
+            const to = given.to === undefined ? undefined : oneLine(given.to);
+            const kept = {
+              ...(given.method === undefined ? {} : { method: oneLine(given.method) }),
+              ...(given.date === undefined ? {} : { date: oneLine(given.date) }),
+              ...(to === undefined || !Schema.is(DeliveryTo)(to) ? {} : { to }),
+            };
+            return Object.keys(kept).length === 0 ? [] : [kept];
+          },
+        );
+        const paid = (fees ?? []).filter((fee) => Schema.is(Amount)(fee.amount));
+        orderedBy = id;
+        order = {
+          ...facts,
+          items: facts.items.map(named),
+          // An empty list, or `noFinalTotal` unless true, is left out, and a list of one delivery
+          // is sent as that delivery, so an order of the earlier shape still decodes on a host
+          // that predates it.
+          ...(paid.length === 0 ? {} : { fees: paid.map(named) }),
+          ...(noFinalTotal === true ? { noFinalTotal } : {}),
+          ...(selected === undefined || selected.length === 0
+            ? {}
+            : { selected: selected.slice(0, mostOrderLabels).map(oneLine) }),
+          ...(unticked === undefined || unticked.length === 0
+            ? {}
+            : { unticked: unticked.slice(0, mostOrderLabels).map(oneLine) }),
+          ...(shipment === undefined
+            ? {}
+            : { delivery: more.length === 0 ? shipment : [shipment, ...more] }),
+        };
       }
       const request = yield* Schema.decodeUnknown(InputRequest)(
-        { id: randomUUID(), source: "script", questions: questions.map((asked) => asked.question) },
+        {
+          id: randomUUID(),
+          source: "script",
+          questions: questions.map((asked) => asked.question),
+          ...(order === undefined ? {} : { order, notice: orderNotice(order) }),
+        },
         { onExcessProperty: "error" },
-      ).pipe(Effect.mapError(invalidOptions));
+      ).pipe(Effect.mapError((error) => refusedRequest(questions, orderedBy, error.issue)));
       if (handle === undefined) return yield* new ScriptInputFailure({ code: "Unavailable" });
+      sent = true;
       const answers = yield* Effect.acquireUseRelease(
         Effect.sync(() => deadline?.suspend()),
-        () => handle(request),
+        () => {
+          let told = false;
+          return handle(request, () => {
+            if (told) return;
+            told = true;
+            hooks.opened?.();
+          });
+        },
         (resume) => Effect.sync(() => resume?.()),
       );
       // A card answer reaches the script as the run's handle, never the card, so only the host
@@ -428,12 +823,20 @@ export const makeScriptInput = (
         values[asked.question.id] = value;
       }
       return values;
-    });
+    }).pipe(
+      Effect.tapError((failure) =>
+        Effect.sync(() => {
+          if (!sent) refused?.(failure.code);
+        }),
+      ),
+    );
+  };
   const ask = (
     input: AskInput,
+    hooks: ScriptAskHooks = {},
   ): Effect.Effect<ScriptAnswer | Readonly<Record<string, ScriptAnswer>>, ScriptInputFailure> => {
     if (typeof input === "string")
-      return askAll({ [input]: {} }).pipe(
+      return askAll({ [input]: {} }, hooks).pipe(
         Effect.flatMap((values) => {
           const value = values[input];
           return value === undefined
@@ -441,8 +844,8 @@ export const makeScriptInput = (
             : Effect.succeed(value);
         }),
       );
-    if (isIdList(input)) return askAll(Object.fromEntries(input.map((id) => [id, {}])));
-    return askAll(input);
+    if (isIdList(input)) return askAll(Object.fromEntries(input.map((id) => [id, {}])), hooks);
+    return askAll(input, hooks);
   };
   return { ask };
 };

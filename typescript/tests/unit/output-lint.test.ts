@@ -9,6 +9,7 @@ import {
   lintOutput,
   lintSchemas,
   type OutputCheck,
+  unreturnedValues,
 } from "../../src/runtime/output-lint.js";
 
 const checksOf = (output: unknown, options?: Parameters<typeof lintOutput>[1]) =>
@@ -33,6 +34,10 @@ describe("output checks of one string", () => {
     ["template_residue", "Total ${amount}"],
     ["json_text", '{"sku":"A1","price":3}'],
     ["invisible_chars", "Blue\u200B shirt"],
+    ["garbled_text", "Sch\u00C3\u00B6n"],
+    ["garbled_text", "Stra\u00C3\u0178e"],
+    ["garbled_text", "It\u00E2\u20AC\u2122s"],
+    ["garbled_text", "M\uFFFDbel"],
     ["untrimmed", " leading space"],
     ["duplicate_entries", "Customer reviews Customer reviews"],
     // Script and style shapes text read from a container that holds a script or style comes out in.
@@ -81,6 +86,7 @@ describe("output checks of one string", () => {
       "Wait... what? Find out tonight at 9.",
       "Downstairs: kitchen, lounge; upstairs: two bedrooms",
       "<3 years old",
+      "S\u00C3O PAULO \u2013 Jo\u00C3o \u00C2ngelo, 20 \u00B0C",
     ];
     for (const value of corpus) expect(checkOf(value), value).toEqual([]);
   });
@@ -420,6 +426,19 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
     expect(checksOf(results(null), { alsoTested: [fieldFill(results("Dishwasher safe"))] })).toEqual([]);
   });
 
+  it("judges a true or false or number list field across every tested run", () => {
+    const results = (...flags: boolean[]) => ({ results: flags.map((ad, index) => ({ title: `Mug ${index}`, ad })) });
+    expect(checksOf(results(true, true, true))).toEqual(["results[].ad constant_field"]);
+    expect(checksOf(results(true), { alsoTested: [fieldFill(results(true, true))] })).toEqual([
+      "results[].ad constant_field",
+    ]);
+    expect(checksOf(results(true, true, true), { alsoTested: [fieldFill(results(false))] })).toEqual([]);
+    const counts = (...left: number[]) => ({ results: left.map((seats, index) => ({ title: `Row ${index}`, seats })) });
+    expect(checksOf(counts(0), { alsoTested: [fieldFill(counts(0, 0))] })).toEqual(["results[].seats constant_field"]);
+    expect(checksOf(counts(0, 0, 0), { alsoTested: [fieldFill(counts(0, 4, 9))] })).toEqual([]);
+    expect(fieldFill(counts(0, 4, 9))["results[].seats"]).toEqual({ records: 3, filled: 3, values: [0, 4] });
+  });
+
   it("leaves a list's own paging fields alone", () => {
     const page = {
       results: [{ title: "Mug" }],
@@ -429,6 +448,12 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
       total_results: null,
       list_changed: false,
     };
+    expect(checksOf(page, { alsoTested: [fieldFill(page)] })).toEqual([]);
+  });
+
+  // A read lists what it could not return in `missing`, which stays empty when it read everything.
+  it("leaves a read's missing list alone", () => {
+    const page = { results: [{ title: "Mug" }], missing: [] };
     expect(checksOf(page, { alsoTested: [fieldFill(page)] })).toEqual([]);
   });
 
@@ -442,6 +467,35 @@ describe("empty fields across a detail record and the tool's tested runs", () =>
       results: { records: 1, filled: 1 },
       "results[].title": { records: 2, filled: 1 },
     });
+  });
+});
+
+describe("listed values no tested run returned", () => {
+  const outputSchema = contractJsonSchema(
+    Schema.Struct({
+      venue: Schema.String,
+      status: Schema.Literal("available", "no_slots", "closed"),
+      sort: Schema.Literal("time", "price"),
+      results: Schema.Array(Schema.Struct({ seating: Schema.Literal("bar", "table") })),
+    }),
+  );
+  const inputSchema = contractJsonSchema(Schema.Struct({ sort: Schema.Literal("time", "price") }));
+  const run = (status: string, seating: string) => ({ venue: "Cafe", status, sort: "time", results: [{ seating }] });
+  const fill = (status: string, seating: string) => fieldFill(run(status, seating), outputSchema);
+
+  it("names each value a field lists that no tested run returned, as a recommendation only", () => {
+    // A field named like an input field echoes the caller.
+    expect(unreturnedValues([fill("available", "bar"), fill("no_slots", "table")], outputSchema, inputSchema)).toEqual([
+      { path: "status", values: ["closed"] },
+    ]);
+    expect(
+      unreturnedValues([fill("closed", "table"), fill("no_slots", "bar"), fill("available", "bar")], outputSchema, inputSchema),
+    ).toEqual([]);
+    // A fill taken without the schema says nothing of the values its run returned.
+    expect(unreturnedValues([fieldFill(run("no_slots", "table"))], outputSchema, inputSchema)).toEqual([]);
+    expect(fill("closed", "bar")["status"]).toEqual({ records: 1, filled: 1, values: ["closed"] });
+    // It is never an output check finding.
+    expect(checksOf(run("available", "bar"), { outputSchema, alsoTested: [fill("no_slots", "table")] })).toEqual([]);
   });
 });
 
@@ -595,10 +649,31 @@ describe("advisory checks of the declared schemas", () => {
     );
     expect(schemaChecks(undefined, output).sort()).toEqual([
       "nonEmpty loose_text",
+      "note optional_field",
       "plain loose_text",
       "spaced loose_text",
       "trimmed loose_text",
     ]);
+  });
+
+  it("flags a text field whose description or currency name promises a notation its schema does not hold", () => {
+    const output = contractJsonSchema(
+      Schema.Struct({
+        due: Schema.NonEmptyTrimmedString.annotations({ description: "Due date, YYYY-MM-DD" }),
+        paid_on: Schema.NullOr(Schema.String.annotations({ description: "Payment date as ISO 8601, null when unpaid" })),
+        currency: Schema.NonEmptyTrimmedString,
+        due_label: Schema.NonEmptyTrimmedString.annotations({ description: "The site's wording of the due date (due holds YYYY-MM-DD)" }),
+        held: date.annotations({ description: "Issue date, YYYY-MM-DD" }),
+        held_currency: Schema.Literal("USD", "EUR").annotations({ description: "ISO 4217 code" }),
+        stamped: Schema.String.annotations({ description: "Last change, ISO 8601", jsonSchema: { format: "date-time" } }),
+        total_minor: Schema.Int.annotations({ description: "Total in minor units of the ISO 4217 currency" }),
+      }),
+    );
+    expect(
+      schemaChecks(undefined, output)
+        .filter((finding) => finding.endsWith("unheld_format"))
+        .sort(),
+    ).toEqual(["currency unheld_format", "due unheld_format", "paid_on unheld_format"]);
   });
 
   it("follows nested objects, arrays, references and nullable unions", () => {
@@ -612,6 +687,8 @@ describe("advisory checks of the declared schemas", () => {
     expect(schemaChecks(undefined, output).sort()).toEqual([
       "maybe loose_text",
       "trip.legs[].carrier loose_text",
+      "trip.legs[].carrier required_item_field",
+      "trip.legs[].code required_item_field",
       "trip.tags[] loose_text",
     ]);
   });
@@ -644,7 +721,7 @@ describe("advisory checks of the declared schemas", () => {
     const output = contractJsonSchema(
       Schema.Struct({
         searched: Schema.Struct({
-          cabin: Schema.NonEmptyTrimmedString,
+          cabin: Schema.optional(Schema.NonEmptyTrimmedString),
           departDate: Schema.NonEmptyTrimmedString,
           origin: Schema.Trimmed.pipe(Schema.pattern(/\S/u)),
           passengers: Schema.optional(Schema.Number),
@@ -657,11 +734,12 @@ describe("advisory checks of the declared schemas", () => {
       }),
     );
     expect(schemaChecks(input, output).sort()).toEqual([
-      "results[].departDate looser_than_input",
+      "results[].departDate optional_where_input_required",
       "searched.cabin looser_than_input",
+      "searched.cabin optional_where_input_required",
       "searched.departDate looser_than_input",
       "searched.origin looser_than_input",
-      "searched.passengers looser_than_input",
+      "searched.passengers optional_where_input_required",
       "searched.seat looser_than_input",
     ]);
   });
@@ -734,6 +812,106 @@ describe("advisory checks of the declared schemas", () => {
     expect(schemaChecks(input, output)).toEqual(["code looser_than_input"]);
   });
 
+  it("flags a field whose schema allows one value, but not a flag, a branch's own field or an input's", () => {
+    const input = contractJsonSchema(Schema.Struct({ country: Schema.Literal("US") }));
+    const output = contractJsonSchema(
+      Schema.Struct({
+        fee: Schema.Literal("not_shown"),
+        tier: Schema.optional(Schema.Literal("standard")),
+        waived: Schema.NullOr(Schema.Literal("yes")),
+        kind: Schema.Literal("hotel", "rental"),
+        confirmed: Schema.Literal(true),
+        country: Schema.Literal("US"),
+        result: Schema.Union(
+          Schema.Struct({ status: Schema.Literal("open"), seats: Schema.Number }),
+          Schema.Struct({ status: Schema.Literal("closed"), reason: Schema.Literal("holiday") }),
+        ),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("fixed_field"))
+        .sort(),
+    ).toEqual(["fee fixed_field", "tier fixed_field", "waived fixed_field"]);
+  });
+
+  it("flags a list item's required field other than its identity, a list, a flag, listed values or a missing entry", () => {
+    const output = contractJsonSchema(
+      Schema.Struct({
+        total: Schema.Number,
+        missing: Schema.Array(
+          Schema.Struct({ key: Schema.NonEmptyTrimmedString, reason: Schema.NonEmptyTrimmedString }),
+        ),
+        results: Schema.Array(
+          Schema.Struct({
+            productId: Schema.NonEmptyTrimmedString,
+            name: Schema.NonEmptyTrimmedString,
+            url: Schema.NonEmptyTrimmedString,
+            price: Schema.Number,
+            rating: Schema.NullOr(Schema.Number),
+            seller: Schema.optional(Schema.NonEmptyTrimmedString),
+            sponsored: Schema.Boolean,
+            kind: Schema.Literal("product", "group"),
+            badges: Schema.Array(Schema.NonEmptyTrimmedString),
+          }),
+        ),
+      }),
+    );
+    expect(
+      schemaChecks(undefined, output).filter((finding) => finding.endsWith("required_item_field")),
+    ).toEqual(["results[].price required_item_field"]);
+  });
+
+  it("flags every top-level output field the output may leave out, but not an include section or a list's own", () => {
+    const input = contractJsonSchema(
+      Schema.Struct({
+        query: Schema.NonEmptyTrimmedString,
+        zip: Schema.optional(Schema.NonEmptyTrimmedString),
+        include: Schema.optional(Schema.Array(Schema.Literal("filters", "related"))),
+      }),
+    );
+    const output = contractJsonSchema(
+      Schema.Struct({
+        title: Schema.NonEmptyTrimmedString,
+        price: Schema.optional(Schema.Number),
+        rating: Schema.optional(Schema.NullOr(Schema.Number)),
+        stock: Schema.NullOr(Schema.Number),
+        details: Schema.Struct({ note: Schema.optional(Schema.String) }),
+        filters: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+        available_filters: Schema.optional(
+          Schema.Array(Schema.NonEmptyTrimmedString).annotations({
+            description: 'Only with `include: ["filters"]`: the filter groups the site offers.',
+          }),
+        ),
+        skipped_items: Schema.optional(Schema.Number),
+        next_cursor_unavailable: Schema.optional(Schema.String),
+        zip_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        stock_note: Schema.optional(Schema.NonEmptyTrimmedString),
+        saved_differences: Schema.optional(Schema.Array(Schema.NonEmptyTrimmedString)),
+      }),
+    );
+    expect(
+      schemaChecks(input, output)
+        .filter((finding) => finding.endsWith("optional_field"))
+        .sort(),
+    ).toEqual(["price optional_field", "rating optional_field", "stock_note optional_field"]);
+  });
+
+  it("flags a field one branch of the output may leave out, but not a branch's own required field", () => {
+    const output = contractJsonSchema(
+      Schema.Union(
+        Schema.Struct({ status: Schema.Literal("placed"), order: Schema.NonEmptyTrimmedString }),
+        Schema.Struct({
+          status: Schema.Literal("over_limit"),
+          total: Schema.optional(Schema.Number),
+        }),
+      ),
+    );
+    expect(
+      schemaChecks(undefined, output).filter((finding) => finding.endsWith("optional_field")),
+    ).toEqual(["total optional_field"]);
+  });
+
   it("never blocks, and reaches the publication notes beside the value checks", () => {
     const inputSchema = contractJsonSchema(Schema.Struct({ cabin: Schema.Literal("economy") }));
     const outputSchema = contractJsonSchema(
@@ -778,6 +956,207 @@ describe("output notation checks", () => {
     expect(checksOf({ due: "Mar 14, 2026" })).toEqual([]);
   });
 
+  const described = contractJsonSchema(
+    Schema.Struct({
+      flights: Schema.Array(
+        Schema.Struct({
+          departure_date: Schema.NonEmptyTrimmedString.annotations({ description: "Departure date, YYYY-MM-DD" }),
+          departure_date_label: Schema.NonEmptyTrimmedString.annotations({
+            description: "The date as the site writes it; departure_date holds it as YYYY-MM-DD",
+          }),
+          departs_at: Schema.String.annotations({ description: "Departure time, ISO 8601 with its offset" }),
+          fare_currency: Schema.String.annotations({ description: "ISO 4217 code of the fare's currency" }),
+          currency: Schema.String,
+        }),
+      ),
+    }),
+  );
+
+  it("flags a value in another notation than its description names, and a currency that is no code", () => {
+    const flight = {
+      departure_date: "Nov 16, 2026",
+      departure_date_label: "Mon, Nov 16",
+      departs_at: "7:00 AM",
+      fare_currency: "US$",
+      currency: "$",
+    };
+    expect(checksOf({ flights: [flight] }, { outputSchema: described }).sort()).toEqual([
+      "flights[].currency format_mismatch",
+      "flights[].departs_at format_mismatch",
+      "flights[].departure_date format_mismatch",
+      "flights[].fare_currency format_mismatch",
+    ]);
+  });
+
+  it("leaves values in the notation their description names, and the site's own wording beside them, alone", () => {
+    for (const departs_at of ["2026-11-16T07:00:00-08:00", "07:00-08:00", "2026-11-16"])
+      expect(
+        checksOf(
+          {
+            flights: [
+              {
+                departure_date: "2026-11-16",
+                departure_date_label: "Mon, Nov 16",
+                departs_at,
+                fare_currency: "USD",
+                currency: "EUR",
+              },
+            ],
+          },
+          { outputSchema: described },
+        ),
+      ).toEqual([]);
+  });
+
+  // A time with no offset names no moment: a caller cannot tell which zone it is in.
+  it("flags a timestamp with no offset in any field, and a time of day with no offset where ISO 8601 is promised", () => {
+    expect(checksOf({ departs: "2026-12-15T07:15:00", arrives: "2026-12-15T13:40" })).toEqual([
+      "departs format_mismatch",
+      "arrives format_mismatch",
+    ]);
+    const flight = {
+      departure_date: "2026-11-16",
+      departure_date_label: "Mon, Nov 16",
+      departs_at: "07:00",
+      fare_currency: "USD",
+      currency: "EUR",
+    };
+    expect(checksOf({ flights: [flight] }, { outputSchema: described })).toEqual([
+      "flights[].departs_at format_mismatch",
+    ]);
+  });
+
+  // A bare clock time names no moment either: its zone is the browser's or the site's, not the
+  // caller's. The site's own text may stay beside a timestamp when the record names its zone.
+  it("flags a bare clock time in a record that names no zone", () => {
+    expect(
+      checksOf({
+        eta_label: "12:38-12:59 AM",
+        delivered: "7:45 PM",
+        window: "7-9 pm",
+        pickup_time: "19:45",
+        track_length: "3:45",
+        status_label: "Arriving at 7:45 PM",
+        quantity_range: "12-15",
+        cook_time: "1:30",
+        flightTime: "5:40",
+      }),
+    ).toEqual(["eta_label format_mismatch", "delivered format_mismatch", "window format_mismatch", "pickup_time format_mismatch"]);
+    const order = {
+      eta_start: "2026-11-16T00:38:00-05:00",
+      eta_end: "2026-11-16T00:59:00-05:00",
+      eta_label: "12:38-12:59 AM",
+    };
+    expect(checksOf({ order })).toEqual(["order.eta_label format_mismatch"]);
+    expect(checksOf({ order: { ...order, time_zone: "America/New_York" } })).toEqual([]);
+    expect(checksOf({ order: { ...order, time_zone: "" } })).toEqual(["order.eta_label format_mismatch"]);
+    // A zone the output names for its whole list keeps each row's clock time.
+    expect(
+      checksOf({ timeZone: "Europe/Paris", slots: [{ start_label: "7:00 PM" }, { start_label: "7:30 PM" }] }),
+    ).toEqual([]);
+  });
+
+  // A clock time within the text of a field about a time names no moment either, such as an ETA
+  // the site writes as a sentence. Prose fields, such as a review's or a policy's, are left.
+  it("flags a clock time within the text of a field about a time, and leaves prose fields", () => {
+    expect(
+      checksOf({
+        eta: "Arrives 8:11-8:26 PM",
+        pickupWindow: "Ready between 7 and 7:15 pm",
+        store_hours: "Mon-Fri 9 AM - 9 PM",
+        review_text: "Came at 7 pm and the food was great",
+        return_policy: "Order by 2 PM for same-day dispatch",
+        description: "Open until 9 PM daily",
+        status_label: "Arriving at 7:45 PM",
+        cook_time: "Ready in 1:30",
+        delivery_policy: "Orders placed by 2 PM ship the same day",
+        delivery_instructions: "Leave at the door after 6 pm",
+      }),
+    ).toEqual(["eta format_mismatch", "pickupWindow format_mismatch", "store_hours format_mismatch"]);
+    const delivery = contractJsonSchema(
+      Schema.Struct({
+        eta: Schema.String.annotations({
+          description: "Delivery arrival range exactly as displayed in local time",
+        }),
+        status: Schema.String.annotations({ description: "Delivery status as shown" }),
+        comment: Schema.String.annotations({ description: "The customer's comment about the delivery" }),
+        body: Schema.String.annotations({ description: "Review text as shown at the time of reading" }),
+      }),
+    );
+    expect(
+      checksOf(
+        { eta: "Arrives 8:11-8:26 PM", status: "Arriving at 7:45 PM", comment: "Came at 7 pm", body: "Came at 7 pm" },
+        { outputSchema: delivery },
+      ),
+    ).toEqual(["eta format_mismatch", "status format_mismatch"]);
+    // A label beside a timestamp is the site's wording of that time.
+    const event = {
+      starts_at: "2026-11-16T19:00:00-05:00",
+      start_label: "Starts at 7 PM",
+      review_text: "Came at 7 pm",
+    };
+    expect(checksOf({ event })).toEqual(["event.start_label format_mismatch"]);
+    expect(checksOf({ event: { ...event, time_zone: "America/New_York" } })).toEqual([]);
+    expect(checksOf({ order: { eta: "Arrives 8:11-8:26 PM", time_zone: "America/New_York" } })).toEqual([]);
+    expect(lintOutput({ eta: "Arrives 8:11-8:26 PM" }).map(({ blocking }) => blocking)).toEqual([false]);
+  });
+
+  // A zone is best effort, yet a time that names none is flagged even in a field that says it is
+  // local time: the tool gives its reason in an override. A zone-less time never blocks.
+  it("flags a zone-less time in a field that says it is local time too, and never blocks on one", () => {
+    expect(
+      checksOf({
+        departure_local: "2026-12-15T07:15:00",
+        departureLocal: "7:45 PM",
+        arrival_local_time: "19:45",
+      }),
+    ).toEqual([
+      "departure_local format_mismatch",
+      "departureLocal format_mismatch",
+      "arrival_local_time format_mismatch",
+    ]);
+    const local = contractJsonSchema(
+      Schema.Struct({
+        arrives: Schema.String.annotations({
+          description: "Arrival time in the arrival airport's local time, ISO 8601",
+        }),
+        departs_at: Schema.String.annotations({ description: "Departure time, ISO 8601 with the local UTC offset" }),
+        departure_date: Schema.String.annotations({
+          description: "Departure date in the departure airport's local time, YYYY-MM-DD",
+        }),
+        pickup: Schema.String.annotations({ description: "When to pick up at the local branch" }),
+      }),
+    );
+    expect(
+      checksOf(
+        { arrives: "2026-12-15T13:40", departs_at: "2026-12-15T07:15:00-08:00", departure_date: "2026-12-15" },
+        { outputSchema: local },
+      ),
+    ).toEqual(["arrives format_mismatch"]);
+    expect(
+      checksOf(
+        { arrives: "13:40", departs_at: "2026-12-15T07:15:00", departure_date: "2026-12-15T07:15", pickup: "7:45 PM" },
+        { outputSchema: local },
+      ),
+    ).toEqual([
+      "arrives format_mismatch",
+      "departs_at format_mismatch",
+      "departure_date format_mismatch",
+      "pickup format_mismatch",
+    ]);
+    expect(
+      lintOutput({ departs: "2026-12-15T07:15:00", delivered: "7:45 PM" }).map(({ check, blocking }) => [check, blocking]),
+    ).toEqual([
+      ["format_mismatch", false],
+      ["format_mismatch", false],
+    ]);
+  });
+
+  it("leaves a timestamp with its offset, and a date alone, in a field that declares no format", () => {
+    for (const departs of ["2026-12-15T07:15:00-08:00", "2026-12-15T15:15:00Z", "2026-12-15T07:15+05:30", "2026-12-15"])
+      expect(checksOf({ departs })).toEqual([]);
+  });
+
   it("flags a list field whose values differ only by letter case", () => {
     const rows = [
       { number: "1001", status: "paid" },
@@ -794,6 +1173,32 @@ describe("output notation checks", () => {
     });
     // A list of strings already reports such a pair as a repeated entry.
     expect(checksOf({ tags: ["urgent", "Urgent"] })).toEqual(["tags[] duplicate_entries"]);
+  });
+
+  it("flags a label that shows a number its record's number fields left null", () => {
+    const money = { anyOf: [{ type: "integer" }, { type: "null" }] };
+    const text = { anyOf: [{ type: "string" }, { type: "null" }] };
+    const outputSchema = {
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { price_label: text, price_minor: money, fee_label: text, fee_minor: money },
+          },
+        },
+      },
+    };
+    const results = [
+      { price_label: "$ 2,100", price_minor: null, fee_label: "Precio a consultar", fee_minor: null },
+      { price_label: "$ 950", price_minor: 95000, fee_label: "$ 40", fee_minor: 4000 },
+    ];
+    expect(lintOutput({ results }, { outputSchema, samples: true })).toEqual([
+      { path: "results[].price_label", check: "unread_number", count: 1, sample: "$ 2,100", blocking: false },
+    ]);
+    // A label with no number names no read, and a field the schema doesn't type as a number is not one.
+    expect(checksOf({ results })).toEqual([]);
   });
 
   it("leaves values in one notation, and long text, alone", () => {

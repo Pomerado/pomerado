@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { urlOrigin } from "../../src/destinations/autofill-refusal.js";
-import { codeBoxesRefusal } from "../../src/destinations/autofill-step.js";
+import { maySend, maySendLogin, urlOrigin } from "../../src/destinations/autofill-refusal.js";
+import { codeBoxesRefusal, untrustedTarget } from "../../src/destinations/autofill-step.js";
+import { stepNotice } from "../../src/mint/autofill-results.js";
 
 // Page code can put any text in an opaque URL, its scheme included, so refusal evidence names one
 // only from a fixed set.
@@ -31,6 +32,40 @@ it("names an opaque frame's URL from a fixed set, never by text the page put in 
     "other",
     "https://login.example.test:8443",
   ]);
+});
+
+// Every script destination's origin reads `javascript:`, so a refusal's evidence also keeps the
+// code of the script it refused, screened and cut short, to tell one script from another.
+it("keeps the code of a refused form's script action in its evidence", () => {
+  const site = "https://www.shop.example";
+  const refusal = untrustedTarget(
+    {
+      fields: [
+        {
+          ownerUrl: site,
+          documentOrigin: site,
+          actions: ["javascript:"],
+          scriptAction: false,
+          scriptCode: "throw new Error('x')",
+          methods: ["get"],
+          editable: true,
+          control: "text",
+        },
+      ],
+      submit: null,
+    },
+    { fields: [{ selector: "#password", slot: "password" }] },
+    { siteOrigin: site, authenticationOrigins: [] },
+    0,
+  );
+  expect(refusal?.failureDetail?.context).toEqual({
+    check: "destination",
+    part: "form_action",
+    frameOrigin: site,
+    documentOrigin: site,
+    actionOrigins: "javascript:",
+    actionScript: "throw new Error('x')",
+  });
 });
 
 // A code split across one-character boxes takes one character in each, so a code step reaches
@@ -92,4 +127,22 @@ it("sends back a code step that names part of its screen's one-character boxes, 
       screen([{ box: 1, of: 2 }, { box: 2, of: 2 }]),
     ),
   ).toMatchObject({ target: 1, codeBoxes: { boxes: 2, named: [2] } });
+});
+
+// A step with no fields whose submit the host clicked, such as a switch to another sign-in method,
+// typed nothing, so it sent nothing of the login, unless it carried what an earlier screen typed;
+// the same click after a filled field may have.
+it("counts a clicked step with no fields as no send of the login, and says it typed nothing", () => {
+  const url = "https://www.example.test/login";
+  const switched = { outcome: "filled", fields: [], submit: "clicked", url } as const;
+  const filled = {
+    ...switched,
+    fields: [{ slot: "account_number", status: "filled" }],
+  } as const;
+  expect(maySend(switched)).toBe(true);
+  expect(maySendLogin(switched, false)).toBe(false);
+  expect(maySendLogin(switched, true)).toBe(true);
+  expect(maySendLogin(filled, false)).toBe(true);
+  expect(stepNotice(switched)).toMatch(/^The host typed nothing and only clicked the submit/);
+  expect(stepNotice(filled)).toMatch(/^The host filled the fields and clicked the submit/);
 });

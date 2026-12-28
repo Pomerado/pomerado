@@ -67,6 +67,15 @@ async ({kernel,sessionId,verified}) => {
   verified();
   return {saved:true};
 });`;
+/** A write step that enters its commit mark, saves, then fails with `failure`. */
+const enterSaveThenFail = (failure: string) => `import { Schema } from "effect";
+import { defineOperation } from "../runtime/index.js";
+export default defineOperation({name:"save",input:Schema.Unknown,output:Schema.Unknown,write:{confirmation:"readback",commits:["save"]}},
+async ({kernel,sessionId,enteringCommit}) => {
+  enteringCommit("save");
+  await kernel.browsers.playwright.execute(sessionId,{code:"await page.locator('#save').click(); await page.waitForFunction(() => document.title === 'Saved'); return true;",timeout_sec:5});
+  throw new Error(${JSON.stringify(failure)});
+});`;
 /** A receipt's observations, which reach the minter as JSON text. */
 const observationsOf = (receipt: Readonly<Record<string, unknown>> | undefined) => {
   const observations = receipt?.["observations"];
@@ -121,7 +130,7 @@ test("a failed act step that posted tells the minter to verify before any furthe
     expect(observationsOf(receipt)?.writeSession?.verifyFirst).toBe(true);
     expect(notice).toContain(verifyFirst("Guardian labelled it a write"));
     expect(notice).toContain(
-      "When this step's stateChangingRequests shows its commit request to the site returned 2xx or 3xx, that step may read back the write's own result, the record it just created or changed: on the page as it stands, or looked up on another page such as a list.",
+      "When this step's stateChangingRequests shows its commit request to the site returned 2xx or 3xx, with a body you can read showing no error, that step may read back the write's own result, the record it just created or changed: on the page as it stands, or looked up on another page such as a list.",
     );
     expect(notice).toContain("The host never resubmits a write for you.");
     // The notice names the field a host that records requests adds; this host adds none.
@@ -151,6 +160,37 @@ test("a failed act step Guardian labelled a write is refused as a repeat while i
     expect(toolResult(last, "again")).toMatchObject({ status: "unsupported" });
     expect(executions(guardian.reviews)).toHaveLength(1);
     expect(fixture.writes()).toBe(0);
+  } finally {
+    await site.close();
+  }
+});
+
+test("a later act step in another file never enters a commit step an earlier step may have sent", async () => {
+  test.setTimeout(90_000);
+  const fixture = saveSite();
+  const site = await fixture.start();
+  const guardian = recordingGuardian();
+  try {
+    const { last } = await mint({
+      effect: "write",
+      url: site.url,
+      guardian,
+      turns: [
+        () =>
+          patch({
+            "src/save.mjs": enterSaveThenFail("Failed after the save"),
+            "explore/copy.mjs": enterSaveThenFail("Failed after the copy's save"),
+          }),
+        () => [call("execute", act("src/save.mjs", undefined, savePath), "first")],
+        () => [call("execute", act("explore/copy.mjs"), "copy")],
+      ],
+    });
+    expect(toolResult(last, "first")).toMatchObject({ status: "failed", effect: "possible" });
+    // The copy is another file with other code, so no repeat by file or source. Its run keeps the
+    // mark the first step entered settled, so it stops there before its click.
+    expect(fixture.writes()).toBe(1);
+    expect(toolResult(last, "copy")).toMatchObject({ status: "failed", effect: "not_sent" });
+    expect(observationsOf(toolResult(last, "copy"))).toHaveProperty("fencedCommit");
   } finally {
     await site.close();
   }
@@ -436,17 +476,22 @@ test("a step that lost its result after entering its mark, with no read-back con
       writePathMarks: ["save"],
     });
     // The save may have committed, so neither the receipts nor the refusal ask to run it again:
-    // they name its mark as not yet settled and ask for the read-back first.
+    // they name its mark as not yet settled and ask for the read-back first. The refusal knows the
+    // lost step streamed the mark, so it never says no step entered it.
     for (const text of [
       ...[lost, toolResult(last, "look")].map((receipt) => pathNoticeOf(receipt)?.instruction),
       refused?.["instruction"],
     ]) {
-      expect(text).toContain("not yet settled (a step that lost its result may have entered them)");
+      expect(text).toContain("not yet settled");
       expect(text).toContain("Read back first where a receipt says so");
       expect(text).toContain("run only steps that never ran");
       expect(text).toMatch(/never redo (a step|one) that finished or may have/i);
-      expect(text).not.toMatch(/continue with the next act step|no step (has )?entered/i);
+      expect(text).not.toMatch(/continue with the next act step/i);
     }
+    expect(refused?.["instruction"]).toContain(
+      "not yet settled (a step that lost its result may have entered them)",
+    );
+    expect(refused?.["instruction"]).not.toMatch(/no step (has )?entered/i);
     expect(pathNoticeOf(lost)?.remaining).toEqual(["save"]);
     expect(built.build).not.toBe("published");
     expect(executions(guardian.reviews).map((review) => currentOf(review)?.["purpose"])).toEqual([

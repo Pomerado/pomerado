@@ -4,7 +4,8 @@ import { MintFailure } from "./contracts.js";
 
 // The login URL a signed-in tool publishes, and the other published parts, checked at publication:
 // a registered credential in any of them is refused every time, and a login URL that is one
-// authorization request is asked about once.
+// authorization request, or carries one browser's device or session identifier, is asked about
+// once.
 
 /** Parameters that belong to one authorization request: their values are spent when it ends. */
 const oneTimeParameters = new Set(
@@ -26,6 +27,26 @@ const opaqueWhenRandom = new Set(["state", "nonce", "relaystate"]);
 /** A random token mixes letters and digits at length; `state=CA` or `state=signed-in` does not. */
 const looksOpaque = (value: string) =>
   value.length >= 16 && /^[\w.~+/=-]+$/u.test(value) && /\d/u.test(value) && /[a-z]/iu.test(value);
+const looksLikeUuid = (value: string) =>
+  /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu.test(value);
+
+/**
+ * A device or session identifier's name, case-insensitive: its last word, split on `-`, `_` or
+ * `.`, is `did`, `sid` or `deviceid`, or ends in `sessionid` or `sessid` (`SessionId`,
+ * `JSESSIONID`, `PHPSESSID`), or its last two words are `device` and `id` or `session` and `id`
+ * (`device_id`, `x-session-id`). So `x-shop-did`, `deviceId` and `sid` match, and `client_id`,
+ * `paid` and `lang` do not. Such a parameter is one browser's only when its value is opaque.
+ */
+const namesBrowserIdentifier = (key: string) => {
+  const words = key.split(/[-_.]/u);
+  const last = words.at(-1) ?? "";
+  const lastTwo = words.slice(-2).join("");
+  return (
+    ["did", "sid", "deviceid"].includes(last) ||
+    /(?:sessionid|sessid)$/u.test(last) ||
+    (words.length >= 2 && ["deviceid", "sessionid"].includes(lastTwo))
+  );
+};
 
 /**
  * A query or fragment's parameters with percent escapes decoded and `+` left as written: an
@@ -44,13 +65,17 @@ const authorizePath =
   /\/(?:authorize|as\/authorization\.oauth2|protocol\/openid-connect\/auth)\/?$/iu;
 
 /**
- * What marks a login URL as one authorization request: its one-time parameters' names (never
- * their values), such as an OAuth `code_challenge`, an opaque `state` or `nonce`, or a
- * `SAMLRequest`, and its path when that is an identity provider's authorize endpoint. During a
- * build it only tells the minting agent once that the URL is unlikely to work again, whether it
- * read the URL from the page or passed it itself, and never changes or refuses the URL. The
- * sign-in version check refuses a version whose entry URL it marks (`one_time_url`), since no
- * later run could open that URL again, unless the host already asked about it.
+ * What marks a login URL as one authorization request or one browser's session: its one-time
+ * parameters' names (never their values), such as an OAuth `code_challenge`, an opaque `state` or
+ * `nonce`, or a `SAMLRequest`; a device or session identifier with an opaque or UUID value, such
+ * as `x-shop-did`, `device_id` or `sid`, which the site put in the link for the browser that read
+ * it (`sid=en` stays unmarked); and its path when that is an identity provider's authorize
+ * endpoint. A new browser that opens such a link presents another browser's values, which a site
+ * can answer with a bot challenge or an error. During a build it only tells the minting agent once
+ * that the URL is unlikely to work again, whether it read the URL from the page or passed it
+ * itself, and never changes or refuses the URL. The sign-in version check refuses a version whose
+ * entry URL it marks (`one_time_url`), since no later run could open that URL again, unless the
+ * host already asked about it.
  */
 export const oneTimeLoginUrlParameters = (loginUrl: string): readonly string[] => {
   const url = URL.parse(loginUrl);
@@ -63,6 +88,7 @@ export const oneTimeLoginUrlParameters = (loginUrl: string): readonly string[] =
       if (
         oneTimeParameters.has(key) ||
         (opaqueWhenRandom.has(key) && looksOpaque(value)) ||
+        (namesBrowserIdentifier(key) && (looksOpaque(value) || looksLikeUuid(value))) ||
         (key === "request_uri" && value.startsWith("urn:ietf:params:oauth:request_uri:"))
       )
         names.add(name);
@@ -95,6 +121,43 @@ export interface RegisteredSecretMatcher<E> {
   >;
 }
 
+/** Where a login URL writes the site's own host, or undefined when it names another or a user. */
+const ownHostIn = (loginUrl: string, siteOrigin: string | undefined) => {
+  const url = URL.parse(loginUrl);
+  const site = siteOrigin === undefined ? null : URL.parse(siteOrigin);
+  if (url === null || site === null || site.hostname === "") return undefined;
+  if (url.hostname !== site.hostname || url.username !== "" || url.password !== "")
+    return undefined;
+  const written = /^(https?:\/\/)([^/?#\\@:]+)(?=[:/?#]|$)/iu.exec(loginUrl);
+  const [, scheme = "", host = ""] = written ?? [];
+  return host === "" ? undefined : { host, rest: loginUrl.slice(scheme.length + host.length) };
+};
+
+/**
+ * What a login URL holds, without a username that lies wholly inside the site's own host: that
+ * host is public and the same for every login, and no other login URL would leave it out. The
+ * username still counts when the rest of the URL holds one, or when only the host and the rest
+ * together do; every other credential counts wherever it is.
+ */
+const loginUrlMatches = <E>(
+  broker: RegisteredSecretMatcher<E>,
+  loginUrl: string,
+  siteOrigin: string | undefined,
+) =>
+  Effect.gen(function* () {
+    const matches = yield* broker.registeredSecretMatches(loginUrl);
+    const isUsername = (match: (typeof matches)[number]) =>
+      match.entity.toLowerCase() === "username" && match.sessionToken !== true;
+    const own = matches.some(isUsername) ? ownHostIn(loginUrl, siteOrigin) : undefined;
+    if (own === undefined) return matches;
+    const inHost = yield* broker.registeredSecretMatches(own.host);
+    // The rest is read on a stand-in host, so it is still screened as a URL.
+    const inRest = yield* broker.registeredSecretMatches(`https://_.invalid${own.rest}`);
+    return inHost.some(isUsername) && !inRest.some(isUsername)
+      ? matches.filter((match) => !isUsername(match))
+      : matches;
+  });
+
 /**
  * Secrets are kept out of a published tool only at publication. The login URL, name and
  * description are refused every time one holds a registered credential or a discovered session
@@ -102,6 +165,7 @@ export interface RegisteredSecretMatcher<E> {
  * it; nothing is redacted, rewritten or dropped, and nothing here ends the build. Capture and
  * review can register a value after the first check, so every later gate over these parts runs
  * this first: a registered credential there is always this refusal, never a definition block.
+ * With `siteOrigin`, a username that is part of that site's own host doesn't refuse the login URL.
  */
 export const refuseCredentialParts = <E>(
   broker: RegisteredSecretMatcher<E>,
@@ -110,6 +174,8 @@ export const refuseCredentialParts = <E>(
     readonly name: string;
     readonly description: string;
     readonly site: SiteNaming | undefined;
+    /** The origin of the site the tool is for. */
+    readonly siteOrigin?: string | null | undefined;
   },
 ): Effect.Effect<void, MintFailure> =>
   Effect.gen(function* () {
@@ -124,7 +190,11 @@ export const refuseCredentialParts = <E>(
       ({ part, text }) =>
         Effect.gen(function* () {
           if (text === undefined) return undefined;
-          const matched = yield* Effect.either(broker.registeredSecretMatches(text));
+          const matched = yield* Effect.either(
+            part === "loginUrl"
+              ? loginUrlMatches(broker, text, texts.siteOrigin ?? undefined)
+              : broker.registeredSecretMatches(text),
+          );
           // A part that cannot be screened is refused, its credential kind unnamed.
           if (matched._tag === "Left") return { part, credentialKinds: ["credential"] };
           const kinds = [

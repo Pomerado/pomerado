@@ -9,9 +9,11 @@ import type { WriteDeclaration } from "../runtime/operation.js";
 import {
   classifyRun,
   commitReportOf,
+  confirmedBeforeLastStep,
   failedRunOutcome,
   returnedRefusal,
   runnerVerified,
+  settingsOnlyWrite,
   unconfirmedWrite,
   validatedWriteNeeds,
   unenteredWrite,
@@ -55,11 +57,17 @@ const revisionOf = (
 const journalOf = ({ effect, commits, confirmation }: LocalOperationJournal): LocalOperationJournal =>
   confirmation === undefined ? { effect, commits } : { effect, commits, confirmation };
 
-/** The website effect a write's journal shows. */
-const journalEffect = (journal: LocalOperationJournal, revision: OutcomeRevision | undefined) =>
+/** The website effect a write's journal shows, given its declared optional steps. */
+const journalEffect = (
+  journal: LocalOperationJournal,
+  revision: OutcomeRevision | undefined,
+  optional?: readonly string[],
+) =>
   journal.effect === "not_sent"
     ? "not_started"
-    : journal.effect === "possible" || !runnerVerified(revision, "verified", journal.confirmation)
+    : journal.effect === "possible" ||
+        confirmedBeforeLastStep(journal.commits, optional) ||
+        !runnerVerified(revision, "verified", journal.confirmation)
       ? "may_have_dispatched"
       : "verified";
 
@@ -97,8 +105,9 @@ export const returnedRun = (
       ),
     );
   const commits = commitReportOf(result);
-  // A declared refusal returned before any commit step changed nothing, so the write did not apply.
-  // Only a validated output declares one.
+  const journaled = journalEffect(result, revision, result.write?.optional);
+  // A declared refusal returned before any commit step, or after only setting steps, changed
+  // nothing more, so the write did not apply. Only a validated output declares one.
   const refusal =
     revision.effect === "write" && !drift
       ? returnedRefusal({
@@ -106,9 +115,9 @@ export const returnedRun = (
           output: result.output,
           commits: commits.evidence,
           runnerEffect: result.effect === "verified" ? "verified" : "may_have_dispatched",
+          settingsOnly: settingsOnlyWrite(journaled, commits.marks) !== undefined,
         })
       : undefined;
-  const journaled = journalEffect(result, revision);
   // A read holds no write authority, so its validated return completes it.
   const effect =
     revision.effect === "read"
@@ -141,6 +150,7 @@ const operationReasons: Readonly<Record<string, string>> = {
   NoResponse: "no_response",
   InvalidInput: "invalid_input",
   InputNotApplied: "input_not_applied",
+  HandoffStateChanged: "handoff_state_changed",
   CredentialsRejected: "credentials_rejected",
 };
 
@@ -202,7 +212,13 @@ const operationEvidence = (
     error.reported &&
     reason !== "no_response" &&
     unenteredWrite(base, report.marks);
-  const effect = unsent || (refused && unentered) ? "rejected" : base;
+  // A write that entered only setting steps changed only those choices, whether its tool refused
+  // or failed in its own way after them.
+  const settings =
+    error.reported && (reason === undefined || reason === "invalid_input")
+      ? settingsOnlyWrite(base, report.marks)
+      : undefined;
+  const effect = unsent || (refused && unentered) || settings !== undefined ? "rejected" : base;
   return {
     status: "completed",
     effect,
@@ -222,6 +238,7 @@ const operationEvidence = (
     ...(reason === "invalid_input" && error.refusal?.kind !== undefined
       ? { refusal_kind: error.refusal.kind }
       : {}),
+    ...(settings === undefined ? {} : { settings_changed: settings }),
     ...(reason === "input_not_applied" ? unappliedEvidence(error) : {}),
   };
 };

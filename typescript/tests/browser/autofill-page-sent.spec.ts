@@ -118,6 +118,7 @@ const serve = async (page: Page, screen: string) => {
 
 /**
  * The host's inspection and fill of `step` with `values`, its calls made through `wrap` when
+ * given, and with the host's own reading of whether the page sent the code (`codeSent`) when
  * given. No call's script or answer holds a value, nor a code typed one digit per box as a whole.
  */
 const fill = async (
@@ -127,7 +128,12 @@ const fill = async (
   {
     wrap = (host) => host,
     settleMs = 500,
-  }: { readonly wrap?: (host: AutofillPage) => AutofillPage; readonly settleMs?: number } = {},
+    codeSent,
+  }: {
+    readonly wrap?: (host: AutofillPage) => AutofillPage;
+    readonly settleMs?: number;
+    readonly codeSent?: Parameters<typeof fillAutofillStep>[0]["codeSent"];
+  } = {},
 ) => {
   const host = await hostPage(page);
   const calls = wrap(host);
@@ -143,6 +149,7 @@ const fill = async (
       page: calls,
       keyboard: (await hostKeyboard(page)).keyboard,
       settleMs,
+      ...(codeSent === undefined ? {} : { codeSent }),
     }),
   );
   for (const value of new Set([values.join(""), ...values.filter((each) => each.length > 1)]))
@@ -423,19 +430,78 @@ test("a one-box code screen with no button that takes its box away as a submit c
   await expect(page.locator("#account")).toBeVisible();
 });
 
-/** The host's calls, its first submit call failing as a call that never reached the page does. */
+/**
+ * A code screen of one box and no button that empties its box as it sends the code itself on the
+ * sixth digit, and, once the site took it, shows the account and puts `/home` in the address with
+ * pushState, loading no new document.
+ */
+const oneBoxEmptiedAsItSends = `<main id="view"><input id="otp" name="otp" maxlength="6" inputmode="numeric" aria-label="Code" autocomplete="one-time-code"></main>
+<script>
+const view = document.getElementById("view");
+const box = document.getElementById("otp");
+box.addEventListener("input", () => {
+  if (!/^[0-9]{6}$/.test(box.value)) return;
+  const typed = box.value;
+  box.value = "";
+  fetch("/api/code", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: typed }) })
+    .then((response) => {
+      if (!response.ok) return;
+      view.innerHTML = '<p id="account">Signed in</p>';
+      history.pushState(null, "", "/home");
+    });
+});
+</script>`;
+
+for (const found of [true, false])
+  test(`a one-box code screen with no button that empties its box as it sends the code itself, whose host's reading of the tab's requests ${found ? "finds the code" : "finds none"}, is reported ${found ? "sent by the page" : "with the box failed"}`, async ({
+    page,
+  }) => {
+    const { sent, release } = await serve(page, oneBoxEmptiedAsItSends);
+    const requests: { readonly at: number; readonly body: string }[] = [];
+    page.on("request", (request) =>
+      requests.push({ at: Date.now(), body: request.postData() ?? "" }),
+    );
+    // The host's reading: a request of the tab's from `since` on whose body holds the code.
+    const codeSent = (typed: { readonly since: number; readonly code: string }) =>
+      Effect.succeed(
+        found &&
+          requests.some(
+            ({ at, body }) => at >= typed.since && body.includes(JSON.stringify(typed.code)),
+          ),
+      );
+    const oneBoxStep: AutofillStep = { fields: [{ selector: "#otp", slot: "code" }] };
+    // The site answers only once the fill ended: the host finds the box emptied on the same page.
+    const report = await fill(page, oneBoxStep, [code], { codeSent }).finally(release);
+    expect(report).toMatchObject({
+      outcome: "filled",
+      fields: [{ slot: "code", status: found ? "filled" : "failed" }],
+      submit: found ? "page" : "not_attempted",
+    });
+    expect(sent).toEqual([code]);
+    await expect(page.locator("#account")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/home");
+  });
+
+/**
+ * The host's calls, its first submit call that may click failing as a call that never reached the
+ * page does. A look, which clicks nothing, goes through. `submits` counts both.
+ */
 const firstSubmitFails =
   (submits: { count: number }) =>
-  (host: AutofillPage): AutofillPage => ({
-    ...host,
-    execute: (script, timeout) => {
-      if (!script.includes("guardCall")) return host.execute(script, timeout);
-      submits.count++;
-      return submits.count === 1
-        ? Effect.fail(new Error("Browser call failed"))
-        : host.execute(script, timeout);
-    },
-  });
+  (host: AutofillPage): AutofillPage => {
+    let failed = false;
+    return {
+      ...host,
+      execute: (script, timeout) => {
+        if (!script.includes("guardCall")) return host.execute(script, timeout);
+        submits.count++;
+        if (failed || script.includes("const looking = true;"))
+          return host.execute(script, timeout);
+        failed = true;
+        return Effect.fail(new Error("Browser call failed"));
+      },
+    };
+  };
 
 test("a widget with no button whose submit call fails while the page stays as it was reports the failed call", async ({
   page,
@@ -468,14 +534,16 @@ test("code boxes in a form with a button are filled and the host clicks it", asy
   expect(sent).toEqual([]);
 });
 
-test("code boxes in a form with a button whose submit call fails report the failed call after that one call", async ({
+test("code boxes in a form with a button whose submit call fails report the failed call once a look that clicks nothing finds them as they were", async ({
   page,
 }) => {
   const { sent, posted } = await serve(page, form());
   const submits = { count: 0 };
   const report = await fill(page, formStep, [...code], { wrap: firstSubmitFails(submits) });
   expect(report).toMatchObject({ outcome: "uncertain", reason: "fill_call_failed", typed: true });
-  expect(submits.count).toBe(1);
+  // The host looked again and found the code screen as it was, so the failed call stands. A look
+  // never clicks: the form never went out.
+  expect(submits.count).toBeGreaterThan(1);
   expect(posted).toEqual([]);
   expect(sent).toEqual([]);
 });
@@ -967,3 +1035,60 @@ for (const [leaves, name] of [
     expect(posted).toEqual([]);
     expect(sent).toEqual([]);
   });
+
+/**
+ * A code screen of four one-character boxes and a "Next" button whose own script signs in as the
+ * last box takes its digit, before the host clicks: it empties the boxes, sends the code itself and,
+ * once the site answered, loads the signed-in page as a new document.
+ */
+const pinCode = "4826";
+const pinBoxes = [1, 2, 3, 4]
+  .map(
+    (box) =>
+      `<input id="pin-${box}" name="p${box}" maxlength="1" inputmode="numeric" aria-label="Digit ${box}">`,
+  )
+  .join("");
+const signsInOnLastBox = `<form id="pin-form" action="/verify/code" method="post">${pinBoxes}<button id="next">Next</button></form><script>
+const pins = [...document.querySelectorAll("#pin-form input")];
+pins.forEach((pin, index) => pin.addEventListener("input", () => {
+  if (pin.value !== "" && pins[index + 1]) pins[index + 1].focus();
+  const typed = pins.map((each) => each.value).join("");
+  if (!/^[0-9]{4}$/.test(typed)) return;
+  pins.forEach((each) => { each.value = ""; });
+  fetch("/api/code", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: typed }) })
+    .then(() => location.assign("/account"));
+}));
+</script>`;
+const nextStep: AutofillStep = {
+  fields: [1, 2, 3, 4].map((box) => ({ selector: `#pin-${box}`, slot: "code" as const })),
+  submit: "#next",
+};
+
+test("a code screen with a button that empties its boxes as the last one takes its digit, then loads the signed-in page as a new document, is reported sent by the page with every box filled", async ({
+  page,
+}) => {
+  const { sent, posted, release } = await serve(page, signsInOnLastBox);
+  // The site answers only once the host's first submit call found the boxes emptied, so the
+  // signed-in page loads while the host still looks.
+  const answeredAfterFirstCall = (host: AutofillPage): AutofillPage => ({
+    ...host,
+    execute: (script, timeout) =>
+      script.includes("guardCall")
+        ? host.execute(script, timeout).pipe(Effect.tap(() => Effect.sync(release)))
+        : host.execute(script, timeout),
+  });
+  const report = await fill(page, nextStep, [...pinCode], {
+    wrap: answeredAfterFirstCall,
+    settleMs: 5_000,
+  });
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: nextStep.fields.map(() => ({ slot: "code", status: "filled" })),
+    submit: "page",
+  });
+  expect(maySend(report)).toBe(true);
+  expect(report).not.toHaveProperty("clicked");
+  await expect(page.locator("#account")).toBeVisible();
+  expect(sent).toEqual([pinCode]);
+  expect(posted).toEqual([]);
+});

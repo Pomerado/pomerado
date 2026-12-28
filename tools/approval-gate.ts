@@ -152,11 +152,8 @@ export const commitsToEvaluate = async (
   eventName: string,
   event: unknown,
 ): Promise<string[]> => {
-  // The event's commit only points at what to evaluate. The verdict comes from the API.
-  if (eventName === "pull_request_target") {
-    return [(event as { readonly pull_request: PullRequest }).pull_request.head.sha];
-  }
-  // A submitted or dismissed review woke the gate. The review's run names the head commit it ran for.
+  // A pull request event or a review woke the gate through approval-review.yml. That run names the
+  // head commit it ran for, which only points at what to evaluate. The verdict comes from the API.
   if (eventName === "workflow_run") {
     return [(event as { readonly workflow_run: { readonly head_sha: string } }).workflow_run.head_sha];
   }

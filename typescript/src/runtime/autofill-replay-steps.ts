@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { YieldableError } from "effect/Cause";
-import type { SignInRecipe } from "../destinations/sign-in-recipe.js";
+import type { MarkerSettle } from "../destinations/marker-settle.js";
+import type { SignInRecipe, SignInRecipeStep } from "../destinations/sign-in-recipe.js";
 import type { CheckedWorkspace, ReplayWorkspace } from "./autofill-replay-workspace.js";
 import {
   type AutofillRecipeStep,
   isSecondFactor,
   type RejectedMarker,
-  type SignInMethodChoice,
+  type SignInChoice,
+  SignInMethodChoice,
 } from "../destinations/autofill-recipe.js";
 import type {
   AutofillSlot,
@@ -22,7 +24,9 @@ import {
   type SecurityAnswerFills,
   isExtraSecret,
   isSecret,
+  type NamedFields,
   provesLogin,
+  takesAnotherCode,
 } from "./autofill-state.js";
 import type {
   AnsweredLoginFields,
@@ -58,13 +62,16 @@ type SignedInReplay = {
  * How a run's replay of the published recipe ended:
  * - `signed_in`: the host checked the indicator and verified the login's identity;
  *   `alreadySignedIn` when the bound profile was signed in and no credential field was sent;
+ *   `handedOff` when a person signed in on a hand-off screen, with nothing typed;
  *   `cantTell` when a sign-in that may end on a page that can't tell ended on one (see
  *   `confirmCantTell`).
  * - `unsent`: nothing reached the site.
  * - `unclear`: something may have reached the site and the recipe's sign-in check failed.
  * `password_rejected` means the site took the password and showed its screen again, so the owner
  * may be asked for the login; `challenge_unsolved` means a screen never showed behind a challenge
- * the host could not clear, whose vendor `challenge` names.
+ * the host could not clear, whose vendor `challenge` names; `sign_in_choice_not_allowed` means a
+ * recorded screen that names a `choice` showed and the run's caller did not allow it, so the
+ * replay stopped before its submit, and `choice` names it.
  */
 export type AutofillReplayOutcome<V extends string = string> =
   | (SignedInReplay & { readonly alreadySignedIn: true })
@@ -72,19 +79,26 @@ export type AutofillReplayOutcome<V extends string = string> =
       readonly alreadySignedIn: false;
       /** It submitted the login's identifier and its password or code, or passed an approval. */
       readonly loginProved: boolean;
+      /** A person signed in on the recipe's hand-off screen, and the marker shows. */
+      readonly handedOff?: true;
     })
   | {
       readonly outcome: "unsent";
       readonly reason: string;
       readonly rejectedFields?: readonly RejectedMarker["slot"][];
       readonly challenge?: V;
+      readonly choice?: SignInChoice;
     }
   | {
       readonly outcome: "unclear";
       readonly reason: string;
       readonly rejectedFields?: readonly RejectedMarker["slot"][];
       readonly challenge?: V;
+      readonly choice?: SignInChoice;
     };
+
+/** Why a code screen takes another code: the site refused the last one, or its screen came back. */
+export type CodeRetry = "rejected";
 
 /** Private existing-attempt state survives browser and credential replay rebuilds. */
 export interface AutofillRetryState {
@@ -110,6 +124,11 @@ export interface AutofillReplayTiming {
    * between its marker checks (1 s when absent).
    */
   readonly codeLookMs?: number;
+  /**
+   * How long a hand-off screen's full check waits for a marker drawn late, on a page that settled
+   * without one (`markerSettle` when absent).
+   */
+  readonly markerSettle?: MarkerSettle;
 }
 /** How long a replay waits for a recorded screen's fields before it gives up: sign-in pages are often slow. */
 const recordedScreenWaitMs = 30_000;
@@ -134,8 +153,15 @@ export const methodLabels: Record<SignInMethodChoice, string> = {
   recovery_code: "Recovery code",
 };
 
-/** A recorded method choice's option. */
-export type SignInMethodOption = NonNullable<AutofillRecipeStep["methods"]>[number];
+/** A recorded method choice's two-factor option, which a run picks again; never a way in. */
+export type SignInMethodOption = NonNullable<AutofillRecipeStep["methods"]>[number] & {
+  readonly method: SignInMethodChoice;
+};
+const isTwoFactorMethod = Schema.is(SignInMethodChoice);
+/** Whether a recorded method choice's option is a two-factor method rather than a way in. */
+export const isTwoFactorOption = (
+  option: NonNullable<AutofillRecipeStep["methods"]>[number],
+): option is SignInMethodOption => isTwoFactorMethod(option.method);
 
 /**
  * What a host adds to a replay from what it keeps besides the login's record, each optional: the
@@ -147,8 +173,39 @@ export type SignInMethodOption = NonNullable<AutofillRecipeStep["methods"]>[numb
  *   given back;
  * - `identifierConflict`: whether the host refuses the identifiers a step would type;
  * - `refuseShownAnswer`: after a failed check, a saved answer whose question shows again;
- * - `resubmit`: the challenge look at a screen's deadline, which may send the last screen again.
+ * - `resubmit`: the challenge look at a screen that has not shown, once the page settled without
+ *   it and at its deadline, which may send the last screen again after a clear;
+ * - `allowedChoices`: the recorded screens' choices this run's caller allowed, whose submits the
+ *   replay presses. None when absent, so the replay stops before any screen that names a choice;
+ * - `siteAnswer`: what the site's own answer to the credential screen the replay submitted last
+ *   says, as the host reads it, for a replay whose submitted screen came back (`SiteAnswer`): read
+ *   right after a submit that sent the password while a recorded screen remains after it, and when
+ *   the replay would end on that screen. The first read may come before the site answered, and a
+ *   read with no answer is read again later, so a host never keeps an empty answer for the submit.
+ *   None when absent, so that replay goes on, or ends there, as the screens decide. A replay of a
+ *   site sign-in's states also reads it once at each step wait its code state stayed through with
+ *   no code marker after its code went in, before it asks for another code, given the page's
+ *   visible texts, normalized, that it did not show as the state showed (`page`), for `locked`:
+ *   a modal dialog's first, and text under aria-hidden or inert last.
+ * - `landingEnds`: for a replay of a site sign-in's states, whether the page as it is now says
+ *   how the sign-in ended, on a page it would end on as an unknown state at the step wait, of text
+ *   alone or of boxes no known state holds or grows into, not blank, once that page held still and
+ *   the host's early challenge look found none there: true ends the step wait there, its last look
+ *   and checks run at once. Asked once for each such page, never by a host with no challenge look
+ *   or page state, where a known state sits in a pop-up, or after a look cleared a challenge. A
+ *   read that fails answers false. Absent, or false, the page gets the whole step wait.
  */
+/**
+ * What a site's own answer to a submitted credential screen that came back says, as a host reads
+ * it: `link`, that it emailed a sign-in link the owner opens, and the replay then asks the owner to
+ * paste it, opens it in its own browser and goes on; `refused`, that it refused the login, as a
+ * wrong password or a locked account, and the replay then ends right after the password's submit as
+ * the returned screen does (`credential_screen_returned`), for the host's own verdict on it;
+ * `locked`, given for a code that went in and didn't sign in, that the site says the account is
+ * locked, and a replay of the states then ends at once (`account_locked`), with no code asked again.
+ */
+export type SiteAnswer = "link" | "refused" | "locked";
+
 export interface HostedSignIn<
   E extends YieldableError,
   V extends string = string,
@@ -162,9 +219,7 @@ export interface HostedSignIn<
       ) => L)
     | undefined;
   readonly method?:
-    | ((
-        methods: NonNullable<AutofillRecipeStep["methods"]>,
-      ) => Effect.Effect<SignInMethodOption | undefined, E>)
+    | ((methods: readonly SignInMethodOption[]) => Effect.Effect<SignInMethodOption | undefined, E>)
     | undefined;
   readonly settleRecoveryCodes?:
     | ((taken: readonly TakenRecoveryCode[], reached: boolean) => Effect.Effect<void>)
@@ -176,6 +231,9 @@ export interface HostedSignIn<
     | ((ran: readonly AutofillStep[]) => Effect.Effect<void, E>)
     | undefined;
   readonly resubmit?: ((session: ReplaySession<E, V, L>) => ClearThenResubmit<E, V>) | undefined;
+  readonly allowedChoices?: readonly SignInChoice[] | undefined;
+  readonly siteAnswer?: ((page?: readonly string[]) => Effect.Effect<SiteAnswer | undefined>) | undefined;
+  readonly landingEnds?: Effect.Effect<boolean> | undefined;
 }
 
 export interface AutofillReplayInput<
@@ -197,6 +255,12 @@ export interface AutofillReplayInput<
    * an approval, so the run reads its login only when it must.
    */
   readonly credentials: WebsiteCredentials | undefined;
+  /**
+   * The replay may hand the browser to a person on a recorded hand-off screen (`approval:
+   * "handoff"`), with one `browser_handoff` question through `ask`: for the replay a host runs
+   * after its check stopped there (`valuesNeeded`). Without it, a replay stops at that screen too.
+   */
+  readonly handOff?: boolean;
   /**
    * A session read just found the page signed out, and this value-free check is the sign-in that
    * follows it: its login entry never ends as one that can't tell (`entryCantTell`).
@@ -225,21 +289,38 @@ export interface AutofillReplayInput<
   /**
    * The marker wait after the screens ends at a code screen the recipe never recorded
    * (`unrecordedCodeShown`), looking for one between its marker checks: for a caller that hands
-   * over at such a screen. Every other replay never looks, and waits.
+   * over at such a screen. Every other replay looks so only once a recorded code screen never
+   * showed, and otherwise waits.
    */
   readonly endAtUnrecordedCode?: boolean;
   /** Set once a submit may have sent the login, for a caller whose replay failed part way. */
   readonly sent: { current: boolean };
   /** What the host adds from what it keeps besides the login's record; see `HostedSignIn`. */
   readonly hosted?: HostedSignIn<E, V, L> | undefined;
+  /**
+   * Hears each recorded screen the replay acts on, once its checks passed and just before its
+   * fill, press or approval question, so a host can read the page as that screen's state, as a
+   * build's recorded sign-in does; a method screen's method question comes before it. A screen is
+   * heard once each time the replay comes to it, and its fill may still refuse after. Not heard:
+   * an approval that finds the page signed in, a hand-off screen, a screen whose choice the caller
+   * did not allow, any screen of a value-free replay, and an emailed link's screen whose code box
+   * took a code or ended the replay. When nobody gives that code, the link's screen is heard after
+   * the code question, before the link's. It runs on the replay's error channel: its failure ends
+   * the replay with that error, and its time counts in the screen's wait, so a host that only
+   * records keeps it short and handles its own failures.
+   */
+  readonly onScreen?: ((recorded: SignInRecipeStep) => Effect.Effect<void, E>) | undefined;
 }
 
-/** Asks the caller one host-written question and returns its answer. */
+/**
+ * Asks the caller one host-written question and returns its answer. Each run of it is a request of
+ * its own, under a new id, so a question asked again is never taken for the one before.
+ */
 export const askOne = <E extends YieldableError>(
   input: Pick<AutofillReplayInput<E>, "ask" | "failures">,
   question: Question,
 ) =>
-  input.ask({ id: randomUUID(), source: "system", questions: [question] }).pipe(
+  Effect.suspend(() => input.ask({ id: randomUUID(), source: "system", questions: [question] })).pipe(
     Effect.mapError(input.failures.unanswered),
     Effect.map((answers) => answers[question.id]),
   );
@@ -269,7 +350,7 @@ export const settleFilled = <E extends YieldableError, V extends string, L exten
  */
 export const pickMethod = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
-  methods: NonNullable<AutofillRecipeStep["methods"]>,
+  methods: readonly SignInMethodOption[],
 ) =>
   Effect.gen(function* () {
     const hosted = yield* input.hosted?.method?.(methods) ?? Effect.succeed(undefined);
@@ -285,6 +366,7 @@ export const pickMethod = <E extends YieldableError, V extends string, L extends
         type: "choice",
         prompt: `How should ${input.site} confirm it's you?`,
         options,
+        signIn: { purpose: "choose_sign_in_method" },
       },
       ...(offered === undefined ? [] : [offered]),
     ];
@@ -333,6 +415,7 @@ export const stepDiagnostic = (step: AutofillStep, stepReport: AutofillStepRepor
     ? {
         statuses: stepReport.fields.map((field) => field.status).join(","),
         submit: stepReport.submit,
+        ...(stepReport.clicked === undefined ? {} : { clicked: stepReport.clicked }),
       }
     : { reason: stepReport.reason }),
   ...refusalEvidence(stepReport),
@@ -357,7 +440,7 @@ export const valuesFor = <E extends YieldableError, V extends string, L extends 
   values: ReturnType<typeof makeAutofillValues<E, L>>,
   chosen: SignInMethodChoice | undefined,
   step: AutofillStep,
-  codeAgain: "rejected" | undefined,
+  codeAgain: CodeRetry | undefined,
   fresh: Pick<
     AutofillLogin,
     "rejectedCodes" | "codeRequests" | "rejectedValues" | "correctionRequests"
@@ -410,9 +493,14 @@ export const shownAgain = <E>(
 
 /**
  * Whether a recorded screen's planned refill of `slot` holds now: the screen lists it (`planned`,
- * its recipe step's `refills`), it went out once at most so far, and the screen also asks for a
- * second factor this replay has not sent, as a site that wants the password entered again with a
- * one-time code does. A screen asking for it again any other way is a rejection.
+ * its recipe step's `refills`) and it went out once at most so far. A password's also needs the
+ * screen to ask for no second factor, as a site that asks for it on each of two screens does, or
+ * for one this replay has not sent, as a site that wants the password entered again with a
+ * one-time code does; a code's needs the screen's code boxes, as the host found them
+ * (`codeScreens.shown`), to be none of the code screen's that ran before (`codeScreens.earlier`,
+ * `takesAnotherCode`). A screen asking for either again any other way is a rejection; the replay
+ * ends the password screen just submitted coming back with no error marker as no verdict instead
+ * (`screenReturned`).
  */
 const plannedRefill = (
   step: AutofillStep,
@@ -420,25 +508,40 @@ const plannedRefill = (
   planned: readonly AutofillSecret[],
   maySent: ReadonlySet<AutofillSecret>,
   refilled: ReadonlySet<AutofillSecret>,
+  codeScreens: CodeScreens | undefined,
 ) =>
   planned.some((each) => each === slot) &&
   !refilled.has(slot) &&
-  step.fields.some(
-    (field) => isSecondFactor(field.slot) && isSecret(field.slot) && !maySent.has(field.slot),
-  );
+  (slot === "code"
+    ? codeScreens !== undefined && takesAnotherCode(codeScreens.shown, codeScreens.earlier)
+    : step.fields.every((field) => !isSecondFactor(field.slot)) ||
+      step.fields.some(
+        (field) => isSecondFactor(field.slot) && isSecret(field.slot) && !maySent.has(field.slot),
+      ));
+
+/**
+ * The screen a planned code refill would fill, as the host found it (`shown`, `namedFields`), and
+ * the code screen that ran before it, as the sign-in recorded it (`earlier`).
+ */
+export interface CodeScreens {
+  readonly shown: NamedFields;
+  readonly earlier: NamedFields | undefined;
+}
 
 /**
  * Whether a step would fill a secret that may have gone out already beyond what a retry of a
  * refused code, or the recorded screen's planned refill, allows: a password or code once more
  * each, so either goes out at most twice; a date of birth, ZIP or recovery code never again.
+ * A planned code refill needs `codeScreens`, and is refused without them.
  */
 export const refillRefused = (
   step: AutofillStep,
   maySent: ReadonlySet<AutofillSecret>,
   refilled: ReadonlySet<AutofillSecret>,
-  codeAgain: "rejected" | undefined,
+  codeAgain: CodeRetry | undefined,
   corrected: ReadonlySet<AutofillSlot>,
   planned: readonly AutofillSecret[] = [],
+  codeScreens?: CodeScreens,
 ) =>
   step.fields.some(
     (field) =>
@@ -446,10 +549,10 @@ export const refillRefused = (
       maySent.has(field.slot) &&
       !corrected.has(field.slot) &&
       !(
-        codeAgain === "rejected" &&
+        codeAgain !== undefined &&
         (field.slot === "code" || (provesLogin(field.slot) && !refilled.has(field.slot)))
       ) &&
-      !plannedRefill(step, field.slot, planned, maySent, refilled),
+      !plannedRefill(step, field.slot, planned, maySent, refilled, codeScreens),
   );
 
 /** Records each secret a step may have sent, and those it sent a second time. */

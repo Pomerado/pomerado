@@ -6,11 +6,12 @@ import {
   DeadlineExceeded,
   InvalidInput,
   inputIssues,
-  InvalidOutput,
+  invalidOutput,
+  type InvalidOutput,
   WriteConfirmationRefused,
 } from "./errors.js";
 import type { CaptureUnavailable, EventUnavailable } from "./errors.js";
-import type { operationErrors } from "./operation-failure.js";
+import { closestRefusal, type operationErrors } from "./operation-failure.js";
 import type { WebsiteAuthenticationFailed } from "./authentication.js";
 import type { ScriptQuestionDeclarations } from "./script-input.js";
 import type { KernelOperation, KernelOperationContext } from "./kernel-operation.js";
@@ -29,10 +30,41 @@ import { withListHost, type ListHost } from "./list-host.js";
  * execute call that sends it, an HTTP implementation `journal.enteringCommit(name)`. The host
  * treats a run as having sent nothing only when no mark was entered, and maintenance finishes
  * only the steps a failed run never reached.
+ *
+ * `commitsUnproven` names commit steps of `commits` after the last one the build's write session
+ * entered, which the session never reached, as when the caller's facts ran out before them, such
+ * as `["place-order"]` after a session that saved the address. Publication accepts them unentered
+ * only after a step the session entered, or, on a host that publishes on a read-back, from the
+ * first step when the session's read-back showed the request's end state already in place, and
+ * reports them as unproven until a run reaches them. A host may also accept, in a replacement of a
+ * published tool, an earlier step its session's input skipped. Runs ignore it.
+ *
+ * `settings` names commit steps of `commits` whose click only changes a choice on the way to a
+ * later commit, such as a tip or a delivery slot saved at checkout, and cannot place, buy, book,
+ * send or charge anything by itself. At least one step is not one. A setting after the last step
+ * that is not one only puts back what earlier settings changed, such as a cart line the run added,
+ * and a finished write skips it. A run that entered only these steps changed only those choices,
+ * so its refusal or its own failure settles as not applied, naming them (`settingsOnlyWrite`). A
+ * host or tool from before it treats every step as a commit.
+ *
+ * `optional` names commit steps of `commits` that only some runs reach, such as a notice the site
+ * shows for some inputs. When the last step of `commits` that is not a setting is one of them, a
+ * run whose confirmation came after any earlier step finished its write, whichever later steps it
+ * never entered (`confirmedBeforeLastStep`).
+ *
+ * `payment: "optional"` declares a write that charges or holds a card only on some runs, such as a
+ * booking that takes a deposit at some venues, holds a card at others and asks for no card at
+ * most: its caller may leave the payment out, and a host that supports it stops a run without one
+ * before it fills a card or confirms a charge. A host or tool from before it asks a payment of
+ * every run of a write that charges.
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";
   readonly commits?: readonly string[];
+  readonly commitsUnproven?: readonly string[];
+  readonly settings?: readonly string[];
+  readonly optional?: readonly string[];
+  readonly payment?: "optional";
 }
 
 /**
@@ -41,6 +73,22 @@ export interface WriteDeclaration {
  */
 export const commitMarkPattern = /^[A-Za-z][A-Za-z0-9_-]*$/;
 export const commitMarkMaxLength = 48;
+
+/**
+ * A purchase's output once the site confirmed its order but the order's receipt, such as its number
+ * or total, could not be read. A tool declares `OrderPlacedReceiptUnreadable` as a branch of its
+ * output's top-level union and returns `orderPlacedReceiptUnreadable` after `verified()`, so its
+ * caller knows the order went through and never places it again. Keep both values unchanged: every
+ * published schema that declares the branch holds them, and a host may match them exactly.
+ */
+export const orderPlacedReceiptUnreadable = {
+  status: "order_placed_receipt_unreadable",
+  message: "The order went through, but its receipt couldn't be read. Don't place it again.",
+} as const;
+export const OrderPlacedReceiptUnreadable = Schema.Struct({
+  status: Schema.Literal(orderPlacedReceiptUnreadable.status),
+  message: Schema.Literal(orderPlacedReceiptUnreadable.message),
+});
 
 export interface Operation<Input, EncodedInput, Output, EncodedOutput, Error, Services> {
   readonly name: string;
@@ -196,9 +244,11 @@ export const executeOperation = <Input, EncodedInput, Output, EncodedOutput, Err
   Effect.gen(function* () {
     const context = yield* ExecutionContext;
     // Declared first, so every exit reports which commit steps were never reached.
-    const declared: unknown = operation.write?.commits;
+    const names = (declared: unknown) =>
+      Array.isArray(declared) ? declared.filter((name) => typeof name === "string") : [];
     yield* context.journal.declareCommits(
-      Array.isArray(declared) ? declared.filter((name) => typeof name === "string") : [],
+      names(operation.write?.commits),
+      names(operation.write?.settings),
     );
     // Every rejected path, not only the first, so one correction can fix them all.
     const input = yield* Schema.decodeUnknown(operation.input, { errors: "all" })(rawInput).pipe(
@@ -241,12 +291,12 @@ export const executeOperation = <Input, EncodedInput, Output, EncodedOutput, Err
             ? Option.some(Effect.fail(cause.defect))
             : Option.none(),
         ),
+        Effect.tapError((error) => Effect.sync(() => closestRefusal(error, runInput))),
         Effect.provideService(ExecutionContext, { ...context, journal }),
       );
-      const validated = yield* Schema.validate(operation.output)(output).pipe(
-        Effect.mapError(
-          (error) => new InvalidOutput({ operation: operation.name, cause: error, output }),
-        ),
+      // Every mismatch, not only the first, so one correction can fix them all.
+      const validated = yield* Schema.validate(operation.output, { errors: "all" })(output).pipe(
+        Effect.mapError((error) => invalidOutput(operation.name, operation.output, output, error)),
       );
       yield* context.events.emit("operation.output_validated", { operation: operation.name });
       return validated;

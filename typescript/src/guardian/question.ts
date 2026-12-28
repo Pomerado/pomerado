@@ -10,17 +10,150 @@ import {
   type ValidAnswers,
 } from "../runtime/input-request.js";
 
+/**
+ * The rule that decided a question review, as Guardian names it: finite codes only, never the
+ * question's words, so a host may record it beside the outcome.
+ * - `allow_business`: `ambiguous_request`, `owner_information`, `changes_output`,
+ *   `unavailable_value`, `navigation_help`, `sign_in`, `owner_confirmation`, `finding_choice`,
+ *   `read_or_write` or `blocked_report`.
+ * - `reword` with a question still needed in other words: `unclear` or `misdescribed`.
+ * - `reword` with no question needed (`questionNotNeededLabels`): `readable`, `repeat`,
+ *   `optional_field`, `already_authorized`, `host_internal` or `unsafe`.
+ * - `authentication`: `login`.
+ * - `other` when none fits, or for a code this list does not hold.
+ */
+export const questionReviewLabels = [
+  "ambiguous_request",
+  "owner_information",
+  "changes_output",
+  "unavailable_value",
+  "navigation_help",
+  "sign_in",
+  "owner_confirmation",
+  "finding_choice",
+  "read_or_write",
+  "blocked_report",
+  "unclear",
+  "misdescribed",
+  "readable",
+  "repeat",
+  "optional_field",
+  "already_authorized",
+  "host_internal",
+  "unsafe",
+  "login",
+  "other",
+] as const;
+export type QuestionReviewLabel = (typeof questionReviewLabels)[number];
+
+/**
+ * The reword labels that say no question is needed: the minter goes on without asking. On a request
+ * of more than one question, the rationale says which to keep.
+ */
+export const questionNotNeededLabels: readonly QuestionReviewLabel[] = [
+  "readable",
+  "repeat",
+  "optional_field",
+  "already_authorized",
+  "host_internal",
+  "unsafe",
+];
+
+/**
+ * The allow labels of a question that asks no one's consent to act: it only decides how the tool
+ * works or what it reads. Any other label, or none, may ask for consent.
+ */
+export const noConsentQuestionLabels: readonly QuestionReviewLabel[] = [
+  "ambiguous_request",
+  "changes_output",
+  "navigation_help",
+  "finding_choice",
+];
+
+const isQuestionReviewLabel = (value: string): value is QuestionReviewLabel =>
+  (questionReviewLabels as readonly string[]).includes(value);
+
+/** A label as Guardian wrote it; a code the list does not hold decodes as `other`. */
+const QuestionReviewLabelFromString = Schema.transform(
+  Schema.String,
+  Schema.Literal(...questionReviewLabels),
+  {
+    strict: true,
+    decode: (value) => (isQuestionReviewLabel(value) ? value : "other"),
+    encode: (value) => value,
+  },
+);
+
+/**
+ * The answer a script's question reworded as a repeat gets from the owner's earlier answer: a
+ * choice's option by the label the review saw, or a confirm's yes or no.
+ */
+export const RepeatAnswer = Schema.Struct({
+  question: Schema.String,
+  option: Schema.NullOr(Schema.String),
+  confirmed: Schema.NullOr(Schema.Boolean),
+});
+export type RepeatAnswer = typeof RepeatAnswer.Type;
+
 export const QuestionDecision = Schema.Struct({
   outcome: Schema.Literal("allow_business", "authentication", "reword"),
   rationale: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(1000)),
+  /** The rule that decided it; absent from an older reviewer. */
+  label: Schema.optional(QuestionReviewLabelFromString),
+  /**
+   * On a script's question reworded as a repeat, the answer the owner's earlier answer gives each
+   * of its questions, and the ids of those answered questions (`repeatedScriptAnswers`).
+   */
+  answers: Schema.optional(Schema.Array(RepeatAnswer).pipe(Schema.maxItems(8))),
+  answeredBy: Schema.optional(Schema.Array(Schema.String).pipe(Schema.maxItems(16))),
 });
 export type QuestionDecision = typeof QuestionDecision.Type;
+
+/**
+ * The publication finding a question is about (`AgentRequest.finding`), as the host recorded it
+ * from Guardian's latest denial: its id, category, file as the minter's workspace names it, and
+ * explanation, screened like the minter's copy.
+ */
+export interface QuestionFinding {
+  readonly id: string;
+  readonly category: string;
+  readonly file: string;
+  readonly explanation: string;
+}
+
+/**
+ * One change the host refused until the caller confirms it, as the minter proposed it in
+ * `mint_update`: a site, login or effect change by its new origin or value, a maintenance example
+ * input by the names of the fields it sets, never their values, and a change to a published tool's
+ * contract by its setting alone.
+ */
+export type HostConfirmationChange =
+  | { readonly setting: "site"; readonly origin: string }
+  | {
+      readonly setting: "login";
+      readonly change: "sign_in" | "different_login" | "signed_out";
+    }
+  | { readonly setting: "effect"; readonly effect: "write" }
+  | { readonly setting: "input"; readonly fields: readonly string[] }
+  | { readonly setting: "contract" };
+
+/**
+ * The host's record that it refused a `mint_update` changing the site, the login or the effect, or
+ * in maintenance an example input or the published contract (`confirmation_required`), until the
+ * caller confirms it. The host takes no address, value or wording in the request as that
+ * confirmation.
+ */
+export interface HostConfirmation {
+  readonly changes: readonly HostConfirmationChange[];
+}
 
 /** One offered option as the caller sees it: the full label, and the masked one the API shows. */
 interface ReviewedOption {
   readonly label: string;
   readonly accountSpecific?: true;
   readonly maskedLabel?: string;
+  /** The asker recommends this option, which the caller sees. */
+  readonly recommended?: true;
 }
 
 /**
@@ -40,7 +173,13 @@ interface ReviewedQuestion {
   readonly maxSelections?: number;
   readonly followUp?: { readonly prompt: string; readonly defaultText?: string };
   readonly secretKind?: SecretKind;
+  /** What a text question's answer is, when its asker says (`TextQuestion`). */
+  readonly textKind?: "tax_id";
   readonly fields?: "username_password" | "password";
+  /** A text question's recommended answer, which the caller sees. */
+  readonly recommended?: string;
+  /** A browser hand-off's operation inputs the host may show beside the browser, by name. */
+  readonly show_inputs?: readonly string[];
 }
 
 /** One proposed input request, reviewed as a whole. Its questions are shown together. */
@@ -72,23 +211,50 @@ export interface PendingQuestion {
   readonly scriptAsk?: true;
   /**
    * Host fact: the build's effect, once decided, so the review knows a write build does the task
-   * once, for real, before it publishes. Its allowedEffects stays empty on purpose.
+   * once, for real, before it publishes. Its allowedEffects authorizes nothing.
    */
   readonly buildEffect?: "read" | "write";
+  /**
+   * Host fact: the agent's confirm questions that ask the owner to confirm a step an execution
+   * review held for that confirmation (`refusalGround` `owner_confirmation`), each with the id of
+   * that review. Guardian binds the owner's yes to exactly that step.
+   */
+  readonly confirms?: readonly ConfirmedStepQuestion[];
+  /**
+   * Host evidence: the finding of the build's latest publication denial the question is about,
+   * so the review can allow a question asking the owner to choose between the fixes it permits.
+   */
+  readonly finding?: QuestionFinding;
+  /**
+   * Host fact: the change the host refused until the caller confirms it (`HostConfirmation`), so
+   * the review can tell a question the host needs from one trusted intent settles.
+   */
+  readonly hostConfirmation?: HostConfirmation;
+  /** Host fact: the host sent this build's blocked report back to ask its owner. */
+  readonly hostRequested?: true;
+}
+
+/** A confirm question that asks the owner to confirm the step execution review `reviewId` held. */
+export interface ConfirmedStepQuestion {
+  readonly questionId: string;
+  readonly reviewId: string;
 }
 
 const reviewedOption = <E>(
   option: InputOption,
   screen: (text: string) => Effect.Effect<string, E>,
+  recommended: boolean,
 ): Effect.Effect<ReviewedOption, E> =>
   Effect.gen(function* () {
     const label = yield* screen(option.label);
-    if (option.accountSpecific !== true) return { label };
+    const mark = recommended ? { recommended: true as const } : {};
+    if (option.accountSpecific !== true) return { label, ...mark };
     const masked = option.maskedLabel === undefined ? undefined : yield* screen(option.maskedLabel);
     return {
       label,
       accountSpecific: true,
       ...(masked === undefined ? {} : { maskedLabel: masked }),
+      ...mark,
     };
   });
 
@@ -106,6 +272,10 @@ export const questionForReview = <E>(
     readonly decisionLedger?: DecisionLedger;
     readonly scriptAsk?: true;
     readonly buildEffect?: "read" | "write";
+    readonly confirms?: readonly ConfirmedStepQuestion[];
+    readonly finding?: QuestionFinding;
+    readonly hostConfirmation?: HostConfirmation;
+    readonly hostRequested?: true;
   },
   screen: (text: string) => Effect.Effect<string, E>,
 ): Effect.Effect<PendingQuestion, E> =>
@@ -119,7 +289,7 @@ export const questionForReview = <E>(
             return {
               ...base,
               options: yield* Effect.forEach(question.options, (option) =>
-                reviewedOption(option, screen),
+                reviewedOption(option, screen, question.recommended === option.id),
               ),
             };
           case "multi_choice":
@@ -127,7 +297,7 @@ export const questionForReview = <E>(
             return {
               ...base,
               options: yield* Effect.forEach(question.options, (option) =>
-                reviewedOption(option, screen),
+                reviewedOption(option, screen, question.recommended?.includes(option.id) === true),
               ),
               minSelections: question.minSelections,
               maxSelections: question.maxSelections,
@@ -151,6 +321,17 @@ export const questionForReview = <E>(
           case "credential":
             return { ...base, fields: question.fields };
           case "text":
+            return {
+              ...base,
+              ...(question.textKind === undefined ? {} : { textKind: question.textKind }),
+              ...(question.recommended === undefined
+                ? {}
+                : { recommended: yield* screen(question.recommended) }),
+            };
+          // Input names are the contract's identifiers, never caller text: nothing to screen.
+          case "browser_handoff":
+            return { ...base, show_inputs: question.show_inputs };
+          case "file":
             return base;
         }
       }),
@@ -169,6 +350,28 @@ export const questionForReview = <E>(
       ...(facts.decisionLedger === undefined ? {} : { decisionLedger: facts.decisionLedger }),
       ...(facts.scriptAsk === true ? { scriptAsk: true as const } : {}),
       ...(facts.buildEffect === undefined ? {} : { buildEffect: facts.buildEffect }),
+      // Question ids and review ids are the host's keys, never caller text: nothing to screen.
+      ...(facts.confirms === undefined || facts.confirms.length === 0
+        ? {}
+        : {
+            confirms: facts.confirms.map(({ questionId, reviewId }) => ({ questionId, reviewId })),
+          }),
+      // Written by the harness from the finding it screened for the minter.
+      ...(facts.finding === undefined
+        ? {}
+        : {
+            finding: {
+              id: facts.finding.id,
+              category: facts.finding.category,
+              file: facts.finding.file,
+              explanation: facts.finding.explanation,
+            },
+          }),
+      // Settings, origins and fixed values the harness decoded from the update: nothing to screen.
+      ...(facts.hostConfirmation === undefined
+        ? {}
+        : { hostConfirmation: facts.hostConfirmation }),
+      ...(facts.hostRequested === true ? { hostRequested: true as const } : {}),
     };
   });
 
@@ -201,8 +404,8 @@ export type AnsweredQuestion = typeof AnsweredQuestion.Type;
 /**
  * The answers to one request as Guardian sees them, each under its question's id, screening every
  * string through `screen`; an id is the request's own key, never caller text. Protected answers
- * (`isProtectedQuestion`: secrets and logins) never appear, not even their prompts. Every other
- * answer does, a confirm beside a notice included.
+ * (`isProtectedQuestion`: secrets, logins and browser hand-offs) never appear, not even their
+ * prompts. Every other answer does, a confirm beside a notice included.
  */
 export const answersForReview = <E>(
   request: Pick<InputRequest, "notice" | "questions">,
@@ -231,8 +434,9 @@ export const answersForReview = <E>(
               : {};
         const other = "other" in beside ? beside.other : undefined;
         const note = "note" in beside ? beside.note : undefined;
+        // A file answer is the host's handle, never the caller's reference (`answeredFile`).
         const answer: AnsweredQuestion["answer"] | undefined =
-          given.type === "text"
+          given.type === "text" || given.type === "file"
             ? yield* screen(given.value)
             : given.type === "choice"
               ? yield* typeof given.value === "string"

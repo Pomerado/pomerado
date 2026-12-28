@@ -41,6 +41,14 @@ export const guardianReviewInput = (
       ...(turn.sources?.unchangedSources === undefined
         ? {}
         : { unchangedSources: turn.sources.unchangedSources }),
+      // A diff is the agent's own source text, so it is marked untrusted as a read_source chunk is.
+      ...(turn.sources?.changedSources === undefined
+        ? {}
+        : {
+            changedSources: turn.sources.changedSources.map(({ path, diff }) =>
+              diff === undefined ? { path } : { kind: "untrusted_source_diff", path, diff },
+            ),
+          }),
     },
     // The intent is in the build's own instructions (trusted_request), the same for every review.
     trusted_authority: {
@@ -71,16 +79,34 @@ export const guardianReviewInput = (
           ...(note === undefined ? {} : { note }),
         })),
       ),
+      unansweredQuestions: absentWhenEmpty(turn.pending.unansweredQuestions ?? []),
       ownerNamedOrigins: absentWhenEmpty(ownerNamedOrigins(turn.pending)),
       taskUpdates: absentWhenEmpty(turn.pending.taskUpdates ?? []),
+      // Guardian's own finding that the owner confirmed exactly this step.
+      ...(turn.sources?.ownerConfirmedStep === undefined
+        ? {}
+        : { ownerConfirmedStep: turn.sources.ownerConfirmedStep }),
       // The exact frame origins a host card-fill step may type a card answer into.
       ...(reviewKindOf(turn.pending) === "execution" ? { paymentFrameOrigins } : {}),
+      // The exact checkout origins off the site the owner approved for a card-fill step.
+      ...(reviewKindOf(turn.pending) === "execution"
+        ? { checkoutOrigins: absentWhenEmpty(turn.pending.checkoutOrigins ?? []) }
+        : {}),
+      // The most a card-fill step that names slots may pay, when the host has one.
+      ...(reviewKindOf(turn.pending) === "execution" && turn.pending.paymentLimit !== undefined
+        ? { paymentLimit: turn.pending.paymentLimit }
+        : {}),
     },
     ...extra,
     // A later publication round: the prior round's decision and what changed since it.
     ...(turn.sources?.publicationDelta === undefined
       ? {}
       : { publication_delta: turn.sources.publicationDelta }),
+    // The minter's answers to that round's findings: untrusted call data, which this round rules on.
+    ...(turn.sources?.publicationDelta === undefined ||
+    (turn.pending.findingResponses?.length ?? 0) === 0
+      ? {}
+      : { untrusted_finding_responses: turn.pending.findingResponses }),
     ...(turn.pending.questionCandidate === undefined
       ? {}
       : {
@@ -105,6 +131,20 @@ export const guardianReviewInput = (
             ...(turn.pending.questionCandidate.buildEffect === undefined
               ? {}
               : { buildEffect: turn.pending.questionCandidate.buildEffect }),
+            ...(turn.pending.questionCandidate.finding === undefined
+              ? {}
+              : { finding: turn.pending.questionCandidate.finding }),
+            // The change the host refused until the caller confirms it.
+            ...(turn.pending.questionCandidate.hostConfirmation === undefined
+              ? {}
+              : { hostConfirmation: turn.pending.questionCandidate.hostConfirmation }),
+            ...(turn.pending.questionCandidate.hostRequested === true
+              ? { hostRequested: true }
+              : {}),
+            // The confirm questions that ask the owner to confirm a step a review held.
+            ...(turn.sources?.heldStepQuestions === undefined
+              ? {}
+              : { confirmsHeldSteps: turn.sources.heldStepQuestions }),
           },
         }),
     ...(turn.pending.updateCandidate === undefined

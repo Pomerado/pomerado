@@ -246,7 +246,8 @@ export const maskGitHubMergeNumber = (commit: Commit, isPullRequestMerge: PullRe
 
 /**
  * Asks GitHub's API, through `gh`, whether the commit is the merge commit of this repository's
- * merged pull request `number`. Only GitHub sets a pull request's merge commit. The query prints
+ * merged pull request `number`. Only GitHub sets a pull request's merge commit. It reads the pull
+ * request itself, since GitHub's list of a commit's pull requests can miss a merge. The query prints
  * true or false, and anything else, such as no output at all, stops the scan instead of passing.
  */
 const githubPullRequestCheck: PullRequestCheck = (sha, number) => {
@@ -259,8 +260,8 @@ const githubPullRequestCheck: PullRequestCheck = (sha, number) => {
   const matches =
     `.number == ${number} and .merged_at != null and .merge_commit_sha == ${JSON.stringify(sha)} ` +
     `and .base.repo.full_name == ${JSON.stringify(repository)}`;
-  const filter = `if type == "array" then any(.[]; ${matches}) else "not a list" end`;
-  const answer = execFileSync("gh", ["api", `repos/${repository}/commits/${sha}/pulls`, "--jq", filter], {
+  const filter = `if type == "object" then ${matches} else "not a pull request" end`;
+  const answer = execFileSync("gh", ["api", `repos/${repository}/pulls/${number}`, "--jq", filter], {
     encoding: "utf8",
   }).trim();
   if (answer === "true") return true;

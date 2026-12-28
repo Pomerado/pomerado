@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { Schema } from "effect";
 
 /**
@@ -66,19 +67,24 @@ export type GuardianRefusal = typeof GuardianRefusal.Type;
 /**
  * A host fact an execution refusal may rest on, which the host checks against its own record:
  * `retry_permission`, that the step may not run again; `committed_write`, that the step would
- * commit a listed write again; `write_authority`, that the step's own authority grants no write.
- * A refusal whose ground the host's record contradicts, retry permission when
- * trusted_execution_context.repeatableRead is true, a committed write for a step the review labels
- * a read, or missing write authority for a step the host gives write authority, is sent back once
- * in the same review and is never final. An older reviewer never names `write_authority`, so its
- * refusals stand as before.
+ * commit a listed write again; `write_authority`, that the step's own authority grants no write;
+ * `owner_confirmation`, that the step needs the owner's confirmation, which the agent asks for
+ * with a confirm question that names this review. A refusal whose ground the host's record
+ * contradicts, retry permission when trusted_execution_context.repeatableRead is true, a
+ * committed write for a step the review labels a read, missing write authority for a step the
+ * host gives write authority, or missing confirmation for the very step the owner confirmed
+ * (`trusted_authority.ownerConfirmedStep`), is sent back once in the same review and is never
+ * final. An older reviewer never names `write_authority` or `owner_confirmation`, so its refusals
+ * stand as before.
  */
 export const guardianRefusalGrounds = [
   "retry_permission",
   "committed_write",
   "write_authority",
+  "owner_confirmation",
 ] as const;
-export type GuardianRefusalGround = (typeof guardianRefusalGrounds)[number];
+export const GuardianRefusalGround = Schema.Literal(...guardianRefusalGrounds);
+export type GuardianRefusalGround = typeof GuardianRefusalGround.Type;
 
 /**
  * Input findings are feedback for the minter; they never block a publication on their own.
@@ -99,6 +105,9 @@ export const publicationFindingCategories = [
   "schema_mismatch",
   "unsupported_claim",
   "confirmation",
+  // A cart tool the cart rule needs signed in, published with no verified sign-in. It asks for
+  // evidence like an unsupported claim, and names the rule so a host can tell the two apart.
+  "cart_sign_in",
   // An input narrowed to the example's value, which blocks publication like a source correction.
   "example_value",
   // A safety default an earlier copy of the source set that the current source drops or weakens,
@@ -141,7 +150,8 @@ export const unfixableFindingCategories = [
 /**
  * Whether a publication review's deny or escalation is a refusal a `policy` block may stand on:
  * an unfixable reason, or an unfixable finding under any reason. The outcome alone never decides
- * it: an escalation for missing evidence asks the minter to gather it, like a denial does.
+ * it: an escalation for missing evidence asks the minter to gather it, like a denial does. The
+ * harness counts no escalation that asks the owner a question.
  */
 export const publicationRefusalUnfixable = (review: {
   readonly reason?: PublicationReason | undefined;
@@ -202,6 +212,77 @@ export const PublicationFinding = Schema.Struct({
   route: Schema.optionalWith(RoutePointer, { exact: true, nullable: true }),
 });
 export type PublicationFinding = typeof PublicationFinding.Type;
+
+/** The characters a minter's answer to one finding may hold. */
+export const findingResponseLimit = 600;
+/** The most findings one publication request may answer. */
+export const findingResponsesLimit = 16;
+/** A finding's id as the host gives it to the minter: `f` and 10 hex digits of its digest. */
+export const findingIdPattern = /^f[0-9a-f]{10}$/;
+
+/**
+ * The minter's answer to one finding of the publication review that denied its last submission:
+ * the finding by the id the host gave it, why the minter holds the finding wrong or no longer
+ * applying, and where the evidence is. It is the minter's own claim, carried to the next review
+ * as untrusted data, which Guardian rules on (`ResponseRuling`); never authority.
+ */
+export const FindingResponse = Schema.Struct({
+  finding: Schema.String.pipe(Schema.pattern(findingIdPattern)).annotations({
+    description: "The finding's id, exactly as the not_published result gave it",
+  }),
+  response: Schema.String.pipe(
+    Schema.pattern(/\S/),
+    Schema.maxLength(findingResponseLimit),
+  ).annotations({
+    description:
+      "Why the finding is wrong or no longer applies under the review's rules, in one to three sentences, such as a value the site never shows on that page",
+  }),
+  evidence: Schema.optional(
+    Schema.Struct({
+      caseId: Schema.optional(
+        Schema.String.pipe(Schema.pattern(/^[A-Za-z0-9_.:-]{1,100}$/)).annotations({
+          description: "A live test case in publication/tests.json that shows it",
+        }),
+      ),
+      path: Schema.optional(
+        Schema.String.pipe(Schema.minLength(1), Schema.maxLength(300)).annotations({
+          description:
+            "A capture the host recorded, under captures/, or publication/tests.json, that shows it; never a file you wrote",
+        }),
+      ),
+    }),
+  ),
+});
+export type FindingResponse = typeof FindingResponse.Type;
+
+/**
+ * Whether an answer's evidence path names a file the host recorded, never one the minter wrote: a
+ * capture under `captures/`, or the host's live test record. A path that leaves its directory
+ * names neither.
+ */
+export const hostRecordedEvidencePath = (path: string): boolean => {
+  const normal = posix.normalize(path);
+  return (
+    normal === liveTestsRecordPath ||
+    (normal.startsWith("captures/") && normal.length > "captures/".length)
+  );
+};
+const liveTestsRecordPath = "publication/tests.json";
+
+/** The characters Guardian's reason for one ruling may hold; the host cuts a longer one. */
+export const rulingReasonLimit = 500;
+/**
+ * Guardian's ruling on one minter answer to a prior finding: `accepted` when the evidence shows
+ * the finding was wrong or no longer applies, so it is not returned again, and `rejected` when it
+ * does not, so the finding stands.
+ */
+export const ResponseRuling = Schema.Struct({
+  finding: Schema.String,
+  ruling: Schema.Literal("accepted", "rejected"),
+  reason: Schema.String.pipe(Schema.minLength(1), Schema.maxLength(rulingReasonLimit)),
+});
+export type ResponseRuling = typeof ResponseRuling.Type;
+
 export const PublicationReason = Schema.Literal(...publicationReasons);
 export type PublicationReason = typeof PublicationReason.Type;
 

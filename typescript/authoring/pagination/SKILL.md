@@ -6,10 +6,14 @@ description: Read before settling the schema of any tool that returns a list: pa
 # Return a page and a way to the next
 
 Any tool that returns a list the site can run past one page, such as search results, orders,
-statements, messages or reviews, returns one page per call and a cursor for the next. A caller
-that wants more calls again with the same inputs and that cursor. No browser stays open between
-calls: each call is a fresh run that rebuilds its position from the cursor alone, signed in or
-not.
+statements, messages or reviews, returns one page per call and a cursor for the next, even when
+the request asks for the whole list in one result. A caller that wants more calls again with the
+same inputs and that cursor. No browser stays open between calls: each call is a fresh run that
+rebuilds its position from the cursor alone, signed in or not.
+
+The same holds for a list inside a larger answer, beside another list or within a record. The
+contract pages one list per tool, so return a second such list from a tool of its own, and never
+return the rows that show as the whole list.
 
 ## The contract
 
@@ -78,7 +82,10 @@ open segment without acting, and `next(segment, count)` moves to the next segmen
 gives them. For `api`, `open` opens the results page, then calls the endpoint inside the page with
 the position's `token`, or, for a position with only a `page`, fetches the responses up to that
 page; keep the visible mechanism as the fallback when the endpoint refuses or changes.
-`references/pagination.ts` writes these functions by hand.
+`references/pagination.ts` writes these functions by hand. Send the page size and the offset or
+cursor the site's own client sends, read from a captured request or the client's own code, and let
+`readList` trim to `limit`. Never set the site's page size to the caller's `limit`: many endpoints
+count slots they don't return as rows, so a page of `limit` slots can hold fewer rows or none.
 
 `readList` asks for exactly the rows the window needs, so the call's `limit` and the site's page
 size need not match. With `limit` 20 and 30 rows per site page, call one returns site page one's
@@ -123,13 +130,23 @@ When the site applied a context the caller did not set, such as a location it pi
 as the segment's `context`, so a different one sets `list_changed`. Never promise a snapshot the
 site does not keep.
 
+No case needs to show a changed list: a build can't make the site's list change, and the publication review counts list_changed and the other paging fields core adds as core's, so prefer leaving it out of `notTested` and asking no question about it.
+
 ## Stop
 
 `readList` returns as soon as it holds `limit` rows. Per call it reads at most 5 site pages or
 API responses, or 10 steps, within `remainingMs()`; when a bound stops it, it returns what it
 read with a position that continues; a call the run's time stopped before it read past its
 position hands back that same position, which a call with more time continues, and a second such
-call in a row ends the list with `no_progress`. `next_cursor` is null, with `has_more` true and
+call in a row ends the list with `no_progress`. A later call whose site shows no results and a
+total of 0 after earlier calls returned rows is never the list's end either: `readList` hands back
+that same position once, with a `reason` that says the search likely did not load; prefer returning
+that `reason` as the result's own, and calling a list complete only when `has_more` is false. An
+empty page is not evidence the site has none when the same answer says more exist: a results count
+above zero, a has-more flag that is true or a next offset past the one asked means the request
+asked wrongly. Read the whole answer, not a projection of it, and compare it with what the site's
+own page shows for the same input before reporting that the site lacks the data.
+`next_cursor` is null, with `has_more` true and
 `next_cursor_unavailable` saying why, past the deepest position a tool can rebuild without the
 site's link or token (10 site pages or 20 steps, `depth_cap`), when the site's link or token is
 too long for a cursor (`position_too_long`), or when a later call returned no rows and its next

@@ -13,6 +13,7 @@ import type {
   OutcomeAssessment,
   OutcomeReviewHost,
   OutcomeReviewSnapshot,
+  OutcomeReviewerModelOptions,
 } from "../../src/mint/outcome-review-contracts.js";
 import type { MintAgentSnapshot, MintRecoveryFactory } from "../../src/mint/recovery-contracts.js";
 import type { MintHarnessSnapshot } from "../../src/mint/contracts.js";
@@ -116,11 +117,15 @@ const scriptedReviewer = (
 };
 
 /** The outcome review a host supplies, recording what it saves and journals. */
-const reviewHost = (provider: ModelProvider, retryDelays?: OutcomeReviewHost["retryDelays"]) => {
+const reviewHost = (
+  provider: ModelProvider,
+  retryDelays?: OutcomeReviewHost["retryDelays"],
+  turnTimeout: OutcomeReviewerModelOptions["turnTimeout"] = "10 seconds",
+) => {
   const recorded: OutcomeAssessment[] = [];
   const saved: OutcomeReviewSnapshot[] = [];
   const host: OutcomeReviewHost = {
-    model: makeOpenAIOutcomeReviewer({ modelProvider: provider, turnTimeout: "10 seconds" }),
+    model: makeOpenAIOutcomeReviewer({ modelProvider: provider, turnTimeout }),
     save: (snapshot) =>
       Effect.sync(() => {
         saved.push(snapshot);
@@ -208,6 +213,41 @@ it("keeps a write whose result was lost unknown and never runs it again", async 
   expect(review.recorded).toMatchObject([{ outcome: "unknown" }]);
 });
 
+// A purchase whose reply was lost went first to the account's order history. The reviewer asks
+// for, and the refused repeat points at, the page the write landed on first, and the account only
+// when the page can't tell.
+it("points a lost write's read-back at the page it landed on before the account", async () => {
+  const reviewer = scriptedReviewer(() => respond(message("Nothing to settle yet.")));
+  const review = reviewHost(reviewer.provider);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        minter("execute", step("src/book.ts"), "first"),
+        minter("execute", step("src/book.ts"), "again"),
+      ][index] ?? respond(message("The booking's outcome is unknown.")),
+    {
+      reviewAndExecute: allowedStep(() => Effect.fail(new MintFailure({ code: "Unavailable" }))),
+      outcomeReview: review.host,
+    },
+    { effect: "write" },
+  );
+  await f.run();
+
+  const refusal = JSON.stringify(toolOutput(f.requests[2] as ModelRequest, "again"));
+  expect(refusal).toContain(
+    "Read back the page, or the account only when the page can't tell, in a step that changes nothing",
+  );
+  expect(refusal).not.toContain("Read back the account or page");
+  const observation = reviewer.requests[0]?.tools.find(
+    (tool) => tool.type === "function" && tool.name === "request_observation",
+  );
+  expect(observation).toMatchObject({
+    description: expect.stringContaining(
+      "Ask the minter for a readback that would settle one write: the page it landed on, or the account only when the page can't tell.",
+    ),
+  });
+});
+
 // Fails when a step the host reports as never sent is tracked as a lost write: its resubmission
 // is refused as a repeat, and the build ends with a write that may have applied.
 it("runs a write step again after the host reports the first submission was never sent", async () => {
@@ -275,6 +315,121 @@ it("runs a write step again after the host reports the first submission was neve
   expect(outcome).toMatchObject({ build: "published" });
 });
 
+type FailureFields = ConstructorParameters<typeof MintFailure>[0];
+/** A host check stopped the step at its first commit, before anything of it went out. */
+const stoppedAtCommit = {
+  code: "Unavailable",
+  failureDetail: { subCause: "autofill_step_failed", operation: "autofill.replay" },
+} satisfies FailureFields;
+/** The step's runner may have run: its result could not be read. */
+const resultUnread = {
+  code: "Unavailable",
+  execution: {
+    phase: "execute",
+    reason: "invalid_response",
+    dispatch: "unknown",
+    stage: "result_decode",
+    runnerResult: {
+      cause: "truncated",
+      resultBytes: 12,
+      exitCode: 0,
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      eventsBytes: 0,
+      eventsComplete: true,
+      missingChannels: [],
+    },
+  },
+} satisfies FailureFields;
+/** The step's runner finished, and its capture failed. */
+const captureFailed = {
+  code: "Unavailable",
+  runnerFailure: {
+    status: "failed",
+    effect: "possible",
+    errorCode: "unclassified",
+    captureGap: "capture_publication",
+  },
+} satisfies FailureFields;
+
+/**
+ * A repair, with no outcome review, whose write step `src/book.ts` fails at the host the first
+ * time with `failure` and is submitted again.
+ */
+const hostStoppedWrite = async (failure: FailureFields) => {
+  const runs: string[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        minter("execute", step("src/book.ts"), "first"),
+        minter("execute", step("src/book.ts"), "again"),
+      ][index] ?? respond(message("Stopped.")),
+    {
+      reviewAndExecute: allowedStep((entrypoint) =>
+        Effect.suspend(() => {
+          runs.push(entrypoint);
+          return runs.length === 1
+            ? Effect.fail(new MintFailure(failure))
+            : Effect.succeed({
+                executionId: "booked",
+                status: "completed" as const,
+                effect: "possible" as const,
+                resultRef: "booking_result",
+                observations: { page: "Table booked." },
+              });
+        }),
+      ),
+    },
+    { effect: "write", mode: "maintenance" },
+  );
+  const outcome = await f.run();
+  return {
+    runs,
+    first: toolOutput(f.requests[1] as ModelRequest, "first"),
+    again: toolOutput(f.requests[2] as ModelRequest, "again"),
+    writes: (outcome.writes ?? []).map(({ write }) => write),
+  };
+};
+
+// Fails when a host failure that says nothing of the step was sent, but carries no
+// `execution.dispatch`, is tracked as a lost write: with no outcome review, the repair can never
+// run the step again.
+it("runs a repair's write step again after a host failure that says nothing was sent", async () => {
+  const flagged = await hostStoppedWrite({ ...stoppedAtCommit, nothingSent: true });
+  const unflagged = await hostStoppedWrite(stoppedAtCommit);
+
+  // The minter hears the same failure either way.
+  expect(flagged.first).toMatchObject({ status: "tool_failed", code: "Unavailable" });
+  expect(flagged.first).toEqual(unflagged.first);
+  // With the flag, no lost write is tracked, and the step runs again.
+  expect(flagged.runs).toEqual(["src/book.ts", "src/book.ts"]);
+  expect(flagged.again).toMatchObject({ executionId: "booked", status: "completed" });
+  expect(flagged.writes.map((write) => write.executionId)).toEqual(["booked"]);
+  // Without it, the step is a write that may have reached the site, refused for the attempt.
+  expect(unflagged.runs).toEqual(["src/book.ts"]);
+  expect(unflagged.again).toMatchObject({ status: "unsupported" });
+  expect(JSON.stringify(unflagged.again)).toMatch(
+    /src\/book\.ts stays refused for the rest of this attempt/u,
+  );
+  expect(unflagged.writes).toEqual([
+    expect.objectContaining({ status: "result_lost", entrypoint: "src/book.ts" }),
+  ]);
+  // A failure that itself says the step may have run stays a tracked write despite the flag.
+  for (const ran of [resultUnread, captureFailed]) {
+    const contradicted = await hostStoppedWrite({ ...ran, nothingSent: true });
+    const plain = await hostStoppedWrite(ran);
+    expect(contradicted.first).toEqual(plain.first);
+    expect(contradicted.runs).toEqual(["src/book.ts"]);
+    expect(contradicted.again).toMatchObject({ status: "unsupported" });
+    expect(JSON.stringify(contradicted.again)).toMatch(
+      /src\/book\.ts stays refused for the rest of this attempt/u,
+    );
+    expect(contradicted.writes).toEqual([
+      expect.objectContaining({ status: "result_lost", entrypoint: "src/book.ts" }),
+    ]);
+  }
+});
+
 // Fails when a write's digest follows the host runtime's relative import out of the workspace:
 // the workspace refuses that path, so the digest was undefined and a copy of the step under
 // another name ran the write again.
@@ -309,7 +464,7 @@ it("tracks a write's source by content when it imports the host runtime, and ref
   for (const [path, text] of Object.entries({
     "src/book.mjs": sdkStep,
     "src/book-copy.mjs": sdkStep,
-    "src/book-changed.mjs": `${sdkStep}// Changed.\n`,
+    "src/book-changed.mjs": `${sdkStep}void "changed";\n`,
   }))
     await writeFile(join(root, path), text);
   const outcome = await f.run();
@@ -331,8 +486,14 @@ it("tracks a write's source by content when it imports the host runtime, and ref
   });
 });
 
-/** A build that runs the write step `src/book.ts` twice, with or without an outcome review. */
-const repeatedWrite = async (outcomeReview?: OutcomeReviewHost) => {
+/**
+ * A build that runs the write step `src/book.ts` twice, with or without an outcome review, and
+ * with the host's `repeatAllowed` when given.
+ */
+const repeatedWrite = async (
+  outcomeReview?: OutcomeReviewHost,
+  repeatAllowed?: MintDependencies["repeatAllowed"],
+) => {
   let dispatched = 0;
   const f = await fixture(
     (_request, index) =>
@@ -354,6 +515,7 @@ const repeatedWrite = async (outcomeReview?: OutcomeReviewHost) => {
         }),
       ),
       ...(outcomeReview === undefined ? {} : { outcomeReview }),
+      ...(repeatAllowed === undefined ? {} : { repeatAllowed }),
     },
     { effect: "write" },
   );
@@ -361,6 +523,25 @@ const repeatedWrite = async (outcomeReview?: OutcomeReviewHost) => {
   const refusal = toolOutput(f.requests[2] as ModelRequest, "again");
   return { dispatched, refusal, reason: JSON.stringify(refusal) };
 };
+
+// Fails while the harness refuses every repeat of a write: a host that keeps a step from sending
+// the write's last step again, such as a practice save on a test account, cannot let it run.
+it("runs a repeat of a write when the host allows it, and refuses it without the hook", async () => {
+  const asked: string[] = [];
+  const allowed = await repeatedWrite(undefined, (request, repeats) =>
+    Effect.sync(() => {
+      asked.push(`${request.purpose} ${request.entrypoint} repeats ${repeats.join(", ")}`);
+      return true;
+    }),
+  );
+  const refused = await repeatedWrite();
+
+  expect(asked).toEqual(["act src/book.ts repeats booked"]);
+  expect(allowed.dispatched).toBe(2);
+  expect(allowed.refusal).toMatchObject({ executionId: "booked", status: "completed" });
+  expect(refused.dispatched).toBe(1);
+  expect(refused.refusal).toMatchObject({ status: "unsupported" });
+});
 
 // Fails when the refusal tells an agent with no outcome review to wait for one: it can never
 // come, so the agent sends the write again through a copy of the step.
@@ -562,7 +743,7 @@ it("settles a write done from its own commit request's status in the step's resu
   // A request the site queued counts, a 200 whose body reports an error is a failed commit, and a
   // commit step with no request settles nothing by itself.
   expect(instructions).toContain(
-    "counts only when the step's result shows that body held none. A 200 whose body reports an error, as GraphQL can, did not go through. A 202, or a 2xx whose body says the work is queued, counts too.",
+    "counts only when the step's result shows that body held none. A 200 whose body reports an error, as GraphQL can, does not count as done, and is not_done only when it meets the not_done bar below. A 202, or a 2xx whose body says the work is queued, counts too.",
   );
   expect(instructions).toContain(
     "or a commit step with no commit request recorded, which a websocket or GET commit can explain.",
@@ -1178,6 +1359,84 @@ it("refuses a repeat of a write whose result a takeover recovered", async () => 
   ]);
 });
 
+// Fails when a takeover that recovers a step on one of the caller's other example inputs forgets
+// that example's session: the restored minter's next step on the caller's own input then runs while
+// that example's write is uncertain.
+it("holds the caller's input after a takeover recovers another example's uncertain write", async () => {
+  const store = recoveryStore();
+  let dispatched = 0;
+  const minterModel = scriptedMinter((index) =>
+    index === 0
+      ? minter("execute", step("src/open.ts"), "own")
+      : index === 1
+        ? minter("execute", { ...step("src/book.ts"), example: 1 }, "first")
+        : index === 2
+          ? minter("execute", step("src/commit.ts"), "again")
+          : respond(message("Stopped.")),
+  );
+  const otherExamples = { claim: () => Effect.void, settled: Effect.succeed(true) };
+  const request = { effect: "write" as const, otherExampleInputs: [{ party: 4 }] };
+  const stopped = new AbortController();
+  const first = await fixture(
+    () => respond(message("Unused.")),
+    {
+      model: recoverableMinter(minterModel.provider, store),
+      // The caller's own session sends nothing; example 1's booking goes out, and the worker is
+      // lost before its result is checkpointed.
+      reviewAndExecute: allowedStep((entrypoint) =>
+        Effect.suspend(() => {
+          dispatched++;
+          return entrypoint === "src/open.ts"
+            ? Effect.succeed({
+                executionId: "open_1",
+                status: "completed" as const,
+                effect: "not_sent" as const,
+                observations: "Opened the form",
+              })
+            : Effect.never;
+        }),
+      ),
+      agentRecovery: store.agentRecovery,
+      otherExamples,
+    },
+    request,
+  );
+  const lost = first.run(stopped.signal).catch(() => undefined);
+  await expect.poll(() => dispatched).toBe(2);
+
+  const checkpoint = store.checkpoints.at(-1);
+  if (checkpoint === undefined) throw new Error("No checkpoint");
+  const second = await fixture(
+    () => respond(message("Unused.")),
+    {
+      model: recoverableMinter(minterModel.provider, store, checkpoint.agent),
+      reviewAndExecute: allowedStep(() =>
+        Effect.sync(() => {
+          dispatched++;
+          return bookingEvidence;
+        }),
+      ),
+      agentRecovery: {
+        ...store.agentRecovery,
+        initial: checkpoint,
+        // The host's journal holds the booking's result, not yet confirmed.
+        recoverTool: () =>
+          Effect.succeed({ execution: { purpose: "act", evidence: bookingEvidence } }),
+      },
+      otherExamples,
+    },
+    request,
+  );
+  await second.run();
+  stopped.abort();
+  await lost;
+
+  expect(dispatched).toBe(2);
+  expect(toolOutput(minterModel.requests.at(-1) as ModelRequest, "again")).toMatchObject({
+    status: "unsupported",
+  });
+});
+
 // Fails when only the reviewer's own best-effort save tracks a write: that save failed, so after a
 // takeover the write is untracked and its repeat runs.
 it("tracks a write across a takeover when the reviewer's save failed", async () => {
@@ -1242,4 +1501,342 @@ it("tracks a write across a takeover when the reviewer's save failed", async () 
       status: "may_have_applied",
     }),
   ]);
+});
+
+const bookingPath = {
+  steps: [
+    { commit: "save-details", does: "Saves the guest's details" },
+    { commit: "confirm-booking", does: "Confirms the table" },
+  ],
+  ends: "The confirmed booking",
+};
+
+/**
+ * A booking the site confirmed while its script still waited for the last step: the write's step
+ * fails, a read step reads the booking back, and `confirm-booking` was never entered. The reviewer
+ * answers `requestedResult` as given on every assessment.
+ */
+const earlyResult = async (
+  minterTurns: readonly ModelResponse[],
+  options: {
+    readonly requestedResult?: boolean;
+    readonly host?: boolean;
+    readonly readBack?: boolean;
+    /** What each turn's assessments cite. */
+    readonly evidence?: readonly string[];
+    /** Assessed again in the same turn, answering this. */
+    readonly again?: boolean | null;
+    /** Runs before each reviewer turn answers, with its message. */
+    readonly beforeTurn?: (heard: string, index: number) => Promise<void>;
+    readonly bookStatus?: "completed" | "failed";
+    readonly retryDelays?: OutcomeReviewHost["retryDelays"];
+    readonly turnTimeout?: OutcomeReviewerModelOptions["turnTimeout"];
+    /** Runs while Guardian reviews a step, before its dispatch fence. */
+    readonly reviewing?: (
+      entrypoint: string,
+      review: ReturnType<typeof reviewHost>,
+    ) => Promise<void>;
+    readonly onPublish?: () => void;
+  } = {},
+) => {
+  const { requestedResult = true, host = true, readBack = true } = options;
+  const { evidence = ["execution:read_1"], bookStatus = "failed", reviewing } = options;
+  const ran: string[] = [];
+  const reviewer = scriptedReviewer(async (request, index) => {
+    const items = Array.isArray(request.input) ? request.input : [];
+    const turnAt = items.findLastIndex((item) => "role" in item && item.role === "user");
+    const answered = items.slice(turnAt).filter((item) => item.type === "function_call_result");
+    if (answered.length === 0) await options.beforeTurn?.(JSON.stringify(items[turnAt]), index);
+    if (answered.length > (options.again === undefined ? 0 : 1))
+      return respond(message("Assessed."));
+    return respond(
+      functionCall(
+        "submit_assessment",
+        {
+          executionId: "book_1",
+          outcome: "done",
+          explanation: "The site shows the booking.",
+          evidence,
+          requestedResult: answered.length === 0 ? requestedResult : options.again,
+        },
+        `assess_${index}`,
+      ),
+    );
+  });
+  const review = reviewHost(reviewer.provider, options.retryDelays, options.turnTimeout);
+  const published: string[] = [];
+  const dispatch = allowedStep(
+    (entrypoint) =>
+      Effect.sync(() => {
+        ran.push(entrypoint);
+        const left = { writePathRemaining: ["confirm-booking"], observations: {} };
+        if (entrypoint === "src/book.ts")
+          return { executionId: "book_1", status: bookStatus, effect: "possible", ...left };
+        if (entrypoint === "src/confirm.ts")
+          return {
+            executionId: "confirm_1",
+            status: "completed",
+            effect: "verified",
+            confirmation: "message",
+            resultRef: "confirm_result",
+            observations: {},
+          };
+        if (entrypoint.startsWith("src/look"))
+          return { executionId: entrypoint, status: "completed", effect: "not_sent", ...left };
+        return {
+          executionId: "read_1",
+          status: "completed",
+          effect: "verified",
+          ...(readBack ? { confirmation: "readback" as const } : {}),
+          resultRef: "read_result",
+          ...left,
+        };
+      }),
+    (entrypoint) => (/read|look/u.test(entrypoint) ? "read" : "write"),
+  );
+  const f = await fixture(
+    (_request, index) => minterTurns[index] ?? respond(message("Stopping.")),
+    {
+      reviewAndExecute: (submitted, beforeDispatch) =>
+        Effect.promise(async () => {
+          if (submitted.purpose !== "command") await reviewing?.(submitted.entrypoint, review);
+        }).pipe(Effect.zipRight(dispatch(submitted, beforeDispatch))),
+      publish: (submitted) =>
+        Effect.suspend(() => {
+          published.push(submitted.executionId);
+          options.onPublish?.();
+          return Effect.fail(
+            new MintFailure({ code: "PublicationUnavailable", reason: "write_path_unfinished" }),
+          );
+        }),
+      outcomeReview: { ...review.host, ...(host ? { publishesRequestedResult: true } : {}) },
+    },
+    { effect: "write" },
+  );
+  const outcome = await f.run();
+  return { outcome, ran, review, reviewer, published, requests: f.requests };
+};
+const bookThenRead = [
+  minter("execute", { ...step("src/book.ts"), writePath: bookingPath }, "book"),
+  minter("execute", step("src/read.ts"), "read"),
+];
+const confirmAgain = minter("execute", step("src/confirm.ts"), "confirm");
+const giveUp = (id: string) =>
+  minter(
+    "report_blocked",
+    {
+      reason: "site_lacks_capability",
+      explanation: "The site never showed its last screen.",
+    },
+    id,
+  );
+const heard = (requests: readonly ModelRequest[]) => JSON.stringify(requests.at(-1)?.input);
+
+it("refuses a later act step once a read-back proved the requested result", async () => {
+  const { ran, review, requests } = await earlyResult([...bookThenRead, confirmAgain]);
+
+  expect(review.recorded.at(-1)).toMatchObject({ outcome: "done", requestedResult: true });
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+  expect(heard(requests)).toContain("never send it again");
+});
+
+it("sends the first report after a verified result back once, by one rule", async () => {
+  const { outcome, ran, requests } = await earlyResult([
+    ...bookThenRead,
+    giveUp("first"),
+    giveUp("second"),
+  ]);
+
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "site_lacks_capability" },
+  });
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+  expect(heard(requests)).toContain("result_verified");
+  expect(heard(requests)).not.toContain("owner_not_asked");
+});
+
+it("sends a report back once whether or not a host refusal stands", async () => {
+  const { requests } = await earlyResult([
+    ...bookThenRead,
+    minter("finish_build", publication("read_1")),
+    giveUp("first"),
+    giveUp("second"),
+  ]);
+
+  expect(requests).toHaveLength(5);
+  expect(heard(requests)).toContain("result_verified");
+});
+
+it("lets publication see the reviewer's finding before the host decides", async () => {
+  const { published, review } = await earlyResult([
+    ...bookThenRead,
+    minter("finish_build", publication("read_1")),
+  ]);
+
+  expect(published).toEqual(["read_1"]);
+  expect(review.recorded.at(-1)).toMatchObject({ requestedResult: true });
+});
+
+it.each([
+  { name: "the reviewer finds only an earlier save", options: { requestedResult: false } },
+  { name: "no step read the result back", options: { readBack: false } },
+  { name: "the review cites no read-back", options: { evidence: ["execution:book_1"] } },
+  { name: "the host doesn't publish on the finding", options: { host: false } },
+])("keeps the session open when $name", async ({ options }) => {
+  const { ran, review, requests } = await earlyResult([...bookThenRead, confirmAgain], options);
+
+  expect(review.recorded.length).toBeGreaterThan(0);
+  expect(review.recorded.every(({ requestedResult }) => requestedResult === undefined)).toBe(true);
+  expect(ran).toEqual(["src/book.ts", "src/read.ts", "src/confirm.ts"]);
+  expect(heard(requests)).not.toContain("requested_result_verified");
+});
+
+// A request for two bookings: the first is read back while the second is still to be made.
+it("tells the reviewer which steps are left, and makes the second change when one is", async () => {
+  const heardTurns: string[] = [];
+  const { ran, published } = await earlyResult(
+    [...bookThenRead, confirmAgain, minter("finish_build", publication("confirm_1"))],
+    {
+      requestedResult: false,
+      bookStatus: "completed",
+      beforeTurn: async (turn) => void heardTurns.push(turn),
+    },
+  );
+
+  expect(heardTurns.join("")).toContain('writePathRemaining\\":[\\"confirm-booking');
+  expect(ran).toEqual(["src/book.ts", "src/read.ts", "src/confirm.ts"]);
+  expect(published).toEqual(["confirm_1"]);
+});
+
+it("holds an act step until the reviewer ruled on the read-back, after a completed write too", async () => {
+  const { ran } = await earlyResult([...bookThenRead, confirmAgain], {
+    bookStatus: "completed",
+    beforeTurn: () => new Promise((resolve) => setTimeout(resolve, 100)),
+  });
+
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+});
+
+// The reviewer is down when the step is submitted, and finds the result while Guardian reviews it.
+it("stops an act step at its dispatch fence once the result is verified during its review", async () => {
+  let down = true;
+  const { ran, requests, outcome } = await earlyResult([...bookThenRead, confirmAgain], {
+    bookStatus: "completed",
+    retryDelays: ["20 millis"],
+    beforeTurn: async (turn) => {
+      if (down && turn.includes("read_1")) throw new Error("Reviewer down");
+    },
+    reviewing: async (entrypoint, review) => {
+      if (entrypoint !== "src/confirm.ts") return;
+      down = false;
+      await expect
+        .poll(() => review.recorded.at(-1), { timeout: 5_000 })
+        .toMatchObject({ requestedResult: true });
+    },
+  });
+
+  expect(ran).toEqual(["src/book.ts", "src/read.ts"]);
+  expect(heard(requests)).toContain("Nothing was executed.");
+  expect(outcome.writes?.map(({ write }) => write.executionId)).toEqual(["book_1"]);
+});
+
+it.each(["read_1", "confirm_1"])(
+  "publishes %s without waiting for a later write's review",
+  async (named) => {
+    let publishedAt = 0;
+    let reviewedAt = 0;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await earlyResult([...bookThenRead, confirmAgain, minter("finish_build", publication(named))], {
+      requestedResult: false,
+      bookStatus: "completed",
+      beforeTurn: async (turn) => {
+        if (!turn.includes("confirm_1")) return;
+        await Promise.race([released, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+        reviewedAt = performance.now();
+      },
+      onPublish: () => {
+        publishedAt = performance.now();
+        release();
+      },
+    });
+
+    expect(publishedAt).toBeGreaterThan(0);
+    expect(reviewedAt === 0 || publishedAt < reviewedAt).toBe(true);
+  },
+);
+
+it("keeps a verified result on a later done that answers null", async () => {
+  const { review } = await earlyResult(bookThenRead, { again: null });
+
+  const kept = review.recorded.filter(({ requestedResult }) => requestedResult === true);
+  // Both answers of the turn that saw the read-back are recorded, and the second keeps the first's.
+  expect(kept.map(({ version }) => version)).toEqual([3, 4]);
+});
+
+// A guard, not a changed behavior: an explicit false always dropped the finding.
+it("withdraws a verified result on a later done that answers false", async () => {
+  const { review } = await earlyResult(bookThenRead, { again: false });
+
+  expect(review.recorded.map(({ requestedResult }) => requestedResult === true)).toEqual([
+    false,
+    false,
+    true,
+    false,
+  ]);
+});
+
+// The reviewer hangs on the read-back: the first step waits out its turn, and no later step waits
+// on the retries, which hang too.
+it("holds only the first act step on a reviewer that hangs", async () => {
+  const at = new Map<string, number>();
+  const looks = ["src/look-1.ts", "src/look-2.ts", "src/look-3.ts"];
+  await earlyResult(
+    [...bookThenRead, ...looks.map((entrypoint) => minter("execute", step(entrypoint), entrypoint))],
+    {
+      retryDelays: ["1 millis"],
+      turnTimeout: "1 second",
+      beforeTurn: async (turn) => {
+        if (turn.includes("read_1")) await new Promise(() => {});
+      },
+      reviewing: async (entrypoint) => void at.set(entrypoint, performance.now()),
+    },
+  );
+
+  const [first = 0, , third = Number.POSITIVE_INFINITY] = looks.map((name) => at.get(name));
+  expect(first - (at.get("src/read.ts") ?? 0)).toBeGreaterThan(900);
+  expect(third - first).toBeLessThan(900);
+});
+
+it("sends a report back once after the write's own step confirmed it", async () => {
+  const review = reviewHost(scriptedReviewer(() => respond(message("Assessed."))).provider);
+  const turns = [
+    minter("execute", step("src/submit-form.ts"), "submit"),
+    giveUp("first"),
+    giveUp("second"),
+  ];
+  const f = await fixture(
+    (_request, index) => turns[index] ?? respond(message("Stopping.")),
+    {
+      reviewAndExecute: allowedStep(() =>
+        Effect.succeed({
+          executionId: "submit_1",
+          status: "completed",
+          effect: "verified",
+          confirmation: "message",
+          resultRef: "form_result",
+          observations: { page: "Form received." },
+        }),
+      ),
+      outcomeReview: review.host,
+    },
+    { effect: "write" },
+  );
+
+  expect(await f.run()).toMatchObject({ blocked: { reason: "site_lacks_capability" } });
+  expect(f.requests).toHaveLength(turns.length);
+  expect(heard(f.requests)).toContain("result_verified");
 });

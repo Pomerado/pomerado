@@ -5,6 +5,7 @@ import { inspectAutofillStep, type AutofillStep } from "../../src/destinations/a
 import { fillAutofillStep } from "../../src/destinations/autofill-fill.js";
 import type { CredentialTypingMode } from "../../src/destinations/credential-keyboard.js";
 import { expectOriginsOnly, hostKeyboard, hostPage } from "./autofill-host-page.js";
+import { isolatedWorldName } from "./isolated-locator-page.js";
 
 // The host types an autofill step's values itself, over its own DevTools session, into the field a
 // Kernel call focused. Chromium must generate trusted input events
@@ -127,21 +128,36 @@ const watchKeys = async (page: Page) => {
   return seen;
 };
 
-test("a keyboard request refuses before clearing, focusing or transferring any value", async ({
+test("the keyboard mode signs in on a page that keeps only what trusted keys typed", async ({
   page,
 }) => {
   const received = await serve(page, loginScreen);
-  await page.locator("input[name=username]").fill("existing-username");
-  await page.locator("input[name=password]").fill("existing-password");
-  await page.evaluate(
-    () => document.activeElement instanceof HTMLElement && document.activeElement.blur(),
-  );
+  // An input no trusted key press started, as a value set at once is, empties the field.
+  await page.evaluate(() => {
+    for (const field of document.querySelectorAll("input")) {
+      let keyed = false;
+      field.addEventListener("keydown", (event) => {
+        keyed = event.isTrusted;
+      });
+      field.addEventListener("input", () => {
+        if (!keyed) field.value = "";
+        keyed = false;
+      });
+    }
+  });
+  const seen = await watchKeys(page);
   const report = await signIn(page, loginStep, "keyboard");
-  expect(report).toMatchObject({ outcome: "refused", reason: "typing_unavailable" });
-  expect(await page.locator("input[name=username]").inputValue()).toBe("existing-username");
-  expect(await page.locator("input[name=password]").inputValue()).toBe("existing-password");
-  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("BODY");
-  expect(received).toEqual([]);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([{ username, password }]);
+  const downs = seen.filter((key) => key.type === "keydown");
+  expect(downs.map((key) => key.key).join("")).toBe(username + password);
+  expect(seen.every((key) => key.trusted)).toBe(true);
+  const gaps = downs.slice(1).map((key, at) => key.at - (downs[at]?.at ?? 0));
+  expect(new Set(gaps.map(Math.round)).size).toBeGreaterThan(1);
+  // A username or password key is released at once, never held as a one-time code's is (60 ms on).
+  const ups = seen.filter((key) => key.type === "keyup");
+  const holds = downs.map((down, at) => (ups[at]?.at ?? down.at) - down.at).sort((a, b) => a - b);
+  expect(holds[Math.floor(holds.length / 2)]).toBeLessThan(55);
 });
 
 test("the paste mode inserts each value with no key events", async ({ page }) => {
@@ -311,6 +327,32 @@ for (const { cause, fault } of [
       expect(recorded).not.toContain(secret);
     expect(await page.locator("#other").inputValue()).toBe("");
     expect(received).toEqual([]);
+  });
+
+// Some headless browsers report the window unfocused while the bound field holds the focus.
+for (const typing of ["keyboard", "paste"] as const)
+  test(`the ${typing} mode types into the focused field while the browser reports the window unfocused`, async ({
+    page,
+  }) => {
+    const received = await serve(page, loginScreen);
+    const unfocused = "Document.prototype.hasFocus = () => false; document.hasFocus()";
+    expect(await page.evaluate(unfocused)).toBe(false);
+    const cdp = await page.context().newCDPSession(page);
+    const { frameTree } = await cdp.send("Page.getFrameTree");
+    const world = await cdp.send("Page.createIsolatedWorld", {
+      frameId: frameTree.frame.id,
+      worldName: isolatedWorldName,
+    });
+    const answer = await cdp.send("Runtime.evaluate", {
+      expression: unfocused,
+      contextId: world.executionContextId,
+      returnByValue: true,
+    });
+    expect(answer.result.value).toBe(false);
+    await cdp.detach();
+    const report = await signIn(page, loginStep, typing);
+    expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+    expect(received.map((form) => Object.fromEntries(form))).toEqual([{ username, password }]);
   });
 
 test("a page cannot copy a credential binding onto a replacement control", async ({ page }) => {
@@ -524,6 +566,45 @@ for (const [where, pageField, reason, evidence] of [
     expectOriginsOnly(report);
   });
 
+test("a submit that also matches another form's button clicks the one in the field's own form", async ({
+  page,
+}) => {
+  const posts: { readonly path: string; readonly form: Record<string, string> }[] = [];
+  await page.route(`${site}/**`, async (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      posts.push({
+        path: new URL(request.url()).pathname,
+        form: Object.fromEntries(new URLSearchParams(request.postData() ?? "")),
+      });
+      await route.fulfill({ contentType: "text/html", body: "<p>Signed in</p>" });
+    } else
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<form action="/session" method="post">
+<label>Password<input name="password" type="password" autocomplete="current-password"></label>
+<input type="submit" value="Sign in"></form>
+<form action="/app-sign-in" method="post"><input type="submit" value="Sign in with the app"></form>`,
+      });
+  });
+  await page.goto(`${site}/login`);
+  const step: AutofillStep = {
+    fields: [{ selector: "input[name=password]", slot: "password" }],
+    submit: "input[type=submit]",
+  };
+  const host = await hostPage(page);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({ step, page: host, siteOrigin: site, authenticationOrigins: [] }),
+  );
+  if ("outcome" in inspection) throw new Error(`Refused: ${inspection.reason}`);
+  const { keyboard } = await hostKeyboard(page);
+  const report = await Effect.runPromise(
+    fillAutofillStep({ step, values: [password], inspection, page: host, keyboard, settleMs: 500 }),
+  );
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(posts).toEqual([{ path: "/session", form: { password } }]);
+});
+
 test("a field that hands its focus to another element is refused, naming that element", async ({
   page,
 }) => {
@@ -563,6 +644,280 @@ test("a field that hands its focus to another element is refused, naming that el
   expectOriginsOnly(report);
   expect(await page.locator("#other").inputValue()).toBe("");
   expect(received).toEqual([]);
+});
+
+/**
+ * A screen whose field moves in once the host inspected it, its page sending any focus to its
+ * Back button until it settles; `swap` puts a new field in the old one's place as it settles.
+ */
+const fillMovingIn = async (page: Page, swap: boolean) => {
+  const received = await serve(
+    page,
+    `<div id="panel"><label>Password<input name="password" type="password"></label></div>
+<button type="button" id="back">Back</button>`,
+  );
+  const step: AutofillStep = {
+    fields: [{ selector: "input[name=password]", slot: "password" }],
+    submit: 'button:text-is("Sign in")',
+  };
+  const host = await hostPage(page);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({ step, page: host, siteOrigin: site, authenticationOrigins: [] }),
+  );
+  if ("outcome" in inspection) throw new Error(`Fixture inspection refused: ${inspection.reason}`);
+  await page.evaluate((swap) => {
+    const panel = document.getElementById("panel");
+    const back = document.getElementById("back");
+    if (panel === null || back === null) throw new Error("Fixture screen missing");
+    const moving = panel.animate([{ transform: "translateX(80px)" }, { transform: "none" }], 3_000);
+    panel.addEventListener("focusin", () => {
+      if (moving.playState === "running") back.focus();
+    });
+    void moving.finished.then(() => {
+      const field = panel.querySelector("input");
+      if (swap && field !== null) field.replaceWith(field.cloneNode());
+    });
+  }, swap);
+  const { keyboard } = await hostKeyboard(page);
+  const report = await Effect.runPromise(
+    fillAutofillStep({ step, values: [password], inspection, page: host, keyboard, settleMs: 500 }),
+  );
+  return { report, received };
+};
+
+test("a field the focus leaves while its screen moves in is typed once the screen settles", async ({
+  page,
+}) => {
+  const { report, received } = await fillMovingIn(page, false);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([{ password }]);
+});
+
+test("a field the page replaced while its screen moved in is refused as first found", async ({
+  page,
+}) => {
+  const { report, received } = await fillMovingIn(page, true);
+  expect(report).toMatchObject({
+    outcome: "refused",
+    reason: "credential_target_refused",
+    failureDetail: { phase: "not_focused", context: { activeTag: "button" } },
+  });
+  expect(await page.locator("input[name=password]").inputValue()).toBe("");
+  expect(received).toEqual([]);
+});
+
+/** Fills `step` with `values` by trusted keys on the page as served. */
+const fillWithKeys = async (page: Page, step: AutofillStep, values: readonly string[]) => {
+  const host = await hostPage(page);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({ step, page: host, siteOrigin: site, authenticationOrigins: [] }),
+  );
+  if ("outcome" in inspection) throw new Error(`Fixture inspection refused: ${inspection.reason}`);
+  const { keyboard } = await hostKeyboard(page);
+  return Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values,
+      inspection,
+      page: host,
+      keyboard,
+      typing: "keyboard",
+      settleMs: 500,
+    }),
+  );
+};
+
+// A sign-in screen the site shows again keeps what it held: a remembered username, a refused
+// password or code. The host types each value into an emptied field, never after what it held.
+test("a username, password and code a screen still holds are replaced, never typed after", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `<label>Username<input name="username" autocomplete="username" value="remembered.user"></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" value="refused-pass"></label>
+<label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code" value="135791"></label>`,
+  );
+  const step: AutofillStep = {
+    fields: [...loginStep.fields, { selector: "input[name=code]", slot: "code" }],
+    submit: loginStep.submit,
+  };
+  const report = await fillWithKeys(page, step, [username, password, "246802"]);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([
+    { username, password, code: "246802" },
+  ]);
+});
+
+test("a field whose page puts back what it held is refused, with nothing typed after it", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `${loginScreen.replace('autocomplete="current-password"', 'autocomplete="current-password" value="refused-pass"')}
+<script>
+const held = document.querySelector("input[name=password]");
+held.addEventListener("input", () => {
+  if (held.value === "") held.value = "refused-pass";
+});
+</script>`,
+  );
+  const report = await fillWithKeys(page, loginStep, [username, password]);
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: [
+      { slot: "username", status: "filled" },
+      { slot: "password", status: "failed" },
+    ],
+    submit: "not_attempted",
+    failureDetail: { context: { check: "change", cause: "not_emptied" } },
+  });
+  expect(await page.locator("input[name=password]").inputValue()).toBe("refused-pass");
+  expect(received).toEqual([]);
+});
+
+// A code field whose mask script writes its placeholder once it takes the focus, then keeps the
+// digits typed: a mask with no letter or digit holds no earlier value, so the code goes in.
+test("an empty code field whose mask shows once it takes the focus is typed and sent", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `${loginScreen}
+<label>Code<input name="code" inputmode="numeric" autocomplete="one-time-code"></label>
+<script>
+const code = document.querySelector("input[name=code]");
+const mask = () => {
+  code.value = code.value.replace(/\\D/g, "").slice(0, 6).padEnd(6, "_");
+};
+code.addEventListener("focus", () => {
+  if (code.value === "") mask();
+});
+code.addEventListener("input", mask);
+</script>`,
+  );
+  const step: AutofillStep = {
+    fields: [...loginStep.fields, { selector: "input[name=code]", slot: "code" }],
+    submit: loginStep.submit,
+  };
+  const report = await fillWithKeys(page, step, [username, password, "246802"]);
+  expect(report).toMatchObject({ outcome: "filled", submit: "clicked" });
+  expect(received.map((form) => Object.fromEntries(form))).toEqual([
+    { username, password, code: "246802" },
+  ]);
+});
+
+test("a field whose page fills it once it takes the focus is refused, with nothing typed after it", async ({
+  page,
+}) => {
+  const received = await serve(
+    page,
+    `${loginScreen}
+<script>
+const remembered = document.querySelector("input[name=username]");
+remembered.addEventListener("focus", () => {
+  if (remembered.value === "") remembered.value = "remembered.user";
+});
+</script>`,
+  );
+  const report = await fillWithKeys(page, loginStep, [username, password]);
+  expect(report).toMatchObject({
+    outcome: "refused",
+    target: 0,
+    failureDetail: { context: { check: "change", cause: "not_emptied" } },
+  });
+  expect(await page.locator("input[name=username]").inputValue()).toBe("remembered.user");
+  expect(received).toEqual([]);
+});
+
+// A password field must hold nothing at all, since a secret may be symbols alone: a page that
+// writes a row of symbols into it once it takes the focus gets nothing typed after them.
+test("a password field whose page writes symbols into it on focus is refused", async ({ page }) => {
+  const received = await serve(
+    page,
+    `${loginScreen}
+<script>
+const secret = document.querySelector("input[name=password]");
+secret.addEventListener("focus", () => {
+  if (secret.value === "") secret.value = "****";
+});
+</script>`,
+  );
+  const report = await fillWithKeys(page, loginStep, [username, password]);
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: [
+      { slot: "username", status: "filled" },
+      { slot: "password", status: "failed" },
+    ],
+    submit: "not_attempted",
+    failureDetail: { context: { check: "change", cause: "not_emptied" } },
+  });
+  expect(await page.locator("input[name=password]").inputValue()).toBe("****");
+  expect(received).toEqual([]);
+});
+
+// Six one-digit boxes that still hold the digits of a code the site refused. The widget takes
+// digits in order: a box that takes the focus hands it to the first empty box, or to the last box
+// when every box holds one, and Delete empties a box and moves back one.
+const refusedCode = "135791";
+const freshCode = "246802";
+const heldBoxes = `${[...refusedCode]
+  .map(
+    (digit, at) =>
+      `<input id="box-${at + 1}" name="d${at + 1}" class="box" maxlength="1" inputmode="numeric" aria-label="Digit ${at + 1}" value="${digit}">`,
+  )
+  .join("")}
+<script>
+const boxes = [...document.querySelectorAll(".box")];
+const next = () => boxes.find((box) => box.value === "") ?? boxes[boxes.length - 1];
+boxes.forEach((box, at) => {
+  box.addEventListener("focus", () => {
+    if (next() !== box) next().focus();
+  });
+  box.addEventListener("input", () => {
+    if (box.value !== "") next().focus();
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "Delete" && event.key !== "Backspace") return;
+    event.preventDefault();
+    box.value = "";
+    boxes[Math.max(at - 1, 0)].focus();
+  });
+});
+</script>`;
+
+test("code boxes that still hold a refused code are emptied first, so the fresh code goes into every box", async ({
+  page,
+}) => {
+  const received = await serve(page, heldBoxes);
+  const step: AutofillStep = {
+    fields: [1, 2, 3, 4, 5, 6].map((box) => ({ selector: `#box-${box}`, slot: "code" as const })),
+    submit: 'button:text-is("Sign in")',
+  };
+  const host = await hostPage(page);
+  const inspection = await Effect.runPromise(
+    inspectAutofillStep({ step, page: host, siteOrigin: site, authenticationOrigins: [] }),
+  );
+  if ("outcome" in inspection) throw new Error(`Fixture inspection refused: ${inspection.reason}`);
+  const { keyboard } = await hostKeyboard(page);
+  const report = await Effect.runPromise(
+    fillAutofillStep({
+      step,
+      values: [...freshCode],
+      inspection,
+      page: host,
+      keyboard,
+      settleMs: 500,
+    }),
+  );
+  expect(report).toMatchObject({
+    outcome: "filled",
+    fields: step.fields.map(() => ({ slot: "code", status: "filled" })),
+    submit: "clicked",
+  });
+  const sent = received.map((form) => step.fields.map((_, at) => form.get(`d${at + 1}`)).join(""));
+  expect(sent).toEqual([freshCode]);
 });
 
 // Chromium establishes real child targets; the provider fixture must retain their opener identity.

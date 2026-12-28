@@ -4,7 +4,9 @@ import { defineOperation } from "../../src/browser/index.js";
 const Invoice = Schema.Struct({
   id: Schema.NonEmptyTrimmedString.annotations({ description: "The site's invoice ID" }),
   total_minor: Schema.Int.annotations({ description: "Invoice total in minor units (cents)" }),
-  currency: Schema.Literal("USD").annotations({ description: "Currency of the total" }),
+  currency: Schema.String.pipe(Schema.pattern(/^[A-Z]{3}$/u)).annotations({
+    description: "ISO 4217 code of the total's currency",
+  }),
 });
 const Body = Schema.Struct({
   invoices: Schema.Array(Invoice).annotations({ description: "Invoices in the body, in order" }),

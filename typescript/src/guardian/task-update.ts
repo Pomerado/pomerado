@@ -24,7 +24,8 @@ const SiteOrigin = Schema.String.pipe(
  * - `input`: business input values by top-level key; `null` removes one.
  * - `requirement`: a requirement, constraint or prerequisite of the task added, dropped or revised.
  * - `purpose`: what the finished tool is for, restated.
- * - `effect`: a read build becomes a write build. Nothing turns a write back into a read.
+ * - `effect`: a read build becomes a write build (`write`), or a write build that has sent no write
+ *   becomes a read build (`read`), on a host that applies that (`MintDependencies.lowersEffect`).
  * - `site`: the build moves to another site origin of the same product's workflow.
  * - `login`: the task now needs a sign-in, or a different login than the one it has, or it runs
  *   signed out (`signed_out`): the owner chose the part the site shows without signing in.
@@ -47,7 +48,7 @@ export const TaskChange = Schema.Union(
     text: UpdateText,
   }),
   Schema.Struct({ setting: Schema.Literal("purpose"), text: UpdateText }),
-  Schema.Struct({ setting: Schema.Literal("effect"), effect: Schema.Literal("write") }),
+  Schema.Struct({ setting: Schema.Literal("effect"), effect: Schema.Literal("read", "write") }),
   Schema.Struct({ setting: Schema.Literal("site"), origin: SiteOrigin }),
   Schema.Struct({
     setting: Schema.Literal("login"),
@@ -85,9 +86,17 @@ export type TaskUpdateDecision = typeof TaskUpdateDecision.Type;
  * host checked that the person who answers the build's questions is the tool's owner.
  * `owner_request`: the same, and the maintenance is the owner's own request to change the tool,
  * which trusted intent states, so an output change that request plainly names is confirmed by it.
+ * `owner_requirements`: the person who answers may confirm a requirement or purpose change as the
+ * owner does, but nobody can confirm an output change that loosens or removes a field.
  * `none`: nobody can confirm, so only an update that adds or tightens output fields applies.
  */
-export type TaskUpdateConfirmer = "owner" | "owner_request" | "none";
+export type TaskUpdateConfirmer = "owner" | "owner_request" | "owner_requirements" | "none";
+
+/**
+ * Who can confirm, as Guardian reads it. The harness refuses an output an `owner_requirements`
+ * update would loosen before review, so what reaches review takes the owner path, as `owner`.
+ */
+export type ReviewedConfirmer = Exclude<TaskUpdateConfirmer, "owner_requirements">;
 
 /** A task update as Guardian reviews it: every string screened, as the caller would read it. */
 export interface PendingTaskUpdate {
@@ -114,9 +123,16 @@ export interface PendingTaskUpdate {
    * Host fact, in maintenance only: the update changes a published tool's registered contract,
    * and `confirmer` says who can confirm it.
    */
-  readonly maintenance?: { readonly confirmer: TaskUpdateConfirmer };
+  readonly maintenance?: { readonly confirmer: ReviewedConfirmer };
   /** Host fact: the host can't move this build to another site, so a site change needs a new build. */
   readonly siteMoveUnsupported?: true;
+  /**
+   * Host fact: the host can't switch this build's login, so another login needs a new build. Only
+   * an update with a `login` `different_login` change carries it.
+   */
+  readonly loginSwitchUnsupported?: true;
+  /** Host fact: the changes of the latest update the host refused in this build, and its reason. */
+  readonly refusedUpdate?: { readonly changes: readonly TaskChange[]; readonly reason: string };
 }
 
 /**
@@ -135,11 +151,22 @@ export interface ReviewedTaskUpdate {
 export const taskUpdateForReview = <E>(
   update: Omit<
     PendingTaskUpdate,
-    "confirmation" | "effect" | "maintenance" | "siteMoveUnsupported"
+    | "confirmation"
+    | "effect"
+    | "maintenance"
+    | "siteMoveUnsupported"
+    | "loginSwitchUnsupported"
+    | "refusedUpdate"
   >,
   facts: Pick<
     PendingTaskUpdate,
-    "confirmation" | "effect" | "publicationDecisions" | "maintenance" | "siteMoveUnsupported"
+    | "confirmation"
+    | "effect"
+    | "publicationDecisions"
+    | "maintenance"
+    | "siteMoveUnsupported"
+    | "loginSwitchUnsupported"
+    | "refusedUpdate"
   >,
   screen: {
     readonly text: (value: string) => Effect.Effect<string, E>;
@@ -184,5 +211,8 @@ export const taskUpdateForReview = <E>(
         : { publicationDecisions: facts.publicationDecisions }),
       ...(facts.maintenance === undefined ? {} : { maintenance: facts.maintenance }),
       ...(facts.siteMoveUnsupported === true ? { siteMoveUnsupported: true as const } : {}),
+      ...(facts.loginSwitchUnsupported === true ? { loginSwitchUnsupported: true as const } : {}),
+      // Recorded by the harness from an update it already screened: nothing to screen.
+      ...(facts.refusedUpdate === undefined ? {} : { refusedUpdate: facts.refusedUpdate }),
     };
   });

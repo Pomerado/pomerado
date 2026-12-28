@@ -60,6 +60,23 @@ it.each([
     url: "https://id.example.com/realms/members/protocol/openid-connect/auth?client_id=portal",
     names: ["/realms/members/protocol/openid-connect/auth"],
   },
+  // A device or session identifier the site put in the link for the browser that read it.
+  {
+    url: "https://shop.example/login?x-shop-did=3f2b8c1e-9a4d-4e7b-b6c2-5d1f0a9e8b7c&state=af0ifjsldkj81d2c9b7e",
+    names: ["state", "x-shop-did"],
+  },
+  {
+    url: "https://shop.example/login?lang=en&device_id=3F2B8C1E-9A4D-4E7B-B6C2-5D1F0A9E8B7C",
+    names: ["device_id"],
+  },
+  { url: "https://shop.example/login?deviceId=d41d8cd98f00b204e980", names: ["deviceId"] },
+  { url: "https://shop.example/login?sid=Zx81kQp02LmVt7rWs9Ya", names: ["sid"] },
+  { url: "https://shop.example/login#SessionId=a8F3kL0pQ9zX2vB7nM4t", names: ["SessionId"] },
+  {
+    url: "https://shop.example/signin?JSESSIONID=1A2B3C4D5E6F7A8B9C0D",
+    names: ["JSESSIONID"],
+  },
+  { url: "https://shop.example/login?session.id=9b1deb4d3b7d4bad9bdd2b0d", names: ["session.id"] },
 ])("names the one-time parameters of $url", ({ url, names }) => {
   expect(oneTimeLoginUrlParameters(url)).toEqual(names);
 });
@@ -78,6 +95,13 @@ it.each([
   // Hash routes without one-time parameters.
   "https://member.example.com/#/dashboard?lang=en",
   "https://member.example.com/#/oauth/callback",
+  // A readable device or session value is a site setting, not one browser's identifier.
+  "https://shop.example/login?sid=en",
+  "https://shop.example/login?did=yes",
+  "https://shop.example/login?session_id=guest-checkout-flow",
+  // Parameters that only end in similar letters, and stable public identifiers.
+  "https://shop.example/login?client_id=3f2b8c1e-9a4d-4e7b-b6c2-5d1f0a9e8b7c&lang=en",
+  "https://shop.example/login?paid=3f2b8c1e-9a4d-4e7b-b6c2-5d1f0a9e8b7c",
   "not a url",
 ])("finds nothing one-time in %s", (url) => {
   expect(oneTimeLoginUrlParameters(url)).toEqual([]);
@@ -144,6 +168,77 @@ it("names the login URL first when it holds a credential, and passes parts that 
       site: undefined,
     }),
   );
+});
+
+/** The credential kinds the login URL is refused for on a site, or none when it is published. */
+const loginUrlKinds = async (
+  registered: Readonly<Record<string, string>>,
+  loginUrl: string,
+  siteOrigin: string | undefined = "https://practice.example.test",
+) => {
+  const refused = await Effect.runPromise(
+    Effect.either(
+      refuseCredentialParts(matcher(registered), {
+        loginUrl,
+        name: "orders",
+        description: "Reads orders.",
+        site: undefined,
+        siteOrigin,
+      }),
+    ),
+  );
+  return Either.isRight(refused)
+    ? []
+    : refused.left.publicationFeedback?.parts?.flatMap((part) => part.credentialKinds);
+};
+
+it.each([
+  ["practice", "https://practice.example.test/login?lang=en"],
+  ["practice", "https://practice.example.test:8443/login"],
+  ["practice.example", "https://practice.example.test"],
+])("publishes a login URL that holds the username %s only in the site's own host", async (username, url) => {
+  expect(await loginUrlKinds({ USERNAME: username }, url)).toEqual([]);
+});
+
+it.each([
+  ["the path", "practice", "https://practice.example.test/practice/login"],
+  ["the query", "practice", "https://practice.example.test/login?user=practice"],
+  ["the fragment", "practice", "https://practice.example.test/login#practice"],
+  ["the user info", "practice", "https://practice@practice.example.test/login"],
+  ["another host", "practice", "https://practice.identity.test/login"],
+  ["a subdomain of the site", "practice", "https://practice.practice.example.test/login"],
+  ["the host and path together", "test/login", "https://practice.example.test/login"],
+])("refuses a username in %s", async (_, username, url) => {
+  expect(await loginUrlKinds({ USERNAME: username }, url)).toEqual(["USERNAME"]);
+});
+
+it("refuses every other credential in the site's own host, and a username when no site is named", async () => {
+  const url = "https://practice.example.test/login";
+  expect(await loginUrlKinds({ PASSWORD: "practice" }, url)).toEqual(["PASSWORD"]);
+  expect(await loginUrlKinds({ USERNAME: "practice", PASSWORD: "example" }, url)).toEqual([
+    "PASSWORD",
+  ]);
+  const unnamed = await Effect.runPromise(
+    Effect.either(
+      refuseCredentialParts(matcher({ USERNAME: "practice" }), {
+        loginUrl: url,
+        name: "orders",
+        description: "Reads orders.",
+        site: undefined,
+      }),
+    ),
+  );
+  expect(Either.isLeft(unnamed)).toBe(true);
+});
+
+it("reads the site's host in any case and in its Unicode or Punycode spelling", async () => {
+  expect(
+    await loginUrlKinds({ USERNAME: "Practice" }, "https://Practice.Example.test/login"),
+  ).toEqual([]);
+  for (const siteOrigin of ["https://bücher.example.test", "https://xn--bcher-kva.example.test"])
+    expect(
+      await loginUrlKinds({ USERNAME: "bücher" }, "https://bücher.example.test/login", siteOrigin),
+    ).toEqual([]);
 });
 
 it("refuses a part it cannot screen, with its credential kind unnamed", async () => {

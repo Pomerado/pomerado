@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { Cause, Effect, Exit, Schema } from "effect";
 import type { Deadline as RunDeadline } from "../runtime/deadline.js";
 import type { Operation } from "../runtime/operation.js";
+import type { InputRefusalDetail } from "../runtime/operation-failure.js";
 import type { ScriptInput as ScriptInputTag } from "../runtime/script-input.js";
 import type { SiteHttp as SiteHttpTag } from "../runtime/site-http.js";
 
@@ -40,10 +41,10 @@ const { decodeKernelOperationInput } = await import("../runtime/kernel-operation
 const { contractJsonSchema, executeOperation } = await import("../runtime/operation.js");
 const { HttpFailure, HttpFailureCode, SiteHttp } = await import("../runtime/site-http.js");
 const { makeSiteHttp } = await import("../runtime/site-http-host.js");
-const { ExecutionContext, makeEffectJournal } = await import("../runtime/context.js");
+const { ExecutionContext, makeEffectJournalWith } = await import("../runtime/context.js");
 const { Deadline } = await import("../runtime/deadline.js");
 const { makeKernelCompatibility } = await import("../runtime/kernel-compatibility.js");
-const { InvalidInput, InvalidOutput } = await import("../runtime/errors.js");
+const { InvalidInput, InvalidOutput, invalidOutput } = await import("../runtime/errors.js");
 const { boundedInputDetail, boundedRefusalDetail } = await import(
   "../runtime/operation-failure.js"
 );
@@ -54,12 +55,13 @@ const { InputAnswers } = await import("../runtime/input-request.js");
 const { DialogChoice, DialogFailure } = await import("../runtime/dialogs.js");
 const { SessionSignInAnswer } = await import("../runtime/session-sign-in.js");
 const { ScriptCardFillAnswer } = await import("../runtime/script-card-fill.js");
-const { FileOutput, FileRefusalReason, FileRefused, PlacedFile } = await import("../runtime/files.js");
-const refusalOf = (detail: {
-  readonly field?: string;
-  readonly available?: readonly string[];
-  readonly kind?: string;
-}) =>
+const { CollectedDownload, FileOutput, FileRefusalReason, FileRefused, PlacedFile } =
+  await import("../runtime/files.js");
+const offersNone = (error: Error) => {
+  const available: unknown = Reflect.get(error, "available");
+  return Array.isArray(available) && available.length === 0;
+};
+const refusalOf = (detail: InputRefusalDetail) =>
   detail.field === undefined && detail.available === undefined && detail.kind === undefined
     ? {}
     : { refusal: detail };
@@ -90,6 +92,8 @@ const authoredFrame = (error: unknown): string | undefined => {
   return undefined;
 };
 const replies = new Map<string, (result: Effect.Effect<unknown, Error>) => void>();
+/** What to tell when the host says a request it is still answering opened to its caller. */
+const openings = new Map<string, () => void>();
 const send = (message: unknown) =>
   Effect.try({
     try: () => {
@@ -103,10 +107,11 @@ const send = (message: unknown) =>
     },
     catch: localError,
   });
-const call = (payload: object) =>
+const call = (payload: object, opened?: () => void) =>
   Effect.async<unknown, Error>((resume) => {
     const id = randomUUID();
     replies.set(id, resume);
+    if (opened !== undefined) openings.set(id, opened);
     Effect.runCallback(send({ id, ...payload }), {
       onExit: (exit) => {
         if (Exit.isFailure(exit)) {
@@ -117,6 +122,7 @@ const call = (payload: object) =>
     });
     return Effect.sync(() => {
       replies.delete(id);
+      openings.delete(id);
     }).pipe(Effect.zipRight(send({ kind: "cancel", id })), Effect.orDie);
   });
 const start = await Effect.runPromise(
@@ -132,8 +138,13 @@ const start = await Effect.runPromise(
         resume(Effect.fail(new Error("Malformed local IPC message")));
         return;
       }
+      if (reply.right.kind === "opened") {
+        openings.get(reply.right.id)?.();
+        return;
+      }
       const complete = replies.get(reply.right.id);
       replies.delete(reply.right.id);
+      openings.delete(reply.right.id);
       if (reply.right.kind === "reply") complete?.(Effect.succeed(reply.right.value));
       else
         complete?.(
@@ -147,7 +158,9 @@ const start = await Effect.runPromise(
     });
   }),
 );
-const baseJournal = await Effect.runPromise(makeEffectJournal);
+const baseJournal = await Effect.runPromise(
+  makeEffectJournalWith({ settledCommits: start.settledCommits ?? [] }),
+);
 const journalState = Effect.gen(function* () {
   const confirmation = yield* baseJournal.confirmation;
   return {
@@ -171,8 +184,8 @@ const journal: typeof baseJournal = {
   confirmed: (confirmation) =>
     baseJournal.confirmed(confirmation).pipe(Effect.tap(() => publishJournal)),
   verified: baseJournal.verified.pipe(Effect.tap(() => publishJournal)),
-  declareCommits: (names) =>
-    baseJournal.declareCommits(names).pipe(Effect.tap(() => publishJournal)),
+  declareCommits: (names, settings) =>
+    baseJournal.declareCommits(names, settings).pipe(Effect.tap(() => publishJournal)),
 };
 /** The script's `ask`: each question goes to the host, which asks only declared ones. */
 const childScriptInput = (
@@ -181,18 +194,29 @@ const childScriptInput = (
 ) =>
   makeScriptInput(
     questions,
-    (request) =>
-      call({ kind: "ask", request }).pipe(
+    (request, opened) =>
+      call({ kind: "ask", request }, () => {
+        // An opened browser hand-off puts the page in a person's hands, as a page call does,
+        // unless the write already recorded its confirmation (as `markHandOff` checks).
+        if (
+          request.questions.some((question) => question.type === "browser_handoff") &&
+          Effect.runSync(journal.confirmation) === undefined
+        )
+          Effect.runSync(journal.enteringDispatch);
+        opened();
+      }).pipe(
         Effect.flatMap((value) => Schema.decodeUnknown(InputAnswers)(value)),
-        Effect.mapError(
-          (error) =>
-            new ScriptInputFailure({
-              // Undeclared: the host refused a request beyond the declarations it read.
-              code:
-                "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
-                  ? error.code
-                  : "Unavailable",
-            }),
+        Effect.mapError((error) =>
+          // InvalidOptions: the host refused a request that misstates what it knows, in its words.
+          "code" in error && error.code === "InvalidOptions"
+            ? new ScriptInputFailure({ code: "InvalidOptions", message: error.message })
+            : new ScriptInputFailure({
+                // Undeclared: the host refused a request beyond the declarations it read.
+                code:
+                  "code" in error && (error.code === "NoResponse" || error.code === "Undeclared")
+                    ? error.code
+                    : "Unavailable",
+              }),
         ),
       ),
     deadline,
@@ -227,14 +251,20 @@ const executeLocally = (operation: Parameters<typeof executeKernelOperation>[0])
       const code = "code" in error && typeof error.code === "string" ? error.code : "";
       const [, named, sent] = code.split(":");
       const reason = Schema.decodeUnknownOption(FileRefusalReason)(named);
+      // The host's message carries its refusal's detail after the reason.
+      const said = `The host refused the file: ${named}. `;
       return new FileRefused({
         reason: reason._tag === "Some" ? reason.value : "unavailable",
         // Only a refusal the host says came before setting the input sent nothing.
         ...(reason._tag === "Some" && sent !== "dispatched" ? {} : { dispatched: true }),
+        ...(reason._tag === "Some" && error.message.startsWith(said)
+          ? { detail: error.message.slice(said.length) }
+          : {}),
       });
     };
     return yield* executeKernelOperation(operation, start.input, {
       kernel,
+      ...(start.effect === undefined ? {} : { effect: start.effect }),
       ...(start.files === true && start.offline !== true
         ? {
             files: {
@@ -262,12 +292,31 @@ const executeLocally = (operation: Parameters<typeof executeKernelOperation>[0])
                   Effect.flatMap((value) => Schema.decodeUnknown(FileOutput)(value)),
                   Effect.mapError((error) => fileRefusal(localError(error))),
                 ),
+              collectAll: (request) =>
+                call({ kind: "file_collect_all", ...request }).pipe(
+                  Effect.flatMap((value) =>
+                    Schema.decodeUnknown(Schema.Array(CollectedDownload))(value),
+                  ),
+                  Effect.mapError((error) => fileRefusal(localError(error))),
+                ),
+              screenshot: (request) =>
+                call({ kind: "file_screenshot", ...request }).pipe(
+                  Effect.flatMap((value) => Schema.decodeUnknown(FileOutput)(value)),
+                  Effect.mapError((error) => fileRefusal(localError(error))),
+                ),
+              pdf: (request) =>
+                call({ kind: "file_pdf", ...request }).pipe(
+                  Effect.flatMap((value) => Schema.decodeUnknown(FileOutput)(value)),
+                  Effect.mapError((error) => fileRefusal(localError(error))),
+                ),
+              ...(start.fileBytes === undefined ? {} : { fileBytes: start.fileBytes }),
             },
           }
         : {}),
       sessionId: start.sessionId,
       ...(start.siteOrigin === undefined ? {} : { siteOrigin: start.siteOrigin }),
       ...(start.siteDomain === undefined ? {} : { siteDomain: start.siteDomain }),
+      ...(start.browserTimeZone === undefined ? {} : { browserTimeZone: start.browserTimeZone }),
       ...(start.offline === true ? { offline: true } : {}),
       ...(start.list === undefined ? {} : { list: start.list }),
       dialogs: (report) =>
@@ -417,14 +466,11 @@ const extractCurrentContract = (
     if (start.validateInput === true || start.retainedOutput !== undefined)
       yield* decodeKernelOperationInput(operation, start.input);
     if (start.retainedOutput !== undefined) {
-      yield* Schema.decodeUnknown(operation.output)(start.retainedOutput.value).pipe(
-        Effect.mapError(
-          (cause) =>
-            new InvalidOutput({
-              operation: operation.name,
-              cause,
-              output: start.retainedOutput?.value,
-            }),
+      const retained = start.retainedOutput.value;
+      // Every mismatch, as a run's own output check names them.
+      yield* Schema.decodeUnknown(operation.output, { errors: "all" })(retained).pipe(
+        Effect.mapError((cause) =>
+          invalidOutput(operation.name, operation.output, retained, cause),
         ),
       );
     }
@@ -479,6 +525,12 @@ await Effect.runPromise(
           "A *-http.mjs file must export an HTTP version: defineHttpOperation({ ...contract, run: (input, http) => Effect.gen(...) }), or defineOperation's object form with run returning an Effect. The two-argument defineOperation(contract, async (context) => ...) is a Kernel script, which has no SiteHttp; keep it in src/tool.mjs.",
         ),
       );
+    if (!Schema.isSchema(operation.output))
+      return yield* Effect.fail(
+        new Error(
+          "This operation declares no output schema, so nothing ran. Add output to its defineOperation contract, such as output: Schema.Struct({ ... }), and run it again.",
+        ),
+      );
     const schemas = {
       inputSchema: contractJsonSchema(operation.input),
       outputSchema: contractJsonSchema(operation.output),
@@ -524,9 +576,14 @@ await Effect.runPromise(
             ...(error instanceof InvalidInput && error.issues !== undefined
               ? { inputIssues: error.issues }
               : {}),
-            // A script's refusal names its input and the choices the page offers, when it read them.
+            // A script's refusal names its input and the choices the page offers, when it read them,
+            // one from the caller's own account by its full label, as the local host shows it.
             ...("_tag" in error && error._tag === "InvalidInput"
-              ? refusalOf(boundedRefusalDetail(error))
+              ? refusalOf(boundedRefusalDetail(error, { fullLabels: true }))
+              : {}),
+            // The runtime keeps an explicitly empty list only beside the input it names.
+            ...("_tag" in error && error._tag === "InvalidInput" && offersNone(error)
+              ? { offersNone: true }
               : {}),
             // An input the script could not apply, with what the page kept instead.
             ...(() => {

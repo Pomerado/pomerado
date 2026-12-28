@@ -33,9 +33,10 @@ export const listSeenMax = 16;
  */
 export const listDraftMaxBytes = 1_360;
 /**
- * The most calls in a row the run's time may stop at the same position before it read past it.
- * The next one that stops there ends the list with `no_progress`, so a caller paging until
- * `has_more` is false still ends when every run's time runs out before it reads.
+ * The most calls in a row the run's time may stop at the same position before it read past it, or
+ * that find the site showing none of a list earlier pages returned rows of. The next one that
+ * stops there ends the list with `no_progress`, so a caller paging until `has_more` is false still
+ * ends when every run's time runs out before it reads.
  */
 const listTimeStopsMax = 1;
 /** The most one call reads before it returns what it has with a cursor that continues. */
@@ -114,9 +115,9 @@ const draftBytes = (draft: unknown) => Buffer.byteLength(JSON.stringify(draft), 
  * The part of a cursor a script writes and reads: its mechanism, position, the rows returned so
  * far, the anchor (the last returned row's key digest), the digests of the last rows returned,
  * the digest of the context the site applied, how many calls in a row the run's time stopped at
- * this position (`t`), and whether rows returned before may come back on later pages (`r`), set
- * once a page started over or continued from a segment's first row without finding where the
- * previous page left off. The host adds the tool, the inputs' digest, the caller it was issued to
+ * this position or found the site showing none of the list (`t`), and whether rows returned before
+ * may come back on later pages (`r`), set once a page started over or continued from a segment's
+ * first row without finding where the previous page left off. The host adds the tool, the inputs' digest, the caller it was issued to
  * and the expiry, and signs it. Its JSON is at most `listDraftMaxBytes`.
  */
 export const listDraftFields = {
@@ -213,11 +214,22 @@ export const listInputFields = {
 
 /** The list outputs every list tool returns; spread them into its output schema's fields. */
 export const listOutputFields = {
-  next_cursor: Schema.NullOr(Schema.String).annotations({
+  // The cursor and its expiry declare, in their JSON Schema only, the form `sealListOutput` gives
+  // the caller. A run's own output check takes any string there, as it always has, so a published
+  // tool whose script writes its own value keeps running.
+  next_cursor: Schema.NullOr(
+    Schema.String.annotations({
+      jsonSchema: { maxLength: listCursorMaxLength, pattern: "^\\S+$" },
+    }),
+  ).annotations({
     description:
       "Pass as cursor, with the same inputs, to get the results that follow. Null when no more can be fetched.",
   }),
-  next_cursor_expires_at: Schema.NullOr(Schema.String).annotations({
+  next_cursor_expires_at: Schema.NullOr(
+    Schema.String.annotations({
+      jsonSchema: { pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" },
+    }),
+  ).annotations({
     description:
       "When next_cursor stops working, as an ISO 8601 UTC time; null when next_cursor is null.",
   }),
@@ -279,7 +291,10 @@ export interface ListStart {
   readonly anchor?: string;
   readonly seen: ReadonlySet<string>;
   readonly context?: string;
-  /** How many calls in a row before this one the run's time stopped at this position. */
+  /**
+   * How many calls in a row before this one the run's time stopped at this position, or found the
+   * site showing none of the list.
+   */
   readonly timeStops: number;
   /**
    * Whether rows returned before may come back: an earlier page in this cursor's chain started
@@ -524,7 +539,11 @@ export const finishList = <Row>(
     readonly totalResults: number | null;
     readonly listChanged: boolean;
     readonly context?: string;
-    /** The run's time stopped this call before it read past its position; not a stall. */
+    /**
+     * The run's time stopped this call before it read past its position, or the site showed none
+     * of the list a later call may read; not a stall. A call that returned rows before the site
+     * showed none counts as stopped once at its next position.
+     */
     readonly bounded?: boolean;
     /**
      * With no rows, the key of the row `next` resumes after when it is not the last row the
@@ -562,10 +581,13 @@ export const finishList = <Row>(
   // reaches the same page after the next call signs in.
   const next = withoutSession(page.next);
   // A call that read nothing past its position stalls. A call the run's time stopped there does
-  // not, unless the calls before it stopped there the same way.
+  // not, unless the calls before it stopped there the same way; a bounded call that returned
+  // nothing stopped there wherever its position now is, such as a site link read anew.
   const stopped =
-    page.rows.length === 0 && list.position !== undefined && samePosition(next, list.position);
-  const timeStops = stopped && page.bounded === true ? list.timeStops + 1 : 0;
+    page.rows.length === 0 &&
+    list.position !== undefined &&
+    (page.bounded === true || samePosition(next, list.position));
+  const timeStops = page.bounded === true ? (stopped ? list.timeStops + 1 : 1) : 0;
   if (stopped && (page.bounded !== true || timeStops > listTimeStopsMax))
     return ended("no_progress");
   if (!reachable(next)) return ended("depth_cap");
@@ -721,12 +743,14 @@ const growing = (mechanism: ListMechanism) =>
  * site still offers more stops this call with `has_more` true. A call returns no rows while the
  * list has more only when the run's time or the call's reads stopped it. A call the run's time
  * stopped before it read past its position hands back that same position, and a second such call
- * in a row ends the list with `no_progress`.
+ * in a row ends the list with `no_progress`. So does a later page whose site shows no rows and a
+ * total of 0 after earlier pages returned rows, in this call or before, which usually means the
+ * search did not load: it is never the list's end, and `reason` says so for the tool to return.
  */
 export const readList = async <Row, Segment extends ListSegment<Row>>(
   list: ListStart,
   reader: ListReader<Row, Segment>,
-): Promise<{ readonly rows: Row[]; readonly output: ListOutput }> => {
+): Promise<{ readonly rows: Row[]; readonly output: ListOutput; readonly reason?: string }> => {
   const whole = growing(list.mechanism);
   const start = list.position;
   const anchor = list.anchor;
@@ -880,6 +904,19 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
     segments = [first];
     await readOn();
   }
+  // A later segment this call read that shows no rows and a total of 0 after an earlier one
+  // showed rows is, like such a later page below, never the list's end: the call returns the rows
+  // before it, and the next call reads on from there, once.
+  const emptied =
+    segments.length > 1 &&
+    segments.at(-1)?.rows.length === 0 &&
+    segments.at(-1)?.totalResults === 0 &&
+    segments.some((segment) => segment.rows.length > 0);
+  if (emptied) segments.pop();
+  const emptiedReason = (output: ListOutput, listed: number) =>
+    output.next_cursor === null
+      ? `The site showed no results on a later page after listing ${listed} before, and no cursor can retry that page, so its list may have emptied. Prefer calling again without cursor to start from the first page.`
+      : `The site showed no results on a later page after listing ${listed} before; this usually means its search or list did not load. Prefer calling again with next_cursor and the same inputs.`;
   const applied = context();
   const totalResults = segments[0]?.totalResults ?? null;
   const positionOf = (segment: Segment | undefined, page: number, offset: number): ListPosition => {
@@ -943,6 +980,22 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
         bounded: true,
       }),
     };
+  // A later page whose site shows no rows and a total of 0 after earlier pages returned rows is far
+  // likelier a search that did not load or apply than a list that emptied: the next call retries
+  // the same position, once, as after a call the run's time stopped, so the list never ends here.
+  if (start !== undefined && list.returned > 0 && totalResults === 0 && rowsRead().length === 0) {
+    const output = finishList(list, {
+      rows: [],
+      keyOf: reader.keyOf,
+      next: start,
+      hasMore: true,
+      totalResults,
+      listChanged: pick().listChanged,
+      ...(applied === undefined ? {} : { context: applied }),
+      bounded: true,
+    });
+    return { rows: [], output, reason: emptiedReason(output, list.returned) };
+  }
   const picked = pick();
   const read = rowsRead();
   const keys = digestsOf(read);
@@ -989,7 +1042,7 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
   const last = segments.at(-1);
   const hasMore =
     picked.indices.length > results.length || last?.more === true || last?.hasNext === true;
-  return {
+  const page = {
     rows: results,
     output: finishList(list, {
       rows: results,
@@ -1005,6 +1058,10 @@ export const readList = async <Row, Segment extends ListSegment<Row>>(
       // returned row in sight, can return rows returned before the remembered ones.
       ...(restarted || (tracking && !inSight(read)) ? { mayRepeat: true } : {}),
       ...(applied === undefined ? {} : { context: applied }),
+      ...(emptied ? { bounded: true } : {}),
     }),
   };
+  return emptied
+    ? { ...page, reason: emptiedReason(page.output, list.returned + results.length) }
+    : page;
 };

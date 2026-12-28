@@ -210,6 +210,140 @@ test("readRows reads the row itself with :scope and skips a hidden field match",
   ]);
 });
 
+test("readPageFields gives each field the matches, text, attribute and value separate reads give", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <main>
+      <h1 id="title">Desk lamp</h1>
+      <span id="price">$12.99</span>
+      <span class="offscreen" style="${srOnly}">$12.99</span>
+      <select id="quantity"><option>1</option><option selected>2</option></select>
+      <input id="add" type="submit" value="Add to cart">
+      <button id="buy" disabled>Buy now</button>
+      <input id="item" type="hidden" value="ITEM-1">
+      <p class="badge" style="display: none">Limited</p><p class="badge">Deal</p>
+      <p id="faded" style="opacity: 0">Coming soon</p>
+      <div id="wrap" style="display: contents"><span>Ships today</span></div>
+      <p id="hidden" style="visibility: hidden">Out of stock</p>
+    </main>`);
+  const { result } = await call(
+    page,
+    `const fields = {
+      title: "#title",
+      price: "#price",
+      offscreen: { selector: ".offscreen", as: "accessible" },
+      quantity: { selector: "#quantity", value: true },
+      add: { selector: "#add", attribute: "disabled" },
+      buy: { selector: "#buy", attribute: "disabled" },
+      item: { selector: "#item", attribute: "value", value: true },
+      badge: ".badge",
+      faded: "#faded",
+      wrap: "#wrap",
+      hidden: "#hidden",
+      missing: "#sold-out",
+    };
+    const batch = await readPageFields(page.locator("#title"), fields);
+    const separate = {};
+    const isVisible = {};
+    for (const [name, field] of Object.entries(fields)) {
+      const spec = typeof field === "string" ? { selector: field } : field;
+      const locator = page.locator(spec.selector);
+      const count = await locator.count();
+      const text = await visibleText(locator, { as: spec.as }).catch((error) => {
+        if (error.reason === "not_found" || error.reason === "hidden_only") return null;
+        throw error;
+      });
+      separate[name] = { count, visible: await locator.filter({ visible: true }).count(), text };
+      if (spec.attribute !== undefined)
+        separate[name].attribute = count === 0 ? null : await locator.first().getAttribute(spec.attribute);
+      if (spec.value === true) separate[name].value = count === 0 ? null : await locator.first().inputValue();
+      if (count === 1) isVisible[name] = await locator.isVisible();
+    }
+    return { batch, separate, isVisible };`,
+  );
+  const { batch, separate, isVisible } = result as {
+    batch: Record<string, { visible: number }>;
+    separate: unknown;
+    isVisible: Record<string, boolean>;
+  };
+  expect(batch).toEqual(separate);
+  expect(batch).toMatchObject({
+    price: { count: 1, visible: 1, text: "$12.99" },
+    offscreen: { count: 1, visible: 1, text: "$12.99" },
+    quantity: { count: 1, visible: 1, value: "2" },
+    add: { count: 1, visible: 1, attribute: null },
+    buy: { count: 1, visible: 1, text: "Buy now", attribute: "" },
+    item: { count: 1, visible: 0, text: null, attribute: "ITEM-1", value: "ITEM-1" },
+    badge: { count: 2, visible: 1, text: "Deal" },
+    faded: { count: 1, visible: 1, text: null },
+    wrap: { count: 1, visible: 1, text: "Ships today" },
+    hidden: { count: 1, visible: 0, text: null },
+  });
+  for (const [name, visible] of Object.entries(isVisible))
+    expect(batch[name]?.visible, name).toBe(visible ? 1 : 0);
+});
+
+test("readPageFields reports a target the page lacks as missing", async ({ page }) => {
+  await page.setContent(`<h1 id="title">Desk lamp</h1><p class="note" hidden>Sold out</p>`);
+  const { result } = await call(
+    page,
+    `return await readPageFields(page.locator("#title"), {
+      stock: "#sold-out",
+      note: ".note",
+      item: { selector: "#item", attribute: "value", value: true },
+    });`,
+  );
+  expect(result).toEqual({
+    stock: { count: 0, visible: 0, text: null },
+    note: { count: 1, visible: 0, text: null },
+    item: { count: 0, visible: 0, text: null, attribute: null, value: null },
+  });
+});
+
+test("readPageFields waits once for its ready target, then reads every field in one call", async ({
+  page,
+}) => {
+  await page.setContent(`<main id="product"></main>`);
+  const { result } = await call(
+    page,
+    `await page.evaluate(() => setTimeout(() => {
+      document.querySelector("#product").innerHTML = '<span id="price">$5.00</span><button id="add">Add to cart</button>';
+    }, 500));
+    const before = await page.locator("#price").count();
+    const spied = [
+      ["locator", Object.getPrototypeOf(page.locator(":root")), ["waitFor", "evaluateAll", "evaluate", "count", "isVisible", "getAttribute", "inputValue", "innerText", "textContent"]],
+      ["page", Object.getPrototypeOf(page), ["evaluate", "$$eval", "$eval", "$$", "$", "waitForSelector", "isVisible"]],
+      ["frame", Object.getPrototypeOf(page.mainFrame()), ["evaluate", "$$eval", "$eval", "$$", "$", "waitForSelector", "isVisible"]],
+    ];
+    const calls = [];
+    const natives = [];
+    for (const [kind, prototype, names] of spied)
+      for (const name of names) {
+        const native = prototype[name];
+        natives.push([prototype, name, native]);
+        prototype[name] = function (...args) {
+          calls.push(kind + "." + name);
+          return native.apply(this, args);
+        };
+      }
+    try {
+      const fields = await readPageFields(page.locator("#add"), { price: "#price", stock: "#sold-out" });
+      return { before, fields, calls };
+    } finally {
+      for (const [prototype, name, native] of natives) prototype[name] = native;
+    }`,
+  );
+  expect(result).toEqual({
+    before: 0,
+    fields: {
+      price: { count: 1, visible: 1, text: "$5.00" },
+      stock: { count: 0, visible: 0, text: null },
+    },
+    calls: ["locator.waitFor", "page.evaluate", "frame.evaluate"],
+  });
+});
+
 test("visibleTexts returns rendered matches in page order without hidden or empty ones", async ({
   page,
 }) => {

@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { Effect, Scope } from "effect";
 import { createLocalWorkspace } from "../execution/local-workspace.js";
 import { seedLocalRuntime } from "../execution/local-runtime-assets.js";
@@ -12,6 +13,7 @@ import {
   type AutofillStepRequest,
 } from "../destinations/autofill-step.js";
 import { MintFailure, type ExecutionRequest, type WritePath } from "../mint/contracts.js";
+import { emptyCallerInput } from "../mint/step-checks.js";
 import { makeSecretHandles } from "../mint/secret-handles.js";
 import type { FileHandles } from "../mint/file-handles.js";
 import { makeSignInRecorder } from "../mint/sign-in-recorder.js";
@@ -183,7 +185,11 @@ export const mintState = (
         readonly sources: readonly (readonly [string, string])[];
         readonly entrypoint: string;
         readonly input: unknown;
-        /** The agent's exampleInput the step ran because the caller sent none. */
+        /**
+         * The agent's exampleInput the step ran because the caller sent none, in place of the
+         * caller's own input the tool refused, or, on an act step, adding values the request
+         * states to the caller's.
+         */
         readonly intentDerivedInput?: Readonly<Record<string, unknown>>;
         readonly output: unknown;
         /** The names of the expand controls on the page the step left, for the output check. */
@@ -203,8 +209,8 @@ export const mintState = (
     const assessments = new Map<string, OutcomeAssessment>();
     /**
      * The build's one write session: whether its first act step dispatched, and the agent's
-     * `exampleInput` it runs when the caller sent none (fixed by the first act step that passed
-     * one), its recorded write path (the latest one an allowed act step that dispatched carried),
+     * `exampleInput` it runs when the caller sent none or left out values the request states (fixed
+     * by the first act step that passed one), its recorded write path (the latest one an allowed act step that dispatched carried),
      * its act steps in order for publication's checks, and the confirm popups its act steps
      * accepted.
      */
@@ -223,8 +229,37 @@ export const mintState = (
     };
     /** The owner's answers to scripts' questions that the same question asked again reuses. */
     const scriptAnswers: { kept: readonly KeptScriptAnswer[] } = { kept: [] };
+    /**
+     * The caller's own inputs a read's example ran that the tool refused with `InvalidInput`: a
+     * read whose caller's input is one of them may run a substitute example in its place.
+     */
+    const refusedCallerExamples: unknown[] = [];
+    /**
+     * The caller's own inputs a read's live example ran whose latest run completed with no
+     * results: a read whose caller's input is one of them may run a substitute example in its
+     * place, and its execution reviews say so (`callerExampleEmpty`).
+     */
+    const emptyCallerExamples: unknown[] = [];
+    /** Notes a live example's run of the caller's own input: a run with results takes it back. */
+    const noteCallerExample = (input: unknown, empty: boolean) => {
+      const at = emptyCallerExamples.findIndex((noted) => isDeepStrictEqual(noted, input));
+      if (empty && at < 0) emptyCallerExamples.push(input);
+      if (!empty && at >= 0) emptyCallerExamples.splice(at, 1);
+    };
+    const callerExampleRefused = () =>
+      refusedCallerExamples.some((refused) => isDeepStrictEqual(refused, context.input));
+    // Only a read whose caller gave a record: a caller who gave none has no record of its own.
+    const callerExampleEmpty = () =>
+      context.buildEffect === "read" &&
+      !emptyCallerInput(context.input) &&
+      emptyCallerExamples.some((empty) => isDeepStrictEqual(empty, context.input));
     /** Each one-time login URL publication already asked about, so finishing again publishes it. */
     const oneTimeLoginUrlsAsked = new Set<string>();
+    /**
+     * Whether the host began typing a card into the build's browser, whoever asked for it: from
+     * then on the page may hold the card (`cardReadbackRefusal`).
+     */
+    const cardTyped = { current: false };
     const afterSubmit = makeAfterSubmit({ workspace, screen: secrets.json });
     // The build's automatic sign-ins, counted for the whole attempt: a task update that moves
     // the build to another site starts no new allowance.
@@ -342,6 +377,7 @@ export const mintState = (
         return { recorder, markers, start, sessionSignIn, signInOrigins };
       });
     context.bindWritePath(() => writeSession.path);
+    context.bindCallerExampleEmpty(callerExampleEmpty);
     let bound = yield* bindSite(context.siteOrigin, context.authenticationOrigins);
     // A later binding lives as long as the first: until the request's scope closes.
     const scope = yield* Effect.scope;
@@ -359,7 +395,12 @@ export const mintState = (
       assessments,
       writeSession,
       scriptAnswers,
+      refusedCallerExamples,
+      noteCallerExample,
+      callerExampleRefused,
+      callerExampleEmpty,
       oneTimeLoginUrlsAsked,
+      cardTyped,
       afterSubmit,
       get recorder() {
         return bound.recorder;

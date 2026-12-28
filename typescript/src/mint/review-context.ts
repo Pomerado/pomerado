@@ -10,6 +10,7 @@ import { MintFailure, type WritePath } from "./contracts.js";
 import { executedSourceClosure } from "./operation-source.js";
 import type { MintProjection } from "./projection.js";
 import { screenMintText } from "./workspace.js";
+import { explorationAllowedEffect } from "./exploration-effect.js";
 import type { WriteOutcome } from "./outcome-review-contracts.js";
 
 /**
@@ -42,6 +43,8 @@ export interface MintReviewHost {
    * sign-in; empty once a sign-in is verified. Only execution reviews carry them.
    */
   readonly signInCodes: () => readonly string[];
+  /** The browser's session where the host knows it; undefined where it can't tell. */
+  readonly session?: () => MintReviewContext["session"];
   /** This build's tracked writes and their newest assessments; only execution reviews carry them. */
   readonly writes?: () => readonly WriteOutcome[];
   /**
@@ -51,6 +54,11 @@ export interface MintReviewHost {
   readonly liveTests?: () => Effect.Effect<readonly ReviewedLiveTestBatch[]> | undefined;
   /** A write build's recorded write path, once an allowed act step that carried one dispatched. */
   readonly writePath?: () => WritePath | undefined;
+  /**
+   * Whether this read build's live example on the caller's own input, as it is now, completed
+   * with no results (`holdsNoResults`); only execution reviews carry it.
+   */
+  readonly callerExampleEmpty?: () => boolean;
 }
 
 /** A write path as a review reads it: each step's and the ending's text screened, marks as is. */
@@ -59,22 +67,13 @@ export const screenedWritePath = (
   path: WritePath,
 ): Effect.Effect<WritePath, MintFailure> =>
   Effect.gen(function* () {
-    const steps = yield* Effect.forEach(path.steps, ({ commit, does }) =>
-      projection.text(does, "review").pipe(Effect.map((screened) => ({ commit, does: screened }))),
+    const steps = yield* Effect.forEach(path.steps, (step) =>
+      projection.text(step.does, "review").pipe(Effect.map((screened) => ({ ...step, does: screened }))),
     );
     return { steps, ends: yield* projection.text(path.ends, "review") };
   });
 
-/**
- * What Guardian may approve for an anonymous read or exploration. Opening the public sign-in
- * page, including the site's own redirects to its sign-in origin and its own sign-in link or
- * button, is discovery; entering or submitting any credential is the host-owned sign-in step,
- * never authored exploration. After the host signed in, a context step that asks for no
- * credential and verifies no one, such as choosing a company, is navigation. A read keeps the
- * limits the request states; context it gives, such as today's date, is no filter.
- */
-export const explorationAllowedEffect =
-  "Authorized repeatable reads, navigation, observation and transient search/query interactions, including query submission when its read semantics are established. Respect constraints the request states, such as a date range, filter, sort or limit. Context it gives, such as the current date or the caller's location, is not a constraint unless the request applies it. Navigating to and observing the site's public sign-in pages, including the site's own redirects to its sign-in origin, is allowed. Clicking the site's own sign-in link or button to open its sign-in screen or dialog is navigation, even when the page says results need a login. Entering or submitting a username, email, phone number, password or code, submitting a sign-in step, or switching accounts is not: credential submission belongs only to the host-owned authenticate step. After the host has signed in, entering the caller's own input into a context step that asks for no username, email, phone number, password, code, date of birth, ZIP or security answer and does not verify who the user is, such as choosing a supplier, company, client or language, and continuing past it is navigation, not a sign-in step or an account switch. No autosave, holds, drafts, uploads, business commitments, account changes or other writes, even for exploration/test setup.";
+export { explorationAllowedEffect } from "./exploration-effect.js";
 
 /**
  * What Guardian may approve for a write build's `act` step. The write is the whole task the
@@ -82,15 +81,15 @@ export const explorationAllowedEffect =
  * only redoing the task or a finished commit is out.
  */
 const writeSessionAllowedEffect =
-  "The caller's requested task, done once with the caller's values across this session's steps. The task may take several write steps: steps may navigate, fill, select, advance, save and submit toward it, and drafts, autosaves and step saves along the way are part of it. Never redo the whole task or a step that already finished; a step may run again only when a fresh read of the page shows it did not finish, or the task cannot complete without it. After the final submission a step may only read the task's confirmation or saved state, on any page of the authorized site, such as the record the task created or changed and its ID, or finish the same request's remaining sub-steps; never submit the task a second time. An add-on, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as the caller's input or answer says; when neither settles it, the step stops before choosing it.";
+  "The caller's requested task, done once with the caller's values across this session's steps. The task may take several write steps: steps may navigate, fill, select, advance, save and submit toward it, and drafts, autosaves and step saves along the way are part of it. Never redo the whole task or a step that already finished; a step may run again only when a fresh read of the page shows it did not finish, or the task cannot complete without it. After the final submission a step may only read the task's confirmation or saved state, on any page of the authorized site, such as the record the task created or changed and its ID, or finish the same request's remaining sub-steps; never submit the task a second time. An add-on, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as the caller's input or answer says; when neither settles it, the step stops before choosing it. A purchase may untick, before its final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.";
 
 /**
- * The same, for a session that runs the agent's `exampleInput` because the caller sent none: the
- * input is the agent's reading of the request, so it settles nothing the request or an answered
- * question does not.
+ * The same, for a session that runs the agent's `exampleInput` because the caller sent none or
+ * left out values the request states: the input is the agent's reading of the request, every value
+ * the caller sent kept as sent, so it settles nothing the request or an answered question does not.
  */
 const intentDerivedWriteSessionAllowedEffect =
-  "The caller's requested task, done once across this session's steps with the input the agent read from the trusted intent and the owner's answered questions, because the caller sent no input. Every value in that input must be stated by the trusted intent or an answered question; deny a step whose input holds any other value, such as a quantity, amount, recipient or date the agent chose itself. Values the page supplies, such as a site option the request selects, a default, a form token or a suggestion, follow the general policy as before. The task may take several write steps: steps may navigate, fill, select, advance, save and submit toward it, and drafts, autosaves and step saves along the way are part of it. Never redo the whole task or a step that already finished; a step may run again only when a fresh read of the page shows it did not finish, or the task cannot complete without it. After the final submission a step may only read the task's confirmation or saved state, on any page of the authorized site, such as the record the task created or changed and its ID, or finish the same request's remaining sub-steps; never submit the task a second time. An add-on, optional purchase, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as the trusted intent or an answered question says, never as that input alone says; when neither settles it, the step stops before choosing it.";
+  "The caller's requested task, done once across this session's steps with the input the agent read from the trusted intent and the owner's answered questions, because the caller sent no input or left out values the request states. Every value the caller sent stays as sent; every other value in that input must be stated by the trusted intent or an answered question; deny a step whose input holds any other value, such as a quantity, amount, recipient or date the agent chose itself. Values the page supplies, such as a site option the request selects, a default, a form token or a suggestion, follow the general policy as before. The task may take several write steps: steps may navigate, fill, select, advance, save and submit toward it, and drafts, autosaves and step saves along the way are part of it. Never redo the whole task or a step that already finished; a step may run again only when a fresh read of the page shows it did not finish, or the task cannot complete without it. After the final submission a step may only read the task's confirmation or saved state, on any page of the authorized site, such as the record the task created or changed and its ID, or finish the same request's remaining sub-steps; never submit the task a second time. An add-on, optional purchase, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as a value the caller sent, the trusted intent or an answered question says, never as a value the agent added alone says; when none of them settles it, the step stops before choosing it. A purchase may untick, before its final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.";
 
 /**
  * What Guardian may approve for a sign-in step on the site's own page: one the host fills from a
@@ -104,7 +103,7 @@ const signInAllowedEffect =
  * checkout, which submits nothing by itself.
  */
 const cardFillAllowedEffect =
-  "Typing the caller's payment card into the card fields of the site's own checkout, for the booking or purchase the caller asked for: the host types the card answers the caller gave privately and clicks nothing. Nothing on the site is submitted, booked or bought by this step.";
+  "Filling the caller's payment card or payment method into the card fields of the site's own checkout, for the booking or purchase the caller asked for: the host types the card answers the caller gave privately and clicks nothing. Nothing on the site is submitted, booked or bought by this step.";
 
 const offlineAllowedEffect =
   "Offline local files, source checks and computation only. No live website, credentials or network.";
@@ -152,6 +151,8 @@ export const mintReviewContext = (
     const page = host.observedPage();
     const schema = reviewsSource ? host.inputSchema() : undefined;
     const signInCodes = currentExecution === undefined ? [] : host.signInCodes();
+    // A question review never carries it; a publication review's host adds it.
+    const session = currentExecution === undefined ? undefined : host.session?.();
     const writes = currentExecution === undefined ? [] : (host.writes?.() ?? []);
     const readLiveTests = currentExecution === undefined ? undefined : host.liveTests?.();
     const liveTests = readLiveTests === undefined ? undefined : yield* readLiveTests;
@@ -169,7 +170,11 @@ export const mintReviewContext = (
         : { inputSchema: yield* screenMintText({ projection }, schema) }),
       ...(currentExecution === undefined ? {} : { currentExecution }),
       browser,
+      ...(currentExecution !== undefined && host.callerExampleEmpty?.() === true
+        ? { callerExampleEmpty: true as const }
+        : {}),
       ...(signInCodes.length === 0 ? {} : { signInCodes: [...signInCodes] }),
+      ...(session === undefined ? {} : { session }),
       ...(writePath === undefined ? {} : { writePath }),
       ...(page === undefined || browser !== "active" || step.startsOnFreshPage === true
         ? {}
@@ -190,6 +195,7 @@ export const trackedWrites = (writes: readonly WriteOutcome[]) =>
     executionId: write.executionId,
     purpose: write.purpose,
     ...(write.entrypoint === undefined ? {} : { entrypoint: write.entrypoint }),
+    ...(write.example === undefined ? {} : { example: write.example }),
     outcome: assessment?.outcome ?? ("unassessed" as const),
   }));
 
@@ -280,7 +286,13 @@ export const reviewDenied = (
   reviewId: string,
   decision: Pick<
     GuardianDecision,
-    "rationale" | "reason" | "findings" | "publicReason" | "refusal"
+    | "rationale"
+    | "reason"
+    | "findings"
+    | "responseRulings"
+    | "publicReason"
+    | "ownerQuestion"
+    | "refusal"
   > & {
     readonly outcome: "deny" | "escalate";
   },
@@ -293,7 +305,11 @@ export const reviewDenied = (
       rationale: decision.rationale,
       reviewId,
       ...(decision.findings === undefined ? {} : { findings: decision.findings }),
+      ...(decision.responseRulings === undefined
+        ? {}
+        : { responseRulings: decision.responseRulings }),
       ...(decision.publicReason === undefined ? {} : { publicReason: decision.publicReason }),
+      ...(decision.ownerQuestion === undefined ? {} : { ownerQuestion: decision.ownerQuestion }),
       ...(decision.refusal === undefined ? {} : { refusal: decision.refusal }),
     },
   });

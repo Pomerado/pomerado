@@ -199,8 +199,6 @@ describe("approval gate", () => {
       ],
     };
     const api = github(fixture);
-    const pullRequest = { pull_request: { head: { sha: head } } };
-    expect(await commitsToEvaluate(api, repo, "pull_request_target", pullRequest)).toEqual([head]);
     expect(await commitsToEvaluate(api, repo, "workflow_run", { workflow_run: { head_sha: head } })).toEqual([head]);
     expect(await commitsToEvaluate(api, repo, "workflow_dispatch", {})).toEqual([earlier, head]);
   });
@@ -361,12 +359,12 @@ describe("approval gate workflow step", () => {
     body: expect.objectContaining({ context: "Approval", state }),
   });
 
-  it("posts the Approval status on the head commit for a pull request event", async () => {
+  it("posts the Approval status on the head commit a marker run names", async () => {
     const fixture = {
       permissions,
       pulls: [{ number: 7, author: "outside-dev", reviews: [{ login: "owner-one", state: "APPROVED", sha: head }] }],
     };
-    const { exitCode, posted } = await run(fixture, "pull_request_target", { pull_request: { head: { sha: head } } });
+    const { exitCode, posted } = await run(fixture, "workflow_run", { workflow_run: { head_sha: head } });
     expect(exitCode).toBe(0);
     expect(posted).toEqual([status("success")]);
   });
@@ -387,8 +385,8 @@ describe("approval gate workflow step", () => {
       response.writeHead(401).end("{}");
       return true;
     };
-    const event = { pull_request: { head: { sha: head } } };
-    const { exitCode, posted } = await run(fixture, "pull_request_target", event, refuse);
+    const event = { workflow_run: { head_sha: head } };
+    const { exitCode, posted } = await run(fixture, "workflow_run", event, refuse);
     expect(exitCode).toBe(1);
     expect(posted).toEqual([]);
   });

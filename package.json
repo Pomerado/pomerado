@@ -12,7 +12,7 @@
   "bugs": {
     "url": "https://github.com/Pomerado/pomerado/issues"
   },
-  "packageManager": "pnpm@10.34.5",
+  "packageManager": "pnpm@10.34.9+sha512.f49b5a8ea0fdedb44bb3c0c1d6575092a53c2950d95b7ad15df11f17974877a2de3a01c07e934e9b28ce716e51c09a94962c7306d09be2e1e4b18a8c8762fd32",
   "engines": {
     "node": ">=24.21.0 <25"
   },
@@ -206,6 +206,21 @@
       "import": "./dist/typescript/src/destinations/sign-in-provider-codes.js",
       "default": "./dist/typescript/src/destinations/sign-in-provider-codes.js"
     },
+    "./core/destinations/sign-in-state-scan": {
+      "types": "./dist/typescript/src/destinations/sign-in-state-scan.d.ts",
+      "import": "./dist/typescript/src/destinations/sign-in-state-scan.js",
+      "default": "./dist/typescript/src/destinations/sign-in-state-scan.js"
+    },
+    "./core/destinations/sign-in-states": {
+      "types": "./dist/typescript/src/destinations/sign-in-states.d.ts",
+      "import": "./dist/typescript/src/destinations/sign-in-states.js",
+      "default": "./dist/typescript/src/destinations/sign-in-states.js"
+    },
+    "./core/destinations/screen-recognizers": {
+      "types": "./dist/typescript/src/destinations/screen-recognizers.d.ts",
+      "import": "./dist/typescript/src/destinations/screen-recognizers.js",
+      "default": "./dist/typescript/src/destinations/screen-recognizers.js"
+    },
     "./core/execution/boundary": {
       "types": "./dist/typescript/src/execution/boundary.d.ts",
       "import": "./dist/typescript/src/execution/boundary.js",
@@ -240,6 +255,11 @@
       "types": "./dist/typescript/src/guardian/openai.d.ts",
       "import": "./dist/typescript/src/guardian/openai.js",
       "default": "./dist/typescript/src/guardian/openai.js"
+    },
+    "./core/guardian/owner-named-origins": {
+      "types": "./dist/typescript/src/guardian/owner-named-origins.d.ts",
+      "import": "./dist/typescript/src/guardian/owner-named-origins.js",
+      "default": "./dist/typescript/src/guardian/owner-named-origins.js"
     },
     "./core/guardian/publication": {
       "types": "./dist/typescript/src/guardian/publication.d.ts",
@@ -315,6 +335,11 @@
       "types": "./dist/typescript/src/mint/autofill-results.d.ts",
       "import": "./dist/typescript/src/mint/autofill-results.js",
       "default": "./dist/typescript/src/mint/autofill-results.js"
+    },
+    "./core/mint/code-digest": {
+      "types": "./dist/typescript/src/mint/code-digest.d.ts",
+      "import": "./dist/typescript/src/mint/code-digest.js",
+      "default": "./dist/typescript/src/mint/code-digest.js"
     },
     "./core/mint/contracts": {
       "types": "./dist/typescript/src/mint/contracts.d.ts",
@@ -641,6 +666,11 @@
       "import": "./dist/typescript/src/runtime/autofill-values.js",
       "default": "./dist/typescript/src/runtime/autofill-values.js"
     },
+    "./core/runtime/browser-action-timeout": {
+      "types": "./dist/typescript/src/runtime/browser-action-timeout.d.ts",
+      "import": "./dist/typescript/src/runtime/browser-action-timeout.js",
+      "default": "./dist/typescript/src/runtime/browser-action-timeout.js"
+    },
     "./core/runtime/capture-diagnostic": {
       "types": "./dist/typescript/src/runtime/capture-diagnostic.d.ts",
       "import": "./dist/typescript/src/runtime/capture-diagnostic.js",
@@ -851,6 +881,11 @@
       "import": "./dist/typescript/src/runtime/script-input.js",
       "default": "./dist/typescript/src/runtime/script-input.js"
     },
+    "./core/runtime/sign-in-states-replay": {
+      "types": "./dist/typescript/src/runtime/sign-in-states-replay.d.ts",
+      "import": "./dist/typescript/src/runtime/sign-in-states-replay.js",
+      "default": "./dist/typescript/src/runtime/sign-in-states-replay.js"
+    },
     "./core/runtime/sign-in-telemetry": {
       "types": "./dist/typescript/src/runtime/sign-in-telemetry.d.ts",
       "import": "./dist/typescript/src/runtime/sign-in-telemetry.js",
@@ -1014,6 +1049,9 @@
     "README.md",
     "third-party/codex/LICENSE",
     "third-party/codex/NOTICE",
+    "third-party/placematch/LICENSE",
+    "third-party/placematch/LICENSE-UNICODE",
+    "third-party/placematch/NOTICE",
     "third-party/playwright/LICENSE",
     "third-party/playwright/NOTICE"
   ],
@@ -1022,35 +1060,37 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "start": "node dist/typescript/src/standalone/cli.js",
     "mcp": "node dist/typescript/src/standalone/mcp-cli.js",
-    "test": "node tools/check-host-protocol.ts && vitest run",
+    "test": "node tools/check-host-protocol.ts && node tools/check-workflows.ts && vitest run",
     "test:browser": "playwright test",
+    "pins:update": "node -e \"require('node:fs').rmSync('typescript/tests/unit/__snapshots__/mint-authoring.test.ts.snap', { force: true })\" && vitest run typescript/tests/unit/mint-authoring.test.ts --update",
     "prepack": "corepack pnpm build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.1",
     "css-select": "7.0.0",
     "domhandler": "6.0.1",
-    "domutils": "4.0.2",
+    "domutils": "4.1.2",
     "htmlparser2": "12.0.0",
     "openai": "7.23.0",
     "oxc-parser": "0.152.0",
-    "playwright": "1.63.0",
+    "playwright": "1.64.1",
     "tldts": "7.4.16"
   },
   "devDependencies": {
+    "@actions/expressions": "0.3.61",
     "@modelcontextprotocol/client": "2.3.1",
     "@openai/agents": "0.18.0",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.64.1",
     "@types/node": "24.13.4",
     "effect": "3.22.2",
-    "patchright": "1.63.0",
+    "patchright": "1.64.2",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   },
   "peerDependencies": {
     "@openai/agents": "0.18.0",
     "effect": "3.22.2",
-    "patchright": "1.63.0",
+    "patchright": "1.64.2",
     "vitest": "^5.0.2"
   },
   "peerDependenciesMeta": {

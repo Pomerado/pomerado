@@ -183,6 +183,41 @@ test("publication refuses a composed write whose listed refusals the host can't 
   }
 });
 
+// The session's one act step met the site's no to the example before its save and returned it as
+// a refusal its output schema declares. Fails when the local host refuses that session as
+// `write_not_submitted` instead of publishing the write with its save step unproven.
+test("a write whose example ended in its declared refusal before the save publishes on that refusal", async () => {
+  test.setTimeout(90_000);
+  const fixture = noteSite();
+  const site = await fixture.start();
+  const guardian = recordingGuardian();
+  try {
+    const refusing = refusingSaveNote('Schema.Literal("saved")');
+    const { built, last } = await mint({
+      effect: "write",
+      url: site.url,
+      guardian,
+      turns: [
+        () =>
+          patch({
+            "src/save.mjs": refusing,
+            "src/tool.mjs": refusing.replace('commits:["save"]', '$&,commitsUnproven:["save"]'),
+          }),
+        () => [call("execute", act("src/save.mjs", { note: "" }, savePath), "save")],
+        (request) => [finish("src/tool.mjs", executionIdOf(request, "save"), "publish")],
+      ],
+    });
+    expect(toolResult(last, "save")).toMatchObject({ status: "completed" });
+    expect(toolResult(last, "save")).not.toHaveProperty("writePath");
+    expect(built.build, JSON.stringify(built)).toBe("published");
+    const publication = guardian.reviews.find((review) => review.kind === "publication");
+    expect(String(publication?.input["untrusted_observations"])).toContain("note_empty");
+    expect(fixture.saved).toEqual([]);
+  } finally {
+    await site.close();
+  }
+});
+
 test("the first act step that passes exampleInput fixes the session's input after steps on the caller's empty input", async () => {
   test.setTimeout(90_000);
   const fixture = noteSite();
@@ -457,6 +492,12 @@ test("a path no single session can reach is denied before the first save, and th
           }
         : "allow",
   });
+  const unreachable = {
+    intent: "End before writing: the quote cannot be reached in one session",
+    reason: "site_lacks_capability",
+    explanation:
+      "The quote waits for an underwriter's approval the next business day, so no single write session can reach it. Nothing was saved.",
+  };
   try {
     const { built, last } = await mint({
       effect: "write",
@@ -464,24 +505,29 @@ test("a path no single session can reach is denied before the first save, and th
       intent: "Save the applicant and get the underwriter-approved quote",
       input: { applicant: "Avery" },
       guardian,
+      answer: () => ({ wait: "Stop here." }),
       turns: [
         () => patch({ "src/draft.mjs": saveDraftStep }),
         () => [call("execute", act("src/draft.mjs", undefined, waits), "draft")],
+        () => [call("report_blocked", unreachable, "blocked")],
+        // A write build that asked its owner nothing is sent back to ask first.
         () => [
-          call(
-            "report_blocked",
-            {
-              intent: "End before writing: the quote cannot be reached in one session",
-              reason: "site_lacks_capability",
-              explanation:
-                "The quote waits for an underwriter's approval the next business day, so no single write session can reach it. Nothing was saved.",
-            },
-            "blocked",
-          ),
+          call("request_input", {
+            intent: "Ask before ending on a quote that waits for an underwriter",
+            questions: [
+              {
+                id: "wait",
+                type: "text",
+                prompt: "The quote waits for an underwriter's approval. What should the build do?",
+              },
+            ],
+          }),
         ],
+        () => [call("report_blocked", unreachable, "blocked_again")],
       ],
     });
     expect(JSON.stringify(toolResult(last, "draft"))).toContain("ReviewDenied");
+    expect(JSON.stringify(toolResult(last, "blocked"))).toContain("owner_not_asked");
     expect(submittedPathOf(executions(guardian.reviews)[0])).toEqual(waits);
     expect(built.blocked).toMatchObject({ reason: "site_lacks_capability" });
     expect(built.build).not.toBe("published");

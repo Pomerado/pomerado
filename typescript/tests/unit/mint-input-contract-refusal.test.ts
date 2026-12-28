@@ -7,10 +7,51 @@ import {
   type PublicationDecision,
 } from "../../src/mint/contracts.js";
 import {
+  contractBreakingInstruction,
   inputContractChangedInstruction,
   registryRefusal,
 } from "../../src/mint/registry-feedback.js";
 import { makeMintHarnessFixture, portableJobSession } from "../support/mint-fixtures.js";
+
+// A registry that refuses a version for breaking a shared tool's callers names the check: the
+// write restores the named outputs and publishes its session's execution again once, and a second
+// such refusal ends the attempt as a refusal, not as a host outage.
+it("lets a write fix a contract-breaking registry refusal once, then ends the attempt", async () => {
+  const answers: Record<string, unknown>[] = [];
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute({ ...example, purpose: "act" });
+        answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
+        expect(turn.isComplete()).toBe(false);
+        answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
+        expect(turn.isComplete()).toBe(true);
+      }),
+    {
+      publish: () =>
+        Effect.fail(
+          new MintFailure({
+            code: "PublicationUnavailable",
+            reason: "registry_conflict",
+            registryIssue: "contract_breaking",
+            registryProblem: "status (output widened)",
+          }),
+        ),
+    },
+  );
+  const outcome = await f.run({ ...request, effect: "write" });
+  expect(answers[0]).toMatchObject({
+    registryIssue: "contract_breaking",
+    registryProblem: "status (output widened)",
+    fixRequired: true,
+  });
+  expect(String(answers[0]?.["instruction"]).endsWith(contractBreakingInstruction(true))).toBe(
+    true,
+  );
+  expect(answers[1]).toMatchObject({ registryIssue: "contract_breaking", fixRequired: false });
+  expect(outcome).toMatchObject({ build: "incomplete" });
+  expect(outcome).not.toHaveProperty("hostFailure");
+});
 
 // A host compares the published tool's input schema with the publication's and refuses one that
 // changes an input the tool already declares. The minter reads the fixed instruction and each
@@ -66,7 +107,7 @@ const decisionLog = () => {
 // The maintainer approved this instruction word for word, so any edit to it fails here first.
 it("keeps the approved input contract instruction word for word", () => {
   const common =
-    "Not published and not reviewed: this publication would refuse values that inputs the published tool already declares accept today, so calls that work now would stop working. brokenInputs names each one and how it changed. A requested change may add optional inputs, widen what an input accepts or add a default, and may narrow an input only to a limit the site itself states, such as its own maxlength or allowed range; it never removes an input or makes one required. Restore each named input so it accepts at least what the published tool's does, up to such a limit, keep every new input optional, ";
+    "Not published and not reviewed: this publication would refuse values that inputs the published tool already declares accept today, so calls that work now would stop working. brokenInputs names each one and how it changed. A requested change may add optional inputs, widen what an input accepts or add a default, and may narrow an input only to a limit the site itself states, such as its own maxlength or allowed range; it never removes an input or makes one required. Restore each named input so it accepts at least what the published tool's does, and refuse a value the site no longer takes with InvalidInput and field that input. Keep every new input optional, ";
   expect(inputContractChangedInstruction(false)).toBe(
     `${common}run the example again with the edited code, and call finish_build with that execution.`,
   );
@@ -211,7 +252,9 @@ it("lets the minter run the example again with edited code after the refusal and
 });
 
 // The new reason changes nothing for the contract refusals beside it: each keeps its own
-// instruction, its own details and its source-fix recovery.
+// instruction and its own details. A read's input mismatch says to run the example again and is
+// recorded as needing a new one: its schema fix changes the source, which the old example no
+// longer proves.
 it("keeps the existing contract refusals as they were beside the input contract refusal", async () => {
   const { recorded, publicationDecisions } = decisionLog();
   const answers: Record<string, unknown>[] = [];
@@ -238,13 +281,15 @@ it("keeps the existing contract refusals as they were beside the input contract 
   await f.run();
   expect(recorded.map(({ reason, recovery }) => [reason, recovery])).toEqual([
     ["output_obligation_weakened", "correct_source"],
-    ["contract_input_mismatch", "correct_source"],
+    ["contract_input_mismatch", "new_observation"],
     ["input_contract_changed", "new_observation"],
   ]);
   const [weakened, mismatch, changed] = answers.map((answer) => String(answer["instruction"]));
   expect(answers[0]).toMatchObject({ weakenedOutputs: [{ field: "price", change: "removed" }] });
   expect(weakened).toContain("loosens the registered tool's output contract: price was removed");
-  expect(mismatch).toContain("never run the write or the example again");
+  expect(mismatch?.slice(mismatch.indexOf("Correct the schema"))).toBe(
+    "Correct the schema, or the code that reads that input, so this input decodes, then run the example again and call finish_build with that new executionId. Keep each input the tool needs required; make one optional only when the tool can work without it.",
+  );
   for (const [answer, instruction] of [
     [answers[0], weakened],
     [answers[1], mismatch],
@@ -254,3 +299,33 @@ it("keeps the existing contract refusals as they were beside the input contract 
   }
   expect(changed?.endsWith(inputContractChangedInstruction(false))).toBe(true);
 });
+
+// A read publishes only the source its example ran. A host's refusal of source changed since the
+// example asks a read for that example again, and the host's record says a new one follows. A
+// write never runs again: it keeps the generic text and a source-fix recovery.
+it.each([
+  { effect: "read", purpose: "example", recovery: "new_observation", rerun: true },
+  { effect: "write", purpose: "act", recovery: "correct_source", rerun: false },
+] as const)(
+  "tells a $effect build refused for source changed since its example to rerun it: $rerun",
+  async ({ effect, purpose, recovery, rerun }) => {
+    const { recorded, publicationDecisions } = decisionLog();
+    const answers: Record<string, unknown>[] = [];
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...example, purpose });
+          answers.push(JSON.parse(yield* turn.actions.finish(publicationOf("execution_one"))));
+        }),
+      { publicationDecisions, publish: () => Effect.fail(refusal("source_changed_since_example")) },
+    );
+    await f.run({ ...request, effect });
+    expect(answers[0]).toMatchObject({ reason: "source_changed_since_example" });
+    expect(
+      String(answers[0]?.["instruction"]).includes(
+        "Run the example again on the current source, then call finish_build with that new executionId.",
+      ),
+    ).toBe(rerun);
+    expect(recorded[0]).toMatchObject({ reason: "source_changed_since_example", recovery });
+  },
+);

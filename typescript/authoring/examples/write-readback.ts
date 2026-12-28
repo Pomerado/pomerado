@@ -6,7 +6,7 @@ const SavedTask = Schema.Struct({
 });
 const Outcome = Schema.Union(
   Schema.Struct({ id: Schema.NonEmptyTrimmedString }),
-  Schema.Struct({ failure: Schema.Literal("form_changed", "not_submitted", "not_saved") }),
+  Schema.Struct({ failure: Schema.Literal("form_changed", "not_submitted", "not_saved", "unconfirmed") }),
 );
 
 // Observed contract: this authenticated account's form stages edits without autosave;
@@ -72,11 +72,11 @@ export default defineOperation(
         if (!onSite(current)) return { failure: "form_changed" };
         // The form posts to its own page's origin, which may be any host of the site.
         if (page.url() !== current.origin + "/tasks/new") return { failure: "form_changed" };
-        const form = page.getByRole("form", { name: "New task", exact: true });
+        const form = page.getByRole("form", { name: "New task" });
         if ((await form.getAttribute("action")) !== "/tasks" || (await form.getAttribute("method")) !== "post")
           return { failure: "form_changed" };
-        await form.getByLabel("Title", { exact: true }).fill(title, { timeout: actionTimeout(${timeoutDefaults.action}) });
-        await form.getByLabel("Assignee", { exact: true }).fill(assignee, { timeout: actionTimeout(${timeoutDefaults.action}) });
+        await form.getByLabel("Title").fill(title, { timeout: actionTimeout(${timeoutDefaults.action}) });
+        await form.getByLabel("Assignee").fill(assignee, { timeout: actionTimeout(${timeoutDefaults.action}) });
         // Notes the page's messages and flagged fields once the form is filled, just before the
         // click, so confirmCommit below counts only what the save adds.
         ${confirmCommitCode}
@@ -98,13 +98,16 @@ export default defineOperation(
             },
           },
         }, {
-          action: () => form.getByRole("button", { name: "Create task", exact: true }).click({ noWaitAfter: true, timeout: Math.min(${timeoutDefaults.answerCap}, available - 1000) }),
+          action: () => form.getByRole("button", { name: "Create task" }).click({ noWaitAfter: true, timeout: Math.min(${timeoutDefaults.answerCap}, available - 1000) }),
           siteDomain: siteDomain ?? undefined,
           deadline: callDeadline,
         });
         // A field the form marked invalid stopped the save, or answered it: never resubmit.
         if (answer.outcome === "invalid") return { failure: "not_saved" };
-        if ((await confirmCommit(answer, page)).state !== "done") return { failure: "not_saved" };
+        const confirmed = await confirmCommit(answer, page);
+        // Unclear: title and assignee alone can't prove a new task without the list read before the write.
+        if (confirmed.state === "unclear") return { failure: "unconfirmed" };
+        if (confirmed.state !== "done") return { failure: "not_saved" };
         const response = answer.response;
         const posted = new URL(response.url());
         const location = new URL(response.headers()["location"] ?? "", posted);

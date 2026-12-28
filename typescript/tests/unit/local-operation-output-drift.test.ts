@@ -71,6 +71,25 @@ describe("a write whose output failed its schema", { timeout: 30_000 }, () => {
     expect(Either.isLeft(result) && result.left).toMatchObject({ code: "InvalidOutput" });
   });
 
+  // A live test or an example reads only the failure's message, so it names every place.
+  it("names every place the output misses its schema in the failure's message", async () => {
+    const source = `import { Schema } from "effect";
+import { defineOperation } from "../../runtime/index.js";
+export default defineOperation(
+  {
+    input: Schema.Struct({}),
+    output: Schema.Struct({ total: Schema.Number, results: Schema.Array(Schema.Struct({ city: Schema.String })) }),
+  },
+  async () => ({ total: "2", results: [{ city: 7 }] }),
+);`;
+    const result = await run(source, false);
+    expect(Either.isLeft(result) && result.left).toMatchObject({
+      code: "InvalidOutput",
+      message:
+        "The output does not match the tool's output schema at total (invalid), results[].city (invalid).",
+    });
+  });
+
   it("fails as invalid output when the drifted output is not JSON", async () => {
     const result = await run(saving("{ saved: 1n }", "confirmed"), true);
     expect(Either.isLeft(result) && result.left).toMatchObject({ code: "InvalidOutput" });

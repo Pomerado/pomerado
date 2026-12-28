@@ -27,8 +27,8 @@ import { holdsFileHandle } from "../mint/file-handles.js";
 import { fileReadback } from "../mint/file-readback.js";
 import { cardReadback } from "../mint/card-readback.js";
 import type { PublishedSignIn } from "../mint/sign-in-recorder.js";
-import { checkSignInVersion } from "../mint/sign-in-version.js";
-import { sourceDigest } from "../mint/step-checks.js";
+import { checkSignInScreens, type SignInScreens } from "../mint/sign-in-version.js";
+import { emptyCallerInput, sourceDigest } from "../mint/step-checks.js";
 import { liveTestsEvidencePath } from "../mint/live-tests.js";
 import { checkWriteSession } from "../mint/write-session.js";
 import {
@@ -39,6 +39,7 @@ import {
 import type { MintState } from "./mint-state.js";
 import { SignInOrigin } from "./contracts.js";
 import { publicationError } from "./errors.js";
+import { refusalEndingStep } from "./mint-execution.js";
 
 type Run = MintState["runs"] extends Map<string, infer Value> ? Value : never;
 
@@ -146,12 +147,29 @@ export const providerKeyRefusal = (file: string, text: string): MintFailure | un
   });
 };
 
+/** A shipped file that holds a value the caller gave, refused naming the file, never the value. */
+const suppliedValueRefusal = (
+  reason: "source_screening" | "schema_screening",
+  file: string,
+  section?: string,
+) =>
+  new MintFailure({
+    code: "PublicationUnavailable",
+    reason,
+    publicationBlock: {
+      file,
+      check: "registered_value",
+      valueSource: "explicit",
+      ...(section === undefined ? {} : { section }),
+    },
+  });
+
 /**
- * The build's verified sign-in as it ships, value-free: its recipe and the address its runs start
- * from. The login URL, name, description and site naming are refused every time one holds a
- * sign-in value the build was given, naming the part and never the value (`refuseCredentialParts`),
- * and a recipe holding one is refused too. A login URL that is one authorization request is asked
- * about once per URL (`login_url_one_time`); finishing again publishes it as it is.
+ * The build's verified sign-in, screened before it ships. The login URL, name, description and
+ * site naming are refused every time one holds a sign-in value the build was given, naming the
+ * part and never the value (`refuseCredentialParts`), and screens holding one are refused too. A
+ * login URL that is one authorization request is asked about once per URL (`login_url_one_time`);
+ * finishing again publishes it as it is.
  */
 export const screenedSignIn = <E>(
   signIn: PublishedSignIn | undefined,
@@ -187,7 +205,7 @@ export const screenedSignIn = <E>(
       },
     );
     if (signIn === undefined) return undefined;
-    yield* assertAbsent(JSON.stringify(signIn.recipe));
+    if (signIn.states !== undefined) yield* assertAbsent(JSON.stringify(signIn.states));
     // One-time authorization values are not secrets, so this is advice: asked once, and finishing
     // again with the same URL publishes it as it is.
     const oneTimeParameters = oneTimeLoginUrlParameters(signIn.entryUrl);
@@ -203,33 +221,41 @@ export const screenedSignIn = <E>(
   });
 
 /**
- * The build's verified sign-in as the sign-in version check judges it (`checkSignInVersion`),
- * refused every time it fails, naming each rule and part, never a value. A one-time login URL the
- * host already asked about passes, so finishing again publishes it as before. The host passes no
+ * What the build's verified sign-in ships: its screens and the address its runs start from, never
+ * its recipe, once the sign-in version check passes them (`checkSignInScreens`). Refused every time
+ * it fails, naming each rule and part, never a value; a sign-in with no screens, as one whose
+ * screen the recorder could not read, fails as screens with no state. A one-time login URL the host
+ * already asked about passes, so finishing again publishes it as before. The host passes no
  * identity values or signed-out pages: it no longer holds the login, and the recorder already
  * applied the identity guards to each screen and compared the marker with the build's signed-out
  * pages as it recorded the sign-in. A login URL, page or popup off the site's registrable domain
  * is refused (`foreign_origin`), on a sign-in origin the request declares in
  * `authenticationOrigins` too, and one that is not https (`insecure_origin`).
  */
-const signInVersionRefusal = (
+export const shippedSignIn = (
   signIn: PublishedSignIn,
   siteOrigin: string,
   oneTimeLoginUrlsAsked: ReadonlySet<string>,
-): MintFailure | undefined => {
-  const findings = checkSignInVersion({
-    siteOrigin,
-    version: signIn,
-    signedOutSnapshots: [],
-    entryUrlAsked: oneTimeLoginUrlsAsked.has(signIn.entryUrl),
-  });
-  return findings.length === 0
-    ? undefined
-    : new MintFailure({
-        code: "PublicationUnavailable",
-        reason: "sign_in_version_refused",
-        publicationFeedback: { signInFindings: findings },
-      });
+): Effect.Effect<SignInScreens, MintFailure> => {
+  const { states, entryUrl } = signIn;
+  const findings =
+    states === undefined || signIn.unreadable === true
+      ? [{ rule: "invalid_recipe" as const, part: "states.states" }]
+      : checkSignInScreens({
+          siteOrigin,
+          screens: { entryUrl, states },
+          signedOutSnapshots: [],
+          entryUrlAsked: oneTimeLoginUrlsAsked.has(entryUrl),
+        });
+  return states !== undefined && findings.length === 0
+    ? Effect.succeed({ entryUrl, states })
+    : Effect.fail(
+        new MintFailure({
+          code: "PublicationUnavailable",
+          reason: "sign_in_version_refused",
+          publicationFeedback: { signInFindings: findings },
+        }),
+      );
 };
 
 export const mintPublication =
@@ -242,8 +268,8 @@ export const mintPublication =
       yield* unverifiedSignInRefusal(state, sample);
       const write = sample.purpose === "act";
       // A write's composed contract decodes the input its session ran: the agent's exampleInput
-      // when the caller sent none, as the first act step that passed one fixed it, even when the
-      // named step ran before it; else the caller's own.
+      // when the caller sent none or it added values the request states, as the first act step
+      // that passed one fixed it, even when the named step ran before it; else the caller's own.
       const input = write ? (writeSession.input ?? sample.input) : sample.input;
       // The composed contract, read offline: the files that ship, screened for secrets and
       // handles, reviewed by Guardian and run in contract mode on the input.
@@ -252,22 +278,31 @@ export const mintPublication =
         const snapshot = new Map(yield* workspace.snapshot);
         const files = savedOperationFiles(snapshot, publication.entrypoint);
         const sources = [...files];
+        for (const section of ["name", "description"] as const)
+          yield* secrets
+            .assertPublishable(publication.metadata[section])
+            .pipe(
+              Effect.mapError(() =>
+                suppliedValueRefusal("schema_screening", "publication/definition.json", section),
+              ),
+            );
         for (const [path, text] of sources) {
-          yield* secrets.assertAbsent(text);
+          yield* secrets
+            .assertPublishable(text)
+            .pipe(Effect.mapError(() => suppliedValueRefusal("source_screening", path)));
           const refused = providerKeyRefusal(path, text);
           if (refused !== undefined) return yield* Effect.fail(refused);
         }
-        const signIn = yield* screenedSignIn(
+        const screened = yield* screenedSignIn(
           state.recorder.published(),
           publication.metadata,
-          secrets.assertAbsent,
+          secrets.assertPublishable,
           state.oneTimeLoginUrlsAsked,
         );
-        const versionRefused =
-          signIn === undefined
+        const signIn =
+          screened === undefined
             ? undefined
-            : signInVersionRefusal(signIn, context.siteOrigin, state.oneTimeLoginUrlsAsked);
-        if (versionRefused !== undefined) return yield* Effect.fail(versionRefused);
+            : yield* shippedSignIn(screened, context.siteOrigin, state.oneTimeLoginUrlsAsked);
         // Published code never holds a handle: no saved file the operation could run may hold one,
         // whatever its extension. That is every saved file when Node could load one its imports
         // don't name (see runnableOperationFiles). Otherwise a probe no import reaches, saved only
@@ -292,10 +327,19 @@ export const mintPublication =
             new MintFailure({ code: "PublicationUnavailable", reason: "file_readback" }),
           );
         // Nor code that fills a card and could read it back. A tool asks for its own card at run
-        // time, so only its source's fillCard turns the check on.
-        if (cardReadback(runnable, false) !== undefined)
+        // time, so only a fillCard in a file it loads turns the check on: the tool's entrypoint's
+        // or a variant's, never a probe nothing imports.
+        const cardRead = cardReadback(snapshot, false, [
+          publication.entrypoint,
+          ...(publication.metadata.supportedVariants ?? []).map((variant) => variant.entrypoint),
+        ]);
+        if (cardRead !== undefined)
           return yield* Effect.fail(
-            new MintFailure({ code: "PublicationUnavailable", reason: "card_readback" }),
+            new MintFailure({
+              code: "PublicationUnavailable",
+              reason: "card_readback",
+              cardReadback: cardRead,
+            }),
           );
         yield* context.review({
           entrypoint: `operation/${publication.entrypoint}`,
@@ -329,7 +373,9 @@ export const mintPublication =
       // A write first proves its session may have sent the write, then that its composed contract
       // matches the session and names each step a confirm popup was accepted at. A confirmation
       // proves the write was sent; otherwise an act step Guardian labelled a write that may have
-      // reached the site, unless the outcome review found it did not happen.
+      // reached the site, unless the outcome review found it did not happen. A site's no the
+      // named step returned stands only when it ends the session (`refusalEndingStep`).
+      const named = refusalEndingStep(writeSession.steps, evidence.executionId);
       const session = write
         ? yield* checkWriteSession({
             session: {
@@ -338,10 +384,11 @@ export const mintPublication =
                 return outcome === undefined ? step : { ...step, assessment: outcome };
               }),
             },
-            step: sample.journal,
+            step: named ?? sample.journal,
             extract,
             confirms: { steps: writeSession.confirmSteps, entrypoint: publication.entrypoint },
             ...(writeSession.path === undefined ? {} : { writePath: writeSession.path }),
+            ...(named === undefined ? {} : { publishOnRefusal: true }),
           })
         : undefined;
       const { files, sources, signIn, result } = session?.extracted ?? (yield* extract);
@@ -355,6 +402,7 @@ export const mintPublication =
                 kind: "write",
                 writeConfirmation: session.declared,
                 intentDerived: writeSession.input !== undefined,
+                ...(session.refusal === undefined ? {} : { refusal: session.refusal }),
               }),
               files: new Map([
                 [
@@ -419,6 +467,9 @@ export const mintPublication =
                   entrypoint: sample.entrypoint,
                   completed: evidence.status === "completed",
                   schemasReadOffline: sourceDigest(baseline) !== sourceDigest(files),
+                  substitute:
+                    sample.intentDerivedInput !== undefined && !emptyCallerInput(context.input),
+                  callerExampleEmpty: state.callerExampleEmpty() && !state.callerExampleRefused(),
                 }),
                 files: new Map([
                   [exampleOutputPath, output.text],
@@ -456,6 +507,19 @@ export const mintPublication =
           outputs: requestedOutputFields(context.taskUpdates),
         },
         references: skillReferenceFiles(state.authoring.skills),
+        ...(publication.findingResponses === undefined
+          ? {}
+          : {
+              findingResponses: publication.findingResponses.map((answer) => ({
+                ...answer,
+                response: secrets.redact(answer.response),
+                ...(answer.evidence?.path === undefined
+                  ? {}
+                  : {
+                      evidence: { ...answer.evidence, path: secrets.redact(answer.evidence.path) },
+                    }),
+              })),
+            }),
         ...(judged.intentDerivedInput === undefined
           ? {}
           : { intentDerivedInput: judged.intentDerivedInput }),

@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { Effect } from "effect";
 import type { YieldableError } from "effect/Cause";
-import type { SignInMethodChoice } from "../destinations/autofill-contracts.js";
+import { choicePicks, type SignInMethodChoice } from "../destinations/autofill-contracts.js";
 import type { FailureContextValue } from "./failure-detail.js";
 import type { InputAsker, InputRequest, Question, ValidAnswers } from "./input-request.js";
 import {
+  asksPrivateIdentifier,
   kindNames,
   parsedAnswer,
+  privateIdentifierLimit,
   type AnsweredLoginField,
   type AnsweredLoginFields,
   type Asked,
@@ -23,6 +25,7 @@ const entities = {
   email: "EMAIL",
   phone: "PHONE",
   account_number: "ACCOUNT_NUMBER",
+  private_identifier: "PRIVATE_IDENTIFIER",
   date_of_birth: "DATE_OF_BIRTH",
   zip: "ZIP",
   recovery_code: "RECOVERY_CODE",
@@ -41,20 +44,54 @@ const cutTo = (text: string, room: number) =>
   text.length <= room ? text : `${text.slice(0, room - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 
 /**
+ * A code screen's code fields when it has several, or the names of the choices it has the code
+ * picked from, and whether the last answer did not fit them.
+ */
+interface CodeBoxes {
+  readonly count: number | readonly string[];
+  readonly misfit: boolean;
+}
+
+/**
  * The code question's prompt. With the screen's own instruction for the code (`instruction`), such
  * as to call a number or approve in an app, it quotes that, cut to fit, so the owner does what the
- * site asks; without one it names the code the site sent.
+ * site asks; without one it names the code the site sent. On a screen of several code fields
+ * (`boxes`) it ends naming the code's length; asked again after an answer that did not fit them,
+ * it opens saying so in place of `notice`, and asks for the same code, since nothing was typed.
  */
-const codePrompt = (site: string, notice: string | undefined, instruction: string | undefined) => {
-  const lead = notice === undefined ? "" : `${notice} `;
+const codePrompt = (
+  site: string,
+  notice: string | undefined,
+  instruction: string | undefined,
+  boxes: CodeBoxes | undefined,
+) => {
+  const misfit = boxes?.misfit === true;
+  const count = boxes?.count;
+  // A screen that has the code picked from named choices lists them each time it asks.
+  const choices =
+    count === undefined || typeof count === "number"
+      ? ""
+      : ` The sign-in screen takes the code as a pick of these choices, so enter the ones your code shows: ${count.join(", ")}.`;
+  const said = !misfit
+    ? notice
+    : choices === ""
+      ? `That answer didn't fit the sign-in screen's ${String(count)}-character code boxes. Nothing was typed, so the website's code still works.`
+      : "That answer didn't match the sign-in screen's choices one for one, so nothing was picked and the website's code still works.";
+  const lead = said === undefined ? "" : `${said} `;
+  const newest = notice === undefined || misfit ? "" : "newest ";
+  const end =
+    typeof count !== "number" || misfit
+      ? choices
+      : ` The sign-in screen takes a ${count}-character code, one character per box.`;
   if (instruction === undefined)
-    return notice === undefined
-      ? `Enter the sign-in code ${site} sent you.`
-      : `${lead}Enter the newest sign-in code ${site} sent you.`;
+    return `${lead}Enter the ${newest}sign-in code ${site} sent you.${end}`;
   const opening = `${lead}${site} shows this on its sign-in screen: “`;
-  const closing = `” Follow it, then enter the ${notice === undefined ? "" : "newest "}code here.`;
+  const closing = `” Follow it, then enter the ${newest}code here.${end}`;
   return `${opening}${cutTo(instruction, promptLimit - opening.length - closing.length)}${closing}`;
 };
+
+/** A sign-in question that is no code, approval, method or corrected login (`SignInPurpose`). */
+const other = { purpose: "other" } as const;
 
 /** The question for a value the login does not hold; a code's with its screen's instruction. */
 const question = (
@@ -62,8 +99,11 @@ const question = (
   site: string,
   notice?: string,
   instruction?: string,
+  boxes?: CodeBoxes,
 ): Question => {
   const withNotice = (prompt: string) => (notice === undefined ? prompt : `${notice} ${prompt}`);
+  // An identifier asked with a notice is asked again after the site refused one.
+  const identifier = { purpose: notice === undefined ? "other" : "corrected_username" } as const;
   // A code asked with a notice is asked again, so it asks for the newest code the site sent.
   // Nothing tells the host the site sent another: after a refusal with no resend, the newest is
   // the refused code, which the host never fills again.
@@ -72,7 +112,8 @@ const question = (
       id: "code",
       type: "secret",
       secretKind: "one_time_code",
-      prompt: codePrompt(site, notice, instruction),
+      prompt: codePrompt(site, notice, instruction, boxes),
+      signIn: { purpose: "verification_code" },
     };
   if (asked === "recovery_code")
     return {
@@ -81,6 +122,7 @@ const question = (
       // Not a one-time code: a host that reads texted codes must never answer it with one.
       secretKind: "private_text",
       prompt: withNotice(`Enter one of your ${site} recovery codes.`),
+      signIn: other,
     };
   if (asked === "date_of_birth")
     return {
@@ -90,6 +132,7 @@ const question = (
       prompt: withNotice(
         `What's the date of birth on your ${site} account? Enter it as YYYY-MM-DD.`,
       ),
+      signIn: other,
     };
   if (asked === "zip")
     return {
@@ -97,6 +140,19 @@ const question = (
       type: "secret",
       secretKind: "private_text",
       prompt: withNotice(`What's the ZIP or postal code on your ${site} account?`),
+      signIn: other,
+    };
+  // Asked by the site's own label for the field, and kept like a password.
+  if (asksPrivateIdentifier(asked))
+    return {
+      id: "private_identifier",
+      type: "secret",
+      secretKind: "private_text",
+      maxLength: privateIdentifierLimit,
+      prompt: withNotice(
+        `Enter the ${asked.privateIdentifier} you use to sign in to ${site}. Pomerado keeps it private, like a password.`,
+      ),
+      signIn: identifier,
     };
   return {
     id: asked.join("_or_"),
@@ -105,6 +161,7 @@ const question = (
     prompt: withNotice(
       `What's the ${asked.map((kind) => kindNames[kind]).join(" or ")} for your ${site} account?`,
     ),
+    signIn: identifier,
   };
 };
 
@@ -122,15 +179,18 @@ export class Unanswered {
 
 /**
  * A host's offer to keep an answer with the login it signs in with: the yes/no it adds to an ask
- * for an identifier, a date of birth or a ZIP (`field`), and to a sign-in method choice
- * (`method`), and what it hears of each answered ask, with or without its offer. A host that keeps
- * no logins offers none.
+ * for an identifier, a private identifier, a date of birth or a ZIP (`field`), and to a sign-in
+ * method choice (`method`), and what it hears of each answered ask, with or without its offer. A
+ * private identifier's answer comes with the field's label it was asked by (`label`), for the host
+ * to keep beside it. A host that keeps no logins offers none.
  */
 export interface SaveOffer {
   readonly field: Question;
   readonly method?: Question | undefined;
   readonly answered: (
-    answered: { readonly field: AnsweredLoginField } | { readonly method: SignInMethodChoice },
+    answered:
+      | { readonly field: AnsweredLoginField; readonly label?: string | undefined }
+      | { readonly method: SignInMethodChoice },
     answers: ValidAnswers,
   ) => void;
 }
@@ -157,8 +217,9 @@ const askedQuestions = (
   notice: string | undefined,
   offered: Question | undefined,
   instruction: string | undefined,
+  boxes: CodeBoxes | undefined,
 ): Question[] => [
-  question(asked, site, notice, instruction),
+  question(asked, site, notice, instruction, boxes),
   ...(offered !== undefined && asked !== "code" && asked !== "recovery_code" ? [offered] : []),
 ];
 
@@ -179,16 +240,24 @@ const answerQuestion = (site: string, shown: ShownAnswerField | undefined): Ques
       ? `Enter your ${site} security answer.`
       : `Enter your ${site} answer for "${label.slice(0, 200)}".`;
   })();
-  return { id: "private_answer", type: "secret", secretKind: "private_text", prompt };
+  return {
+    id: "private_answer",
+    type: "secret",
+    secretKind: "private_text",
+    prompt,
+    signIn: other,
+  };
 };
 
 /**
  * What the inspection read of a security answer's field: its question and its own words. A code
- * field's `questionText` is the screen's own instruction for the code.
+ * field's `questionText` is the screen's own instruction for the code, and its `codeChoices` the
+ * names of the choices the screen has the code picked from.
  */
 export interface ShownAnswerField {
   readonly questionText?: string | undefined;
   readonly questionUnread?: true | undefined;
+  readonly codeChoices?: readonly string[] | undefined;
   readonly label: string | null;
   readonly ariaLabel: string | null;
   readonly placeholder: string | null;
@@ -210,9 +279,19 @@ export const bareCode = (code: string) => code.replaceAll(/[\s-]/gu, "");
 export const fitsCodeBoxes = (code: string, boxes: number) =>
   Array.from(bareCode(code)).length === boxes;
 
-/** Whether a kept code answer does not fill its screen's code fields one character each. */
-const misfitCode = (kept: { readonly value: string } | undefined, codeBoxes?: number) =>
-  kept !== undefined && codeBoxes !== undefined && !fitsCodeBoxes(kept.value, codeBoxes);
+/**
+ * Whether a kept code answer does not fill its screen's code fields one character each, or does
+ * not name its screen's choices one for one (`choicePicks`).
+ */
+const misfitCode = (
+  kept: { readonly value: string } | undefined,
+  codeBoxes?: number | readonly string[],
+) =>
+  kept !== undefined &&
+  codeBoxes !== undefined &&
+  (typeof codeBoxes === "number"
+    ? !fitsCodeBoxes(kept.value, codeBoxes)
+    : choicePicks(kept.value, codeBoxes) === undefined);
 
 /**
  * Why a step of several code fields got no code: the code the owner or the host gave does not
@@ -225,7 +304,9 @@ export const codeDoesNotFit = "code_does_not_fit_boxes";
  * Asks the owner, in place, for a value the login does not hold, as the same `system` source as
  * every login ask, and registers the answer with the broker. An answer the field cannot take is
  * asked again, twice at most: for a code, also one that does not fill its screen's code fields one
- * character each (`codeBoxes`), whose third ends the step unanswered (`codeDoesNotFit`). An
+ * character each (`codeBoxes`), or does not name the screen's choices one for one, whose third
+ * ends the step unanswered (`codeDoesNotFit`); such a question names the code's length or lists
+ * the choices, and is asked again saying the answer did not fit. An
  * identifier, date of birth or ZIP is kept for the attempt (`given`), and a host's save offer
  * (`saveOffer`) hears the answers; a code is not kept.
  */
@@ -248,6 +329,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
     kept: { readonly slot: AskedSlot; readonly value: string },
     typed: string,
     answers: ValidAnswers,
+    label: string | undefined,
   ) =>
     Effect.gen(function* () {
       yield* register(kept.slot, typed);
@@ -257,7 +339,10 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
       if (kept.slot === "code" && bare !== typed && bare !== "") yield* register(kept.slot, bare);
       if (kept.slot === "code" || kept.slot === "recovery_code") return;
       given.current = { ...given.current, [kept.slot]: kept.value };
-      saveOffer?.answered({ field: kept.slot }, answers);
+      saveOffer?.answered(
+        label === undefined ? { field: kept.slot } : { field: kept.slot, label },
+        answers,
+      );
     });
   const ask = (
     asker: InputAsker,
@@ -265,10 +350,15 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
     notice?: string,
     offerSave = false,
     attempt = 0,
-    /** A code's screen's code fields, when it has several, such as one-character boxes. */
-    codeBoxes?: number,
+    /**
+     * A code's screen's code fields, when it has several, such as one-character boxes, or the
+     * names of the choices it has the code picked from (`choicePicks`).
+     */
+    codeBoxes?: number | readonly string[],
     /** A code screen's own instruction for the code, as the host read it (`codeInstruction`). */
     instruction?: string,
+    /** Whether the last answer did not fit `codeBoxes`, so the code is asked again saying so. */
+    didNotFit = false,
   ): Effect.Effect<Unanswered | { slot: AskedSlot; value: string }, E> =>
     Effect.gen(function* () {
       const questions = askedQuestions(
@@ -277,6 +367,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
         notice,
         offerSave ? saveOffer?.field : undefined,
         asked === "code" ? instruction : undefined,
+        codeBoxes === undefined ? undefined : { count: codeBoxes, misfit: didNotFit },
       );
       const response = yield* Effect.either(
         asker({
@@ -294,12 +385,26 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
       const misfit = misfitCode(kept, codeBoxes);
       if (kept === undefined || misfit) {
         if (attempt < 2)
-          return yield* ask(asker, asked, notice, offerSave, attempt + 1, codeBoxes, instruction);
+          return yield* ask(
+            asker,
+            asked,
+            notice,
+            offerSave,
+            attempt + 1,
+            codeBoxes,
+            instruction,
+            misfit,
+          );
         return misfit
           ? new Unanswered(codeDoesNotFit)
           : yield* fail("autofill.ask", { check: "answer_kind" });
       }
-      yield* keep(kept, answer.value, response.right);
+      yield* keep(
+        kept,
+        answer.value,
+        response.right,
+        asksPrivateIdentifier(asked) ? asked.privateIdentifier : undefined,
+      );
       return kept;
     });
   /**

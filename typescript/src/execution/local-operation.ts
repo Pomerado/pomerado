@@ -4,10 +4,11 @@ import { fileURLToPath } from "node:url";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import type { BrowserExecute } from "../runtime/browser-execution.js";
 import { Deadline } from "../runtime/deadline.js";
-import type { InputAsker } from "../runtime/input-request.js";
+import type { InputAsker, InputRequest } from "../runtime/input-request.js";
 import type { DialogDecider } from "../runtime/kernel-operation.js";
 import type { WriteDeclaration } from "../runtime/operation.js";
 import type { CommitMark } from "../runtime/context.js";
+import { commitEvidenceOf } from "../runtime/run-outcome.js";
 import type { InputIssue } from "../runtime/errors.js";
 import type {
   InputRefusalDetail,
@@ -22,7 +23,7 @@ import {
   scriptAnswers,
   scriptCardFillAnswer,
 } from "../destinations/card-fill.js";
-import type { ScriptCardFillRequest } from "../runtime/script-card-fill.js";
+import type { ScriptCardFillAnswer, ScriptCardFillRequest } from "../runtime/script-card-fill.js";
 import {
   sessionSignInAnswerMs,
   sessionSignInFillMs,
@@ -48,6 +49,8 @@ export interface LocalOperationOptions {
   readonly browser?: { readonly sessionId: string; readonly executeResponse: BrowserExecute };
   readonly siteOrigin?: string;
   readonly siteDomain?: string;
+  /** The zone the browser runs in, the script's `browserTimeZone` (`PlaywrightExecutor.timeZone`). */
+  readonly browserTimeZone?: string;
   readonly timeoutMs?: number;
   readonly mode?: "run" | "contract";
   readonly validateInput?: boolean;
@@ -63,6 +66,13 @@ export interface LocalOperationOptions {
    * stopped before one reads `not_sent`. Without it, a live run counts from its start.
    */
   readonly dispatchAtFirstCall?: boolean;
+  /** Commit steps the run may not enter: entering one fails with `CommitAlreadySent`. */
+  readonly settledCommits?: readonly string[];
+  /**
+   * Whether the run reads or writes, for its pickers (`ScriptBrowser.effect`): a mint step passes
+   * its build's effect. Absent, a script that declares `write` writes and any other reads.
+   */
+  readonly effect?: "read" | "write";
   readonly ask?: InputAsker;
   /**
    * The questions the host read itself: a build step's literal declarations, or the ones
@@ -120,6 +130,8 @@ export class LocalOperationFailure extends Error {
   readonly sessionLoss?: "session_not_kept";
   /** The input a script's `InvalidInput` named and the choices the page offers for it. */
   readonly refusal?: InputRefusalDetail;
+  /** The script's `InvalidInput` named its input with an explicitly empty list of choices. */
+  readonly offersNone?: true;
   /** The input a script's `InputNotApplied` named and what the page kept instead. */
   readonly unapplied?: InputNotAppliedDetail;
   /** The authored source line that threw, such as `src/tool.mjs:12`, when the child named one. */
@@ -135,6 +147,7 @@ export class LocalOperationFailure extends Error {
       readonly reported?: boolean;
       readonly sessionLoss?: "session_not_kept";
       readonly refusal?: InputRefusalDetail;
+      readonly offersNone?: true;
       readonly unapplied?: InputNotAppliedDetail;
       readonly frame?: string;
     } = {},
@@ -143,6 +156,7 @@ export class LocalOperationFailure extends Error {
     this.reported = options.reported ?? true;
     if (options.sessionLoss !== undefined) this.sessionLoss = options.sessionLoss;
     if (options.refusal !== undefined) this.refusal = options.refusal;
+    if (options.offersNone !== undefined) this.offersNone = options.offersNone;
     if (options.unapplied !== undefined) this.unapplied = options.unapplied;
     if (options.frame !== undefined) this.frame = options.frame;
   }
@@ -215,11 +229,40 @@ export const answerSessionSignIn = (
     yield* settle;
     return { outcome: "refused", cause: "session_sign_in_failed" } satisfies SessionSignInAnswer;
   });
+/**
+ * Why a card fill after a purchase confirm that named a card saved on the site fills nothing: the
+ * caller approved that card, not one the host fills.
+ */
+const siteCardConfirmedRefusal =
+  "The host filled nothing: the last purchase confirm named a card saved on the site, so the caller never approved a card the host fills. Ask that confirm again with its order's card set to host_filled before filling one, or to site_saved_code before typing only that saved card's security code.";
+
+/**
+ * Why a card fill after a purchase confirm that named a card saved on the site with its security
+ * code from the card the host fills fills nothing unless it is that code's step, naming the saved
+ * card (`savedCard`).
+ */
+const siteCardCodeOnlyRefusal =
+  "The host filled nothing: the last purchase confirm named a card saved on the site with its security code from the payment card the host fills, so the host types only that code. Name only the security code's field (card_cvc) in the step, with savedCard, the saved card's last four and any brand as the page shows them.";
+
+/** Why a step naming a saved card fills nothing unless the last confirm named that card's code. */
+const siteCardCodeUnconfirmedRefusal =
+  "The host filled nothing: the step names a card saved on the site (savedCard), but the last purchase confirm didn't name that card with its security code from the payment card the host fills. Ask that confirm again with its order's card set to site_saved_code before typing that code.";
+
+/** Why a purchase confirm naming a card saved on the site isn't asked once the host typed a card. */
+const typedCardMisnamed = (request: InputRequest) => {
+  const ids = request.questions.map((question) => question.id);
+  return `Script ${ids.length === 1 ? "question" : "questions"} ${ids.join(", ")} could not be asked because its order names a card saved on the site after the host typed a card; name that card host_filled.`;
+};
+
 const handleRequest = (
   options: LocalOperationOptions,
   deadline: Deadline,
   message: Exclude<LocalOperationMessage, { kind: "result" | "error" | "cancel" | "journal" }>,
   cardHandles: RunCardHandles,
+  /** The child's journal as it last streamed it, which it does on each change. */
+  journal: LocalOperationJournal,
+  /** Tells the child that its request opened to the caller, as the asker says (`AskBounds`). */
+  opened: Effect.Effect<void> = Effect.void,
 ): Effect.Effect<unknown, Error> =>
   Effect.suspend<unknown, Error, never>(() => {
     if (message.kind === "execute") {
@@ -234,7 +277,10 @@ const handleRequest = (
     if (
       message.kind === "file_place" ||
       message.kind === "file_arm" ||
-      message.kind === "file_collect"
+      message.kind === "file_collect" ||
+      message.kind === "file_collect_all" ||
+      message.kind === "file_screenshot" ||
+      message.kind === "file_pdf"
     ) {
       const files = options.files;
       if (files === undefined || options.mode === "contract" || options.target === "pureFiles")
@@ -244,7 +290,16 @@ const handleRequest = (
           ? files.place(message)
           : message.kind === "file_arm"
             ? files.arm()
-            : files.collect(message);
+            : message.kind === "file_collect"
+              ? files.collect(message)
+              : message.kind === "file_collect_all"
+                ? files.collectAll === undefined
+                  ? Effect.fail(new FileRefused({ reason: "unavailable" }))
+                  : files.collectAll(message)
+                : ((message.kind === "file_pdf"
+                    ? files.pdf?.(message)
+                    : files.screenshot?.(message)) ??
+                  Effect.fail(new FileRefused({ reason: "unavailable" })));
       // The refusal's reason crosses to the script as its code; nothing of the file does.
       return answer.pipe(
         Effect.mapError((refused) =>
@@ -289,9 +344,26 @@ const handleRequest = (
             code: "Undeclared",
           }),
         );
-      return suspended(deadline, options.ask(message.request)).pipe(
+      // A confirm naming the site's saved card once the host typed a card misstates what pays.
+      if (cardHandles.misnamesTypedCard(message.request))
+        return Effect.fail(
+          Object.assign(new Error(typedCardMisnamed(message.request)), { code: "InvalidOptions" }),
+        );
+      // The child marks a browser hand-off's commit steps sent once the asker opens it.
+      const commitsUnsent =
+        journal.effect === "not_sent" || commitEvidenceOf(journal.commits) === "not_entered";
+      return suspended(
+        deadline,
+        options.ask(message.request, {
+          opened: () => opened,
+          ...(commitsUnsent ? { commitsUnsent } : {}),
+        }),
+      ).pipe(
         // ScriptInput validates raw answers in the child; the host has already typed them.
-        Effect.map((answers) => scriptAnswers(message.request, answers, cardHandles)),
+        Effect.map((answers) => {
+          cardHandles.answered(message.request);
+          return scriptAnswers(message.request, answers, cardHandles);
+        }),
       );
     }
     if (message.kind === "card_fill") {
@@ -303,8 +375,29 @@ const handleRequest = (
         options.target === "pureFiles"
       )
         return Effect.fail(new Error("Local operation card fill is unavailable"));
+      // The caller approved the card saved on the site, never one the host fills.
+      if (cardHandles.siteCardConfirmed())
+        return Effect.succeed({
+          outcome: "refused",
+          typed: false,
+          message: siteCardConfirmedRefusal,
+        } satisfies ScriptCardFillAnswer);
+      // The caller approved the saved card with only its security code from the host's card, and
+      // a saved card's code only so: a step naming the saved card is that code's alone.
+      const savedCode = "savedCard" in message.step && message.step.savedCard !== undefined;
+      if (cardHandles.siteCardCodeConfirmed() !== savedCode)
+        return Effect.succeed({
+          outcome: "refused",
+          typed: false,
+          message: savedCode ? siteCardCodeUnconfirmedRefusal : siteCardCodeOnlyRefusal,
+        } satisfies ScriptCardFillAnswer);
       return suspended(deadline, cardFill({ step: message.step, handles: cardHandles })).pipe(
-        Effect.map(scriptCardFillAnswer),
+        Effect.map((outcome) => {
+          const answer = scriptCardFillAnswer(outcome);
+          // A saved card's code goes into the card the site holds, which still pays.
+          if ((answer.outcome === "filled" || answer.typed) && !savedCode) cardHandles.typed();
+          return answer;
+        }),
       );
     }
     return options.decideDialog === undefined
@@ -345,6 +438,7 @@ const handleTerminalMessage = (
             ...(pending.size === 0 ? {} : { reported: false }),
             ...(message.sessionLoss === undefined ? {} : { sessionLoss: message.sessionLoss }),
             ...(message.refusal === undefined ? {} : { refusal: message.refusal }),
+            ...(message.offersNone === undefined ? {} : { offersNone: message.offersNone }),
             ...(message.unapplied === undefined ? {} : { unapplied: message.unapplied }),
             ...(message.frame === undefined ? {} : { frame: message.frame }),
           },
@@ -403,7 +497,14 @@ const receiveOperation = (
         Effect.runSync(Deferred.fail(completed, new Error("Duplicate local operation request")));
         return;
       }
-      const task = handleRequest(options, deadline, message, cardHandles).pipe(
+      const task = handleRequest(
+        options,
+        deadline,
+        message,
+        cardHandles,
+        current,
+        Effect.ignore(sendToChild(process, { kind: "opened", id: message.id })),
+      ).pipe(
         Effect.exit,
         Effect.flatMap((exit) => {
           if (Exit.isSuccess(exit))
@@ -555,9 +656,23 @@ export const runLocalOperation = (
           ? { offline: true }
           : {}),
         ...(options.dispatchAtFirstCall === true ? { dispatchAtFirstCall: true } : {}),
+        ...(options.effect === undefined ? {} : { effect: options.effect }),
+        ...(options.settledCommits === undefined || options.settledCommits.length === 0
+          ? {}
+          : { settledCommits: options.settledCommits }),
         ...(options.siteOrigin === undefined ? {} : { siteOrigin: options.siteOrigin }),
         ...(options.siteDomain === undefined ? {} : { siteDomain: options.siteDomain }),
-        ...(options.files !== undefined ? { files: true } : {}),
+        ...(options.browserTimeZone === undefined
+          ? {}
+          : { browserTimeZone: options.browserTimeZone }),
+        ...(options.files === undefined
+          ? {}
+          : {
+              files: true,
+              ...(options.files.fileBytes === undefined
+                ? {}
+                : { fileBytes: options.files.fileBytes }),
+            }),
         ...(options.list === undefined ? {} : { list: options.list }),
         ...(options.http === undefined || options.mode === "contract"
           ? {}

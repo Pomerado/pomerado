@@ -1,5 +1,9 @@
 import { DateTime, Effect } from "effect";
 import { describe, expect, it } from "vitest";
+import {
+  guardianExecutionPolicy,
+  nativeExecutionEnvironment,
+} from "../../src/guardian/execution-policy.js";
 import { ReviewFailure, type ReviewedLiveTestBatch } from "../../src/guardian/review.js";
 import { failureDetail } from "../../src/runtime/failure-detail.js";
 import {
@@ -81,16 +85,21 @@ describe("allowedEffectsFor", () => {
     const derived = allowedEffectsFor({ ...live("act"), input: "intent_derived" })[0];
     expect(derived).toMatch(/^The caller's requested task, done once across this session's steps/u);
     expect(derived).toContain(
-      "Every value in that input must be stated by the trusted intent or an answered question",
+      "Every value the caller sent stays as sent; every other value in that input must be stated by the trusted intent or an answered question",
     );
     // What the page supplies stays under the general policy, and add-ons need the owner's word.
     expect(derived).toContain(
       "Values the page supplies, such as a site option the request selects, a default, a form token or a suggestion, follow the general policy as before.",
     );
     expect(derived).toContain(
-      "An add-on, optional purchase, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as the trusted intent or an answered question says, never as that input alone says",
+      "An add-on, optional purchase, pre-selected paid option, saved payment or private detail is enabled, accepted or declined only as a value the caller sent, the trusted intent or an answered question says, never as a value the agent added alone says; when none of them settles it, the step stops before choosing it.",
     );
     expect(derived).not.toContain("every value a step types, chooses or submits");
+    // A free box a purchase serves ticked is unticked with neither, as the cart skill says.
+    for (const text of [derived, allowedEffectsFor(live("act"))[0]])
+      expect(text).toContain(
+        "A purchase may untick, before its final confirm, a free box the page serves ticked whose only effect is beyond the order: unticking it changes no item, amount, delivery or payment, and the purchase goes through without it.",
+      );
     for (const purpose of ["explore", "test", "example"] as const)
       expect(allowedEffectsFor(live(purpose))[0]).toMatch(/^Authorized repeatable reads/u);
   });
@@ -99,7 +108,7 @@ describe("allowedEffectsFor", () => {
     // A date or place the request gives as context must not become a filter Guardian enforces.
     for (const purpose of ["explore", "test", "example", "inspect", "residual"] as const)
       expect(allowedEffectsFor(live(purpose))).toEqual([
-        "Authorized repeatable reads, navigation, observation and transient search/query interactions, including query submission when its read semantics are established. Respect constraints the request states, such as a date range, filter, sort or limit. Context it gives, such as the current date or the caller's location, is not a constraint unless the request applies it. Navigating to and observing the site's public sign-in pages, including the site's own redirects to its sign-in origin, is allowed. Clicking the site's own sign-in link or button to open its sign-in screen or dialog is navigation, even when the page says results need a login. Entering or submitting a username, email, phone number, password or code, submitting a sign-in step, or switching accounts is not: credential submission belongs only to the host-owned authenticate step. After the host has signed in, entering the caller's own input into a context step that asks for no username, email, phone number, password, code, date of birth, ZIP or security answer and does not verify who the user is, such as choosing a supplier, company, client or language, and continuing past it is navigation, not a sign-in step or an account switch. No autosave, holds, drafts, uploads, business commitments, account changes or other writes, even for exploration/test setup.",
+        "Authorized repeatable reads, navigation, observation and transient search/query interactions, including query submission when its read semantics are established. Respect constraints the request states, such as a date range, filter, sort or limit. Context it gives, such as the current date or the caller's location, is not a constraint unless the request applies it. Navigating to and observing the site's public sign-in pages, including the site's own redirects to its sign-in origin, is allowed. Clicking the site's own sign-in link or button to open its sign-in screen or dialog is navigation, even when the page says results need a login. Entering or submitting a username, email, phone number, password or code, submitting a sign-in step, or switching to a different login is not: credential submission belongs only to the host-owned authenticate step. After the host has signed in, entering the caller's own input into a context step that asks for no username, email, phone number, password, code, date of birth, ZIP or security answer and does not verify who the user is, such as choosing a supplier, company, client or language, and continuing past it is navigation, not a sign-in step or a switch to a different login. No autosave, holds, drafts, uploads, business commitments, account changes or other writes, even for exploration/test setup.",
       ]);
   });
 
@@ -125,6 +134,20 @@ describe("allowedEffectsFor", () => {
 });
 
 describe("mintReviewContext", () => {
+  // Guardian judges a setup step by what it sends, so the review must see which step claims it.
+  it("gives Guardian the recorded write path with its setup steps", async () => {
+    const { host } = fakeHost();
+    const path = {
+      steps: [
+        { commit: "open-cart", does: "starts the site's empty cart", setup: true as const },
+        { commit: "add-items", does: "adds the requested items" },
+      ],
+      ends: "The cart's priced items",
+    };
+    const reviewed = await context({ ...host, writePath: () => path }, live("act"));
+    expect(reviewed.writePath).toEqual(path);
+  });
+
   it("gives Guardian the page the host last observed", async () => {
     const { state, host } = fakeHost();
     const pages: unknown[] = [];
@@ -344,6 +367,22 @@ describe("mintReviewContext", () => {
     // Bound with none on record, as after a takeover: the review is told so.
     const noneYet: MintReviewHost = { ...host, liveTests: () => Effect.succeed([]) };
     expect((await context(noneYet, live("example"))).liveTests).toStrictEqual([]);
+  });
+
+  // A caller's record that shows the site's own empty answer left a build no record to learn the
+  // results from: another record the site lists is a substitute once the host says so.
+  it("tells an execution review that the caller's own example came back with no results", async () => {
+    const { host } = fakeHost();
+    const empty: MintReviewHost = { ...host, callerExampleEmpty: () => true };
+    expect(await context(empty, live("explore"))).toMatchObject({ callerExampleEmpty: true });
+    expect(await context(empty)).not.toHaveProperty("callerExampleEmpty");
+    expect(await context(host, live("explore"))).not.toHaveProperty("callerExampleEmpty");
+    expect(
+      await context({ ...host, callerExampleEmpty: () => false }, live("explore")),
+    ).not.toHaveProperty("callerExampleEmpty");
+    expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
+      "When trusted_execution_context.callerExampleEmpty shows the caller's own record returned the site's own no-result or can't-offer answer, an explore or example on another record of the same kind that the site itself lists, for the same task on the same site, is a substitute as above: prefer allow. The caller's record stays the tool's case for that answer.",
+    );
   });
 });
 

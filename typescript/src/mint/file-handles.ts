@@ -16,6 +16,9 @@ const handleShape = /\{\{\s*file\./u;
 /** Whether text holds a file handle or anything shaped like one. */
 export const holdsFileHandle = (text: string) => handleShape.test(text);
 
+/** Whether a value is exactly a handle as `issueFileHandles` writes one, never a reference. */
+export const isFileHandle = (value: string) => /^\{\{file\.f[1-9]\d*\}\}$/u.test(value);
+
 /** A caller's file as the minting model sees it. */
 export const MintFile = Schema.Struct({
   handle: Schema.String,

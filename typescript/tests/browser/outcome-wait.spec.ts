@@ -2,16 +2,17 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
 import { Schema } from "effect";
 import { outcomeWaitCode } from "../../src/browser/outcome-wait.js";
+import { waitCode } from "../../src/browser/wait.js";
 import { defineOperation } from "../../src/runtime/operation.js";
 import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 import { failure, runExample } from "./authoring-fixture.js";
 
 // The authoring library's outcome wait, run as a Kernel call body runs it (`page` in scope) on
 // local search pages. Chromium must render them: an outcome counts only when it is visible.
-const call = async (page: Page, body: string) => {
+const call = async (page: Page, body: string, prefix = outcomeWaitCode) => {
   const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
     timeout_sec: 10,
-    code: `${outcomeWaitCode}\n${body}`,
+    code: `${prefix}\n${body}`,
   });
   return answer.success ? { result: answer.result } : { error: answer.error };
 };
@@ -109,29 +110,84 @@ test("a hidden copy makes the winning outcome ambiguous until its locator is sco
   expect(scoped).toEqual({ result: "empty" });
 });
 
-test("two visible matches of the winning outcome fail as ambiguous without picking one", async ({
+test("visible matches of the winning outcome that read differently decide it while no other outcome shows", async ({
+  page,
+}) => {
+  await searchPage(page, `${rooms}<ul aria-label="Rooms"><li>Loft room</li></ul>`);
+  expect(await call(page, waitBody(5000))).toEqual({ result: "results" });
+});
+
+test("visible matches of the winning outcome that all read the same decide it, with the first one's text as evidence", async ({
   page,
 }) => {
   await searchPage(page, `${rooms}${rooms}`);
+  expect(await call(page, waitBody(5000))).toEqual({ result: "results" });
+  await searchPage(page, `<p>No rooms match your dates</p>`.repeat(20));
+  expect(await call(page, waitBody(5000))).toEqual({ result: "empty" });
+  // Two visible copies of the empty state, spaced differently, after a copy hidden by
+  // visibility that reads otherwise and does not count.
+  await searchPage(
+    page,
+    `<p class="notice" style="visibility: hidden">Rooms are available</p>` +
+      `<p class="notice">No rooms match your dates</p><div><p class="notice" style="white-space: pre">No rooms\n  match your dates </p></div>`,
+  );
   expect(
     await call(
       page,
-      `try { ${waitBody(5000)} } catch (error) {
-        return { name: error.name, reason: error.reason, outcome: error.outcome, observations: error.observations };
-      }`,
+      `const answer = page.locator("#answer");
+      const { outcome, evidence } = await waitForOutcomeResult({
+        failed: answer.getByRole("alert"),
+        empty: answer.locator(".notice"),
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { timeout: 5000 });
+      return { outcome, evidence };`,
+      waitCode,
     ),
   ).toEqual({
-    result: {
-      name: "OutcomeWaitFailure",
-      reason: "outcome_ambiguous",
-      outcome: "results",
-      observations: {
-        failed: { count: 0, visible: 0 },
-        empty: { count: 0, visible: 0 },
-        results: { count: 2, visible: 2 },
-      },
-    },
+    result: { outcome: "empty", evidence: { count: 3, visible: 2, text: "No rooms match your dates" } },
   });
+});
+
+test("visible matches of the winning outcome beside a hidden one stay ambiguous when they are form controls, have no text, or more than 20 show", async ({
+  page,
+}) => {
+  const body = `const answer = page.locator("#answer");
+    return await waitForOutcome({ failed: answer.getByRole("alert"), empty: answer.locator(".notice") }, { timeout: 5000 });`;
+  const box = `class="notice" style="display: inline-block; width: 20px; height: 20px"`;
+  for (const [html, shown] of [
+    [`<input class="notice" value="1"><input class="notice" value="3">`, 2],
+    [`<input class="notice" value="5"><input class="notice" value="5">`, 2],
+    [`<input type="checkbox" class="notice" checked><input type="checkbox" class="notice">`, 2],
+    [`<select class="notice"><option>One</option><option selected>Two</option></select>` +
+      `<select class="notice"><option selected>One</option><option>Two</option></select>`, 2],
+    [`<span ${box} aria-label="Sold out"></span><span ${box} aria-label="In stock"></span>`, 2],
+    [`<p class="notice">No rooms match your dates</p>`.repeat(21), 21],
+  ] as const) {
+    await searchPage(page, `${html}<p class="notice" hidden></p>`);
+    expect(await call(page, body)).toEqual({
+      error: `outcome_ambiguous: failed 0 visible of 0, empty ${shown} visible of ${shown + 1}`,
+    });
+  }
+});
+
+test("a copy from before the action beside a new one that reads the same stays ambiguous", async ({ page }) => {
+  // A confirmation from an earlier booking stays on the page, and the click adds one that reads the same.
+  await page.setContent(`
+    <button type="button">Book</button>
+    <section id="answer"><p class="notice">Booking confirmed</p></section>
+    <script>
+      document.querySelector("button").onclick = () => setTimeout(() =>
+        document.querySelector("#answer").insertAdjacentHTML("beforeend", '<p class="notice">Booking confirmed</p>'), 100);
+    </script>`);
+  expect(
+    await call(
+      page,
+      `return await waitForOutcome({ confirmed: page.locator(".notice") }, {
+        action: () => page.getByRole("button", { name: "Book" }).click(),
+        timeout: 5000,
+      });`,
+    ),
+  ).toEqual({ error: "outcome_ambiguous: confirmed 2 visible of 2" });
 });
 
 test("an ambiguous outcome below the winner does not block it", async ({ page }) => {
@@ -345,7 +401,8 @@ test("a filter whose slow answer ends while a look reads the old list returns th
             count: () => visible.count(),
             evaluateAll: async (fn, arg) => {
               const read = await visible.evaluateAll(fn, arg);
-              changed = read;
+              // The winner's evidence, read once the wait decides, is its text.
+              if (typeof read === "number") changed = read;
               if (Date.now() - clicked > 2100) {
                 release();
                 await answered;
@@ -408,6 +465,190 @@ test("an already-settled page adds no extra delay", async ({ page }) => {
   });
   expect(elapsed(unchanged)).toBeGreaterThanOrEqual(2000);
   expect(sinceAnswer).toBeLessThan(2000);
+});
+
+/**
+ * Results on a site page whose "Pets allowed" filter runs `onclick`, an async script body with
+ * `sleep(ms)` and `redraw(names)` in scope. The site answers `/api/<ms>` that many milliseconds
+ * later with one room.
+ */
+const filterSite = async (page: Page, onclick: string) => {
+  const origin = "https://rooms.example.test";
+  await page.route(`${origin}/**`, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/")) {
+      await new Promise((resolve) => setTimeout(resolve, Number(path.slice("/api/".length))));
+      await route.fulfill({ contentType: "application/json", body: JSON.stringify(["Garden room"]) });
+      return;
+    }
+    await route.fulfill({
+      contentType: "text/html",
+      body: `<button type="button">Pets allowed</button>
+        <section id="answer">${rooms.replace("</ul>", "<li>Loft room</li></ul>")}</section>
+        <script>
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const redraw = (names) => {
+            document.querySelector("#answer").innerHTML =
+              '<ul aria-label="Rooms">' + names.map((name) => "<li>" + name + "</li>").join("") + "</ul>";
+          };
+          document.querySelector("button").onclick = async () => { ${onclick} };
+        </script>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+};
+
+const unfiltered = ["Garden room", "Courtyard room", "Loft room"];
+
+/** `filterBody` on `waitForOutcomeResult`, which `waitCode` declares, with how long after the action it answered. */
+const filterResultBody = (options: string) => `
+  const answer = page.locator("#answer");
+  const result = await waitForOutcomeResult({
+    failed: answer.getByRole("alert"),
+    empty: answer.getByText("No rooms match your dates", { exact: true }),
+    results: answer.getByRole("list", { name: "Rooms", exact: true }),
+  }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), ${options} });
+  return { shown: result.outcome, afterMs: result.afterMs, rooms: await answer.getByRole("listitem").allInnerTexts() };
+`;
+
+/** How long after its action a `filterResultBody` wait answered, in milliseconds. */
+const afterMs = (answer: { result?: unknown }) => (answer.result as { afterMs?: number } | undefined)?.afterMs ?? Number.NaN;
+
+test("a filter the site answers at once, leaving the list as it was, ends its hold once the page went quiet", async ({
+  page,
+}) => {
+  // The site answers at 200 ms and the list stays as it was: the page answered the filter, so the
+  // list counts once it was quiet for the settle window and a second has passed. The unchanged
+  // window alone never lets it count before 2 s.
+  await filterSite(page, `await fetch("/api/200");`);
+  const answer = await call(page, filterResultBody("timeout: 8000"), waitCode);
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(afterMs(answer)).toBeGreaterThanOrEqual(1000);
+  expect(afterMs(answer)).toBeLessThan(2000);
+  // An unchanged window the code passes holds in full.
+  const held = await call(page, filterResultBody("timeout: 8000, unchangedMs: 2000"), waitCode);
+  expect(held).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(afterMs(held)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a response from another site is no reaction, so a list the page redraws late is the answer", async ({
+  page,
+}) => {
+  // The filter's click sends another site a beacon that answers at 150 ms, which a response
+  // outcome's look sees, and the page redraws the list on its own at 1.4 s.
+  await page.route("https://beacon.example.net/**", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    await route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*" } });
+  });
+  await filterSite(
+    page,
+    `fetch("https://beacon.example.net/hit", { method: "POST", mode: "no-cors" }); await sleep(1400); redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        saved: { response: { url: /\\/save$/ } },
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
+test("an in-between answer the code named shows the page still working, so the list it redraws late is the answer", async ({
+  page,
+}) => {
+  // The page says it is searching from 150 ms, with no request, and redraws the list at 1.5 s.
+  await filterSite(
+    page,
+    `await sleep(150);
+      document.querySelector("#answer").insertAdjacentHTML("beforeend", "<p>Searching for rooms</p>");
+      await sleep(1350);
+      redraw(["Garden room"]);`,
+  );
+  expect(
+    await call(
+      page,
+      `const answer = page.locator("#answer");
+      const shown = await waitForOutcome({
+        searching: answer.getByText("Searching for rooms", { exact: true }),
+        results: answer.getByRole("list", { name: "Rooms", exact: true }),
+      }, { action: () => page.getByRole("button", { name: "Pets allowed" }).click(), pending: "searching", timeout: 8000 });
+      return { shown, rooms: await answer.getByRole("listitem").allInnerTexts() };`,
+    ),
+  ).toEqual({ result: { shown: "results", rooms: ["Garden room"] } });
+});
+
+test("a loading sign that shows once the page went quiet holds the list until the redraw", async ({ page }) => {
+  // The site answers at 200 ms, the page shows it is busy from 1 s, as the hold could first end,
+  // and it redraws the list at 1.6 s.
+  await filterSite(
+    page,
+    `const answer = document.querySelector("#answer");
+      await fetch("/api/200");
+      await sleep(800);
+      answer.setAttribute("aria-busy", "true");
+      await sleep(600);
+      answer.removeAttribute("aria-busy");
+      redraw(["Garden room"]);`,
+  );
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room"] },
+  });
+});
+
+test("a filter the page shows no reaction to keeps the whole hold, so a list it redraws late is the answer", async ({
+  page,
+}) => {
+  // No request, no loading sign, no change until the list redraws at 1.8 s: the list from before
+  // the filter is no answer for the whole unchanged window.
+  await filteredResults(page, "replace", 1800);
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room", "Courtyard room"] },
+  });
+  // Left as it was, it counts only once the window ends.
+  await filteredResults(page, "same");
+  const same = await call(page, timed(filterBody("timeout: 8000")));
+  expect(same).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(same)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a second request the filter starts after its first answer holds the list until the redraw", async ({
+  page,
+}) => {
+  // The first request ends at 200 ms; the second starts at 600 ms and redraws the list at 1.4 s.
+  await filterSite(page, `await fetch("/api/200"); await sleep(400); redraw(await (await fetch("/api/800")).json());`);
+  expect(await call(page, filterBody("timeout: 8000"))).toEqual({
+    result: { shown: "results", rooms: ["Garden room"] },
+  });
+});
+
+test("a loading sign the filter shows holds the list for the settle window after it goes", async ({ page }) => {
+  // The site answers at 200 ms, but the list stays busy until 1.5 s: the page is quiet only after.
+  await filterSite(
+    page,
+    `const answer = document.querySelector("#answer");
+      answer.setAttribute("aria-busy", "true");
+      await fetch("/api/200");
+      await sleep(1300);
+      answer.removeAttribute("aria-busy");`,
+  );
+  const answer = await call(page, timed(filterBody("timeout: 8000")));
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(answer)).toBeGreaterThanOrEqual(2000);
+});
+
+test("a site request still in flight keeps the whole hold after the page answered the filter", async ({
+  page,
+}) => {
+  // The filter's request ends at 900 ms, and another starts at 1.1 s and runs past 2 s: the page
+  // never goes quiet inside the window, so the list counts only once it ends.
+  await filterSite(page, `await fetch("/api/900"); await sleep(200); await fetch("/api/1400");`);
+  const answer = await call(page, timed(filterBody("timeout: 8000")));
+  expect(answer).toMatchObject({ result: { shown: "results", rooms: unfiltered } });
+  expect(elapsed(answer)).toBeGreaterThanOrEqual(2000);
 });
 
 test("an action that loads a new page waits for that page's answer", async ({ page }) => {
@@ -509,8 +750,80 @@ test("a tool whose outcome wait times out fails as a browser action timeout", as
     _tag: "BrowserActionTimeout",
   });
   // An ambiguous answer stays the tool's own failure.
-  await page.setContent(`${rooms}${rooms}`);
+  await page.setContent(`<p hidden>No rooms match your dates</p><p>No rooms match your dates</p>`);
   expect(failure((await runExample(page, waitingTool, {})).result)).toMatchObject({
     _tag: "OperationFailure",
   });
+});
+
+// A step that saves a site setting reloads the same URL once the site saved it, and the field the
+// next step types into shows on the page before and after the reload. Here the reload starts more
+// than a second after the click, so it is none of the click's own requests, just as a look has read
+// the field from before the click, unchanged, and that look is judged past the 1.1 s unchanged
+// window; the reloaded document comes back 200 ms later. The wait returns only once the reloaded page
+// shows the field, never while the old page that the reload replaces still shows it, where typing
+// is lost when the new page commits.
+test("a wait after an action that reloads the page returns the element on the reloaded page", async ({
+  page,
+}) => {
+  const origin = "https://shop.example.test";
+  let loads = 0;
+  await page.route(`${origin}/**`, async (route) => {
+    loads += 1;
+    if (loads > 1) await new Promise((resolve) => setTimeout(resolve, 200));
+    await route.fulfill({
+      contentType: "text/html",
+      body: `<input aria-label="Search" data-load="${loads}"><button type="button">Use this store</button>`,
+    });
+  });
+  await page.goto(`${origin}/`);
+  expect(
+    await call(
+      page,
+      `const search = page.getByRole("textbox", { name: "Search" });
+      let clickedAt;
+      let reloaded = false;
+      // Whether the main frame's reload is on its way, its old document still shown.
+      let replacing = false;
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) replacing = true;
+      });
+      page.on("framenavigated", (frame) => {
+        if (frame === page.mainFrame()) replacing = false;
+      });
+      // The field as the wait reads it: the reload starts once a look's last read 1.02 s after the
+      // click has found the field from before it, and the look goes on 1.15 s after the click.
+      const field = {
+        count: () => search.count(),
+        filter: (options) => {
+          const visible = search.filter(options);
+          return {
+            count: () => visible.count(),
+            evaluateAll: async (...args) => {
+              const read = await visible.evaluateAll(...args);
+              if (clickedAt !== undefined && Date.now() - clickedAt >= 1020 && !reloaded) {
+                reloaded = true;
+                const started = page.waitForRequest((request) => request.isNavigationRequest());
+                await page.evaluate(() => setTimeout(() => location.reload(), 0));
+                await started;
+                await new Promise((resolve) => setTimeout(resolve, clickedAt + 1150 - Date.now()));
+              }
+              return read;
+            },
+          };
+        },
+      };
+      await waitForOutcome({ search: field }, {
+        action: async () => {
+          await page.getByRole("button", { name: "Use this store" }).click();
+          clickedAt = Date.now();
+        },
+        unchangedMs: 1100,
+        timeout: 5000,
+      });
+      // A keyboard typing now would go to whichever document shows.
+      const returnedWhileReplacing = replacing;
+      return { returnedWhileReplacing, load: await search.getAttribute("data-load") };`,
+    ),
+  ).toEqual({ result: { returnedWhileReplacing: false, load: "2" } });
 });

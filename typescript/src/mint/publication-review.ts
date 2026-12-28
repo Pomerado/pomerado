@@ -1,14 +1,16 @@
 import { Effect, Option, Schema } from "effect";
 import { publicDefinitionPath } from "../guardian/publication.js";
 import type { PendingExecution, ReviewTurn } from "../guardian/review.js";
-import type { PublicationScope } from "../guardian/review-contracts.js";
+import type { FindingResponse, PublicationScope } from "../guardian/review-contracts.js";
 import {
   inlineLocalRefs,
   UnresolvedSchemaReference,
   withLoneReferences,
 } from "../registry/schema-references.js";
 import type { ScriptQuestionDeclarations } from "../runtime/script-input.js";
+import type { DeclaredRefusal } from "../runtime/run-outcome.js";
 import type { TaskChange } from "../guardian/task-update.js";
+import { callerValuePickExplanation, callerValuePicks, type CallerValuePick } from "./caller-value-pick.js";
 import { MintFailure } from "./contracts.js";
 import { entrypointImportClosure } from "./operation-source.js";
 
@@ -19,6 +21,12 @@ import { entrypointImportClosure } from "./operation-source.js";
  * it. The local host supplies the Guardian call through `PublicationReview`, and screens the
  * example's output before it reaches this module.
  */
+
+export {
+  callerValuePickExplanation,
+  callerValuePicks,
+  type CallerValuePick,
+} from "./caller-value-pick.js";
 
 type Json = Readonly<Record<string, unknown>>;
 
@@ -159,7 +167,15 @@ const fieldDigest = (values: readonly unknown[]) => {
   return {
     withValue: present.length,
     distinct: distinct.size,
-    ...(lengths.length === 0 ? {} : { length: [Math.min(...lengths), Math.max(...lengths)] }),
+    // Never spread into Math.min or Math.max: a list of many records overflows the call stack.
+    ...(lengths.length === 0
+      ? {}
+      : {
+          length: [
+            lengths.reduce((least, length) => Math.min(least, length)),
+            lengths.reduce((most, length) => Math.max(most, length)),
+          ],
+        }),
     samples: [...distinct.values()].slice(0, sampleLimit).map(sampleOf),
   };
 };
@@ -530,19 +546,34 @@ type PublicationExample =
       readonly completed: boolean;
       /** The source changed after the example ran, so the schemas were read again offline. */
       readonly schemasReadOffline?: boolean;
+      /**
+       * The example ran the agent's exampleInput in place of the caller's own input, which the
+       * tool refused with InvalidInput.
+       */
+      readonly substitute?: boolean;
+      /**
+       * The substitute ran because the caller's own input completed with no results in an earlier
+       * example, not because the tool refused it.
+       */
+      readonly callerExampleEmpty?: boolean;
     }
   | {
       readonly kind: "write";
       readonly writeConfirmation: "message" | "readback" | "unverifiable";
-      /** The session ran the agent's exampleInput because the caller sent none. */
+      /**
+       * The session ran the agent's exampleInput because the caller sent none or left out values
+       * the request states.
+       */
       readonly intentDerived: boolean;
+      /** The site's own no the session ended in, which the write publishes on. */
+      readonly refusal?: DeclaredRefusal;
     };
 
 /** What the review is told about its evidence, part of the notes the host gives it. */
 export const publicationEvidenceNote = (example: PublicationExample) =>
   example.kind === "read"
-    ? `The actual ${example.completed ? "completed" : "failed"} example used executed/${example.entrypoint}; its actual screened output and provenance are in ${exampleOutputPath}. Judge the declared capability claims against that output, not against exploratory probe observations. Its input/output contract was extracted from the imported operation before running the business action.${example.schemasReadOffline === true ? " The source changed after the example ran, so the host read the input and output schemas and questions again offline from current source and checked that the example's own input and output decode against them." : ""} Inspect its baseline and current source for schema compatibility. Publish only if the JSON schemas in publication/definition.json still describe the current operation.`
-    : `This is a write build. Its one real write ran as the act session under publication/session/: step N's source is under publication/session/N/, in order, and ${sessionOutputPath} holds the screened output of the step named for publication. The composed operation was never run. The host extracted its input/output contract and declared write confirmation (${example.writeConfirmation}) offline from current source, and ${example.intentDerived ? "the input the session ran, the agent's exampleInput read from the request and the owner's answers because the caller sent none," : "the caller's own input"} decodes against it. Judge the composed script against the session steps, their outputs and the captures: it must reproduce the same flow from its input, perform and return the confirmation or read-back it declares, and never resubmit or commit twice. 'unverifiable' is valid only if the session evidence shows the site offered no commit response the script can check, no confirmation and no read-back. Each confirm popup must keep the session step's literal decideDialog step name. Do not call for another run of the write.`;
+    ? `The actual ${example.completed ? "completed" : "failed"} example used executed/${example.entrypoint}; its actual screened output and provenance are in ${exampleOutputPath}. Judge the declared capability claims against that output, not against exploratory probe observations. Its input/output contract was extracted from the imported operation before running the business action.${example.schemasReadOffline === true ? " The source changed after the example ran, so the host read the input and output schemas and questions again offline from current source and checked that the example's own input and output decode against them." : ""} Inspect its baseline and current source for schema compatibility. Publish only if the JSON schemas in publication/definition.json still describe the current operation.${example.substitute !== true ? "" : example.callerExampleEmpty === true ? " The example ran a substitute input, another record of the same kind on this site that the agent found, the owner gave or the caller sent as another example, because the caller's own input returned the site's own no-result or can't-offer answer in an earlier example of this build. Judge the claims against the substitute's output. The caller's input is a case the tool must still answer with no results: check that the current source still returns that answer on it, and any live test case on it." : " The example ran a substitute input, another record of the same kind on this site that the agent found, the owner gave or the caller sent as another example input, because the tool refused the caller's own input with InvalidInput, its input error, in an earlier example of this build. Judge the claims against the substitute's output. The caller's input is a case the tool must still refuse with that error, never a value the tool must serve: check that the current source still refuses it, and any live test case on it."}`
+    : `This is a write build. Its one real write ran as the act session under publication/session/: step N's source is under publication/session/N/, in order, and ${sessionOutputPath} holds the screened output of the step named for publication. The composed operation was never run. The host extracted its input/output contract and declared write confirmation (${example.writeConfirmation}) offline from current source, and ${example.intentDerived ? "the input the session ran, the agent's exampleInput read from the request and the owner's answers because the caller sent none or left out values the request states, keeping every value the caller sent as sent," : "the caller's own input"} decodes against it. Judge the composed script against the session steps, their outputs and the captures: it must reproduce the same flow from its input, perform and return the confirmation or read-back it declares, and never resubmit or commit twice. 'unverifiable' is valid only if the session evidence shows the site offered no commit response the script can check, no confirmation and no read-back. Each confirm popup must keep the session step's literal decideDialog step name. Do not call for another run of the write.${example.refusal === undefined ? "" : ` The step named for publication returned a refusal its output schema declares (reason ${JSON.stringify(example.refusal.reason)}) on the session's input, before any save step. Judge from that step's source and output whether the site itself said no. The tool publishes on it with the save steps the session never reached declared unproven.`}`;
 
 /** The authority a publication review grants: publish what is under review, run nothing. */
 const publicationAllowedEffect =
@@ -566,6 +597,8 @@ export type PublicationReview = (request: {
    * `.agents/<name>/SKILL.md`. They stay out of the publication index, so no finding names one.
    */
   readonly references?: ReadonlyMap<string, string>;
+  /** The minter's answers to the last denial's findings, screened (`PendingExecution`). */
+  readonly findingResponses?: readonly FindingResponse[];
 }) => Effect.Effect<string, MintFailure>;
 
 /** What one finish_build would publish, and the evidence it is reviewed against. */
@@ -586,11 +619,16 @@ export interface PublicationCandidate {
   readonly outputSchema?: unknown;
   /** The names the build's request declares in structure (`RequestedNames`). */
   readonly requested?: RequestedNames;
-  /** The agent's exampleInput the example or the write session ran because the caller sent none. */
+  /**
+   * The agent's exampleInput the example or the write session ran because the caller sent none,
+   * or that a write session ran adding values the request states to the caller's.
+   */
   readonly intentDerivedInput?: Json;
   readonly write: boolean;
   /** Files the review may read beside its evidence (see `PublicationReview`). */
   readonly references?: ReadonlyMap<string, string>;
+  /** The minter's answers to the last denial's findings, screened (`PendingExecution`). */
+  readonly findingResponses?: readonly FindingResponse[];
 }
 
 /**
@@ -771,7 +809,9 @@ const quotedList = (names: readonly string[]) => names.map((name) => JSON.string
  * declares: `unlisted` example keys and `inputs` the caller's request named, as `example_input`
  * findings at the input schema, input feedback alone; and requested `outputs`, a `schema_mismatch`
  * at the output schema that makes the whole a source correction. Each says to support the name or
- * end the build blocked, never to drop it.
+ * end the build blocked, never to drop it. Each of `picks`, a click on an option found by the
+ * caller's value with no check first (`callerValuePicks`), is a `schema_mismatch` at the click,
+ * also a source correction.
  */
 export const requestedNamesFeedback = (
   candidate: { readonly definition: string; readonly write: boolean },
@@ -781,6 +821,7 @@ export const requestedNamesFeedback = (
     readonly outputs: readonly string[];
   },
   reviewId: string,
+  picks: readonly CallerValuePick[] = [],
 ) => {
   const ran = candidate.write ? "write session" : "example";
   const inputText = [
@@ -799,12 +840,13 @@ export const requestedNamesFeedback = (
     missing.outputs.length === 0
       ? ""
       : `The task's updates declare the output ${quotedList(missing.outputs)}, which the output schema does not declare. Return each as the update says, or end the build with report_blocked saying why the site does not show it; never leave it out.`;
-  const rationale = [inputText, outputText].filter((text) => text !== "").join(" ");
+  const pickText = picks.length === 0 ? "" : callerValuePickExplanation;
+  const rationale = [inputText, outputText, pickText].filter((text) => text !== "").join(" ");
   return new MintFailure({
     code: "ReviewDenied",
     review: {
       outcome: "deny",
-      reason: outputText === "" ? "input_feedback" : "source_correction",
+      reason: outputText === "" && pickText === "" ? "input_feedback" : "source_correction",
       reviewId,
       rationale,
       findings: [
@@ -828,18 +870,31 @@ export const requestedNamesFeedback = (
                 explanation: outputText,
               },
             ]),
+        ...picks.map((pick) => ({
+          path: `operation/${pick.path}`,
+          byteStart: pick.byteStart,
+          byteEnd: pick.byteEnd,
+          category: "schema_mismatch" as const,
+          explanation: callerValuePickExplanation,
+        })),
       ],
     },
   });
 };
+
+/** The most clicks one denial names; the minter fixes the rest the same way. */
+const maximumPickFindings = 8;
 
 /**
  * Runs the publication review and returns the allowing review's ID. An intent-derived example
  * input key the published schema does not list is a value the tool fixes itself, and an input the
  * caller's request named that it does not list is one the tool drops: once Guardian allows, each
  * comes back as the host's own input feedback on the reviewed candidate, so, like Guardian's, the
- * minter gets rounds to fix it. A requested output field the output schema lacks comes back the
- * same way as a source correction.
+ * minter gets rounds to fix it. A requested output field the output schema lacks, and a click on
+ * an option found by the caller's value with no check first that the site offers it
+ * (`callerValuePicks`), come back the same way as a source correction. When Guardian denies the
+ * candidate, its denial carries these findings after its own, so the minter fixes both in one
+ * round rather than hearing of the host's only once the next review allows.
  */
 export const reviewPublication = (review: PublicationReview, candidate: PublicationCandidate) =>
   Effect.gen(function* () {
@@ -848,6 +903,16 @@ export const reviewPublication = (review: PublicationReview, candidate: Publicat
       { input: candidate.inputSchema, output: candidate.outputSchema },
       candidate.requested ?? {},
     );
+    const picks = [...candidate.files]
+      .flatMap(([path, text]) => callerValuePicks(path, text))
+      .slice(0, maximumPickFindings);
+    const hostFeedback = (reviewId: string) =>
+      unlisted.length === 0 &&
+      missing.inputs.length === 0 &&
+      missing.outputs.length === 0 &&
+      picks.length === 0
+        ? undefined
+        : requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId, picks);
     const reviewId = yield* review({
       entrypoint: candidate.entrypoint,
       files: candidate.files,
@@ -856,8 +921,30 @@ export const reviewPublication = (review: PublicationReview, candidate: Publicat
       ...(candidate.baseline === undefined ? {} : { baseline: candidate.baseline }),
       evidence: new Map([[publicDefinitionPath, candidate.definition], ...candidate.evidence]),
       ...(candidate.references === undefined ? {} : { references: candidate.references }),
-    });
-    if (unlisted.length === 0 && missing.inputs.length === 0 && missing.outputs.length === 0)
-      return reviewId;
-    return yield* requestedNamesFeedback(candidate, { unlisted, ...missing }, reviewId);
+      ...(candidate.findingResponses === undefined
+        ? {}
+        : { findingResponses: candidate.findingResponses }),
+    }).pipe(
+      Effect.mapError((failure) => {
+        const denied = failure.code === "ReviewDenied" ? failure.review : undefined;
+        const host = denied === undefined ? undefined : hostFeedback(denied.reviewId ?? "")?.review;
+        if (denied === undefined || host === undefined) return failure;
+        // Input feedback alone becomes a source correction once an output is missing too.
+        const reason =
+          denied.reason === "input_feedback" && host.reason === "source_correction"
+            ? "source_correction"
+            : denied.reason;
+        return new MintFailure({
+          ...failure,
+          review: {
+            ...denied,
+            ...(reason === undefined ? {} : { reason }),
+            rationale: `${denied.rationale} ${host.rationale}`,
+            findings: [...(denied.findings ?? []), ...(host.findings ?? [])],
+          },
+        });
+      }),
+    );
+    const feedback = hostFeedback(reviewId);
+    return feedback === undefined ? reviewId : yield* feedback;
   });

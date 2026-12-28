@@ -227,12 +227,12 @@ it("gives a write build's update review the write effect before its first act st
   expect(updates.reviews[0]?.update.effect).toBe("write");
   expect(updates.reviews[0]?.current).toMatchObject({ revision: 0, effect: "write" });
   expect(updates.applied[0]?.next).toMatchObject({ revision: 1, effect: "write" });
-  // The minter reads the same exception: a confirmed answer can overturn a decision that held a
-  // step to the caller's own request, never one made for safety or a scope limit.
+  // The minter reads the same rule: a confirmed answer settles a decision that held a step for
+  // the caller's input, authority or confirmation, never one made because a step weakens security.
   const mintUpdate = f.requests[0]?.tools.find((tool) => tool.name === "mint_update");
   expect(JSON.stringify(mintUpdate ?? null)).toContain(
     JSON.stringify(
-      "No update removes the requested action itself, allows repeating a write that may have committed, or overturns a Guardian decision, except that the caller's confirmed answer can overturn one that held a step to their own request, such as a time, a value or a search setting. A caller's answer never overturns a decision made for safety or for a Pomerado scope limit.",
+      "No update removes the requested action itself or allows repeating a write that may have committed. The one exception to the first: a write build that has sent no write may become a read of the same task when the caller confirms that change. The caller's confirmed answer settles a Guardian decision that held a step for their input, authority or confirmation, a scope decision included, but never one made because a step weakens security or safety.",
     ).slice(1, -1),
   );
 });
@@ -405,7 +405,13 @@ it("ends the build blocked with the recommendation when the change is a differen
         ),
         call("execute", example, "after"),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Actually book me a table" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([
+        { task: "Actually book me a table" },
+        { start_over: { confirmed: true } },
+      ]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -440,7 +446,10 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
           "update",
         ),
       ][index] ?? prose(),
-    { ...updates.overrides, askInput: answering([{ task: "Use the other vendor" }]) },
+    {
+      ...updates.overrides,
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
+    },
     { siteOrigin: site },
   );
   const outcome = await f.run();
@@ -451,6 +460,74 @@ it("ends the build blocked when Guardian agrees the change belongs in a new buil
   });
   expect(updates.applied).toEqual([]);
 });
+
+// A test-only note in an answer ("don't place a real order") read as a new task ended a long
+// write build, and an aside about a return date ended a read build, with nobody asked.
+it.each([
+  ["a no", { start_over: { confirmed: false } }],
+  ["no answer", undefined],
+] as const)(
+  "asks the caller once whether to start over before a new build ends this one, and goes on after %s",
+  async (_case, wire) => {
+    const updates = updateHost(["allow"]);
+    const recommendation = {
+      summary: "The caller now wants the order review, not a purchase.",
+      changes: [{ setting: "purpose", text: "Show the order review." }],
+      confirmedBy: ["task"],
+      recommend: "new_mint",
+      suggestedRequest:
+        "Show the guest checkout's order review and total without placing the order.",
+    };
+    const asked: AgentInputRequest[] = [];
+    const answer = answering([
+      { task: "Use my billing address. Don't place a real order." },
+      wire ?? {},
+    ]);
+    const f = await fixture(
+      (_request, index) =>
+        [
+          call("request_input", { questions: [{ id: "task", type: "text", prompt: "Where to?" }] }),
+          call("mint_update", recommendation, "first"),
+          call("mint_update", recommendation, "again"),
+        ][index] ?? prose(),
+      {
+        ...updates.overrides,
+        askInput: (request) => {
+          asked.push(request);
+          const unanswered = new MintFailure({
+            code: "Unavailable",
+            noResponse: { possibleCommit: false },
+          });
+          return asked.length === 2 && wire === undefined
+            ? Effect.fail(unanswered)
+            : answer(request);
+        },
+      },
+      { siteOrigin: site },
+    );
+    const outcome = await f.run();
+    expect(asked[1]?.questions).toEqual([
+      {
+        id: "start_over",
+        type: "confirm",
+        prompt:
+          "This build read your answer as a different task: The caller now wants the order review, not a purchase. Start over with a new build, yes or no? Yes ends this build and suggests this request for the new one: Show the guest checkout's order review and total without placing the order. No keeps this build on the task you asked for, with your answer as a note on it.",
+      },
+    ]);
+    const kept = {
+      status: "update_refused",
+      reason: "owner_kept_build",
+      instruction:
+        "The caller didn't say yes to starting over, so nothing changed and this build goes on under the current task. Take their answer as a note on this task, and don't recommend a new build again.",
+    };
+    expect(resultOf(f.requests, "first")).toMatchObject(kept);
+    // Asked once: the same recommendation again is refused before review, asking nobody.
+    expect(resultOf(f.requests, "again")).toMatchObject(kept);
+    expect(asked).toHaveLength(2);
+    expect(updates.reviews).toHaveLength(1);
+    expect(outcome).not.toHaveProperty("blocked");
+  },
+);
 
 // Guardian called the minter's revised requirement a new task, and the host ended the build with
 // that call: the owner was told to start over, with no request to send, for the task they asked for.
@@ -623,7 +700,7 @@ it("asks the minter to shorten a suggested request that screening pushed past th
       ][index] ?? prose(),
     {
       ...updates.overrides,
-      askInput: answering([{ task: "Use the other vendor" }]),
+      askInput: answering([{ task: "Use the other vendor" }, { start_over: { confirmed: true } }]),
       redactCallerText: (text) => text.replaceAll("ACCT-4471", marker),
     },
     { siteOrigin: site },
@@ -979,6 +1056,256 @@ it("refuses a site move when proposed on a host that can't move builds, and show
   expect(updates.applied).toEqual([]);
 });
 
+// A host that moves some builds says why it can't make this move when the minter proposes it, so
+// the caller is never asked to confirm a move the host would refuse, and the build goes on.
+it("refuses a proposed site move the host says it can't make, before anyone is asked", async () => {
+  const updates = updateHost(["allow"]);
+  const asked: AgentInputRequest[] = [];
+  const named: string[] = [];
+  const why = "The browser never landed on that site.";
+  const f = await fixture(
+    (_request, index) =>
+      [call("mint_update", { ...toSister, confirmedBy: [] }, "move")][index] ?? prose(),
+    {
+      ...updates.overrides,
+      siteMoveRefusal: (origin) => {
+        named.push(origin);
+        return why;
+      },
+      askInput: (request) =>
+        Effect.sync(() => {
+          asked.push(request);
+          return {};
+        }),
+    },
+    { siteOrigin: site },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests, "move")).toMatchObject({
+    status: "update_refused",
+    reason: "site_move_refused",
+  });
+  expect(String(resultOf(f.requests, "move")?.["instruction"])).toContain(why);
+  expect(named).toEqual([sister]);
+  expect(asked).toEqual([]);
+  expect(updates.reviews).toEqual([]);
+  expect(outcome.blocked).toBeUndefined();
+});
+
+// The owner said yes to sending a form over http, and the minter took that for a change of site,
+// which the host refused, so the build ended asking for a new one the host would refuse too.
+const httpBuild = async (
+  form: string,
+  overrides: Partial<MintDependencies>,
+  options: {
+    readonly confirmed?: boolean;
+    readonly signIn?: true;
+    readonly refuse?: true;
+    readonly siteOrigin?: string;
+  } = {},
+) => {
+  const updates = updateHost(
+    ["allow", "allow"],
+    options.refuse === undefined
+      ? undefined
+      : () =>
+          Effect.succeed({
+            outcome: "refused" as const,
+            reason: "change_unsupported",
+            notice: "This host can't move the build there.",
+          }),
+  );
+  const toForm = {
+    summary: "Send the form on its own address.",
+    changes: [{ setting: "site", origin: form }],
+    confirmedBy: ["unencrypted"],
+    recommend: "update",
+  };
+  const suggestedRequest = "Build a tool that sends the form.";
+  const prompt = `${form} is not encrypted, so others could read what is sent to it. Send your details there anyway?`;
+  const turns = [
+    ...(options.signIn === undefined
+      ? []
+      : [call("execute", { ...example, purpose: "authenticate", target: "liveBrowser" }, "in")]),
+    call("request_input", { questions: [{ id: "unencrypted", type: "confirm", prompt }] }),
+    call("mint_update", toForm, "move"),
+    call("mint_update", { ...toForm, recommend: "new_mint", suggestedRequest }, "new_build"),
+  ];
+  const f = await fixture(
+    (_request, index) => turns[index] ?? prose(),
+    {
+      ...updates.overrides,
+      ...overrides,
+      askInput: answering([{ unencrypted: { confirmed: options.confirmed ?? true } }]),
+    },
+    { siteOrigin: options.siteOrigin ?? site },
+  );
+  const outcome = await f.run();
+  return { outcome, updates, answer: (id: string) => resultOf(f.requests, id) };
+};
+const httpForm = "http://forms.example.net:8080";
+const cannotMove = { siteMoveUnsupported: true as const };
+
+it("keeps a build on its site for an http address the owner said yes to, once the host can't move it", async () => {
+  const kept = { status: "update_refused", reason: "http_site_named" };
+  const known = await httpBuild(httpForm, cannotMove);
+  expect(known.answer("move")).toMatchObject(kept);
+  expect(known.answer("new_build")).toMatchObject(kept);
+  expect(known.outcome.blocked).toBeUndefined();
+  expect(known.updates.reviews).toEqual([]);
+  // A host that says why it can't move this build there.
+  const barred = await httpBuild(httpForm, { siteMoveRefusal: () => "It never landed there." });
+  expect(barred.answer("move")).toMatchObject(kept);
+  expect(barred.answer("new_build")).toMatchObject(kept);
+  expect(barred.outcome.blocked).toBeUndefined();
+  // A host that says so only by refusing the move itself.
+  const refused = await httpBuild(httpForm, {}, { refuse: true });
+  expect(refused.answer("move")).toMatchObject({ reason: "change_unsupported" });
+  expect(refused.answer("new_build")).toMatchObject(kept);
+  expect(refused.outcome.blocked).toBeUndefined();
+});
+
+it("leaves a move to an http address to a host that can make it, a no and a signed-in site's own", async () => {
+  const moved = await httpBuild(httpForm, {});
+  expect(moved.answer("move")).toMatchObject({ status: "updated" });
+  const declined = await httpBuild(httpForm, cannotMove, { confirmed: false });
+  expect(declined.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+  // The site's own http address is worked on signed out only: a session's cookies could go there.
+  const signingIn: MintDependencies["reviewAndExecute"] = (_input, beforeDispatch) =>
+    (beforeDispatch?.(readAllow) ?? Effect.void).pipe(
+      Effect.as({
+        executionId: "signed_in",
+        status: "completed" as const,
+        effect: "verified" as const,
+        authentication: { state: "authenticated" as const, effect: "verified" as const },
+        observations: {},
+      }),
+    );
+  const ownSite = { siteOrigin: "https://www.example.com" };
+  const own = "http://www.example.com";
+  const signedOut = await httpBuild(own, cannotMove, ownSite);
+  expect(signedOut.answer("move")).toMatchObject({ reason: "http_site_named" });
+  const signedIn = await httpBuild(
+    own,
+    { ...cannotMove, reviewAndExecute: signingIn },
+    { ...ownSite, signIn: true },
+  );
+  expect(signedIn.answer("in")).toBeDefined();
+  expect(signedIn.answer("move")).toMatchObject({ reason: "site_move_unsupported" });
+});
+
+// The host refused to switch a signed-in build to the login the owner chose, and Guardian, not
+// told, sent back the new build the minter recommended next as the same task.
+it("shows Guardian the host's refusal of an update when the minter recommends a new build", async () => {
+  const notice = "This build already signs in with a login and cannot switch to another.";
+  const updates = updateHost(["allow", "allow"], () =>
+    Effect.succeed({ outcome: "refused" as const, reason: "change_unsupported", notice }),
+  );
+  const toLogin = {
+    summary: "Sign in with the other login the owner chose.",
+    changes: [{ setting: "login", change: "different_login" }],
+    confirmedBy: ["login"],
+    recommend: "update",
+  };
+  const suggestedRequest = "Create the catalog with the login that can create catalogs.";
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", { questions: [{ id: "login", type: "text", prompt: "Which?" }] }),
+        call("mint_update", toLogin, "update"),
+        call("mint_update", { ...toLogin, recommend: "new_mint", suggestedRequest }, "new_build"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ login: "the other login" }, { start_over: { confirmed: true } }]),
+    },
+    { siteOrigin: site },
+  );
+  const outcome = await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "change_unsupported",
+  });
+  expect(updates.reviews[0]?.update).not.toHaveProperty("refusedUpdate");
+  expect(updates.reviews[1]?.update).toMatchObject({
+    recommend: "new_mint",
+    refusedUpdate: { changes: toLogin.changes, reason: "change_unsupported" },
+  });
+  expect(outcome.blocked).toMatchObject({ reason: "new_mint_recommended", suggestedRequest });
+});
+
+// A host that can't switch a held login tells Guardian up front, so the minter's first new build for
+// the owner's other login reaches review with that fact.
+it("shows Guardian that the host can't switch the build's login", async () => {
+  const updates = updateHost(["allow"]);
+  const suggestedRequest = "Create the catalog with the login that can create catalogs.";
+  const toLogin = {
+    summary: "Start a new build with the other login the owner chose.",
+    changes: [{ setting: "login", change: "different_login" }],
+    confirmedBy: ["login"],
+    recommend: "new_mint",
+    suggestedRequest,
+  };
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", { questions: [{ id: "login", type: "text", prompt: "Which?" }] }),
+        call("mint_update", toLogin, "new_build"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      loginSwitchUnsupported: true,
+      askInput: answering([
+        { login: "a new build with the other login" },
+        { start_over: { confirmed: true } },
+      ]),
+    },
+    { siteOrigin: site },
+  );
+  const outcome = await f.run();
+  expect(updates.reviews[0]?.update).toMatchObject({
+    recommend: "new_mint",
+    loginSwitchUnsupported: true,
+  });
+  expect(outcome.blocked).toMatchObject({ reason: "new_mint_recommended", suggestedRequest });
+  expect(updates.applied).toEqual([]);
+});
+
+// The same login signing in another way, or the build going on signed out, trades no login, so
+// Guardian doesn't read the host's refusal to switch logins as a reason for a new build.
+it("shows Guardian that the host can't switch the login only for an update to another login", async () => {
+  const updates = updateHost(["allow", "allow"]);
+  const login = (change: "sign_in" | "signed_out", summary: string) => ({
+    summary,
+    changes: [{ setting: "login", change }],
+    confirmedBy: ["how"],
+    recommend: "update",
+  });
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", {
+          questions: [{ id: "how", type: "text", prompt: "How should this build sign in?" }],
+        }),
+        call("mint_update", login("sign_in", "Sign the same login in on its username tab."), "tab"),
+        call("mint_update", login("signed_out", "Read the public view signed out."), "out"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      loginSwitchUnsupported: true,
+      askInput: answering([{ how: "the username tab, or the public view" }]),
+    },
+    { siteOrigin: site },
+  );
+  await f.run();
+  expect(updates.reviews.map((review) => review.update.changes)).toEqual([
+    [{ setting: "login", change: "sign_in" }],
+    [{ setting: "login", change: "signed_out" }],
+  ]);
+  for (const review of updates.reviews)
+    expect(review.update).not.toHaveProperty("loginSwitchUnsupported");
+});
+
 it("asks for the caller's confirmation before a change that widens what the build may do", async () => {
   const updates = updateHost(["allow"]);
   const f = await fixture(
@@ -998,6 +1325,107 @@ it("asks for the caller's confirmation before a change that widens what the buil
       reason: "confirmation_required",
     });
   expect(updates.reviews).toEqual([]);
+});
+
+/** The site's own app, on another registrable domain, which the request names. */
+const app = "https://app.notes-cloud.test";
+const namesApp = `Sign in and list the notes on the account, read only. After sign-in the session may move to the site's app at ${app}; read the notes there if it does.`;
+const toApp = {
+  summary: `Build the tool on ${app}, where the sign-in landed.`,
+  changes: [{ setting: "site", origin: app }],
+  confirmedBy: ["move_site"],
+  recommend: "update",
+};
+const moveQuestion = {
+  questions: [
+    {
+      id: "move_site",
+      type: "confirm",
+      prompt: `The sign-in landed on ${app}, the site's app. Build the tool there instead of on ${site}?`,
+    },
+  ],
+};
+type QuestionFacts = Parameters<NonNullable<MintDependencies["reviewQuestion"]>>[1];
+
+/**
+ * Guardian's question review as its policy reads: a question asking leave to do what trusted
+ * intent already names is reworded as already authorized, unless the host's own record says it
+ * refused that very change until the caller confirms it. It keeps each question's facts, not a
+ * blocked report's.
+ */
+const policyFaithfulQuestionReview = (reviewed: QuestionFacts[]) => ({
+  reviewQuestion: (_request: AgentInputRequest, facts?: QuestionFacts) =>
+    Effect.sync(() => {
+      if (facts?.blockedOutcome !== true) reviewed.push(facts);
+      return facts?.hostConfirmation?.changes.some(
+        (change) => change.setting === "site" && change.origin === app,
+      ) === true
+        ? { outcome: "allow_business" as const, rationale: "The host needs this yes." }
+        : {
+            outcome: "reword" as const,
+            label: "already_authorized" as const,
+            rationale: "No question is needed: the request already names the app.",
+          };
+    }),
+});
+
+// A read build whose sign-in lands on the site's app at another address, which the request names:
+// the host refuses the move until the caller confirms it, and the confirm question that follows
+// must reach the caller. Fails when the question review never hears the host's demand, since it
+// then rewords the question as already authorized and the move never applies.
+it("tells the question review the host is waiting for the caller's yes to a site change, until it applies", async () => {
+  const updates = updateHost(["allow"]);
+  const reviewed: QuestionFacts[] = [];
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("mint_update", { ...toApp, confirmedBy: [] }, "unconfirmed"),
+        call("request_input", moveQuestion, "ask"),
+        call("mint_update", toApp, "confirmed"),
+        call("request_input", { questions: [{ id: "list", type: "text", prompt: "Which list?" }] }),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      ...policyFaithfulQuestionReview(reviewed),
+      askInput: answering([{ move_site: { confirmed: true } }]),
+    },
+    { effect: "read", siteOrigin: site, intent: namesApp },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "unconfirmed")).toMatchObject({
+    status: "clarification_required",
+    source: "host",
+    reason: "confirmation_required",
+  });
+  expect(reviewed[0]?.hostConfirmation).toEqual({ changes: [{ setting: "site", origin: app }] });
+  expect(resultOf(f.requests, "ask")).not.toMatchObject({ status: "question_rejected" });
+  expect(resultOf(f.requests, "confirmed")).toMatchObject({
+    status: "updated",
+    task: { revision: 1, siteOrigin: app },
+  });
+  expect(updates.applied[0]?.next).toMatchObject({ siteOrigin: app });
+  // The confirmed move applied, so the host waits for nothing and a later question hears nothing.
+  expect(reviewed).toHaveLength(2);
+  expect(reviewed[1]).not.toHaveProperty("hostConfirmation");
+});
+
+// Control: with no refusal by the host on record, a question asking leave for a change the request
+// already settles reaches the question review as before, and is reworded as before.
+it("tells the question review nothing when the host refused no change", async () => {
+  const updates = updateHost(["allow"]);
+  const reviewed: QuestionFacts[] = [];
+  const f = await fixture(
+    (_request, index) => [call("request_input", moveQuestion, "ask")][index] ?? prose(),
+    { ...updates.overrides, ...policyFaithfulQuestionReview(reviewed) },
+    { effect: "read", siteOrigin: site, intent: namesApp },
+  );
+  await f.run();
+  expect(reviewed).toHaveLength(1);
+  expect(reviewed[0]).not.toHaveProperty("hostConfirmation");
+  expect(resultOf(f.requests, "ask")).toMatchObject({
+    status: "question_rejected",
+    questionNeeded: false,
+  });
 });
 
 // Fails when an applied update leaves the outcome reviewer unaware that the remaining work changed,
@@ -1056,4 +1484,245 @@ it("tells the outcome reviewer about an applied update, never a refused one", as
   expect(events.filter((event) => event.kind === "task_updated")).toEqual([
     expect.objectContaining({ change: expect.stringContaining(dropCheck.summary) as unknown }),
   ]);
+});
+
+const readQuestion = {
+  questions: [
+    {
+      id: "effect",
+      type: "choice",
+      prompt: "The request says save a note, but its example only reads the notes. Which do you mean?",
+      options: [
+        { id: "read", label: "Only read the notes" },
+        { id: "write", label: "Save the note on the site" },
+      ],
+    },
+  ],
+};
+const toRead = {
+  summary: "Only read the notes; never save one.",
+  changes: [{ setting: "effect", effect: "read" }],
+  confirmedBy: ["effect"],
+  recommend: "update",
+};
+
+it("lets a write build that sent nothing become a read once Guardian allows it, and runs its live example", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", readQuestion, "ask"),
+        call("mint_update", toRead, "update"),
+        call("execute", { ...example, target: "liveBrowser" }, "example"),
+        call("finish_build", { ...publication, executionId: "execution_1" }, "finish"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ effect: "read" }]),
+      reviewAndExecute: numberedExecutions(),
+      lowersEffect: true,
+    },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "updated",
+    task: { revision: 1, effect: "read" },
+  });
+  // Guardian adjudicated the narrowing, with the build still a write as it reviewed it.
+  expect(updates.reviews[0]?.update).toMatchObject({
+    effect: "write",
+    changes: [{ setting: "effect", effect: "read" }],
+  });
+  expect(updates.applied[0]?.next).toMatchObject({ revision: 1, effect: "read" });
+  expect(resultOf(f.requests, "example")).toMatchObject({ status: "completed" });
+  expect(f.counts().published).toBe(1);
+});
+
+it("keeps a write build a write once its write session started, and says why", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...example, purpose: "act", target: "liveBrowser" }, "act"),
+        call("request_input", readQuestion, "ask"),
+        call("mint_update", toRead, "update"),
+      ][index] ?? prose(),
+    { ...updates.overrides, askInput: answering([{ effect: "read" }]), lowersEffect: true },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "act")).toMatchObject({ status: "completed" });
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "write_sent",
+  });
+  expect(updates.reviews).toEqual([]);
+});
+
+it("refuses to lower a write build on a host that doesn't apply it", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [call("request_input", readQuestion, "ask"), call("mint_update", toRead, "update")][index] ??
+      prose(),
+    { ...updates.overrides, askInput: answering([{ effect: "read" }]) },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "effect_lowering_unsupported",
+  });
+  expect(updates.reviews).toEqual([]);
+});
+
+it("refuses an update that changes the effect both ways", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", saveQuestion, "ask"),
+        call(
+          "mint_update",
+          {
+            ...toWrite,
+            changes: [
+              { setting: "effect", effect: "write" },
+              { setting: "effect", effect: "read" },
+            ],
+          },
+          "update",
+        ),
+      ][index] ?? prose(),
+    { ...updates.overrides, askInput: answering([{ save: "save" }]) },
+    { effect: "read", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "effect_conflict",
+  });
+  expect(updates.reviews).toEqual([]);
+  expect(updates.applied).toEqual([]);
+});
+
+it("keeps a write build a write once a step Guardian labelled a write may have reached the site", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", { ...example, purpose: "explore", target: "liveBrowser" }, "explore"),
+        call("request_input", readQuestion, "ask"),
+        call("mint_update", toRead, "update"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ effect: "read" }]),
+      lowersEffect: true,
+      outcomeReview: {
+        model: { turn: () => Effect.void },
+        save: () => Effect.void,
+        recordAssessment: () => Effect.void,
+      },
+      reviewAndExecute: (_input, beforeDispatch) =>
+        (beforeDispatch?.({ reviewId: "review_cart", action: "write" }) ?? Effect.void).pipe(
+          Effect.as({
+            executionId: "explore_1",
+            status: "completed" as const,
+            effect: "possible" as const,
+            resultRef: "explore_result",
+            observations: { page: "Menu" },
+            review: {
+              reviewId: "review_cart",
+              outcome: "allow" as const,
+              rationale: "Scripted review.",
+              action: "write" as const,
+            },
+          }),
+        ),
+    },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "write_sent",
+  });
+  expect(updates.reviews).toEqual([]);
+});
+
+it("lets a lowered build run its example again on a host that binds repeatable reads", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("request_input", readQuestion, "ask"),
+        call("mint_update", toRead, "update"),
+        call("execute", { ...example, target: "liveBrowser" }, "first"),
+        call("execute", { ...example, target: "liveBrowser" }, "again"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ effect: "read" }]),
+      reviewAndExecute: numberedExecutions(),
+      lowersEffect: true,
+      repeatableRead: true,
+    },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({ status: "updated", repeatableRead: true });
+  expect(resultOf(f.requests, "again")).toMatchObject({ status: "completed" });
+});
+
+it("keeps a write build a write once a host reports its write claimed", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [call("request_input", readQuestion, "ask"), call("mint_update", toRead, "update")][index] ??
+      prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ effect: "read" }]),
+      lowersEffect: true,
+      exampleClaimed: true,
+    },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({
+    status: "update_refused",
+    reason: "write_sent",
+  });
+  expect(updates.reviews).toEqual([]);
+});
+
+it("publishes a lowered build only from an example that ran as a read", async () => {
+  const updates = updateHost(["allow"]);
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", example, "offline"),
+        call("request_input", readQuestion, "ask"),
+        call("mint_update", toRead, "update"),
+        call("finish_build", { ...publication, executionId: "execution_1" }, "stale"),
+        call("execute", { ...example, target: "liveBrowser" }, "fresh"),
+      ][index] ?? prose(),
+    {
+      ...updates.overrides,
+      askInput: answering([{ effect: "read" }]),
+      reviewAndExecute: numberedExecutions(),
+      lowersEffect: true,
+    },
+    { effect: "write", siteOrigin: site },
+  );
+  await f.run();
+  expect(resultOf(f.requests, "update")).toMatchObject({ status: "updated" });
+  expect(resultOf(f.requests, "stale")).toMatchObject({
+    status: "not_published",
+    reason: "example_before_effect_change",
+  });
+  expect(String(resultOf(f.requests, "stale")?.["instruction"])).toContain("fresh live example");
+  expect(resultOf(f.requests, "fresh")).toMatchObject({ status: "completed" });
 });

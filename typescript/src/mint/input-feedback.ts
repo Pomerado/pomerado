@@ -1,6 +1,7 @@
 import type { Effect } from "effect";
 import type { ExpectedConfirm } from "../browser/dialogs/contracts.js";
 import type { SignInRecipe } from "../destinations/sign-in-recipe.js";
+import type { SignInStates } from "../destinations/sign-in-states.js";
 import { publicationCostlyChoice, publicationCostlyChoiceDefault } from "../guardian/publication.js";
 import type { GuardianAction, PublicationFinding } from "../guardian/review-contracts.js";
 import type { ScriptQuestionDeclarations } from "../runtime/script-input.js";
@@ -73,16 +74,16 @@ const unresolvedOutcome = (roundsRemaining: number, privateFallback: boolean | u
 
 /**
  * What the minter is told to fix, and what happens once its rounds run out. It is feedback, never
- * the end of the build: a write's schemas are extracted offline from current source, and so are
- * a read's once its source changes. `privateFallback` is whether a host's fallback publishes the
- * last reviewed version privately, false for a tool already public; it is absent for a build
- * with no fallback, which ends unpublished.
+ * the end of the build: a write's schemas are extracted offline from current source, and a read
+ * runs its example again on the corrected source. `privateFallback` is whether a host's fallback
+ * publishes the last reviewed version privately, false for a tool already public; it is absent
+ * for a build with no fallback, which ends unpublished.
  */
 export const inputFeedbackInstruction = (
   roundsRemaining: number,
   build: { readonly write: boolean; readonly privateFallback?: boolean },
 ) =>
-  `Not published yet: publication review found input problems in this tool's public schema or the code that fills it. An account_specific_enum finding is an account-specific value (a passenger, loyalty or member number, saved card or address, account ID) listed as an enum member, example or default: make that input free-form. An input_option finding is ${publicationCostlyChoice}, on the write's path, that the tool settles by itself or whose input defaults to anything other than ${publicationCostlyChoiceDefault}: make it a required input or a declared question, or an optional input whose default is one of those. An optional input left unset keeps the page's default. An example_input finding is a key of the example's exampleInput that the input schema does not list: make it an input property. ${build.write ? "A write's schema is read offline from current source: correct the source, then call finish_build again with the same executionId. Never run the write again." : "The host reads a read's schemas offline from current source once it changes: correct the schema and the code that sets that input there, then call finish_build again with the same executionId. The example's own input and output must still decode against them. Do not run the example again for this."} ${unresolvedOutcome(roundsRemaining, build.privateFallback)}`;
+  `Not published yet: publication review found input problems in this tool's public schema or the code that fills it. An account_specific_enum finding is an account-specific value (a passenger, loyalty or member number, saved card or address, account ID) listed as an enum member, example or default: make that input free-form. An input_option finding is ${publicationCostlyChoice}, on the write's path, that the tool settles by itself or whose input defaults to anything other than ${publicationCostlyChoiceDefault}: make it a required input or a declared question, or an optional input whose default is one of those. An optional input left unset keeps the page's default. An example_input finding is a key of the example's exampleInput that the input schema does not list: make it an input property. ${build.write ? "A write's schema is read offline from current source: correct the source, then call finish_build again with the same executionId. Never run the write again." : "Correct the schema and the code that sets that input in source, then run the example again and call finish_build with that new executionId."} ${unresolvedOutcome(roundsRemaining, build.privateFallback)}`;
 
 /** The last input-feedback review, as a build that ends on it reports it. */
 export interface InputFeedbackReview {
@@ -116,11 +117,13 @@ export interface MintArtifact {
   readonly inputSchema: unknown;
   readonly outputSchema: unknown;
   /**
-   * The build's verified sign-in, value-free: its recipe, the address its runs start from and,
-   * when a host records them, the build's sign-in origins.
+   * The build's verified sign-in, value-free: its screens (`states`), or the recipe a build saved
+   * before builds recorded screens, or both; the address its runs start from and, when a host
+   * records them, the build's sign-in origins. It holds at least one of `states` and `recipe`.
    */
   readonly signIn?: {
-    readonly recipe: SignInRecipe;
+    readonly recipe?: SignInRecipe;
+    readonly states?: SignInStates;
     readonly entryUrl: string;
     readonly authenticationOrigins?: readonly string[];
   };

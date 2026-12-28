@@ -1,7 +1,7 @@
 import { createInterface, emitKeypressEvents } from "node:readline";
 import { Effect } from "effect";
 import { makeInputAsker } from "./callback.js";
-import { InputRequestFailure, publicOptionLabel } from "../runtime/input-request.js";
+import { browserHandoffWaitMs, InputRequestFailure, isOptional } from "../runtime/input-request.js";
 import type { InputAnswers, Question } from "../runtime/input-request.js";
 
 /**
@@ -91,11 +91,16 @@ const line = (prompt: string, masked = false) =>
 
 const answerChoices = (question: Extract<Question, { readonly type: "choice" | "multi_choice" }>) =>
   Effect.gen(function* () {
+    const recommended: readonly string[] =
+      typeof question.recommended === "string" ? [question.recommended] : (question.recommended ?? []);
     for (const [index, option] of question.options.entries())
-      process.stderr.write(`${index + 1}. ${publicOptionLabel(option)}\n`);
+      process.stderr.write(
+        `${index + 1}. ${option.label}${recommended.includes(option.id) ? " (recommended)" : ""}\n`,
+      );
     const reply = (yield* line(
       question.type === "multi_choice" ? "Numbers separated by commas: " : "> ",
     )).trim();
+    if (reply === "" && isOptional(question)) return undefined;
     const selected = (part: string) => question.options[Number(part) - 1]?.id ?? part;
     const offered = (id: string) => question.options.some((option) => option.id === id);
     const ownWords = question.allowOther === true;
@@ -131,11 +136,20 @@ const answerChoices = (question: Extract<Question, { readonly type: "choice" | "
 const answerQuestion = (question: Question): Effect.Effect<unknown, InputRequestFailure> =>
   Effect.gen(function* () {
     process.stderr.write(`\n${question.prompt}\n`);
+    // A confirm's Enter says no, so only another kind of question is skipped with it.
+    if (isOptional(question) && question.type !== "confirm")
+      process.stderr.write("(optional, Enter to skip)\n");
     switch (question.type) {
       case "text":
+        if (question.recommended !== undefined)
+          process.stderr.write(`Recommended: ${question.recommended}\n`);
         return yield* line("> ");
-      case "secret":
-        return yield* line("> ", true);
+      case "secret": {
+        if (question.allowDecline !== true) return yield* line("> ", true);
+        // An empty answer, where the question offers it, declines to give it.
+        const value = yield* line("Leave empty to decline and stop the build: ", true);
+        return value === "" ? { declined: true } : value;
+      }
       case "credential": {
         const username =
           question.fields === "username_password"
@@ -163,6 +177,12 @@ const answerQuestion = (question: Question): Effect.Effect<unknown, InputRequest
       case "choice":
       case "multi_choice":
         return yield* answerChoices(question);
+      // The person works in the run's own browser window; Enter hands it back.
+      case "browser_handoff":
+        yield* line(
+          `Do this in the open browser window. The run waits up to ${browserHandoffWaitMs / 60_000} minutes. Press Enter here once you are done: `,
+        );
+        return { done: true };
     }
   });
 
@@ -172,8 +192,12 @@ export const makeTerminalAsker = () =>
     Effect.gen(function* () {
       if (request.notice !== undefined) process.stderr.write(`\n${request.notice}\n`);
       const answers: Record<string, unknown> = {};
-      for (const question of request.questions)
-        answers[question.id] = yield* answerQuestion(question);
+      for (const question of request.questions) {
+        const answer = yield* answerQuestion(question);
+        // An optional question left empty is skipped.
+        if (!isOptional(question) || (answer !== "" && answer !== undefined))
+          answers[question.id] = answer;
+      }
       return answers satisfies InputAnswers;
     }),
   );

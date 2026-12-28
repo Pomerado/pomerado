@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
-import { formControlsCode } from "../../src/browser/form-controls.js";
+import { formControlsCode, pickedOptionMark } from "../../src/browser/form-controls.js";
 import { sameText } from "../../src/runtime/text.js";
 import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 
@@ -149,6 +149,194 @@ field.addEventListener("input", () => { if (field.value.replace(/\\D/g, "") !== 
   expect(await submitted(page)).toEqual({ dob: "07/04/1990" });
 });
 
+/**
+ * A calendar picker's date box that shows typed text at once but takes a date only on Enter or
+ * once focus leaves it: it then keeps the date in a hidden input and names it in its calendar
+ * button's label. Until then the page keeps the old date. `revert` puts the old text back once
+ * focus leaves, and `enter` takes a date on Enter alone. Every key pressed in the box is counted.
+ */
+const calendarPicker = (mode: "commit" | "revert" | "enter" = "commit") => `<form>
+<label>Start date<input name="start-text" aria-haspopup="dialog" value="10/01/2026"></label>
+<input type="hidden" name="start" value="2026-10-01">
+<button type="button" aria-label="Choose date, selected date is Oct 1, 2026">Calendar</button>
+<output id="keys">0</output></form>
+<script>
+(() => {
+const form = document.forms[0];
+const box = form.querySelector("[name=start-text]");
+const kept = form.querySelector("[name=start]");
+const button = form.querySelector("button");
+const mode = ${JSON.stringify(mode)};
+let shown = box.value;
+const take = () => {
+  const match = /^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/.exec(box.value);
+  if (mode === "revert" || match === null) { box.value = shown; return; }
+  shown = box.value;
+  kept.value = match[3] + "-" + match[1] + "-" + match[2];
+  const named = new Date(Date.UTC(+match[3], +match[1] - 1, +match[2]));
+  button.setAttribute("aria-label", "Choose date, selected date is " + named.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }));
+};
+box.addEventListener("keydown", (event) => {
+  document.querySelector("#keys").textContent++;
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  if (mode !== "revert") take();
+});
+box.addEventListener("blur", () => { if (mode !== "enter") take(); });
+})();
+</script>`;
+
+test("fillDate with no commit options presses no key and leaves the box focused, as before", async ({
+  page,
+}) => {
+  await page.setContent(calendarPicker());
+  expect(
+    await call(
+      page,
+      `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY");`,
+    ),
+  ).toEqual({ result: { shape: "text" } });
+  // The box shows the typed date while the picker keeps the old one: no key was pressed in the box
+  // and focus never left it.
+  expect(await submitted(page)).toEqual({ "start-text": "11/14/2026", start: "2026-10-01" });
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("name"))).toBe("start-text");
+  await expect(page.locator("#keys")).toHaveText("0");
+});
+
+test("fillDate commits a typed date in a calendar picker with Enter and Tab, and reads its label back", async ({
+  page,
+}) => {
+  await page.setContent(calendarPicker());
+  const filled = await call(
+    page,
+    `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", {
+  commit: "keyboard",
+  blur: "tab",
+  committed: page.getByRole("button", { name: /^Choose date/ }),
+});`,
+  );
+  expect(filled).toEqual({ result: { shape: "text" } });
+  expect(await submitted(page)).toEqual({ "start-text": "11/14/2026", start: "2026-11-14" });
+  // Enter, then Tab.
+  await expect(page.locator("#keys")).toHaveText("2");
+  // `committed` may be a function of the date instead, such as one reading the picker's own value.
+  const again = await call(
+    page,
+    `return await fillDate(page.getByLabel("Start date"), "2026-12-01", "MM/DD/YYYY", {
+  blur: "blur",
+  committed: async ({ iso, text }) =>
+    text === "12/01/2026" && (await page.locator("[name=start]").inputValue()) === iso,
+});`,
+  );
+  expect(again).toEqual({ result: { shape: "text" } });
+  expect(await submitted(page)).toEqual({ "start-text": "12/01/2026", start: "2026-12-01" });
+});
+
+test("fillDate fails not_committed when a picker drops the typed date or never takes it", async ({
+  page,
+}) => {
+  // The box loses the date once focus leaves it.
+  await page.setContent(calendarPicker("revert"));
+  expect(
+    await call(
+      page,
+      `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", { commit: "keyboard", blur: "tab", timeout: 1000 });`,
+    ),
+  ).toEqual({ error: "not_committed" });
+  expect(await submitted(page)).toEqual({ "start-text": "10/01/2026", start: "2026-10-01" });
+  // The box keeps the typed text, but the picker's own label never names the date.
+  await page.setContent(calendarPicker("enter"));
+  expect(
+    await call(
+      page,
+      `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", {
+  blur: "tab",
+  committed: page.getByRole("button", { name: /^Choose date/ }),
+  timeout: 1000,
+});`,
+    ),
+  ).toEqual({ error: "not_committed" });
+  expect(await submitted(page)).toEqual({ "start-text": "11/14/2026", start: "2026-10-01" });
+  // An Enter that submits a plain form takes the box away with the page, so the date is lost too.
+  await page.setContent(`<form><label>Start date<input name="start"></label></form>`);
+  expect(
+    await call(
+      page,
+      `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", { commit: "keyboard", timeout: 1000 });`,
+    ),
+  ).toEqual({ error: "not_committed" });
+});
+
+for (const blur of ["tab", "blur"] as const)
+  test(`fillDate leaves a native date input with blur "${blur}" and reads back what the page kept`, async ({
+    page,
+  }) => {
+    // Tab moves between a native date input's own parts, so the input keeps focus after one press.
+    await page.setContent(`<form><label>Start date<input type="date" name="start-box"></label>
+<input type="hidden" name="start"></form>
+<script>
+const box = document.querySelector("[type=date]");
+box.addEventListener("blur", () => { document.querySelector("[name=start]").value = box.value; });
+</script>`);
+    const filled = await call(
+      page,
+      `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", {
+  blur: ${JSON.stringify(blur)},
+  committed: page.locator("[name=start]"),
+  timeout: 2000,
+});`,
+    );
+    expect(filled).toEqual({ result: { shape: "date" } });
+    expect(await submitted(page)).toEqual({ "start-box": "2026-11-14", start: "2026-11-14" });
+  });
+
+// A box that holds only part of a date, or a format that writes no year, matches a committed
+// label only by the whole date, never by its own text found in an older date or a time. A format
+// that writes the whole date also matches as typed.
+for (const [label, format, old, fresh] of [
+  ["Year", "YYYY", "Oct 1, 2026", "Nov 14, 2026"],
+  ["Month", "MM", "Oct 11, 2026", "2026-11-14"],
+  ["Day and month", "MM/DD", "Oct 1, 2026, 11:14 AM", "14 November 2026"],
+  ["Start date", "MM/DD/YYYY", "Oct 1, 2026", "11/14/2026"],
+  // Numbers that start with the year, or end with a two-digit one, can be read from a time too.
+  ["Start date", "YYYY-MM-DD", "Oct 1, 2026, 11:14 AM", "2026-11-14"],
+  ["Start date", "DD.MM.YY", "Oct 1, 2026, 14:11:26", "14 Nov 2026"],
+] as const)
+  test(`fillDate never reads a committed label's ${old} as ${format} of a new date`, async ({
+    page,
+  }) => {
+    await page.setContent(`<form><label>${label}<input name="part"></label>
+<button type="button" aria-label="Choose date, selected date is ${old}">Calendar</button></form>`);
+    const fill = `return await fillDate(page.getByLabel(${JSON.stringify(label)}), "2026-11-14", ${JSON.stringify(format)}, {
+  blur: "tab",
+  committed: page.getByRole("button", { name: /^Choose date/ }),
+  timeout: 1000,
+});`;
+    expect(await call(page, fill)).toEqual({ error: "not_committed" });
+    // Once the label names the new date, the same call takes it.
+    await page
+      .getByRole("button")
+      .evaluate((button, fresh) => button.setAttribute("aria-label", "Choose date, selected date is " + fresh), fresh);
+    expect(await call(page, fill)).toEqual({ result: { shape: "text" } });
+  });
+
+test("fillDate never reads a committed label's year and time as a native date input's date", async ({
+  page,
+}) => {
+  await page.setContent(`<form><label>Start date<input type="date" name="start"></label>
+<button type="button" aria-label="Choose date, selected date is Oct 1, 2026, 11:14 AM">Calendar</button></form>`);
+  const fill = `return await fillDate(page.getByLabel("Start date"), "2026-11-14", "MM/DD/YYYY", {
+  committed: page.getByRole("button", { name: /^Choose date/ }),
+  timeout: 1000,
+});`;
+  expect(await call(page, fill)).toEqual({ error: "not_committed" });
+  // Once the label names the new date, the same call takes it.
+  await page
+    .getByRole("button")
+    .evaluate((button) => button.setAttribute("aria-label", "Choose date, selected date is Nov 14, 2026"));
+  expect(await call(page, fill)).toEqual({ result: { shape: "date" } });
+});
+
 test("fillDate fills split month, day and year text boxes", async ({ page }) => {
   await page.setContent(`<form><fieldset><legend>Date of birth</legend>
 <label>Month<input name="month" maxlength="2"></label>
@@ -258,11 +446,27 @@ test("chooseOption picks one option by any of its spellings in a native select",
 
 test("chooseOption refuses two different options that both match", async ({ page }) => {
   await page.setContent(`<form><label>Plan<select name="plan">
-<option value="a">Basic monthly</option><option value="b">Basic yearly</option></select></label></form>`);
-  expect(await call(page, `return await chooseOption(page.getByLabel("Plan"), "basic");`)).toEqual({
+<option value="a">Basic monthly</option><option value="b">basic</option><option value="c">BASIC</option></select></label></form>`);
+  expect(await call(page, `return await chooseOption(page.getByLabel("Plan"), "Basic");`)).toEqual({
     error: "option_ambiguous",
   });
   expect(await submitted(page)).toEqual({ plan: "a" });
+});
+
+test("chooseOption takes the first of an option listed twice, and still refuses options with one label and other values", async ({ page }) => {
+  await page.setContent(`<form><label>Country<select name="country">
+<option value="">Choose</option><option value="US">United States</option><option value="CA">Canada</option>
+<option value="US">United States</option></select></label><label>Branch<select name="branch">
+<option value="">Choose</option><option value="b-40">Springfield</option><option value="b-12">Springfield</option>
+</select></label></form>`);
+  expect(await call(page, `return await chooseOption(page.getByLabel("Country"), "United States");`)).toEqual({
+    result: { shape: "select", label: "United States", value: "US" },
+  });
+  expect(await page.getByLabel("Country").evaluate((select: HTMLSelectElement) => select.selectedIndex)).toBe(1);
+  expect(await call(page, `return await chooseOption(page.getByLabel("Branch"), "Springfield");`)).toEqual({
+    error: "option_ambiguous",
+  });
+  expect(await submitted(page)).toEqual({ country: "US", branch: "" });
 });
 
 test("chooseOption types into a dropdown that filters as you type", async ({ page }) => {
@@ -274,6 +478,30 @@ test("chooseOption types into a dropdown that filters as you type", async ({ pag
     await call(page, `return await chooseOption(page.getByLabel("Country"), "Chile");`),
   ).toEqual({ result: { shape: "combobox", label: "Chile", value: "CH" } });
   expect(await submitted(page)).toEqual({ Country: "CH" });
+});
+
+test("chooseOption marks the option it clicks, so a host can tell its click from a script's own", async ({
+  page,
+}) => {
+  await page.setContent(`<form>${dropdown("Size", [["s", "Small"], ["l", "Large"]])}</form>`);
+  await page.evaluate((mark) => {
+    const presses: unknown[] = [];
+    Reflect.set(window, "presses", presses);
+    document.addEventListener("pointerdown", (event) => {
+      const target = event.target as Element;
+      presses.push({
+        option: target.closest("[role=option]")?.textContent ?? null,
+        marked: target.closest(`[${mark}]`) !== null,
+      });
+    }, true);
+  }, pickedOptionMark);
+  expect(await call(page, `return await chooseOption(page.getByLabel("Size"), "Large");`)).toEqual({
+    result: { shape: "combobox", label: "Large", value: "l" },
+  });
+  expect(await page.evaluate(() => Reflect.get(window, "presses"))).toEqual([
+    { option: null, marked: false },
+    { option: "Large", marked: true },
+  ]);
 });
 
 test("chooseOption matches a name whatever its apostrophe style", async ({ page }) => {
@@ -323,6 +551,27 @@ test("chooseOption matches a hyphenated name spelled with a space", async ({ pag
   expect(await submitted(page)).toEqual({ City: "SD" });
 });
 
+test("chooseOption matches a name written without the spaces or hyphens between its letters and numbers", async ({ page }) => {
+  await page.setContent(`<form><label>Model<select name="model">
+<option value="">Choose</option><option value="a">AB</option><option value="b">AB-C</option>
+<option value="c">Zorb-150</option><option value="d">29-59</option></select></label>
+<label>Trim<select name="trim"><option value="">Choose</option><option value="e">AB-C</option>
+<option value="f">A BC</option></select></label></form>`);
+  const model = 'page.getByLabel("Model")';
+  expect(await call(page, `return await chooseOption(${model}, "ABC");`)).toEqual({
+    result: { shape: "select", label: "AB-C", value: "b" },
+  });
+  expect(await call(page, `return await chooseOption(${model}, "zorb150");`)).toEqual({
+    result: { shape: "select", label: "Zorb-150", value: "c" },
+  });
+  // Two digits stay apart, and two options that both read as the value tie.
+  expect(await call(page, `return await chooseOption(${model}, "2959");`)).toEqual({ error: "option_missing" });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Trim"), "ABC");`)).toEqual({
+    error: "option_ambiguous",
+  });
+  expect(await submitted(page)).toEqual({ model: "c", trim: "" });
+});
+
 test("chooseOption refuses two options that differ only by accents", async ({ page }) => {
   await page.setContent(`<form><label>Place<select name="place">
 <option value="1">Abaca</option><option value="2">Abacá</option></select></label></form>`);
@@ -332,28 +581,35 @@ test("chooseOption refuses two options that differ only by accents", async ({ pa
   expect(await submitted(page)).toEqual({ place: "1" });
 });
 
-test("chooseOption picks the one label that holds the whole phrase", async ({ page }) => {
+// A label that states the wanted number followed only by its unit written another way is the
+// option; a count never takes an option in a unit, a pack or a deal.
+test("chooseOption picks the number in its own unit however the label writes it, and none for a count", async ({ page }) => {
+  const labels = ["2lb", "2 lbs", "2 pounds", "2 LB"];
+  await page.setContent(`<form>${labels.map((label, index) => `<label>Weight ${index}<select name="w${index}">
+<option value="">Choose</option><option value="kg">2 kg</option><option value="lb">${label}</option></select></label>`).join("")}
+<label>Quantity<select name="quantity"><option value="">Choose</option><option value="a">2 lb</option>
+<option value="b">Pack of 2</option><option value="c">2-pack</option><option value="d">2 for $5</option></select></label>
+<label>Small<select name="small"><option value="">Choose</option><option>.5 lb</option><option>1 lb</option><option>10 lb</option></select></label>
+<label>Large<select name="large"><option value="">Choose</option><option>5 lbs</option><option>10 lbs</option></select></label></form>`);
+  for (const [index, label] of labels.entries())
+    expect(await call(page, `return await chooseOption(page.getByLabel("Weight ${index}"), "2 lb");`)).toEqual({
+      result: { shape: "select", label, value: "lb" },
+    });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Quantity"), "2");`)).toEqual({ error: "option_missing" });
+  // A decimal's leading point is part of its number, so 5 is never .5.
+  expect(await call(page, `return await chooseOption(page.getByLabel("Small"), "5 lb");`)).toEqual({ error: "option_missing" });
+  expect(await call(page, `return await chooseOption(page.getByLabel("Large"), ".5 lb");`)).toEqual({ error: "option_missing" });
+  expect(await submitted(page)).toEqual({ w0: "lb", w1: "lb", w2: "lb", w3: "lb", quantity: "", small: "", large: "" });
+});
+
+// A label that only holds the name among other words is no clean match, so nothing is chosen.
+test("chooseOption never picks a label that only holds the name among other words", async ({ page }) => {
   await page.setContent(`<form><label>Customer<select name="customer">
 <option value="">Choose</option><option value="7">Acme insurance Customer</option>
 <option value="8">Acme Bank Customer</option></select></label></form>`);
-  const customer = 'page.getByLabel("Customer")';
-  expect(await call(page, `return await chooseOption(${customer}, "Acme insurance");`)).toEqual({
-    result: { shape: "select", label: "Acme insurance Customer", value: "7" },
-  });
-  // Only whole words count: part of a word matches nothing.
-  expect(await call(page, `return await chooseOption(${customer}, "Acme insur");`)).toEqual({
+  expect(await call(page, `return await chooseOption(page.getByLabel("Customer"), "Acme insurance");`)).toEqual({
     error: "option_missing",
   });
-  expect(await submitted(page)).toEqual({ customer: "7" });
-});
-
-test("chooseOption refuses two labels that both hold the phrase", async ({ page }) => {
-  await page.setContent(`<form><label>Customer<select name="customer">
-<option value="">Choose</option><option value="7">Acme insurance Customer</option>
-<option value="9">Acme insurance Vendor</option></select></label></form>`);
-  expect(
-    await call(page, `return await chooseOption(page.getByLabel("Customer"), "Acme insurance");`),
-  ).toEqual({ error: "option_ambiguous" });
   expect(await submitted(page)).toEqual({ customer: "" });
 });
 
@@ -375,31 +631,9 @@ for (const [wanted, labels] of [
     expect(await submitted(page)).toEqual({ skill: "" });
   });
 
-test("chooseOption still picks a label that holds the name as a word between symbols", async ({
-  page,
-}) => {
-  await page.setContent(`<form><label>Size<select name="size">
-<option value="">Choose</option><option value="m">Size (M)</option><option value="l">Size (L)</option>
-</select></label><label>Color<select name="color">
-<option value="">Choose</option><option value="bg">Blue/Green</option><option value="r">Red</option>
-</select></label><label>Month<select name="month">
-<option value="">Choose</option><option value="7">Month: July</option><option value="6">Month: June</option>
-</select></label></form>`);
-  expect(await call(page, `return await chooseOption(page.getByLabel("Size"), "M");`)).toMatchObject(
-    { result: { label: "Size (M)", value: "m" } },
-  );
-  expect(
-    await call(page, `return await chooseOption(page.getByLabel("Color"), "Blue");`),
-  ).toMatchObject({ result: { label: "Blue/Green", value: "bg" } });
-  expect(
-    await call(page, `return await chooseOption(page.getByLabel("Month"), "July");`),
-  ).toMatchObject({ result: { label: "Month: July", value: "7" } });
-  expect(await submitted(page)).toEqual({ size: "m", color: "bg", month: "7" });
-});
-
 // A period, comma or dash before a digit belongs to a number, as in -5, 1.5 and 1-5.
 for (const [wanted, labels, outcome] of [
-  ["5", ["+5", "0", "-5"], { error: "option_ambiguous" }],
+  ["5", ["+5", "0", "-5"], { error: "option_missing" }],
   ["-5", ["5", "10"], { error: "option_missing" }],
   ["1.5 years", ["1-5 years", "6-10 years"], { error: "option_missing" }],
   ["-5", ["-5", "5"], { result: { shape: "select", label: "-5", value: "a" } }],

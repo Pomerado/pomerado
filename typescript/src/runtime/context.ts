@@ -57,6 +57,30 @@ export type CommitMarkState = "not_sent" | "sent" | "confirmed";
 export interface CommitMark {
   readonly name: string;
   readonly state: CommitMarkState;
+  /** The operation declared the step a setting (`WriteDeclaration.settings`). */
+  readonly setting?: true;
+}
+
+/** What a script says about a `notCommitted` call. */
+export interface NotCommittedOptions {
+  /**
+   * The site's own answer refused the step's click as a whole, with nothing created: its commit
+   * response or its page refused that write, or it answered with an error that is not a server
+   * error and a fresh read of the same view the script read before the mark shows each field whose
+   * sent value differs from that read unchanged.
+   */
+  readonly siteRefused?: true;
+}
+
+/** What a journal's `notCommitted` hears: the script's word, or the runtime's own put-back. */
+export interface JournalNotCommittedOptions extends NotCommittedOptions {
+  /**
+   * The runtime put the step back itself, with `siteRefused`: the step's own call failed because
+   * its outcome wait read the site's refusal on the page after the click (`outcome_refused`).
+   */
+  readonly outcomeRefused?: true;
+  /** With `outcomeRefused`: the refusal its outcome wait read said the site ended its session. */
+  readonly sessionEnded?: true;
 }
 
 export interface EffectJournal {
@@ -77,16 +101,30 @@ export interface EffectJournal {
   readonly enteringCommit: (name: string) => Effect.Effect<void, CommitAlreadySent>;
   /**
    * The page proved that the named step's latest click saved nothing, such as one that left the
-   * same step showing with a required field flagged empty: the mark reads `not_sent` again, as
+   * same step showing with a required field flagged empty, or that a person a browser hand-off
+   * marked it sent for left the same form unsubmitted: the mark reads `not_sent` again, as
    * before that `enteringCommit`. A step goes back once a run, and only when this run entered it
    * from `not_sent` with no confirmation since; any other call for an entered step, a second call
    * for the same step, or, once `declareCommits` named any step, a call for one it did not name
    * fails with `CommitAlreadySent` and leaves it as it was. A step never entered stays `not_sent`.
    * A host journal made before this existed has none, and a script's call then fails the same way.
+   * `siteRefused` passes on the script's word that the site's own answer refused the click as a
+   * whole with nothing created, for a host that checks which proof put a step back before it is
+   * entered again; core's own journal ignores it. `outcomeRefused` says the runtime put the step
+   * back itself; a script's own call never passes it.
    */
-  readonly notCommitted?: (name: string) => Effect.Effect<void, CommitAlreadySent>;
-  /** The operation's declared marks, in order; `executeOperation` records them before it runs. */
-  readonly declareCommits: (names: readonly string[]) => Effect.Effect<void>;
+  readonly notCommitted?: (
+    name: string,
+    options?: JournalNotCommittedOptions,
+  ) => Effect.Effect<void, CommitAlreadySent>;
+  /**
+   * The operation's declared marks, in order, and those of them it declares settings;
+   * `executeOperation` records them before it runs.
+   */
+  readonly declareCommits: (
+    names: readonly string[],
+    settings?: readonly string[],
+  ) => Effect.Effect<void>;
   /** Every mark: the declared ones in order, then any entered without a declaration. */
   readonly commits: Effect.Effect<readonly CommitMark[]>;
 }
@@ -111,7 +149,7 @@ export const makeEffectJournalWith = (options: {
     const withMark = (name: string, next: (current: CommitMarkState) => CommitMarkState) =>
       Ref.update(commits, (marks) =>
         marks.some((mark) => mark.name === name)
-          ? marks.map((mark) => (mark.name === name ? { name, state: next(mark.state) } : mark))
+          ? marks.map((mark) => (mark.name === name ? { ...mark, state: next(mark.state) } : mark))
           : [...marks, { name, state: next("not_sent") }],
       );
     return {
@@ -169,10 +207,19 @@ export const makeEffectJournalWith = (options: {
           });
           yield* withMark(name, () => "not_sent");
         }),
-      declareCommits: (names) =>
+      declareCommits: (names, settings = []) =>
         Ref.update(declared, (known) => new Set([...known, ...names])).pipe(
           Effect.zipRight(
             Effect.forEach(names, (name) => withMark(name, (current) => current), { discard: true }),
+          ),
+          Effect.zipRight(
+            Ref.update(commits, (marks) =>
+              marks.map((mark) =>
+                names.includes(mark.name) && settings.includes(mark.name)
+                  ? { ...mark, setting: true as const }
+                  : mark,
+              ),
+            ),
           ),
         ),
       commits: Ref.get(commits),

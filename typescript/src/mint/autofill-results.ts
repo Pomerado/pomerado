@@ -1,8 +1,9 @@
 import { lostTyping } from "../destinations/autofill-refusal.js";
+import { callingCode } from "../destinations/login-field-formats.js";
 import type {
   AutofillStep,
   AutofillStepReport,
-  IdentifierKind,
+  PrimaryIdentifierKind,
 } from "../destinations/autofill-step.js";
 import { Effect } from "effect";
 import type { CredentialRejectedField, WebsiteCredentials } from "../runtime/authentication.js";
@@ -15,6 +16,8 @@ import type { Unanswered } from "../runtime/login-field-asks.js";
 import type { AnsweredLoginFields } from "../runtime/login-values.js";
 import { report } from "../runtime/sign-in-telemetry.js";
 import { MintFailure } from "./contracts.js";
+
+export { callingCode } from "../destinations/login-field-formats.js";
 
 /**
  * What a build's sign-in rules read and keep of the sign-in under way: refs the host holds for the
@@ -33,7 +36,7 @@ export interface AutofillHost {
   /** The identifiers, date of birth and ZIP the owner gave in this build. */
   readonly answeredLoginFields: { readonly current: AnsweredLoginFields };
   /** The kind of identifier field the login's username went into. */
-  readonly autofillPrimaryIdentifierKind: { current: IdentifierKind | undefined };
+  readonly autofillPrimaryIdentifierKind: { current: PrimaryIdentifierKind | undefined };
   /** The open sign-in, if one is open. */
   readonly autofillSignIn: { current: AutofillSignInState | undefined };
   /** Whether the latest sign-in verified. */
@@ -127,7 +130,7 @@ export const unansweredFailure = ({ cause: unanswered }: Unanswered) =>
 
 const filledNotices = {
   blocked:
-    "The host filled the fields, but another element sat over the submit and caught its click (blockedBy), such as a cookie or tracking consent banner, so nothing was sent and no fill was spent. Never click the submit yourself. Find that banner's own control with a read-only explore (never read a field the host filled): its close or dismiss control, else one that rejects or declines what is not essential, else accept when that is the only way out. Then send this same signInStep again with that control's selector as dismiss: the host clicks it, then clicks the submit once more, typing nothing unless the dismiss emptied a field.",
+    "The host filled the fields, but another element sat over the submit and caught its click (blockedBy), such as a cookie or tracking consent banner, so nothing was sent and no fill was spent. Never click the submit yourself. Find that banner's own control with a read-only explore (never read a field the host filled): its close or dismiss control, else one that rejects or declines what is not essential in one click, else accept. Then send this same signInStep again with that control's selector as dismiss: the host clicks it, then clicks the submit once more, typing nothing unless the dismiss emptied a field. When that element has no such control, such as a fixed header or footer, send this same signInStep again without dismiss, and without resizing or scrolling the page: the host then presses the submit from the keyboard.",
   failed:
     "The host filled the fields, but its click of the submit failed. You may click that one submit yourself in an explore, and nothing else: never read, change or return a field the host filled. Then continue with the next signInStep, or signedIn.",
   none: "The host filled the fields; the screen has no button. Explore read-only to see what it revealed, then send the next signInStep for it.",
@@ -142,43 +145,48 @@ const filledNotices = {
   page: "The host filled the fields, and the page may have sent them itself: once the last field was filled, the screen moved on, emptied its fields or stopped taking typing before the host clicked anything. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signInStep.signedIn with what shows the site signed in.",
 } as const;
 
-/** The country calling codes one or two digits long; every other code is three. */
-const shortCallingCodes = new Set([
-  ...["1", "7", "20", "27", "30", "31", "32", "33", "34", "36", "39"],
-  ...["40", "41", "43", "44", "45", "46", "47", "48", "49"],
-  ...["51", "52", "53", "54", "55", "56", "57", "58"],
-  ...["60", "61", "62", "63", "64", "65", "66", "81", "82", "84", "86"],
-  ...["90", "91", "92", "93", "94", "95", "98"],
-]);
-
 /**
- * A phone number's country calling code, digits only, when the number is written in international
- * form, after `+` or `00`; undefined for a number written another way, which does not say it.
+ * After a phone field whose `maxLength` is shorter than the number the host typed, when the number
+ * says its calling code (`code`): it names that code and no other digit of the number, so that on
+ * a screen with a country picker the picker shows the number's country before the number goes
+ * without its calling code.
  */
-export const callingCode = (number: string) => {
-  const written = number.trim();
-  const lead = /^(?:\+|00)/u.exec(written)?.[0];
-  if (lead === undefined) return undefined;
-  const digits = written.slice(lead.length).replaceAll(/[^0-9]/gu, "");
-  if (digits.length < 4 || digits.startsWith("0")) return undefined;
-  const short = [digits.slice(0, 1), digits.slice(0, 2)].find((code) => shortCallingCodes.has(code));
-  return short ?? digits.slice(0, 3);
-};
+const localNumberNotice = (code: string) =>
+  `The phone field seems to take only the local number: it kept just the start of the number the host typed. Nothing was submitted and nobody was asked. If the screen has no country picker, prefer sending this signInStep again with that phone field's format set to national: the host then types the number without its country calling code, and reads the field back again before it submits. If the screen has a country picker, prefer setting that phone field's format to national only when the picker already shows the country for calling code +${code} as the screen loads, which is what a run will see, and otherwise keep the full number, so the read-back stops a number typed under another country.`;
 
 /**
  * A step the host stopped before its submit because a phone field kept other digits than the
- * number it typed (field status `changed`), with the number's calling code when it is written in
- * international form (`callingCode`), else the site's own country, as a number written without its
- * calling code most likely belongs to it. Nothing was submitted and nobody was asked.
+ * number it typed (field status `changed`). When the field seems to take only the local number
+ * (`local`, from `takesLocalNumber`) and the number is written in international form, it says to
+ * send the step again with the field's format set to national, naming only the number's calling
+ * code, for a screen with a country picker to show first. Otherwise it names the number's calling
+ * code when it is written in international form (`callingCode`), else the site's own country, as
+ * a number written without its calling code most likely belongs to it. Nothing was submitted and
+ * nobody was asked.
  */
-export const changedPhoneNotice = (number: string | undefined) => {
+export const changedPhoneNotice = (number: string | undefined, local = false) => {
   const code = number === undefined ? undefined : callingCode(number);
+  if (local && code !== undefined) return localNumberNotice(code);
   const lead =
     "The phone field kept different digits than the number the host typed, as when the site's country picker is set to another country. Nothing was submitted and nobody was asked.";
   return code === undefined
     ? `${lead} If the screen has a country picker, prefer setting it to the site's own country with an explore step, then send this signInStep again.`
     : `${lead} The number's country calling code is +${code}. If the screen has a country picker, prefer setting it to that country with an explore step, then send this signInStep again.`;
 };
+
+/**
+ * Whether the changed phone field at `index` (`changedField`) seems to take only the local
+ * number: its `maxLength` is shorter than the number as typed (`cutShort`), and its step did not
+ * already have the number typed without its calling code (`format: "national"`).
+ */
+export const takesLocalNumber = (
+  stepReport: AutofillStepReport,
+  step: Pick<AutofillStep, "fields">,
+  index: number,
+) =>
+  stepReport.outcome === "filled" &&
+  stepReport.fields[index]?.cutShort === true &&
+  step.fields[index]?.format !== "national";
 
 /** The first field of a fill that a phone the page changed stopped (`changed`), else -1. */
 export const changedField = (stepReport: AutofillStepReport) =>
@@ -199,6 +207,25 @@ export const lostTypingNotice =
 /** A step whose `dismiss` the host refused before it typed or clicked anything. */
 export const dismissRefusedNotice =
   "The step's dismiss is not a covering notice's own control: it is or holds a control of the sign-in, opens another page, matches more than one visible element, or sits in the sign-in's form or submits a form outside a notice that covers the step's controls. The host typed and clicked nothing. Send the step again with the notice's own close or dismiss control as dismiss, else one that rejects or declines what is not essential, else its accept control, or without dismiss.";
+
+/** After a step whose covered submit the host pressed from the keyboard (`via: "keyboard"`). */
+export const keyboardSubmitNotice =
+  "Something sat over the submit and caught the host's click, so the host pressed the same submit from the keyboard instead, and nothing on the covering element was clicked. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signedIn.";
+
+/**
+ * After a step whose submit the host clicked through the site's own control over it
+ * (`via: "click_layer"`).
+ */
+export const clickLayerSubmitNotice =
+  "The site lays its own control, with the same name as the submit, over the submit inside the sign-in form, so the host clicked that control as the submit. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signedIn.";
+
+/** After a step whose click the page's own code stopped, and may have acted on (`clicked`). */
+export const stoppedClickNotice =
+  "The host filled the fields and clicked the submit, but the page stopped that click before it reached the submit, and may have sent the fields itself. Never click it yourself: explore read-only to read the screen (never read a field the host filled), then send its signInStep, or signedIn.";
+
+/** After a step with no fields whose submit the host clicked. */
+export const fieldlessClickNotice =
+  "The host typed nothing and only clicked the submit. Explore read-only to read the next screen (never read a field the host filled), then send its signInStep, or signInStep.signedIn with what shows the site signed in.";
 
 /** After a step whose submit key the host pressed. */
 const keyNotices = {
@@ -223,5 +250,10 @@ export const stepNotice = (
     (stepReport.submit === "failed" || stepReport.submit === "clicked")
   )
     return keyNotices[stepReport.submit];
+  if (stepReport.submit === "failed" && stepReport.clicked === true) return stoppedClickNotice;
+  if (stepReport.via === "keyboard") return keyboardSubmitNotice;
+  if (stepReport.via === "click_layer") return clickLayerSubmitNotice;
+  if (stepReport.submit === "clicked" && stepReport.fields.length === 0)
+    return fieldlessClickNotice;
   return filledNotices[stepReport.submit];
 };

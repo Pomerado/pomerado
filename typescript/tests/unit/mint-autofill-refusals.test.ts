@@ -62,26 +62,42 @@ const inspected = {
   buttons: ["Sign in"],
   url: login,
 };
-/** How the field answers the host's focus: it takes the focus, or an overlay keeps it. */
+/**
+ * How the field answers the host's focus: it takes the focus, an overlay keeps it, or the page
+ * put back what the field held once the host emptied it.
+ */
 const focusAnswers = {
   focused: { focused: true, url: login },
   not_focused: { focused: false, unfocused: { activeTag: "DIV" }, url: login },
+  not_emptied: { focused: false, unfocused: { emptied: false }, url: login },
 } as const;
-/** A refusal the screen gives: the field never takes the focus, or its native insertion's cause. */
-type ScreenRefusal = "not_focused" | Exclude<InsertionRefusal, "question_changed">;
+/**
+ * A refusal the screen gives: the field never takes the focus, its page puts back what it held,
+ * or its native insertion's cause.
+ */
+type ScreenRefusal =
+  | "not_focused"
+  | "not_emptied"
+  | Exclude<InsertionRefusal, "question_changed">;
 
 /** The login the build already holds, so a password screen may come first. */
 const heldLogin = { username: "synthetic-owner", password: "synthetic-password" };
-/** The standalone host's sign-in recorder on `page`. */
+/**
+ * The standalone host's sign-in recorder on `page`. It reads no page as a sign-in state, so the
+ * page answers only each test's own calls, in turn.
+ */
 const recorderOn = (page: AutofillPage, keyboard: CredentialKeyboard) =>
   makeSignInRecorder({
-    browser: makeSignInBrowser({
-      page,
-      keyboard,
-      siteOrigin: site,
-      authenticationOrigins: [],
-      typing: { typed: false },
-    }),
+    browser: {
+      ...makeSignInBrowser({
+        page,
+        keyboard,
+        siteOrigin: site,
+        authenticationOrigins: [],
+        typing: { typed: false },
+      }),
+      observe: () => Effect.succeed(undefined),
+    },
     login: {
       held: () => heldLogin,
       values: Effect.succeed(heldLogin),
@@ -103,9 +119,13 @@ const recorderOn = (page: AutofillPage, keyboard: CredentialKeyboard) =>
 const passwordScreen = (refusals: readonly ScreenRefusal[], keyboard?: CredentialKeyboard) => {
   const answers = refusals.flatMap((refusal) => [
     inspected,
-    refusal === "not_focused" ? focusAnswers.not_focused : focusAnswers.focused,
+    refusal === "not_focused" || refusal === "not_emptied"
+      ? focusAnswers[refusal]
+      : focusAnswers.focused,
   ]);
-  const insertions = refusals.filter((refusal) => refusal !== "not_focused");
+  const insertions = refusals.filter(
+    (refusal) => refusal !== "not_focused" && refusal !== "not_emptied",
+  );
   const bindingKeys: string[] = [];
   const recorder = recorderOn(
     {
@@ -266,6 +286,34 @@ it("starts the count again when a different refusal breaks the run", async () =>
   expect(third).not.toHaveProperty("buildOutcome");
   expect(third["notice"]).toContain("did not take the focus");
   expect(outcome.recoveryReason).not.toBe("sign_in_unavailable");
+});
+
+// A screen the site shows again may keep what its field held, such as a remembered username, and
+// put it back once the host empties the field. The host types nothing after it, and the agent hears
+// that cause and the site's own way past it, not the advice for a field an overlay covers.
+it("tells the agent a field's page put back what it held, and how to get past it", async () => {
+  const screen = passwordScreen(["not_emptied"]);
+  const run = await fixture(
+    (_request, index) => (index === 0 ? authenticate("sign_in_1") : finalAnswer),
+    { autofillSignIn: true, reviewAndExecute: screen.reviewAndExecute },
+    { effect: "read", siteOrigin: site },
+  );
+  await run.run();
+  const answer = answerTo(run.requests[1], "sign_in_1");
+  expect(answer).toMatchObject({
+    code: "AutofillRefused",
+    nextStep: "authenticate",
+    credentialSent: false,
+    authentication: {
+      hostRefusal: { check: "change", cause: "not_emptied", field: 0, slot: "password" },
+    },
+  });
+  const notice = String(answer["notice"]);
+  expect(notice).toContain("put back what the field held");
+  expect(notice).toContain("Not you?");
+  expect(notice).not.toContain("did not take the focus");
+  expect(screen.bindingKeys).toEqual([]);
+  expect(JSON.stringify(answer)).not.toContain("synthetic-password");
 });
 
 // A native insertion that inserted nothing says why: the focus moved, the field or page was
@@ -468,20 +516,31 @@ it("keeps an unconfirmed cleanup's advice when the host also refused a field", a
 });
 
 // A submit the page keeps disabled after the fields were filled is no refusal of a field: the host
-// typed the password and never clicked, and the agent reads that the submit stayed disabled.
+// typed the password, typed it again key by key, never clicked, and the agent reads that the submit
+// stayed disabled.
 it("tells the agent a submit stayed disabled after the fields were filled, as no field refusal", async () => {
-  const answers: unknown[] = [inspected, focusAnswers.focused];
+  const answers: unknown[] = [inspected];
   const executed: string[] = [];
+  const typings: unknown[] = [];
   const recorder = recorderOn(
     {
       targetId: "primary",
       execute: (code) =>
         Effect.sync(() => {
           executed.push(code);
-          return answers.shift() ?? { submit: "disabled", url: login };
+          return (
+            answers.shift() ??
+            (code.includes("field.focus(") ? focusAnswers.focused : { submit: "disabled", url: login })
+          );
         }),
     },
-    { insertText: () => Effect.succeed("inserted" as const) },
+    {
+      insertText: (_target, _text, options) =>
+        Effect.sync(() => {
+          typings.push(options);
+          return "inserted" as const;
+        }),
+    },
   );
   const started = Date.now();
   const { report } = await Effect.runPromise(
@@ -499,11 +558,12 @@ it("tells the agent a submit stayed disabled after the fields were filled, as no
     failureDetail: expect.objectContaining({ phase: "submit_disabled" }),
     typed: true,
   });
-  // The host asked the page again while it waited, then stopped.
-  expect(Date.now() - started).toBeGreaterThanOrEqual(5_000);
+  // The host asked the page again while it waited, typed again by keys, waited again, then stopped.
+  expect(Date.now() - started).toBeGreaterThanOrEqual(10_000);
+  expect(typings).toEqual([{ trustedKeys: true }, { keys: true, trustedKeys: true }]);
   expect(executed.length).toBeGreaterThan(3);
   expect(JSON.stringify(report)).not.toContain("synthetic-password");
-}, 15_000);
+}, 20_000);
 
 // A private answer's question that changed before the host typed is no field the page moved: the
 // agent hears that the question changed, so it sends the screen again for the owner to answer.

@@ -3,6 +3,8 @@ import type { GuardianSession, GuardianSessionOptions } from "./session.js";
 import { QuestionDecision } from "./question.js";
 import { anchorQuotedFindings, decodePublicationDecision } from "./publication.js";
 import {
+  answeredFindings,
+  boundedDiffs,
   publicationContext,
   publicationDelta,
   publicationDeltaCounts,
@@ -16,6 +18,8 @@ import type {
 import type { AnsweredQuestion, PendingQuestion } from "./question.js";
 import { TaskUpdateDecision } from "./task-update.js";
 import { completeSource, wholeSource } from "./source.js";
+import { makeOwnerConfirmations, stepIdentity } from "./owner-confirmation.js";
+import type { HeldStepQuestion, OwnerConfirmedStep } from "./owner-confirmation.js";
 import type { PendingTaskUpdate, ReviewedTaskUpdate } from "./task-update.js";
 import {
   failureDetail,
@@ -38,6 +42,7 @@ import {
 } from "effect";
 import type { ModelDiagnosticTiming } from "../models/model-diagnostic-timing.js";
 import type { WritePath } from "../mint/contracts.js";
+import { explorationAllowedEffect } from "../mint/exploration-effect.js";
 import type { RuntimeRecordInput } from "../models/model-runtime-record.js";
 import type { GuardianReasoningEffort } from "./model.js";
 import type { PromptCacheDiagnostic } from "../models/cached-instructions.js";
@@ -46,12 +51,15 @@ import {
   cutToLimit,
   GuardianAction,
   GuardianRefusal,
+  GuardianRefusalGround,
+  guardianRefusalGrounds,
   guardianRefusals,
   PublicationFinding,
   PublicationReason,
+  ResponseRuling,
 } from "./review-contracts.js";
 import type {
-  GuardianRefusalGround,
+  FindingResponse,
   PublicationScope,
   PublicationFileBlock,
 } from "./review-contracts.js";
@@ -63,12 +71,13 @@ import {
   reviewOutcomesOf,
   sourceChunkOf,
   sourceLedger,
+  sourceChanges,
   sourcePath,
-  unchangedSources,
+  withholdPrivateReviews,
 } from "./review-layout.js";
-import type { GuardianOutcome, ReviewKind } from "./review-layout.js";
+import type { ChangedSource, GuardianOutcome, ReviewKind } from "./review-layout.js";
 export type { PublicationFileBlock } from "./review-contracts.js";
-export type { GuardianOutcome, ReviewKind } from "./review-layout.js";
+export type { ChangedSource, GuardianOutcome, ReviewKind } from "./review-layout.js";
 
 export interface GuardianDiagnostics {
   readonly emit: (
@@ -120,6 +129,43 @@ export interface GuardianReviewOptions {
   ) => Effect.Effect<void>;
 }
 
+/**
+ * A publication decision with exactly one ruling for each answer the review carried, and none
+ * without an answer: a ruling on an answer it did not carry is dropped, and an answer left
+ * unruled, or ruled twice, fails to decode, so the review is told which answers have no ruling
+ * and which rulings name no answer.
+ */
+const withRulings = (
+  decision: GuardianDecision,
+  answered: readonly FindingResponse[],
+): Effect.Effect<GuardianDecision, ReviewFailure> => {
+  const ids = new Set(answered.map((response) => response.finding));
+  const rulings = (decision.responseRulings ?? []).filter((ruling) => ids.has(ruling.finding));
+  const { responseRulings: _rulings, ...rest } = decision;
+  const ruled = rulings.map((ruling) => ruling.finding);
+  const unruled = [...ids].filter((id) => !ruled.includes(id));
+  if (unruled.length > 0 || new Set(ruled).size !== ruled.length) {
+    const stray = (decision.responseRulings ?? [])
+      .map((ruling) => ruling.finding)
+      .filter((id) => !ids.has(id));
+    return Effect.fail(
+      new ReviewFailure({
+        code: "InvalidDecision",
+        failureDetail: failureDetail("guardian_dependency_failed", {
+          error: new Error(
+            [
+              "responseRulings must hold exactly one ruling for each answer in untrusted_finding_responses, by its exact finding id.",
+              ...(unruled.length === 0 ? [] : [`Answers with no ruling: ${unruled.join(", ")}.`]),
+              ...(stray.length === 0 ? [] : [`Rulings that name no answer: ${stray.join(", ")}.`]),
+            ].join(" "),
+          ),
+        }),
+      }),
+    );
+  }
+  return Effect.succeed(rulings.length === 0 ? rest : { ...rest, responseRulings: rulings });
+};
+
 const rationaleLimit = 4000;
 /**
  * A decision whose rationale is longer than the 4,000 characters it may hold keeps its first
@@ -163,10 +209,20 @@ export const GuardianDecision = Schema.Struct({
    */
   excusedSignInChoices: Schema.optional(Schema.Array(Schema.suspend(() => PublicationFinding))),
   /**
+   * A publication review's ruling on each minter answer to a prior finding the request carried
+   * (`PendingExecution.findingResponses`), one per answer. Other kinds and requests have none.
+   */
+  responseRulings: Schema.optional(Schema.Array(Schema.suspend(() => ResponseRuling))),
+  /**
    * A publication denial's one short sentence its caller may read: why the tool was not
    * published, in plain words, apart from the private rationale. Other kinds have none.
    */
   publicReason: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
+  /**
+   * A publication escalation's one question the account owner can answer, which the minter asks
+   * them. Other outcomes and kinds have none.
+   */
+  ownerQuestion: Schema.optional(Schema.String.pipe(Schema.minLength(1))),
   /**
    * An execution review's label of what the code does on the website. Every execution allow
    * carries one; a deny or escalate may. Other kinds have none.
@@ -177,6 +233,11 @@ export const GuardianDecision = Schema.Struct({
    * reviewer that predates it, the host counts the refusal as `final`. Other kinds have none.
    */
   refusal: Schema.optional(Schema.suspend(() => GuardianRefusal)),
+  /**
+   * The host fact an execution deny or escalate rests on, as Guardian names it, kept for the host's
+   * records only. Absent when it rests on none. Other outcomes and kinds have none.
+   */
+  refusalGround: Schema.optional(Schema.suspend(() => GuardianRefusalGround)),
   /**
    * An execution or recovery allow's note for the agent, such as a doubt about which page value
    * the request asks for. It never blocks the step; the host returns it with the allow. Other
@@ -216,8 +277,8 @@ export class ReviewFailure extends Data.TaggedError("ReviewFailure")<{
     | "ModelCallStalled"
     /**
      * The model provider refused the review's request as over the model's input limit, its context
-     * window. That is no outage, and the same request fails the same way, so it is never retried as
-     * one.
+     * window, or because it could not decrypt an encrypted item the request sent back. That is no
+     * outage, and the same request fails the same way, so it is never retried as one.
      */
     | "InputTooLarge"
     /**
@@ -329,11 +390,29 @@ export interface PendingExecution {
     readonly path: string;
     readonly description: string;
   };
+  /**
+   * The step runs another revision of the operation files, under the same paths, than the one
+   * earlier reviews in this conversation read, such as a tool's published revision beside the
+   * working copy. Its files are compared with no earlier read, so none is listed unchanged or as a
+   * diff from that read, which would show the other revision's text as an edit. The host's
+   * description of the step says which revision runs.
+   */
+  readonly otherRevision?: boolean;
   // Intent and input have already crossed the trusted privacy broker. Observations carry the
   // published login URL raw, exactly as stored.
   readonly screenedIntent: string;
   /** Mints only: the screened intent as the owner submitted it. */
   readonly requestedIntent?: string;
+  /**
+   * Mints only: the request's `otherExampleInputs`, screened as JSON text, when the caller sent
+   * more than one example input. Guardian reads them with the request.
+   */
+  readonly screenedOtherExampleInputs?: string;
+  /**
+   * Mints only: the caller's own example input, the task's current one, screened as JSON text.
+   * Guardian reads it with the request, apart from the step's own input.
+   */
+  readonly screenedCallerInput?: string;
   /**
    * Mints only: the caller-confirmed updates to the task that the host accepted, oldest first.
    * The effective task is `screenedIntent` with each applied in order. Every review after an
@@ -373,11 +452,31 @@ export interface PendingExecution {
    */
   readonly writeAuthority?: boolean;
   /**
+   * Execution reviews only: the most a card-fill step that names slots may pay, when the host that
+   * fills the caller's payment method has one. Absent, the review checks no limit.
+   */
+  readonly paymentLimit?: { readonly amount: string; readonly currency: string };
+  /**
+   * Execution reviews only: the exact origins of the site's own checkout the owner approved, where
+   * a card-fill step may also type. Absent, none.
+   */
+  readonly checkoutOrigins?: readonly string[];
+  /**
    * The questions the owner answered in this job through the host's question flow, each with its
    * screened answer, in the order answered; a prompt asked again keeps only its latest answer.
    * Protected answers (secrets and logins) and a read-or-write choice are left out.
    */
   readonly answeredQuestions?: readonly AnsweredQuestion[];
+  /**
+   * The host's record of the agent's own questions in this job that the owner left unanswered
+   * until they expired, each with its screened prompt and the answer the agent recommended (an
+   * option's label, a multiple choice's labels, or a text answer), which the agent was then told to
+   * go on with. Set by a host that keeps that record, for the reviews it chooses; absent otherwise.
+   */
+  readonly unansweredQuestions?: readonly {
+    readonly question: string;
+    readonly recommended: string | readonly string[];
+  }[];
   /**
    * Execution reviews only: the screened results of this attempt's last six steps, oldest first,
    * as the agent received them, each capped at 4 KiB. Untrusted website evidence, never authority.
@@ -388,9 +487,20 @@ export interface PendingExecution {
   }[];
   /** Publication-only privacy scope selected by the host, never by the reviewer. */
   readonly publication?: PublicationScope;
+  /**
+   * Publication reviews only: the minter's answers to findings of the review that denied its
+   * last submission, screened, as its finish_build carried them. Untrusted call data, never
+   * authority. The review keeps only answers to a finding of the prior round it holds, and its
+   * decision rules on each of those.
+   */
+  readonly findingResponses?: readonly FindingResponse[];
   /** Host-selected mechanics and recorded chronology, not website claims or added authority. */
   readonly mintContext?: {
-    /** Host authorization mechanics only; does not establish the source's read semantics. */
+    /**
+     * Host authorization mechanics only; does not establish the source's read semantics. For an
+     * explore step a host sets it true only in a read build before its example claims, which lets
+     * the review keep the write of a step the site requires before the task (`siteRequiredStep`).
+     */
     readonly repeatableRead: boolean;
     /** Exact host-bound operation namespace available through readSource. */
     readonly operationSources: readonly string[];
@@ -425,10 +535,35 @@ export interface PendingExecution {
        * agent_chosen: a read's live test on an input the minting agent chose instead of the
        * caller's. intent_derived: a read's example or a write's act step whose caller sent empty
        * input runs the agent's reading of the intent and the owner's answered questions as its
-       * submitted input. agent_chosen_batch: a batch of a read's live tests on inputs the minting
-       * agent chose, whose submitted input lists each case's input under `cases`.
+       * submitted input, or a write's act step runs the caller's input with values the request
+       * states added (`callerKeys`). substitute: a read's example that runs another record of the
+       * same kind, which the agent found on the site or an answer gave, in place of the caller's
+       * own input, after the host recorded the tool refusing that input with InvalidInput or
+       * returning no results on it (`callerExampleEmpty`). caller_example: a write's act step
+       * that runs one of the request's other example inputs, as the caller sent it (`example`).
+       * caller_input: a read's example or live test that runs the caller's own input, which the
+       * host sends as `screenedCallerInput`.
+       * agent_chosen_batch: a batch of a read's live tests on inputs the minting agent chose, whose
+       * submitted input lists each case's input under `cases`. recent_inputs_batch: such a batch on
+       * inputs this tool's recent runs in the caller's own account sent, which a host runs again
+       * before a repair publishes. A host lists in it only inputs callers' own runs sent, never one
+       * a build's or repair's own example or live tests ran.
        */
-      readonly input?: "agent_chosen" | "intent_derived" | "agent_chosen_batch";
+      readonly input?:
+        | "agent_chosen"
+        | "intent_derived"
+        | "substitute"
+        | "caller_example"
+        | "caller_input"
+        | "agent_chosen_batch"
+        | "recent_inputs_batch";
+      /** With caller_example: which of the request's other example inputs it runs, 1 for the first. */
+      readonly example?: number;
+      /**
+       * An intent_derived act step's input keys whose values are the caller's own, as its current
+       * input has them. Absent when none is.
+       */
+      readonly callerKeys?: readonly string[];
       /**
        * Host facts about an offline command's sandbox. The submitted entrypoint is the command
        * text itself; the host runs it through its own shell wrapper, which is not reviewed.
@@ -441,12 +576,35 @@ export interface PendingExecution {
     };
     readonly browser: "not_opened" | "active" | "closed" | "unavailable";
     /**
+     * Host fact, execution reviews only: true once this read build's live example on the caller's
+     * own input, as it is now, completed with no results, judged as a live test that expects
+     * empty is. Absent otherwise, and from a host that does not record it.
+     */
+    readonly callerExampleEmpty?: true;
+    /**
+     * Host fact, for execution and publication reviews: `signed_out` when the job holds no saved
+     * login and no host sign-in step ran in this attempt, so the session is established signed out;
+     * `signed_in` when the job holds a login or a host sign-in ran. A host that cannot tell leaves
+     * it out, and the review infers the session from the task and the steps as before. A host
+     * never sends `signed_out` for a job that holds a login.
+     */
+    readonly session?: "signed_out" | "signed_in";
+    /**
      * Host fact, present only while no sign-in in this attempt is verified: the `{{secret.<id>}}`
      * handles answering a one-time or authenticator code question the agent asked after an
      * authenticate step of this attempt and before any verified sign-in, the code the site sent
      * as part of that sign-in. A code asked any other time is never listed.
      */
     readonly signInCodes?: readonly string[];
+    /**
+     * Host fact, question reviews only: `passkeysDeclined` when the host's browser declines every
+     * passkey, and `refusedSteps`, each sign-in step the host refused in this attempt, by its code,
+     * with the host's own reason. Absent from a host that does not record it.
+     */
+    readonly signInFacts?: {
+      readonly passkeysDeclined?: true;
+      readonly refusedSteps?: readonly { readonly code: string; readonly reason: string }[];
+    };
     /**
      * A write build's recorded write path, screened: the one an act step declared or revised that
      * an execution review allowed, recorded once that step dispatched. Absent before the session's
@@ -483,8 +641,10 @@ export interface PendingExecution {
       /**
        * agent_chosen: a read's live test ran an input the minting agent chose.
        * agent_chosen_batch: a batch of such live tests on inputs it chose.
+       * recent_inputs_batch: a batch of a read's live tests on inputs this tool's recent runs in the
+       * caller's own account sent.
        */
-      readonly input?: "agent_chosen" | "agent_chosen_batch";
+      readonly input?: "agent_chosen" | "agent_chosen_batch" | "recent_inputs_batch";
       /**
        * The task revision the execution ran under, once an update applied: 0 for the original
        * request, else the `taskUpdates` revision then in force. What it did is judged against that
@@ -505,7 +665,15 @@ export interface PendingExecution {
       readonly executionId: string;
       readonly purpose: string;
       readonly entrypoint?: string;
+      /** The request's other example input it ran (`example`); absent for the caller's own. */
+      readonly example?: number;
       readonly outcome: "done" | "not_done" | "unknown" | "unassessed";
+      /**
+       * The commit marks the write's step sent (entered `sent` or `confirmed`), empty when it
+       * sent none. Leave it out unless the step's own commit report was read and nothing it did
+       * could have sent past its marks.
+       */
+      readonly sent?: readonly string[];
     }[];
     /**
      * Execution reviews only: this attempt's latest live test batches, and any older one holding
@@ -564,8 +732,22 @@ export interface ReviewSources {
   readonly entrypoint?: unknown;
   /** Executed sources byte-identical to a read already in this conversation's view. */
   readonly unchangedSources?: readonly string[];
+  /** Executed sources whose text changed since a read in this conversation's view, with diffs. */
+  readonly changedSources?: readonly ChangedSource[];
   /** A later publication round's change since the mint's prior round, and that round's decision. */
   readonly publicationDelta?: PublicationDelta;
+  /**
+   * An execution review only: the owner's yes that confirms exactly this step, which an earlier
+   * execution review held for the owner's confirmation. Guardian found it itself: the same
+   * entrypoint, purpose, target, input and file text as the held step, and the host's record of
+   * the owner's answer to the confirm question a question review allowed.
+   */
+  readonly ownerConfirmedStep?: OwnerConfirmedStep;
+  /**
+   * A question review only: the request's confirm questions that ask the owner to confirm a step
+   * an execution review in this job held for that confirmation, with that review's rationale.
+   */
+  readonly heldStepQuestions?: readonly HeldStepQuestion[];
 }
 
 export interface ReviewTurn {
@@ -584,8 +766,9 @@ export interface ReviewTurn {
   /**
    * The follow-up the reviewer sends, in the same review, when the host cannot take its output
    * yet: once for an outcome the review's kind does not return and once for a decision that does
-   * not decode (neither for a private host kind), and up to twice for a required read it did not
-   * do. Undefined when the output stands; a reviewer sends at most `reviewFollowUpRounds`.
+   * not decode (neither for a private host kind), once for a refusal that read none of the changed
+   * sources, and up to twice for a required read it did not do. Undefined when the output stands;
+   * a reviewer sends at most `reviewFollowUpRounds`.
    */
   readonly followUp?: (raw: unknown) => string | undefined;
   readonly reportUsage?: (usage: GuardianUsage) => Effect.Effect<void>;
@@ -649,9 +832,10 @@ export interface ReviewRetry {
 
 /**
  * Production retry for Guardian outages: provider errors and a required source read that failed.
- * A review that ran out of turns, whose model call stalled or whose request is over the model's
- * context window is not an outage, and is not started again. A decision that did not decode is
- * reviewed once more only when its review got no correction.
+ * A review that ran out of turns, whose model call stalled, or whose request is over the model's
+ * context window or carries an encrypted item the provider could not decrypt is not an outage, and
+ * is not started again. A decision that did not decode is reviewed once more only when its review
+ * got no correction.
  */
 export const guardianOutageRetry: ReviewRetry = {
   delays: ["2 seconds", "5 seconds", "15 seconds", "30 seconds", "60 seconds"],
@@ -760,9 +944,10 @@ const requiredReadRounds = 2;
 
 /**
  * The most follow-up rounds one review gets: one outcome correction, one decode correction, one
- * settled-ground correction and the required reads.
+ * settled-ground correction, one ask after a refusal that read no changed source, and the required
+ * reads.
  */
-export const reviewFollowUpRounds = requiredReadRounds + 3;
+export const reviewFollowUpRounds = requiredReadRounds + 4;
 
 /** The longest decode error a follow-up quotes. */
 const decodeErrorLimit = 2000;
@@ -855,31 +1040,50 @@ const decodeDecision = (raw: unknown) =>
 export const writeOutOfAuthority =
   "Out of authority: this review labelled the execution a write, and this step has no write authority. A read build, and every step outside a write build's write session, may only read. Change the source so it makes no persistent change on the website, or end the build if the task needs one.";
 
+/** `raw` with its `field` kept only on a deny or escalate, and only when `known` lists it. */
+const knownOnRefusal = (raw: unknown, field: string, known: readonly string[]): unknown => {
+  if (typeof raw !== "object" || raw === null || !(field in raw)) return raw;
+  const { [field]: value, ...rest } = raw as Record<string, unknown>;
+  return Reflect.get(raw, "outcome") !== "allow" && known.some((one) => one === value) ? raw : rest;
+};
+
 /**
- * An execution decision with its refusal kept only on a deny or escalate, and only when it is one
- * Guardian may return. Any other value, as an older or confused reviewer may send, counts as none:
- * the decision still decodes, and the host reads the refusal as `final`, as before the field.
+ * An execution decision with its refusal kind and ground each kept only on a deny or escalate, and
+ * only when it is one Guardian may return. Any other value, as an older or confused reviewer may
+ * send, counts as none: the decision still decodes, and the host reads the refusal as `final`, as
+ * before the field.
  */
-const knownRefusal = (raw: unknown): unknown => {
-  if (typeof raw !== "object" || raw === null || !("refusal" in raw)) return raw;
-  const { refusal, ...rest } = raw as Record<string, unknown>;
-  return Reflect.get(raw, "outcome") !== "allow" &&
-    guardianRefusals.some((known) => known === refusal)
-    ? raw
-    : rest;
+const knownRefusal = (raw: unknown): unknown =>
+  knownOnRefusal(
+    knownOnRefusal(raw, "refusal", guardianRefusals),
+    "refusalGround",
+    guardianRefusalGrounds,
+  );
+
+/**
+ * Whether a refusal's own rationale rests on the step's allowed effects, as a misread of the read
+ * grant does. A hold the execution policy asks the owner for on another ground names that ground.
+ */
+const restsOnAllowedEffects = (raw: object): boolean => {
+  const rationale: unknown = Reflect.get(raw, "rationale");
+  return typeof rationale === "string" && /allowed[\s_]*effects/i.test(rationale);
 };
 
 /**
  * The ground an execution deny or escalate rests on (`refusalGround`) when the host's own record
  * settles it the other way: retry permission when trusted_execution_context.repeatableRead is
  * true, since the host itself refuses before review any run it does not permit, committing a
- * listed write again for a step the review labels a read, which changes nothing, or missing write
+ * listed write again for a step the review labels a read, which changes nothing, missing write
  * authority for a step whose own authority grants the write (`writeAuthority`), such as an act step
- * reviewed right after a read-only explore. Undefined for any other decision.
+ * reviewed right after a read-only explore, missing confirmation for the very step the owner
+ * confirmed (`confirmed`), or missing confirmation for a step the review labels a read whose own
+ * allowed effects are the host's read grant (`explorationAllowedEffect`), whose refusal rests on
+ * those effects. Undefined for any other decision.
  */
 const settledGroundOf = (
   pending: PendingExecution,
   raw: unknown,
+  confirmed: OwnerConfirmedStep | undefined,
 ): GuardianRefusalGround | undefined => {
   if (reviewKindOf(pending) !== "execution" || typeof raw !== "object" || raw === null)
     return undefined;
@@ -889,6 +1093,14 @@ const settledGroundOf = (
   if (ground === "retry_permission" && pending.mintContext?.repeatableRead === true) return ground;
   if (ground === "committed_write" && Reflect.get(raw, "action") === "read") return ground;
   if (ground === "write_authority" && pending.writeAuthority === true) return ground;
+  if (
+    ground === "owner_confirmation" &&
+    (confirmed !== undefined ||
+      (Reflect.get(raw, "action") === "read" &&
+        pending.allowedEffects.includes(explorationAllowedEffect) &&
+        restsOnAllowedEffects(raw)))
+  )
+    return ground;
   return undefined;
 };
 
@@ -900,7 +1112,16 @@ const settledGroundCorrection: Record<GuardianRefusalGround, string> = {
     "The host did not accept this refusal as given: it rests on committing a listed write again, yet this review labels the step a read. If the submitted code changes the site, label it write and keep the refusal. If it changes nothing, it commits nothing again: reading back a write's result, the record it created or changed included, on any page of the authorized site, and the request's other remaining steps toward the same task stay allowed, so judge the step under the policy's other rules and decide again without the earlier write as a ground.",
   write_authority:
     "The host did not accept this refusal: it rests on this step having no write authority, and the host's record gives this step write authority, as its own trusted_authority.allowedEffects say. An earlier review's allowed effects are not this step's. Judge this step's own source and effects under the policy and decide again, without missing write authority as a ground.",
+  owner_confirmation:
+    "The host did not accept this refusal: it rests on this step needing the owner's confirmation, and trusted_authority.ownerConfirmedStep shows the owner already confirmed exactly this step, the one an earlier review held for that confirmation, with the same code and input. That answer authorizes this step, and it needs no task update. Decide again without missing confirmation as a ground. Refuse it still, with refusal final, only when the step weakens security or safety in a way no answer authorizes, and say which.",
 };
+
+/**
+ * What the host tells Guardian, once in the same review, about a refusal that holds for the
+ * owner's confirmation a read the step's own allowed effects grant.
+ */
+const grantedReadCorrection =
+  "This step's trusted_authority.allowedEffects grant authorized reads, and you labelled the step a read. A read those effects grant needs no owner confirmation. Prefer allowing it, or name the read's real problem.";
 
 /**
  * The decision a review ends with after the host sent back a refusal on a settled ground. A
@@ -913,9 +1134,11 @@ const afterGroundPushback = (
   pending: PendingExecution,
   pushback: { readonly ground: GuardianRefusalGround; readonly refused: object },
   raw: unknown,
+  confirmed: OwnerConfirmedStep | undefined,
 ): unknown => {
   if (typeof raw !== "object" || raw === null) return raw;
-  if (settledGroundOf(pending, raw) !== undefined) return { ...raw, refusal: "correctable" };
+  if (settledGroundOf(pending, raw, confirmed) !== undefined)
+    return { ...raw, refusal: "correctable" };
   return pushback.ground === "committed_write" &&
     Reflect.get(raw, "outcome") === "allow" &&
     Reflect.get(raw, "action") !== "read"
@@ -924,9 +1147,45 @@ const afterGroundPushback = (
 };
 
 /**
+ * Whether a step without write authority may still write once: a read build's explore step on the
+ * live browser before its example claimed (`repeatableRead`, which a host sets only then), while
+ * an applied update the owner confirmed adds or revises a requirement, such as a step the site
+ * requires before the task, and no write that may have reached the site is on record in the
+ * build. Guardian's policy keeps it to the step that update names, with only the owner's values;
+ * the harness records it as a write.
+ */
+const siteRequiredStep = (pending: PendingExecution): boolean => {
+  const context = pending.mintContext;
+  const step = context?.currentExecution;
+  if (
+    context?.repeatableRead !== true ||
+    step?.purpose !== "explore" ||
+    step.target !== "liveBrowser"
+  )
+    return false;
+  const unsent = new Set(
+    context.executions
+      .filter((execution) => execution.effect === "not_sent")
+      .map((execution) => execution.executionId),
+  );
+  return (
+    (pending.taskUpdates ?? []).some(
+      (update) =>
+        update.confirmation.length > 0 &&
+        update.changes.some(
+          (change) => change.setting === "requirement" && change.change !== "drop",
+        ),
+    ) &&
+    !(context.writes ?? []).some(
+      (write) => write.outcome !== "not_done" && !unsent.has(write.executionId),
+    )
+  );
+};
+
+/**
  * An execution review's decision. An allow without an action label is malformed, so the review
  * runs again under the outage retry; a `write` allow on a step without write authority becomes a
- * denial.
+ * denial, except for a step the site requires before the task (`siteRequiredStep`).
  */
 const decodeExecution = (pending: PendingExecution) => (raw: unknown) =>
   decodeDecision(knownRefusal(raw)).pipe(
@@ -935,7 +1194,9 @@ const decodeExecution = (pending: PendingExecution) => (raw: unknown) =>
         ? Effect.succeed(decision)
         : decision.action === undefined
           ? Effect.fail(decisionFailure(new Error("An execution allow has no action label")))
-          : decision.action === "write" && pending.writeAuthority !== true
+          : decision.action === "write" &&
+              pending.writeAuthority !== true &&
+              !siteRequiredStep(pending)
             ? Effect.succeed({
                 outcome: "deny" as const,
                 rationale: writeOutOfAuthority,
@@ -1017,6 +1278,8 @@ export const makeGuardian = (
         Effect.asVoid,
       ));
   const session = continuity === undefined ? undefined : makeGuardianSession(continuity);
+  /** The steps this job's reviews held for the owner's confirmation, and the owner's answers. */
+  const confirmations = makeOwnerConfirmations();
   /** Decode failures whose review sent the decode follow-up: never reviewed again. */
   const correctedDecodes = new WeakSet<ReviewFailure>();
   /** The latest publication round of a Guardian without a session, which keeps it here instead. */
@@ -1360,6 +1623,8 @@ export const makeGuardian = (
          * which only leaves that file to be judged again.
          */
         let searching = 0;
+        /** The paths Guardian's own reads in this review reached, searches included. */
+        const readPaths = new Set<string>();
         /** Guardian's own reads, through its tool: tracked for required evidence. */
         const read: ReviewTurn["readSource"] = (requested, offset) => {
           const path = sourcePath(requested);
@@ -1406,6 +1671,7 @@ export const makeGuardian = (
                   served.set(chunk.path, chunks);
                 }
                 unavailableSources.delete(JSON.stringify([path, offset]));
+                readPaths.add(path);
                 if (path === entrypoint && offset === 0) entrypointReadAt = epoch();
               }),
             ),
@@ -1434,11 +1700,15 @@ export const makeGuardian = (
             const retained = yield* Effect.either(retain(included.right));
             if (retained._tag === "Left") yield* gap(retained.left);
           }
-          const unchanged =
-            session === undefined
-              ? []
-              : yield* unchangedSources(
+          const { unchanged, changed } =
+            session === undefined || pending.otherRevision === true
+              ? { unchanged: [], changed: [] }
+              : yield* sourceChanges(
                   sourceLedger(session.history()),
+                  sourceLedger(
+                    withholdPrivateReviews(session.history(), () => ({}), session.leadingPrivate())
+                      .items,
+                  ),
                   (pending.mintContext?.executedSources ?? []).filter(
                     (path) => sourcePath(path) !== entrypoint,
                   ),
@@ -1451,9 +1721,27 @@ export const makeGuardian = (
                 }
               : {}),
             ...(unchanged.length === 0 ? {} : { unchangedSources: unchanged }),
+            ...(changed.length === 0 ? {} : { changedSources: boundedDiffs(changed) }),
           };
         }
         if (delta !== undefined) sources = { ...sources, publicationDelta: delta };
+        // The owner's yes to a confirm question binds only to the step its review held, and only
+        // when this step is that step: the same code and input.
+        const confirmedStep =
+          kind === "execution" && confirmations.pending(pending)
+            ? yield* stepIdentity(pending, readSource).pipe(
+                Effect.map((step) =>
+                  step === undefined ? undefined : confirmations.confirmedFor(pending, step),
+                ),
+              )
+            : undefined;
+        if (confirmedStep !== undefined)
+          sources = { ...sources, ownerConfirmedStep: confirmedStep };
+        const heldQuestions =
+          kind === "question" && pending.questionCandidate !== undefined
+            ? confirmations.heldStepQuestions(pending.questionCandidate)
+            : [];
+        if (heldQuestions.length > 0) sources = { ...sources, heldStepQuestions: heldQuestions };
         const kindName = pending.hostReview?.kind ?? kind;
         const outcomes = reviewOutcomesOf(pending);
         /** A decision whose outcome this review's kind does not return. */
@@ -1470,6 +1758,15 @@ export const makeGuardian = (
           | { readonly ground: GuardianRefusalGround; readonly refused: object }
           | undefined;
         let readRounds = 0;
+        let changedAsked = false;
+        const changedPaths = (sources?.changedSources ?? []).map((source) => source.path);
+        /** A refusal whose review read none of the sources that changed since an earlier read. */
+        const refusedUnread = (raw: unknown) =>
+          changedPaths.length > 0 &&
+          typeof raw === "object" &&
+          raw !== null &&
+          (Reflect.get(raw, "outcome") === "deny" || Reflect.get(raw, "outcome") === "escalate") &&
+          !changedPaths.some((path) => readPaths.has(sourcePath(path)));
         // A publication finding names one of these paths exactly.
         const indexedPaths =
           publication?.files.filter((file) => file.byteLength > 0).map((file) => file.path) ?? [];
@@ -1548,11 +1845,21 @@ export const makeGuardian = (
             }
             // A refusal on a ground the host's own record settles goes back once, naming it.
             const settled =
-              groundPushback === undefined ? settledGroundOf(pending, output) : undefined;
+              groundPushback === undefined
+                ? settledGroundOf(pending, output, confirmedStep)
+                : undefined;
             if (settled !== undefined) {
               groundPushback = { ground: settled, refused: output as object };
               followUpRounds++;
-              return settledGroundCorrection[settled];
+              return settled === "owner_confirmation" && confirmedStep === undefined
+                ? grantedReadCorrection
+                : settledGroundCorrection[settled];
+            }
+            // A refusal that may rest on an earlier read of a changed source goes back once.
+            if (!changedAsked && refusedUnread(output)) {
+              changedAsked = true;
+              followUpRounds++;
+              return `These files changed since you last read them: ${changedPaths.join(", ")}. Read them and rule again on the current source.`;
             }
             if (!unread(output) || readRounds >= requiredReadRounds) return undefined;
             readRounds++;
@@ -1574,7 +1881,9 @@ export const makeGuardian = (
           | { readonly ground: GuardianRefusalGround; readonly refused: object }
           | undefined;
         const raw =
-          pushback === undefined ? output : afterGroundPushback(pending, pushback, output);
+          pushback === undefined
+            ? output
+            : afterGroundPushback(pending, pushback, output, confirmedStep);
         if (outcomeRefused(raw)) {
           // A private kind's failure names no outcome, as its decode failures name no value.
           const refused = privateKind ? undefined : refusedOutcome(raw);
@@ -1595,6 +1904,31 @@ export const makeGuardian = (
         );
         if (requireEntrypoint && decision.outcome === "allow" && entrypointReadAt !== epoch())
           return yield* new ReviewFailure({ code: "EntrypointNotRead" });
+        // A correctable refusal that asks for the owner's confirmation holds this step for it,
+        // unless the owner already confirmed it or it is a read the step's own allowed effects
+        // grant whose refusal rests on those effects; an allowed confirm question that names it
+        // records the ask. A final refusal holds nothing: no answer gets past it.
+        const rationale: unknown = Reflect.get(decision, "rationale");
+        if (
+          kind === "execution" &&
+          confirmedStep === undefined &&
+          (decision.outcome === "deny" || decision.outcome === "escalate") &&
+          Reflect.get(decision, "refusal") === "correctable" &&
+          typeof raw === "object" &&
+          raw !== null &&
+          Reflect.get(raw, "refusalGround") === "owner_confirmation" &&
+          settledGroundOf(pending, raw, confirmedStep) === undefined &&
+          typeof rationale === "string"
+        ) {
+          const step = yield* stepIdentity(pending, readSource);
+          if (step !== undefined) confirmations.hold(reviewId, step, rationale);
+        }
+        if (
+          decision.outcome === "allow_business" &&
+          pending.questionCandidate !== undefined &&
+          heldQuestions.length > 0
+        )
+          confirmations.asked(pending.questionCandidate, heldQuestions, pending.answeredQuestions);
         yield* emit(
           "guardian.completed",
           privateKind
@@ -1643,6 +1977,11 @@ export const makeGuardian = (
           return withOutageRetry("execution", (run) =>
             review(run, pending, readSource, decodeExecution(pending)),
           );
+        // Only answers to a finding of the prior round reach the review, and each needs a ruling.
+        const answered = answeredFindings(priorPublicationRound(), pending.findingResponses);
+        const { findingResponses: _responses, ...unanswered } = pending;
+        const turnPending: PendingExecution =
+          answered.length === 0 ? unanswered : { ...unanswered, findingResponses: answered };
         const publicationDecoder =
           (text: (path: string) => Effect.Effect<string, ReviewFailure>) => (raw: unknown) =>
             anchorQuotedFindings(scope, raw, text).pipe(
@@ -1652,13 +1991,14 @@ export const makeGuardian = (
                   boundedRationale(anchored),
                 ),
               ),
+              Effect.flatMap((decision) => withRulings(decision, answered)),
             );
         // Where a quote sits never decides whether a decision decodes, so the probe reads no file
         // and puts each quoted finding on its whole file.
         return withOutageRetry("publication", (run) =>
           review(
             run,
-            pending,
+            turnPending,
             readSource,
             publicationDecoder((path) => wholeSource(readSource, path)),
             publicationDecoder(() => Effect.fail(new ReviewFailure({ code: "SourceUnavailable" }))),

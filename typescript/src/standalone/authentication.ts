@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { Effect, Schema } from "effect";
-import { fillAutofillStep, resubmitAutofillStep } from "../destinations/autofill-fill.js";
-import { autofillMarkerVisible } from "../destinations/autofill-marker.js";
+import {
+  fillAutofillStep,
+  resubmitAutofillStep,
+  type TypedBox,
+} from "../destinations/autofill-fill.js";
+import { autofillApprovalNumber, autofillMarkerVisible } from "../destinations/autofill-marker.js";
 import {
   checkAutofillSignedIn,
   inspectAutofillStep,
@@ -13,12 +17,17 @@ import {
 import { rememberTyping } from "../destinations/autofill-typed-page.js";
 import type { CredentialKeyboard } from "../destinations/credential-keyboard.js";
 import type { SignInBrowser, SignInLogin } from "../destinations/sign-in-recipe.js";
+import { observeSignInState } from "../destinations/sign-in-state-scan.js";
 import { MintFailure } from "../mint/contracts.js";
 import type { CredentialRejectedField, WebsiteCredentials } from "../runtime/authentication.js";
 import { credentialMessage, credentialPrompt } from "../runtime/credential-prompts.js";
 import { failureDetail } from "../runtime/failure-detail.js";
 import { primaryPageCode } from "../runtime/host-execute.js";
-import { InputRequestFailure, type InputAsker } from "../runtime/input-request.js";
+import {
+  InputRequestFailure,
+  type InputAsker,
+  type SignInPurpose,
+} from "../runtime/input-request.js";
 import { sameSite } from "../runtime/same-site.js";
 import type { SignInReplayBrowser } from "../runtime/sign-in-replay.js";
 
@@ -121,7 +130,10 @@ export const makeSignInBrowser = (options: {
   readonly authenticationOrigins: readonly string[];
   readonly typing: SessionTyping;
 }): SignInBrowser<never> &
-  Pick<SignInReplayBrowser<Error>, "open" | "markerVisible" | "clearSiteData"> => {
+  Pick<
+    SignInReplayBrowser<Error>,
+    "open" | "markerVisible" | "approvalNumber" | "clearSiteData" | "observe"
+  > => {
   const { page, siteOrigin, typing } = options;
   const { authenticationOrigins } = options;
   const calls = rememberTyping({
@@ -136,8 +148,9 @@ export const makeSignInBrowser = (options: {
       readonly step: AutofillStep;
       readonly inspection: AutofillInspection;
       readonly values: readonly string[];
+      readonly typedBoxes?: TypedBox[];
     }) =>
-      fillAutofillStep({ ...input, page, keyboard: options.keyboard }).pipe(
+      fillAutofillStep({ ...input, page, keyboard: options.keyboard, typing: "keyboard" }).pipe(
         // The session's record counts what `rememberTyping` counts: a fill that typed.
         Effect.tap((report) =>
           Effect.sync(() => {
@@ -145,7 +158,8 @@ export const makeSignInBrowser = (options: {
           }),
         ),
       ),
-    typed: typing.typed,
+    // Read live: a card fill on the same browser marks the shared record too.
+    typed: () => typing.typed,
   });
   return {
     inspect: calls.inspect,
@@ -180,6 +194,17 @@ export const makeSignInBrowser = (options: {
         siteOrigin,
         authenticationOrigins,
       }),
+    approvalNumber: (selector, screenPage, popup) =>
+      autofillApprovalNumber({
+        selector,
+        screenPage,
+        popup,
+        page,
+        siteOrigin,
+        authenticationOrigins,
+      }),
+    observe: (workspace, identifiers, popup, dismiss) =>
+      observeSignInState({ page, siteOrigin, authenticationOrigins, workspace, identifiers, popup, dismiss }),
   };
 };
 
@@ -200,6 +225,24 @@ const loginFailure = (cause: unknown) =>
 export const repeatedLoginFailure = (field: CredentialRejectedField) =>
   loginFailure(new Error(`The corrected login repeats the ${field} the site rejected`));
 
+/** The rejected fields a corrected login's identifier answers. */
+const identifierFields: ReadonlySet<CredentialRejectedField> = new Set([
+  "username",
+  "email",
+  "phone",
+  "account_number",
+  "private_identifier",
+]);
+
+/**
+ * What the local host's login question asks for: the password or the identifier again after the
+ * site rejected it, else (a first login, or another field rejected) `other`.
+ */
+const correctedPurpose = (rejected: CredentialRejectedField | undefined): SignInPurpose => {
+  if (rejected === "password") return "corrected_password";
+  return rejected !== undefined && identifierFields.has(rejected) ? "corrected_username" : "other";
+};
+
 /**
  * The local host's login for one build: one `credential` question, asked when a screen first
  * needs it, and one more after the site rejected it. Nothing is saved, and the answer is masked
@@ -216,6 +259,8 @@ export const localSignInLogin = (options: {
     reason: "missing_credentials" | "invalid_credentials",
     username?: string,
     triesLeft?: number,
+    /** The field the site rejected, which says what the login is asked again for. */
+    rejected?: CredentialRejectedField,
   ) =>
     Effect.gen(function* () {
       const answers = yield* options
@@ -234,6 +279,7 @@ export const localSignInLogin = (options: {
               siteOrigin: options.siteOrigin,
               ...(reason === "missing_credentials" ? { allowDecline: true } : {}),
               ...(username === undefined || username === "" ? {} : { username }),
+              signIn: { purpose: correctedPurpose(rejected) },
             },
           ],
         })
@@ -257,7 +303,7 @@ export const localSignInLogin = (options: {
     values: Effect.suspend(() =>
       held === undefined ? askLogin("missing_credentials") : Effect.succeed(held),
     ),
-    correct: (_field, rejected, triesLeft) =>
-      askLogin("invalid_credentials", rejected.username, triesLeft),
+    correct: (field, rejected, triesLeft) =>
+      askLogin("invalid_credentials", rejected.username, triesLeft, field),
   };
 };

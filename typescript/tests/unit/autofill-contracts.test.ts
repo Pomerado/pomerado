@@ -1,8 +1,13 @@
-import { Either, Schema } from "effect";
+import { Data, Effect, Either, Schema } from "effect";
 import { expect, it } from "vitest";
-import { RejectedMarker, SecretSlots } from "../../src/destinations/autofill-contracts.js";
+import {
+  choicePicks,
+  RejectedMarker,
+  SecretSlots,
+} from "../../src/destinations/autofill-contracts.js";
 import { autofillSignedInCode } from "../../src/destinations/autofill-page-code.js";
 import { SignInStep } from "../../src/mint/contracts.js";
+import { makeAutofillValues } from "../../src/runtime/autofill-values.js";
 
 it("accepts a one-use private answer as a field but never as a recorded rejection", () => {
   expect(Either.isRight(Schema.decodeUnknownEither(SecretSlots)("private_answer"))).toBe(true);
@@ -22,6 +27,48 @@ it("retains a private answer's question selector and rejects it on another secre
   expect(Either.isLeft(Schema.decodeUnknownEither(SignInStep)({
     fields: [{ ...field, slot: "password" }],
   }))).toBe(true);
+});
+
+// A step cites answers only for its dismiss or its method choice: a plain click recorded citing the
+// owner's pick of a method would replay that one pick on every run.
+it("refuses confirmedBy on a sign-in step with no dismiss or method choice", () => {
+  const click = { fields: [], submit: "#text-me", confirmedBy: ["method"] };
+  const methods = [
+    { method: "sms", selector: "#text-me" },
+    { method: "totp", selector: "#use-app" },
+  ];
+  expect(Either.isLeft(Schema.decodeUnknownEither(SignInStep)(click))).toBe(true);
+  for (const step of [{ ...click, dismiss: "#accept" }, { ...click, methods }])
+    expect(Either.isRight(Schema.decodeUnknownEither(SignInStep)(step))).toBe(true);
+});
+
+// A sign-in identity field that is no username, email, phone or account number, such as a national
+// identity number, takes the private identifier kind with the site's own label: the host fills it
+// from the saved login like a password and masks it, never the minter. A login holds one, so a
+// step naming two would type one value into both and is refused.
+it("decodes a labelled private identifier field and fills it from the saved login", async () => {
+  const field = { selector: "#national-id", accepts: ["private_identifier"], label: "National ID number" };
+  const step = Schema.decodeUnknownSync(SignInStep)({ fields: [field], submit: "#next" });
+  expect(step).toEqual({ fields: [field], submit: "#next" });
+  const second = { ...field, selector: "#pin", label: "PIN" };
+  expect(Either.isLeft(Schema.decodeUnknownEither(SignInStep)({ fields: [field, second] }))).toBe(true);
+  const masked: string[] = [];
+  const autofill = makeAutofillValues({
+    broker: { register: (value) => Effect.sync(() => void masked.push(value.entity)) },
+    unavailable: (operation) => new (Data.TaggedError("Unavailable")<{ operation: string }>)({ operation }),
+    site: "bank.example.test",
+    given: { current: {} },
+  });
+  const credentials = { username: "", privateIdentifier: "synthetic-id-0001" };
+  const resolved = autofill.resolve(step as Parameters<typeof autofill.resolve>[0], credentials);
+  const filled = await Effect.runPromise(
+    autofill.valuesFor(resolved, { credentials, ask: () => Effect.dieMessage("The owner was asked") }),
+  );
+  expect(filled).toMatchObject({
+    values: ["synthetic-id-0001"],
+    step: { fields: [{ slot: "private_identifier", label: "National ID number" }] },
+  });
+  expect(masked).toEqual(["PRIVATE_IDENTIFIER"]);
 });
 
 // A code split across one-character boxes is one code field per box, and some codes are longer
@@ -63,4 +110,30 @@ it("keeps the signed-in page code's popups fifth, with no challenge check by def
   expect(code).toContain('const popupOrigins = ["https://login.example.test"];');
   expect(code).toContain("const challengeFields = [];");
   expect(code).toContain("const authenticationOrigins = [];");
+});
+
+// The harness decodes the minter's step strictly. A signed-in check names a selector or a URL path,
+// with the account page the host opens first, and decodes to exactly what was sent.
+it("takes a signed-in check of a selector or a URL path, with its account page", () => {
+  const decode = (signedIn: unknown) =>
+    Schema.decodeUnknownEither(SignInStep)({ signedIn }, { onExcessProperty: "error" });
+  for (const signedIn of [
+    { selector: "#account-menu" },
+    { urlPath: "/account" },
+    { selector: "#account-menu", urlPath: "/account", openPath: "/account/profile?tab=1" },
+  ])
+    expect(decode(signedIn)).toEqual(Either.right({ signedIn }));
+  expect(Either.isLeft(decode({ openPath: "/account" }))).toBe(true);
+});
+
+it("picks a code's choices by digit or word, case aside, and nothing for a part no choice or several name, or a choice named twice", () => {
+  const grid = ["seven", "Three", "kite", "nine"];
+  expect(choicePicks("7 3 kite", grid)).toEqual(["seven", "Three", "kite"]);
+  expect(choicePicks("SEVEN three Kite", grid)).toEqual(["seven", "Three", "kite"]);
+  expect(choicePicks("73kite", grid)).toEqual(["seven", "Three", "kite"]);
+  expect(choicePicks("7 3 comet", grid)).toBeUndefined();
+  expect(choicePicks("3 3 kite", grid)).toBeUndefined();
+  expect(choicePicks("", grid)).toBeUndefined();
+  expect(choicePicks("kite", ["kite", "Kite"])).toBeUndefined();
+  expect(choicePicks("hot air balloon", ["hot air balloon", "kite"])).toBeUndefined();
 });

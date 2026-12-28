@@ -68,7 +68,7 @@ const respond = (...output: ModelResponse["output"]): ModelResponse => ({
 
 /** The minter ends the attempt blocked, which stops the model at once. */
 const blocked = {
-  reason: "site_lacks_capability",
+  reason: "agent_declined",
   explanation: "The synthetic site offers nothing to read.",
   intent: "End the synthetic attempt.",
 };
@@ -162,7 +162,7 @@ it("continues past the former 80-call cutoff across SDK segment ceilings", async
               `read_${index}`,
             ),
           )
-        : respond(reportBlocked()),
+        : respond(reportBlocked(`blocked_${index}`)),
     host.overrides,
     {},
     { segmentTurns: 32 },

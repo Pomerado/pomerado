@@ -2,16 +2,19 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "playwright";
 import { Effect } from "effect";
 import {
+  autofillMarkersShown,
   checkAutofillSignedIn,
   type AutofillScreens,
 } from "../../src/destinations/autofill-step.js";
+import { makeMarkerChecks } from "../../src/standalone/signed-in-marker.js";
 import { hostPage } from "./autofill-host-page.js";
 
 // The host's check that an autofill sign-in shows the site signed in, on local Chromium,
 // which decides what shows. A password field still showing fails it only when it belongs to the
 // sign-in's own screens: one of their fields, or in the form of one of them that shows. Another
 // form's password field on the signed-in page does not count unless a recorded selector matches
-// in it.
+// in it. Once the marker shows, only the page's own document and the frame the marker shows in
+// count for the password field.
 const site = "https://bank.example.test";
 const widget = "https://vault.widget.example.net";
 const marker = '<p id="identity">Signed in</p>';
@@ -56,7 +59,7 @@ const recorded = (
 
 /**
  * Serves the signed-in page, each of `options.frames` at its path, and `frame` at any other path,
- * then runs the host's check on it.
+ * then runs the host's check on it, with the marker on `options.urlPath` when given.
  */
 const checkPage = async (
   page: Page,
@@ -68,6 +71,8 @@ const checkPage = async (
     readonly authenticationOrigins?: readonly string[];
     readonly challengeScreens?: AutofillScreens;
     readonly frames?: Readonly<Record<string, string>>;
+    readonly urlPath?: string;
+    readonly markerWaitMs?: number;
   } = {},
 ) => {
   await page.route(/^https:\/\//u, (route) => {
@@ -80,7 +85,7 @@ const checkPage = async (
   await page.goto(`${site}${path}`);
   return Effect.runPromise(
     checkAutofillSignedIn({
-      indicator: { selector: "#identity" },
+      indicator: { selector: "#identity", ...(options.urlPath === undefined ? {} : { urlPath: options.urlPath }) },
       page: await hostPage(page),
       siteOrigin: site,
       screens: signIn,
@@ -88,6 +93,7 @@ const checkPage = async (
         ? {}
         : { authenticationOrigins: options.authenticationOrigins }),
       ...(options.challengeScreens === undefined ? {} : { challengeScreens: options.challengeScreens }),
+      ...(options.markerWaitMs === undefined ? {} : { markerWaitMs: options.markerWaitMs }),
     }),
   );
 };
@@ -151,9 +157,15 @@ for (const [name, body, frame, failed, signIn] of [
     "password_field_visible",
   ],
   [
-    "the sign-in's own password field in its sign-in frame",
+    "the sign-in's own password field only in a frame",
     `${marker}<iframe src="${site}/login-frame"></iframe>`,
     `<form action="/session" method="post"><label>Password<input id="password" type="password"></label><button>Sign in</button></form>`,
+    undefined,
+  ],
+  [
+    "the marker and the sign-in's own password field in the same frame",
+    `<iframe src="${site}/app"></iframe>`,
+    `${marker}<form action="/session" method="post"><label>Password<input id="password" type="password"></label><button>Sign in</button></form>`,
     "password_field_visible",
   ],
   [
@@ -182,8 +194,9 @@ test("the signed-in check with no sign-in field to go by counts any password fie
   });
 });
 
-// A page without the marker says too whether the sign-in's own password field shows there, so a
-// sign-in form that came back reads signed out where a screen such as an account picker can't tell.
+// A page without the marker, or with it on another path, says too whether the sign-in's own
+// password field shows there, frames included, so a sign-in form that came back reads signed out
+// where a screen such as an account picker can't tell.
 test("the signed-in check without the marker says whether the sign-in's own password field shows", async ({
   page,
 }) => {
@@ -195,12 +208,139 @@ test("the signed-in check without the marker says whether the sign-in's own pass
     passwordFieldVisible: true,
   });
   await page.unrouteAll();
+  expect(await checkPage(page, `<iframe src="${site}/login-frame"></iframe>`, form, screens, "/session-ended")).toEqual({
+    signedIn: false,
+    failed: "indicator_not_visible",
+    url: `${site}/session-ended`,
+    passwordFieldVisible: true,
+  });
+  await page.unrouteAll();
+  expect(
+    await checkPage(page, `${marker}<iframe src="${site}/login-frame"></iframe>`, form, screens, "/account", { urlPath: "/dashboard" }),
+  ).toEqual({
+    signedIn: false,
+    failed: "path_mismatch",
+    url: `${site}/account`,
+    passwordFieldVisible: true,
+  });
+  await page.unrouteAll();
   const chooser = `<h1>Select an account</h1><ul><li><button>Account one</button></li><li><button>Account two</button></li></ul>`;
   expect(await checkPage(page, chooser, null, screens, "/choose-account")).toEqual({
     signedIn: false,
     failed: "indicator_not_visible",
     url: `${site}/choose-account`,
   });
+});
+
+// Once the marker shows, only the page's own document is read for the sign-in's password field,
+// so the check waits for no frame still loading, such as a bot check's or an ad's.
+test("the signed-in check with the marker shown does not wait for a frame still loading", async ({ page }) => {
+  let frameAnswered = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+    setTimeout(resolve, 5_000);
+  });
+  await page.route(`${site}/account`, (route) =>
+    route.fulfill({ contentType: "text/html", body: `${marker}<iframe src="${widget}/frame"></iframe>` }),
+  );
+  await page.route(`${widget}/frame`, async (route) => {
+    await held;
+    frameAnswered = true;
+    return route.fulfill({ contentType: "text/html", body: "<p>Loading</p>" });
+  });
+  await page.goto(`${site}/account`, { waitUntil: "domcontentloaded" });
+  const checked = await Effect.runPromise(
+    checkAutofillSignedIn({
+      indicator: { selector: "#identity" },
+      page: await hostPage(page),
+      siteOrigin: site,
+      screens,
+    }),
+  );
+  release();
+  expect(checked).toEqual({ signedIn: true, url: `${site}/account` });
+  expect(frameAnswered).toBe(false);
+});
+
+// While a marker with a selector does not show, the sign-in's password field is read only in frames
+// on the site or a configured sign-in origin. Another site's frame, such as an inner service's
+// login, is not read for it, and the check waits for none still loading, such as an ad's. The
+// site's own srcdoc frame, and its frame still loading, are read.
+test("the signed-in check without the marker reads no frame of another site", async ({ page }) => {
+  let frameAnswered = false;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+    setTimeout(resolve, 5_000);
+  });
+  const form = `<form action="/session" method="post"><label>Password<input id="password" type="password"></label><button>Sign in</button></form>`;
+  await page.route(`${site}/session-ended`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<iframe src="${widget}/ad"></iframe><iframe src="${widget}/login"></iframe>`,
+    }),
+  );
+  await page.route(`${widget}/login`, (route) => route.fulfill({ contentType: "text/html", body: form }));
+  await page.route(`${widget}/ad`, async (route) => {
+    await held;
+    frameAnswered = true;
+    return route.fulfill({ contentType: "text/html", body: "<p>Ad</p>" });
+  });
+  await page.goto(`${site}/session-ended`, { waitUntil: "domcontentloaded" });
+  await page.frameLocator("iframe >> nth=1").locator("#password").waitFor();
+  const checked = await Effect.runPromise(
+    checkAutofillSignedIn({
+      indicator: { selector: "#identity" },
+      page: await hostPage(page),
+      siteOrigin: site,
+      screens,
+    }),
+  );
+  release();
+  expect(checked).toEqual({
+    signedIn: false,
+    failed: "indicator_not_visible",
+    url: `${site}/session-ended`,
+  });
+  expect(frameAnswered).toBe(false);
+  await page.route(`${site}/login-frame`, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    return route.fulfill({ contentType: "text/html", body: form });
+  });
+  for (const frame of [`<iframe srcdoc='${form}'></iframe>`, `<iframe src="/login-frame"></iframe>`]) {
+    await page.route(`${site}/session-ended`, (route) => route.fulfill({ contentType: "text/html", body: frame }));
+    await page.goto(`${site}/session-ended`, { waitUntil: "domcontentloaded" });
+    expect(
+      await Effect.runPromise(
+        checkAutofillSignedIn({
+          indicator: { selector: "#identity" },
+          page: await hostPage(page),
+          siteOrigin: site,
+          screens,
+        }),
+      ),
+    ).toEqual({
+      signedIn: false,
+      failed: "indicator_not_visible",
+      url: `${site}/session-ended`,
+      passwordFieldVisible: true,
+    });
+  }
+});
+
+// A frame the marker does not show in is not read for the password field even when the marker
+// shows in another frame.
+test("the signed-in check with the marker in one frame and the sign-in's own password field only in another", async ({
+  page,
+}) => {
+  const frames = {
+    "/app": marker,
+    "/login-frame": `<form action="/session" method="post"><label>Password<input id="password" type="password"></label><button>Sign in</button></form>`,
+  };
+  expect(
+    await checkPage(page, `<iframe src="/app"></iframe><iframe src="/login-frame"></iframe>`, null, screens, "/account", { frames }),
+  ).toEqual({ signedIn: true, url: `${site}/account` });
 });
 
 test("an account search form containing the signed-in marker does not look like unfinished authentication", async ({ page }) => {
@@ -225,6 +365,23 @@ test("an unrelated security settings form on the account page does not block sig
     signedIn: true,
     url: `${site}/account`,
   });
+});
+
+// A marker the page draws after the check began is read as soon as it shows, within the call's
+// wait, and not at its end. Without a wait, the call reads the page as it is.
+test("the signed-in check waits within its call for a marker the page draws late", async ({ page }) => {
+  const late = `<script>setTimeout(() => document.body.insertAdjacentHTML("beforeend", '${marker}'), 500)</script>`;
+  expect(await checkPage(page, late, null, screens)).toEqual({
+    signedIn: false,
+    failed: "indicator_not_visible",
+    url: `${site}/account`,
+  });
+  const began = Date.now();
+  expect(await checkPage(page, late, null, screens, "/account", { markerWaitMs: 10_000 })).toEqual({
+    signedIn: true,
+    url: `${site}/account`,
+  });
+  expect(Date.now() - began).toBeLessThan(5_000);
 });
 
 test("an account page below an auth URL prefix still accepts an unrelated security form", async ({ page }) => {
@@ -380,3 +537,91 @@ for (const [name, script] of [
       url: `${site}/account`,
     });
   });
+
+// A sign-in pop-up the page opened that stays open: while it shows its sign-in screen the sign-in
+// is under way, and once it shows the site signed in, as where the pop-up becomes the site, the
+// check reads the marker there too.
+test("the signed-in check with the sign-in pop-up still open", async ({ page }) => {
+  const login = "https://login.bank.example.test";
+  const bodies: Readonly<Record<string, string>> = {
+    "/account": "<h1>Account</h1>",
+    "/password": `<form action="/dashboard"><label>Password<input id="password" type="password"></label><button>Sign in</button></form>`,
+    "/dashboard": marker,
+  };
+  await page.context().route(/^https:\/\//u, (route) =>
+    route.fulfill({ contentType: "text/html", body: bodies[new URL(route.request().url()).pathname] ?? "" }),
+  );
+  await page.goto(`${site}/account`);
+  const opened = page.waitForEvent("popup");
+  await page.evaluate((url) => window.open(url), `${login}/password`);
+  const popup = await opened;
+  await popup.waitForLoadState();
+  const check = async () =>
+    Effect.runPromise(
+      checkAutofillSignedIn({
+        indicator: { selector: "#identity" },
+        page: await hostPage(page),
+        siteOrigin: site,
+        screens: screens.map((screen) => ({ ...screen, popup: { opener: "primary" as const, origin: login } })),
+      }),
+    );
+  expect(await check()).toEqual({ signedIn: false, failed: "sign_in_popup_open", url: `${site}/account` });
+  await popup.locator("button").click();
+  await popup.waitForURL(/\/dashboard/u);
+  expect(await check()).toEqual({ signedIn: true, url: `${site}/account` });
+});
+
+// A page whose policy requires Trusted Types for script text, which Chromium applies to the copy
+// the signed-out read makes too, and which tells the page of each string set as script text.
+for (const header of ["Content-Security-Policy", "Content-Security-Policy-Report-Only"])
+  test(`a signed-out page under ${header} requiring Trusted Types is kept without a violation`, async ({ page }) => {
+    await page.route(`${site}/`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        headers: { [header]: "require-trusted-types-for 'script'" },
+        body: `<script>window.violations = 0; addEventListener("securitypolicyviolation", () => violations++);</script><p>Welcome</p>`,
+      }),
+    );
+    await page.goto(`${site}/`);
+    const checks = makeMarkerChecks({
+      page: await hostPage(page),
+      siteOrigin: site,
+      check: () => Effect.die("No marker check here"),
+      typing: { typed: false },
+      loginSent: () => false,
+      writeSessionStarted: () => false,
+      observe: Effect.void,
+    });
+    await Effect.runPromise(checks.afterSignedOutReset);
+    expect(checks.signedOutPages().map(({ dom }) => dom)).toEqual([
+      "<!doctype html><html><head><script></script></head><body><p>Welcome</p></body></html>",
+    ]);
+    expect(await page.evaluate(() => Reflect.get(window, "violations"))).toBe(0);
+  });
+
+// A replay's look for every marker of a login's sign-ins at once: one host call reads which show,
+// each as the check reads its marker, and a frame-crossing selector, which the check refuses, never.
+test("one host call reads which of several markers show", async ({ page }) => {
+  await page.route(/^https:\/\//u, (route) =>
+    route.fulfill({ contentType: "text/html", body: `${marker}<p id="later" hidden>Account</p>` }),
+  );
+  await page.goto(`${site}/account`);
+  const host = await hostPage(page);
+  const read = await Effect.runPromise(
+    autofillMarkersShown({
+      indicators: [
+        { selector: "#identity" },
+        { selector: "#later" },
+        { selector: "#missing" },
+        { urlPath: "/account" },
+        { selector: "#identity", urlPath: "/settings" },
+        { selector: "iframe >> #identity" },
+      ],
+      page: host,
+      siteOrigin: site,
+      screens,
+    }),
+  );
+  expect(read).toEqual({ url: `${site}/account`, shown: [true, false, false, true, false, false] });
+  expect(host.calls).toHaveLength(1);
+});

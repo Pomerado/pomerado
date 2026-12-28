@@ -90,6 +90,26 @@ const race = async (page: Page, outcomes: string, options = "", after = "undefin
   return answer.result as Raced;
 };
 
+/**
+ * A Save the site refuses: the POST answers 422, and the site's script, still running a few ms
+ * later, says why in a native alert. Page scripts stop while the alert is open.
+ */
+const refusedSave = recordForm(`
+  const answer = await fetch("/api/records", { method: "POST", body: "{}" });
+  const until = Date.now() + 20;
+  while (Date.now() < until);
+  if (!answer.ok) alert("Record limit reached for today");`);
+const refuses = (request: Request): Reply | undefined =>
+  request.method() === "POST" ? { status: 422, body: '{"error":"limit"}' } : undefined;
+
+/** A Save the site takes: the POST answers 201, and the site's script then says so in an alert. */
+const savedThenAlert = recordForm(`
+  const answer = await fetch("/api/records", { method: "POST", body: "{}" });
+  const until = Date.now() + 20;
+  while (Date.now() < until);
+  if (answer.ok) alert("Record saved");`);
+const saves = (request: Request): Reply | undefined => (request.method() === "POST" ? { status: 201, body: "{}" } : undefined);
+
 // The common outcomes of a save, highest priority first.
 const saveOutcomes = `
   invalid: { invalid: form },
@@ -487,12 +507,12 @@ test.describe("outcome race after an action", () => {
     expect(answer).toMatchObject({ outcome: "alerted", evidence: { type: "alert", message: "Record saved" }, extra: "ok" });
   });
 
-  test("a dialog that opens after another outcome won is still handed back, not left to freeze the page", async ({
-    page,
-  }) => {
+  test("a dialog that opens after another outcome won is not held, so it never freezes the page", async ({ page }) => {
     await site(
       page,
-      { "/": recordForm(`await fetch("/api/records", { method: "POST", body: "{}" }); alert("Saved");`) },
+      {
+        "/": recordForm(`await fetch("/api/records", { method: "POST", body: "{}" }); setTimeout(() => alert("Saved"), 300);`),
+      },
       (request) => (request.method() === "POST" ? { status: 201, body: "{}" } : undefined),
     );
     const answer = await race(
@@ -500,13 +520,201 @@ test.describe("outcome race after an action", () => {
       `committed: { response: { method: "POST", status: 201 } }, alerted: { dialog: true },`,
       "",
       `(async () => {
-        // An alert that opened while the wait listened is handed back; one that opened after it
-        // stopped listening was dismissed by Playwright. Either way the page stays readable.
-        await result.dialog?.dismiss();
-        return { readable: await page.evaluate(() => 1 + 1) };
+        // The alert opens once the wait returned and stopped listening, so Playwright dismisses it
+        // and the page stays readable. One that opens while the wait listens is held instead.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return { held: result.dialog !== undefined, readable: await page.evaluate(() => 1 + 1) };
       })()`,
     );
-    expect(answer).toMatchObject({ outcome: "committed", extra: { readable: 2 } });
+    expect(answer).toMatchObject({ outcome: "committed", extra: { held: false, readable: 2 } });
+  });
+
+  test("a response listed before a dialog still wins when the site answers and then opens an alert, with the alert held and named", async ({
+    page,
+  }) => {
+    // Code written for the listed order: on the save's response it reads the answer, and any other
+    // outcome means the publish went through. The code hands the held alert over before it reads.
+    await site(page, { "/": refusedSave }, refuses);
+    const answer = await race(
+      page,
+      `saved: { response: (answer) => answer.request().method() === "POST" && new URL(answer.url()).pathname === "/api/records" },
+      dialog: { dialog: true },`,
+      "",
+      `(async () => {
+        if (result.outcome !== "saved") {
+          await result.dialog?.dismiss();
+          return { outcome: result.outcome };
+        }
+        const finished = (promise) =>
+          Promise.race([promise.then(() => "finished"), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 1500))]);
+        const summary = waitReport().at(-1).summary;
+        const alert = result.dialog?.message() ?? null;
+        const observed = result.observations.dialog;
+        await result.dialog?.dismiss();
+        let body;
+        const next = await finished(Promise.all([result.response.text().then((text) => { body = text; }), page.evaluate(() => document.title)]));
+        return { status: result.response.status(), body, alert, observed, next, summary };
+      })()`,
+    );
+    expect(answer).toMatchObject({
+      outcome: "saved",
+      kind: "response",
+      evidence: { method: "POST", status: 422 },
+      extra: {
+        status: 422,
+        body: '{"error":"limit"}',
+        alert: "Record limit reached for today",
+        observed: { kind: "dialog", matched: true, seen: 1 },
+        next: "finished",
+        summary: expect.stringMatching(
+          /^waitForOutcome: "saved" \(response\) showed after \d+ ms \(\d+ looks?\); "dialog" \(dialog\) also matched; a native alert dialog is left open on the result's dialog; /u,
+        ),
+      },
+    });
+  });
+
+  test("a save that answered 201 before an informational alert wins when listed first, with the alert held and named", async ({
+    page,
+  }) => {
+    // The save lands, then the site's script, a few ms later, shows an informational alert: the
+    // response listed first wins, and the alert is on the result for the code to hand over.
+    await site(page, { "/": savedThenAlert }, saves);
+    const answer = await race(
+      page,
+      `invalid: { invalid: form }, saved: { response: { method: "POST", url: "/api/records", status: 201 } }, refused: { dialog: true },`,
+      "",
+      `(async () => {
+        const alert = result.dialog?.message() ?? null;
+        const { saved, refused } = result.observations;
+        await result.dialog?.dismiss();
+        return { alert, saved, refused, summary: waitReport().at(-1).summary };
+      })()`,
+    );
+    expect(answer).toMatchObject({
+      outcome: "saved",
+      kind: "response",
+      evidence: { status: 201 },
+      extra: {
+        alert: "Record saved",
+        saved: { kind: "response", matched: true },
+        refused: { kind: "dialog", matched: true, seen: 1 },
+        summary: expect.stringMatching(
+          /^waitForOutcome: "saved" \(response\) showed after \d+ ms \(\d+ looks?\); "refused" \(dialog\) also matched; a native alert dialog is left open on the result's dialog; /u,
+        ),
+      },
+    });
+  });
+
+  test("a dialog listed before a response wins once both matched, and keeps that response on the result and in the summary", async ({
+    page,
+  }) => {
+    await site(page, { "/": savedThenAlert }, saves);
+    const answer = await race(
+      page,
+      `invalid: { invalid: form }, refused: { dialog: true }, saved: { response: { method: "POST", url: "/api/records", status: 201 } },`,
+      "",
+      `(async () => {
+        const status = result.response?.status() ?? null;
+        const { saved, refused } = result.observations;
+        await result.dialog.dismiss();
+        return { status, saved, refused, summary: waitReport().at(-1).summary };
+      })()`,
+    );
+    expect(answer).toMatchObject({
+      outcome: "refused",
+      kind: "dialog",
+      evidence: { type: "alert", message: "Record saved" },
+      extra: {
+        status: 201,
+        saved: { kind: "response", matched: true },
+        refused: { kind: "dialog", matched: true, seen: 1 },
+        summary: expect.stringMatching(
+          /^waitForOutcome: "refused" \(dialog\) showed after \d+ ms \(\d+ looks?\); "saved" \(response\) also matched; a native alert dialog is left open on the result's dialog; /u,
+        ),
+      },
+    });
+  });
+
+  test("a dialog wins at once when a response listed before it has not matched, so the next read does not hang", async ({ page }) => {
+    // The site refuses in an alert before it posts anything: the response listed first cannot match
+    // while the alert stops the page, so the dialog decides.
+    await site(page, { "/": recordForm(`alert("Enter a price first");`) }, refuses);
+    const answer = await race(
+      page,
+      `saved: { response: { method: "POST", url: "/api/records" } }, refused: { dialog: true },`,
+      "",
+      `(async () => {
+        await result.dialog.dismiss();
+        return { readable: await page.evaluate(() => 1 + 1), held: result.response !== undefined };
+      })()`,
+    );
+    expect(answer).toMatchObject({
+      outcome: "refused",
+      kind: "dialog",
+      evidence: { type: "alert", message: "Enter a price first" },
+      extra: { readable: 2, held: false },
+    });
+    expect(answer.ms).toBeLessThan(2000);
+  });
+
+  test("a dialog of a type no outcome names keeps the listed order: a response that matched first still wins", async ({
+    page,
+  }) => {
+    await site(page, { "/": refusedSave }, refuses);
+    const answer = await race(
+      page,
+      `invalid: { invalid: form }, saved: { response: { method: "POST", url: "/api/records" } }, confirmed: { dialog: "confirm" },`,
+      "",
+      `(async () => {
+        const held = result.dialog?.type() ?? null;
+        await result.dialog?.dismiss();
+        return { held, summary: waitReport().at(-1).summary };
+      })()`,
+    );
+    expect(answer).toMatchObject({
+      outcome: "saved",
+      kind: "response",
+      evidence: { status: 422 },
+      extra: { held: "alert", summary: expect.stringContaining("; a native alert dialog is left open on the result's dialog") },
+    });
+  });
+
+  test("with no dialog outcome named the wait leaves dialogs alone and the response wins", async ({ page }) => {
+    await site(page, { "/": refusedSave }, refuses);
+    const answer = await race(
+      page,
+      `invalid: { invalid: form }, saved: { response: { method: "POST", url: "/api/records" } },`,
+      "",
+      `(async () => ({ held: result.dialog !== undefined, summary: waitReport().at(-1).summary }))()`,
+    );
+    expect(answer).toMatchObject({ outcome: "saved", extra: { held: false, summary: expect.not.stringContaining("dialog") } });
+  });
+
+  test("a beforeunload dialog of a type no outcome names still fails at once, held for the code", async ({ page }) => {
+    await site(page, {
+      "/": recordForm(
+        `location.href = "/next";`,
+        `<script>addEventListener("beforeunload", (event) => { event.preventDefault(); event.returnValue = ""; });</script>`,
+      ),
+      "/next": "<h1>Next</h1>",
+    });
+    const answer = await call(
+      page,
+      `try {
+        await waitForOutcomeResult({ left: { url: "/next" }, alerted: { dialog: "alert" } },
+          { action: () => page.locator("#save").click(), noProgressMs: 2000, timeout: 4000 });
+        return "returned";
+      } catch (error) {
+        const type = error.dialog?.type() ?? null;
+        await error.dialog?.dismiss();
+        return { reason: error.reason, type, message: error.message };
+      }`,
+    );
+    expect(answer.result).toMatchObject({
+      reason: "outcome_unknown",
+      type: "beforeunload",
+      message: expect.stringMatching(/a native beforeunload dialog opened that no outcome names$/u),
+    });
   });
 
   test("a native dialog no outcome names fails at once, naming its type", async ({ page }) => {
@@ -546,6 +754,50 @@ test.describe("outcome race after an action", () => {
       `${saveOutcomes} stored: { check: () => page.evaluate(() => window.store?.status === "saved" && window.store) },`,
     );
     expect(answer).toMatchObject({ outcome: "stored", kind: "check", evidence: { value: { status: "saved", id: 12 } } });
+  });
+
+  test("a check that throws reads as not yet at that look, and only a third throw in a row fails the wait, with that error", async ({
+    page,
+  }) => {
+    await site(page, { "/": recordForm("") });
+    // The check throws at the looks in throwsAt, as one reading a frame whose address is not set
+    // yet does, and finds checkout open from look openAt. The outcome listed before it shows from
+    // look otherAt; the wait reads it after the check at each look.
+    const answer = await call(
+      page,
+      `const wait = async (throwsAt, { openAt = Infinity, otherAt = Infinity } = {}) => {
+        let looks = 0;
+        try {
+          const result = await waitForOutcomeResult({
+            other: { check: async () => looks >= otherAt },
+            open: { check: async () => {
+              looks += 1;
+              if (throwsAt.includes(looks)) throw new TypeError("Invalid URL at look " + looks);
+              return looks >= openAt;
+            } },
+          }, { noProgressMs: 1500, timeout: 4000 });
+          return { outcome: result.outcome, looks };
+        } catch (error) {
+          return { reason: error.reason, message: error.message, looks };
+        }
+      };
+      return [
+        await wait([1], { openAt: 2 }),
+        await wait([1, 2, 4, 5], { openAt: 6 }),
+        await wait([1, 2, 3], { openAt: 4 }),
+        await wait([1, 2, 3], { openAt: 4, otherAt: 3 }),
+        await wait([1]),
+      ];`,
+    );
+    const [once, reset, thrice, shown, quiet] = answer.result as Record<string, unknown>[];
+    expect(once).toEqual({ outcome: "open", looks: 2 });
+    expect(reset).toEqual({ outcome: "open", looks: 6 });
+    expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
+    expect(shown).toEqual({ outcome: "other", looks: 3 });
+    expect(quiet).toMatchObject({
+      reason: "outcome_unknown",
+      message: expect.stringContaining('open check not true, last threw "TypeError: Invalid URL at look 1"'),
+    });
   });
 
   test("no outcome on a quiet page fails fast, naming what each outcome saw", async ({ page }) => {
@@ -736,15 +988,23 @@ test.describe("readiness before acting", () => {
     expect(answer.ms).toBeGreaterThanOrEqual(300);
   });
 
+  test("a button that keeps its spinner hidden by opacity is ready at once", async ({ page }) => {
+    await page.setContent(`
+      <button><span class="spinner-border spinner-border-sm" role="status" style="display:inline-block;width:1em;height:1em;opacity:0"></span> Save</button>`);
+    const answer = await ready(page, `page.getByRole("button", { name: "Save" })`, "");
+    expect(answer).toMatchObject({ waitedFor: [] });
+  });
+
   test("an Intro.js-style tour covering the page is closed with its skip button", async ({ page }) => {
     await page.setContent(`
-      <button id="target">Save</button>
+      <button id="target">Next</button>
       <div class="introjs-overlay" style="position:fixed;inset:0;opacity:0.8;background:#000"></div>
       <div class="introjs-tooltipReferenceLayer" style="position:fixed;top:40px;left:40px">
         <div class="introjs-tooltip" role="dialog">
           <div class="introjs-tooltip-header"><h1 class="introjs-tooltip-title">Welcome</h1>
           <a class="introjs-skipbutton" role="button" tabindex="0">×</a></div>
           <div class="introjs-tooltiptext">Here is your dashboard.</div>
+          <a class="introjs-nextbutton" role="button" tabindex="0">Next</a>
         </div>
       </div>
       <script>
@@ -753,7 +1013,7 @@ test.describe("readiness before acting", () => {
           document.querySelector(".introjs-tooltipReferenceLayer").remove();
         }, 100);
       </script>`);
-    const answer = await ready(page, `page.locator("#target")`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
+    const answer = await ready(page, `page.getByRole("button", { name: "Next" })`, `dismiss: page.locator(".introjs-skipbutton"), stableMs: 100`);
     expect(answer).toMatchObject({ dismissed: 1 });
   });
 
@@ -790,14 +1050,49 @@ test.describe("readiness before acting", () => {
     expect(answer).toMatchObject({ dismissed: 0, extra: { clicks: "1", tour: 0 } });
   });
 
-  test("a cookie banner over the control is accepted, then the control is ready", async ({ page }) => {
+  test("a panel that opens later in a second tab is closed in that tab before the next click", async ({ page }) => {
+    const tab = await page.context().newPage();
+    await tab.setContent(`
+      <button id="target" onclick="this.textContent = 'Saved'">Save</button>
+      <script>window.openPanel = () => document.body.insertAdjacentHTML("beforeend",
+        '<div style="position:fixed;inset:0;background:#fff"><button id="close" onclick="this.parentElement.remove()">Close</button></div>');</script>`);
+    const answer = await ready(
+      page,
+      `context.pages()[1].locator("#target")`,
+      `dismiss: context.pages()[1].locator("#close")`,
+      `(async () => {
+        const tab = context.pages()[1];
+        await tab.evaluate(() => window.openPanel());
+        await tab.locator("#target").click({ timeout: 2000 });
+        await result.release();
+        return tab.locator("#target").textContent();
+      })()`,
+    );
+    expect(answer.extra).toBe("Saved");
+  });
+
+  test("a cookie banner that hides the page is accepted, then the control is ready", async ({ page }) => {
     await page.setContent(`
-      <button id="target" style="position:fixed;bottom:10px;left:10px">Continue</button>
+      <main hidden><button id="target">Continue</button></main>
       <div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;height:120px;background:#fff">
         <button id="onetrust-accept-btn-handler">Accept All Cookies</button></div>
-      <script>document.querySelector("#onetrust-accept-btn-handler").onclick = () => { document.querySelector("#onetrust-banner-sdk").style.display = "none"; };</script>`);
+      <script>document.querySelector("#onetrust-accept-btn-handler").onclick = () => { document.querySelector("#onetrust-banner-sdk").style.display = "none"; document.querySelector("main").hidden = false; };</script>`);
     const answer = await ready(page, `page.locator("#target")`, `dismiss: page.locator("#onetrust-accept-btn-handler"), stableMs: 100`);
     expect(answer).toMatchObject({ dismissed: 1 });
+  });
+
+  test("a close control is never read while the control is ready", async ({ page }) => {
+    await page.setContent(`<button id="target">Save</button>`);
+    const answer = await call(
+      page,
+      `const close = page.locator("#close");
+      let reads = 0;
+      const filter = close.filter.bind(close);
+      close.filter = (options) => { reads += 1; return filter(options); };
+      const result = await waitForReady(page.locator("#target"), { dismiss: close, watch: false, noProgressMs: 600, timeout: 4000 });
+      return { dismissed: result.dismissed, reads };`,
+    );
+    expect(answer.result).toEqual({ dismissed: 0, reads: 0 });
   });
 
   test("a control inside a collapsed accordion section is expanded once, then ready", async ({ page }) => {
@@ -913,6 +1208,21 @@ test.describe("readiness before acting", () => {
     expect(answer.message).toMatch(/: 2 visible elements match; /u);
   });
 
+  test("two visible links that open the same page are one control", async ({ page }) => {
+    const link = `<a href="https://shop.example.test/orders/1">View order</a>`;
+    await page.setContent(`<p>Box 1 ${link}</p><p>Box 2 ${link}</p>`);
+    const answer = await ready(page, `page.getByRole("link", { name: "View order" })`, "");
+    expect(answer).toMatchObject({ waitedFor: [] });
+  });
+
+  test("two visible links with the same text that open different pages stay ambiguous", async ({ page }) => {
+    await page.setContent(`
+      <p>Order 1 <a href="https://shop.example.test/orders/1">View order</a></p>
+      <p>Order 2 <a href="https://shop.example.test/orders/2">View order</a></p>`);
+    const answer = await ready(page, `page.getByRole("link", { name: "View order" })`, "");
+    expect(answer.reason).toBe("ready_ambiguous");
+  });
+
   test("a control that never appears fails naming it absent, and a hidden one naming it hidden", async ({ page }) => {
     await page.setContent(`<button hidden>Save</button>`);
     expect((await ready(page, `page.getByRole("button", { name: "Pay" })`, "")).message).toMatch(/: no element matches; /u);
@@ -937,6 +1247,59 @@ test.describe("readiness before acting", () => {
     );
     expect(answer.waitedFor).toEqual(["until"]);
     expect(answer.looks).toBeGreaterThanOrEqual(4);
+  });
+
+  test("an until(), pending or URL function that throws reads as not yet at that look, and only a third throw in a row fails the wait", async ({
+    page,
+  }) => {
+    // Each check throws at the looks in throwsAt, as one reading a frame whose address is not set
+    // yet does, and is true from look readyAt.
+    await page.setContent(`<button>Save</button>`);
+    const answer = await call(
+      page,
+      `const check = (throwsAt, readyAt) => {
+        const counted = { looks: 0 };
+        counted.run = () => {
+          counted.looks += 1;
+          if (throwsAt.includes(counted.looks)) throw new TypeError("Invalid URL at look " + counted.looks);
+          return counted.looks >= readyAt;
+        };
+        return counted;
+      };
+      const settle = async (wait, counted) => {
+        try {
+          const result = await wait();
+          return { looks: counted.looks, waitedFor: result.waitedFor };
+        } catch (error) {
+          return { reason: error.reason, message: error.message, looks: counted.looks };
+        }
+      };
+      const save = page.getByRole("button", { name: "Save" });
+      const until = (throwsAt, readyAt) => {
+        const counted = check(throwsAt, readyAt);
+        const options = { until: async () => counted.run(), noProgressMs: 1500, timeout: 4000 };
+        return settle(() => waitForReady(save, options), counted);
+      };
+      await page.evaluate(() => { window.looks = 0; });
+      const pending = await settle(() => waitForReady(save, { pending: () => {
+        window.looks += 1;
+        if (window.looks === 1) throw new TypeError("Invalid URL");
+        return 0;
+      }, noProgressMs: 1500, timeout: 4000 }), { looks: 0 });
+      const moved = check([1], 2);
+      const url = await settle(() => waitForOutcomeResult({ moved: { url: () => moved.run() } },
+        { noProgressMs: 1500, timeout: 4000 }), moved);
+      return [await until([1], 2), await until([1, 2, 3], 4), await until([1], Infinity), pending, url];`,
+    );
+    const [once, thrice, quiet, pending, url] = answer.result as Record<string, unknown>[];
+    expect(once).toEqual({ looks: expect.any(Number), waitedFor: ["until"] });
+    expect(thrice).toEqual({ message: "Invalid URL at look 3", looks: 3 });
+    expect(quiet).toMatchObject({
+      reason: "not_ready",
+      message: expect.stringContaining('until() last threw "TypeError: Invalid URL at look 1"'),
+    });
+    expect(pending).toEqual({ looks: 0, waitedFor: ["pending"] });
+    expect(url).toEqual({ looks: 2 });
   });
 
   test("waitReport lists the readiness wait beside the outcome wait", async ({ page }) => {

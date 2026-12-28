@@ -150,7 +150,9 @@ export const makeMintContinuationFixture = <
       readonly mode?: "mint" | "maintenance";
       readonly observations?: unknown;
       readonly intent?: string;
+      readonly callerInstruction?: string;
       readonly businessInput?: unknown;
+      readonly otherExampleInputs?: readonly unknown[];
     } = {},
     limits?: Parameters<typeof makeOpenAIMinter>[2],
   ) {

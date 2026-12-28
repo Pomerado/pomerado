@@ -20,13 +20,14 @@ startMcpCli(['serve', '--artifact', fileURLToPath(new URL('.', import.meta.url))
 const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 /**
  * Top-level names authored source may not use, compared in lower case. They cover the packaging
- * files, the sign-in recipe, the TOML that 0.1.2 wrote and its docs told users to copy into Codex,
+ * files, the sign-in's screens and an older integration's sign-in recipe, the TOML that 0.1.2 wrote and its docs told users to copy into Codex,
  * the folder that keeps keyed job records, and the project config an MCP client might load from
  * this folder.
  */
 const reserved = new Set([
   "deployment.json",
   "auth-fill.json",
+  "sign-in-states.json",
   "mcp.mjs",
   "mcp.json",
   "readme.md",
@@ -73,7 +74,11 @@ export const prepareIntegration = (options: {
           ? Effect.void
           : localPromise(() => rm(directory, { recursive: true, force: true })).pipe(Effect.orDie),
     );
-    return (artifact: MintArtifact) =>
+    /**
+     * Writes the integration. `effect` is the effect the build published with, which a confirmed
+     * task update may have changed from the request's; the integration serves that one.
+     */
+    return (artifact: MintArtifact, effect?: "read" | "write") =>
       Effect.gen(function* () {
         yield* Effect.try({
           try: () => {
@@ -94,10 +99,14 @@ export const prepareIntegration = (options: {
             ...(artifact.signIn?.authenticationOrigins ?? []),
           ]),
         ];
-        const deployed =
-          origins.length === 0
-            ? deployment
-            : { ...deployment, request: { ...deployment.request, authenticationOrigins: origins } };
+        const deployed = {
+          ...deployment,
+          request: {
+            ...deployment.request,
+            effect: effect ?? deployment.request.effect,
+            ...(origins.length === 0 ? {} : { authenticationOrigins: origins }),
+          },
+        };
         const workspace = yield* createLocalWorkspace({ root: directory });
         const launcherPath = join(directory, "mcp.mjs");
         const configPath = join(directory, "mcp.json");

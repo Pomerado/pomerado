@@ -17,19 +17,21 @@ import { isCardSlot } from "./payment-frames.js";
  *   a form is guarded whatever the submit's method.
  * - It refuses a submission by GET from a form that holds a guarded field, or whose controls or
  *   entries carry a filled secret, and one to an action URL that carries a filled secret no action
- *   carried at inspection (`actions`, as the page kept them, never through the host; once the page
- *   was typed into before that inspection, only the site's and configured sign-in origins
- *   themselves, since page code may have put a typed value in any path or query). A password or recovery code is found inside any text
+ *   on its origin carried at inspection (`actions`, as the page kept them, never through the host;
+ *   once the page was typed into before that inspection, only the site's and configured sign-in
+ *   origins themselves, since page code may have put a typed value in any path or query). A secret
+ *   one origin's action held never excuses an action the page switches to on another origin. A
+ *   password or recovery code is found inside any text
  *   (`match: "within"`); a code only where no digit adjoins it, nor a letter when the code has one
  *   (`"token"`), since a short one turns up inside a timestamp by chance. A step's code fields that
  *   each hold one character are one code, their values joined in field order, so a code split into
  *   one-character boxes is found whole and never one character at a time; a longer code field is a
  *   code of its own. Both ignore case, since a URL's host is lowercased as it is parsed.
  * - On a sign-in step's submit (`scriptSubmit`), a submission by GET whose action is a script that
- *   does nothing (`noOpScriptCode`) is not refused for its method: navigating to such an action
- *   puts no entry in an address and runs nothing. Any other script action is refused by GET as
- *   before, its action may still not carry a filled secret, and a card-fill step's submit has no
- *   such exception.
+ *   does nothing, or one of the React toolkit's placeholders, which only throw (`noOpScriptCode`),
+ *   is not refused for its method: navigating to such an action puts no entry in an address and
+ *   sends nothing. Any other script action is refused by GET as before, its action may still not
+ *   carry a filled secret, and a card-fill step's submit has no such exception.
  * - A refused submit event is canceled. `form.submit()` fires no submit event, but its entry
  *   list's `formdata` event comes once the browser fixed the method and action; it cannot be
  *   canceled, so the guard stops the event, empties the entry list and takes the form out of the
@@ -98,9 +100,17 @@ export const submissionGuardCode = `(field, { key, call, actions, match, submit,
         return [url, decode(url)];
       }
     };
-    // A secret an action already held before typing, such as part of the site's address, is no leak.
+    const originOf = (url) => {
+      try {
+        return new URL(url).origin;
+      } catch {
+        return "invalid";
+      }
+    };
+    // A secret an action on the same origin already held before typing, such as part of the site's
+    // address, is no leak. One another origin's action held does not excuse it.
     const inUrl = (url) => {
-      const inspected = guard.actions.flatMap(readings);
+      const inspected = guard.actions.filter((action) => originOf(action) === originOf(url)).flatMap(readings);
       return secrets().some(
         (secret) =>
           readings(url).some((read) => carriedIn(read, secret)) &&
@@ -120,18 +130,11 @@ export const submissionGuardCode = `(field, { key, call, actions, match, submit,
     // entry in it.
     const noOpScript = ${noOpScriptCode};
     const refused = ({ method, action }, held) =>
-      method === "get" && held && !(guard.scriptSubmit && noOpScript(action))
+      method === "get" && held && !(guard.scriptSubmit && noOpScript(action, true))
         ? "method"
         : method !== "dialog" && inUrl(action)
           ? "action"
           : null;
-    const originOf = (url) => {
-      try {
-        return new URL(url).origin;
-      } catch {
-        return "invalid";
-      }
-    };
     const record = (changed, { method, action }) => {
       guard.refused = { changed, method, actionOrigin: originOf(action) };
     };
@@ -210,13 +213,16 @@ const guardKey = `__pomerado_submission_${randomUUID()}`;
  * or recovery code inside any text, a code only where no digit adjoins it, since a short one turns
  * up inside a timestamp by chance. The guard joins a step's `"token"` fields that each hold one
  * character, its code's boxes, into one code. A date part or a ZIP is never matched by value, since
- * a dropdown's or a hidden field's own value may hold one.
+ * a dropdown's or a hidden field's own value may hold one. A private identifier, such as a
+ * national identity number or a short PIN, is found as a code is, so a short one is not found by
+ * chance inside a longer number.
  */
 const secretMatch: Partial<Record<FillSlot, "within" | "token">> = {
   password: "within",
   recovery_code: "within",
   private_answer: "within",
   code: "token",
+  private_identifier: "token",
 };
 
 /**
@@ -235,12 +241,18 @@ export const guardedSubmit = (
     /** The step's code boxes the call checks each hold one character (`AutofillFillCall`). */
     readonly codeBoxes?: readonly number[];
     readonly alertsBefore: boolean;
+    /** Whether a click another element catches is pressed from the keyboard (`AutofillFillCall`). */
+    readonly pressCovered?: boolean;
+    /** Whether one a consent platform's banner alone caught is clicked by script (`AutofillFillCall`). */
+    readonly clickBehindConsent?: boolean;
   },
 ): AutofillFillCall => ({
   kind: "submit",
   ...(call.codeBoxes === undefined || call.codeBoxes.length === 0 ? {} : { codeBoxes: call.codeBoxes }),
   settleMs: call.settleMs,
   ...(call.alertsBefore ? { alertsBefore: true as const } : {}),
+  ...(call.pressCovered === true ? { pressCovered: true as const } : {}),
+  ...(call.clickBehindConsent === true ? { clickBehindConsent: true as const } : {}),
   guardKey,
   guardCall: randomUUID(),
   inspection: call.inspection,

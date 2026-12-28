@@ -30,9 +30,10 @@ const matched = (block: PublicationFileBlock) => {
 
 /**
  * A refused public definition. Which part holds the value decides the fix: metadata changes on
- * the same receipt, and schemas in source, which the host reads again offline.
+ * the same receipt, and schemas in source, which the host reads again offline for a write and a
+ * read proves with its example run again.
  */
-const definitionFeedback = (block: PublicationFileBlock) => {
+const definitionFeedback = (block: PublicationFileBlock, write: boolean) => {
   const file = "publication/definition.json";
   const part = block.section ?? "its name, description, site, schemas or supported variants";
   const metadata =
@@ -42,7 +43,9 @@ const definitionFeedback = (block: PublicationFileBlock) => {
     block.section === "supportedVariants";
   const fix = metadata
     ? "Change it in finish_build's metadata, then call finish_build again with the same executionId."
-    : "Fix the schema in source, then call finish_build again with the same executionId; the host reads it again offline from current source and never reruns the example.";
+    : write
+      ? "Fix the schema in source, then call finish_build again with the same executionId; the host reads it again offline from current source and never reruns the example."
+      : "Fix the schema in source, then run the example again and call finish_build with that new executionId.";
   const field = block.field === undefined ? "" : `, field "${block.field}"`;
   return {
     file,
@@ -61,6 +64,7 @@ export const workspacePath = (path: string) => path.replace(/^operation\//u, "")
  */
 export const publicationBlockFeedback = (
   block: PublicationFileBlock,
+  write: boolean,
 ): {
   readonly file: string;
   readonly fixable: boolean;
@@ -84,7 +88,7 @@ export const publicationBlockFeedback = (
       fixable: false,
       instruction: `Not published: ${found}. That step already ran as the build's one write, so its source cannot change and the write is never repeated. Report which step embedded the value; the host must correct this publication evidence.`,
     };
-  if (file === "publication/definition.json") return definitionFeedback(block);
+  if (file === "publication/definition.json") return definitionFeedback(block, write);
   if (file.startsWith("publication/"))
     return {
       file,

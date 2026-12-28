@@ -1,7 +1,13 @@
 import { Option, Schema } from "effect";
 import type { CommitMark } from "./context.js";
 import { commitMarkMaxLength, commitMarkPattern } from "./operation.js";
-import { inlineLocalRefs, UnresolvedSchemaReference } from "../registry/schema-references.js";
+import type { RefusalValue } from "./operation-failure.js";
+import {
+  inlineLocalRefs,
+  inlineLocalRefsAlong,
+  UnresolvedSchemaReference,
+  type SchemaPath,
+} from "../registry/schema-references.js";
 
 /*
  * What a finished or failed run did to the website, and what its caller is told. These functions
@@ -23,6 +29,7 @@ const CommitReport = Schema.Struct({
         Schema.pattern(commitMarkPattern),
       ),
       state: Schema.Literal("not_sent", "sent", "confirmed"),
+      setting: Schema.optionalWith(Schema.Literal(true), { exact: true }),
     }),
   ),
 });
@@ -76,12 +83,51 @@ export const unenteredWrite = (effect: string, marks: readonly CommitMark[] | un
   marks.length > 0 &&
   marks.every((mark) => mark.state === "not_sent");
 
+/**
+ * The setting steps a possibly dispatched write entered, when they are all it entered: each
+ * entered mark is one its operation declared a setting (`WriteDeclaration.settings`), and a step
+ * that is not one stayed unsent. Such a write changed only those choices on the way to its commit,
+ * so its own refusal or failure settles as not applied, naming them. Undefined for any other write.
+ * Pass the marks as `unenteredWrite` takes them. A journal made with `makeEffectJournalWith({
+ * settledCommits })` reports the settled marks as `not_sent`, although an earlier run sent them,
+ * so a maintenance or continuation run that uses one must never be judged by its marks here.
+ */
+export const settingsOnlyWrite = (effect: string, marks: readonly CommitMark[] | undefined) => {
+  const entered = marks?.filter((mark) => mark.state !== "not_sent") ?? [];
+  return effect === "may_have_dispatched" &&
+    entered.length > 0 &&
+    entered.every((mark) => mark.setting === true) &&
+    marks?.some((mark) => mark.setting !== true) === true
+    ? entered.map((mark) => mark.name)
+    : undefined;
+};
+
 /** The tool revision fields the outcome functions read: its effect and declared confirmation. */
 export interface OutcomeRevision {
   readonly effect: "read" | "write";
   /** A write's declared confirmation; absent on reads and on writes published before it existed. */
   readonly writeConfirmation?: "message" | "readback" | "unverifiable" | undefined;
 }
+
+/**
+ * Whether the run recorded its confirmation while its last declared commit step that is not a
+ * setting stayed `not_sent`: the confirmation came after an earlier step, so it is that step's
+ * done marker, never the write's. A write is done only by that step's own confirmation, so such
+ * a run's write may still be unfinished, though its runner's journal reads `verified`. A setting
+ * declared after it never finishes the write. When the operation declares that step `optional`,
+ * any earlier step's confirmation finishes the run.
+ */
+export const confirmedBeforeLastStep = (
+  marks: readonly CommitMark[] | undefined,
+  optional: readonly string[] = [],
+) => {
+  const last = marks?.findLast((mark) => mark.setting !== true);
+  return (
+    last?.state === "not_sent" &&
+    !optional.includes(last.name) &&
+    marks?.some((mark) => mark.state === "confirmed") === true
+  );
+};
 
 /**
  * Whether the runner's evidence verifies the run. A write published with a declared confirmation
@@ -238,6 +284,39 @@ const outputBranches = (branches: readonly unknown[], depth: number): readonly u
     return nested === undefined ? [branch] : outputBranches(nested, depth + 1);
   });
 
+/** Where a branch's refusal is read: its unions and `allOf`, and its `status` and `reason`. */
+const refusalBranchPath: SchemaPath = (key) =>
+  key === "properties"
+    ? refusalPropertiesPath
+    : key === "anyOf" || key === "oneOf" || key === "allOf"
+      ? refusalBranchPath
+      : undefined;
+const refusalPropertiesPath: SchemaPath = (key) =>
+  key === "status" || key === "reason" ? listedValuesPath : undefined;
+const listedValuesPath: SchemaPath = (key) =>
+  key === "anyOf" || key === "oneOf" ? listedValuesPath : undefined;
+
+/**
+ * The output schema with its local references resolved where refusals are read; undefined when
+ * one there recurses or does not resolve. A schema that inlines whole is read as it always was.
+ * Otherwise only the root, its union and `allOf` branches, and each one's `status` and `reason`
+ * are inlined, so a reference anywhere else, such as a free-form JSON type that refers to itself,
+ * or references that grow past inlining's limit, never hide a refusal.
+ */
+const refusalSchema = (outputSchema: Readonly<Record<string, unknown>>) => {
+  try {
+    return inlineLocalRefs({ ...outputSchema });
+  } catch (error) {
+    if (!(error instanceof UnresolvedSchemaReference)) throw error;
+  }
+  try {
+    return inlineLocalRefsAlong({ ...outputSchema }, refusalBranchPath);
+  } catch (error) {
+    if (error instanceof UnresolvedSchemaReference) return undefined;
+    throw error;
+  }
+};
+
 /**
  * The refusal reasons a tool's output JSON Schema declares, as it publishes it. A write declares
  * a refusal as a branch of its output, the root schema or one of the root's `anyOf` or `oneOf`
@@ -257,16 +336,15 @@ const outputBranches = (branches: readonly unknown[], depth: number): readonly u
  * status, such as one whose `status` is free text, since a matching output would not show which
  * branch it is. A `status` that lists other strings, or is a string whose `pattern` does not
  * match `refused`, cannot.
+ *
+ * Only the branches and their `status` and `reason` need their references to resolve: a
+ * reference in any other property, such as a free-form JSON type that refers to itself, is never
+ * read. Empty when one of those recurses or does not resolve.
  */
 export const declaredRefusalReasons = (outputSchema: unknown): ReadonlySet<string> => {
   if (!isJsonRecord(outputSchema)) return new Set();
-  let root: Record<string, unknown>;
-  try {
-    root = inlineLocalRefs({ ...outputSchema });
-  } catch (error) {
-    if (error instanceof UnresolvedSchemaReference) return new Set();
-    throw error;
-  }
+  const root = refusalSchema(outputSchema);
+  if (root === undefined) return new Set();
   const union = root["anyOf"] ?? root["oneOf"];
   const branches = Array.isArray(union) ? outputBranches(union, 0) : [root];
   const refusals = branches.map(refusalBranchReasons);
@@ -294,16 +372,13 @@ const listsRefusedStatus = (schema: unknown, depth: number): boolean => {
  * Whether a write's output schema has a refusal the host cannot read: some branch lists
  * `refused` as its `status`, so the write means to return refusals, and `declaredRefusalReasons`
  * finds none. A run that returns one is not a declared refusal, so it ends as an unknown outcome,
- * like any other unconfirmed write. A schema whose references do not resolve has none.
+ * like any other unconfirmed write. A schema whose references on its branches or their `status`
+ * and `reason` do not resolve has none; a reference anywhere else is never read.
  */
 export const unreadableRefusal = (outputSchema: unknown): boolean => {
   if (!isJsonRecord(outputSchema) || declaredRefusalReasons(outputSchema).size > 0) return false;
-  try {
-    return listsRefusedStatus(inlineLocalRefs({ ...outputSchema }), 0);
-  } catch (error) {
-    if (error instanceof UnresolvedSchemaReference) return false;
-    throw error;
-  }
+  const root = refusalSchema(outputSchema);
+  return root !== undefined && listsRefusedStatus(root, 0);
 };
 
 /** A refusal a write returned as its output: the reason code its output schema declares. */
@@ -331,9 +406,10 @@ export const declaredRefusalOf = (
  * The refusal a write that returned a validated output made before committing, or undefined
  * when it must be classified as any other returned write. Only a declared refusal counts, and
  * only when the runner proves nothing was committed: the write declared its commit steps and
- * entered none (`not_entered`), and recorded no confirmation (`runnerEffect` is not `verified`).
- * A refusal returned after a commit step was entered, by a write that declares no commit steps,
- * or with a missing or unreadable report may have changed the website, so it stays unconfirmed.
+ * entered none (`not_entered`), or only setting steps (`settingsOnly`, from `settingsOnlyWrite`),
+ * and recorded no confirmation (`runnerEffect` is not `verified`). A refusal returned after any
+ * other commit step was entered, by a write that declares no commit steps, or with a missing or
+ * unreadable report may have changed the website, so it stays unconfirmed.
  *
  * Two cautions for a host that passes `commits`:
  * - The evidence must cover every channel the run could send the write through. A request a host
@@ -348,8 +424,10 @@ export const returnedRefusal = (returned: {
   readonly output: unknown;
   readonly commits: CommitEvidence;
   readonly runnerEffect: string;
+  readonly settingsOnly?: boolean;
 }): DeclaredRefusal | undefined =>
-  returned.commits === "not_entered" && returned.runnerEffect !== "verified"
+  (returned.commits === "not_entered" || returned.settingsOnly === true) &&
+  returned.runnerEffect !== "verified"
     ? declaredRefusalOf(returned.outputSchema, returned.output)
     : undefined;
 
@@ -392,8 +470,10 @@ export interface RunEvidence {
   readonly refusal_reason?: string | undefined;
   /** The input a refusal named, when the tool named it. */
   readonly refusal_field?: string | undefined;
+  /** The setting steps a refused write entered, all it entered (`settingsOnlyWrite`). */
+  readonly settings_changed?: readonly string[] | undefined;
   /** Every choice the page offers for the refused input, when the tool read them. */
-  readonly refusal_available?: readonly string[] | undefined;
+  readonly refusal_available?: readonly RefusalValue[] | undefined;
   /** The refusal's kind as a short token, such as a refused cursor's `expired`. */
   readonly refusal_kind?: string | undefined;
   /** The login field the website rejected. */
@@ -427,6 +507,7 @@ export const runOutcomeCodes = [
   "credentials_rejected",
   "input_rejected",
   "input_not_applied",
+  "handoff_state_changed",
   "login_identity_conflict",
   "website_sign_in_unavailable",
   "worker_lost",
@@ -442,6 +523,7 @@ export const runOutcomeRetry: { readonly [Code in RunOutcomeCode]: RunRetryClass
   credentials_rejected: "fix_input",
   input_rejected: "fix_input",
   input_not_applied: "same_key",
+  handoff_state_changed: "new_key",
   login_identity_conflict: "fix_input",
   website_sign_in_unavailable: "same_key",
   worker_lost: "same_key",
@@ -516,6 +598,12 @@ const unappliedRetryable = (view: RunEvidence) =>
   !unsettledEffect(view) &&
   (view.tool_effect === "read" || view.effect === "not_started" || view.effect === "rejected");
 
+/** The setting steps a run changed, all it changed, as its failure's details name them. */
+const settingsChanged = (view: RunEvidence) =>
+  view.settings_changed === undefined || view.settings_changed.length === 0
+    ? {}
+    : { settings_changed: view.settings_changed };
+
 /** Why a settled run failed. */
 export const runError = (view: RunEvidence): RunFailure => {
   switch (view.failure_reason) {
@@ -535,6 +623,7 @@ export const runError = (view: RunEvidence): RunFailure => {
           ? {}
           : { available: view.refusal_available }),
         ...(view.refusal_kind === undefined ? {} : { kind: view.refusal_kind }),
+        ...settingsChanged(view),
       });
     case "input_not_applied":
     // A record an earlier release kept under the location-only reason.
@@ -559,6 +648,9 @@ export const runError = (view: RunEvidence): RunFailure => {
             }),
       });
     }
+    // The page changed while a person held the browser; a write may have been submitted then.
+    case "handoff_state_changed":
+      return failure("handoff_state_changed", { possible_commit: possibleCommit(view) });
     case "login_identity_conflict":
       return failure("login_identity_conflict", {});
     case "login_check_unavailable":
@@ -569,7 +661,10 @@ export const runError = (view: RunEvidence): RunFailure => {
       break;
   }
   if (unsettledEffect(view) && !confirmedWrite(view)) return failure("outcome_unknown");
-  return failure(view.output === "invalid" ? "invalid_output" : "execution_failed");
+  return failure(
+    view.output === "invalid" ? "invalid_output" : "execution_failed",
+    settingsChanged(view),
+  );
 };
 
 /** What a write did to the website; null for a read or a tool whose effect is unknown. */

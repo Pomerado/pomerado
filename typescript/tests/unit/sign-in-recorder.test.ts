@@ -8,6 +8,7 @@ import type {
   AutofillStepReport,
 } from "../../src/destinations/autofill-step.js";
 import type { SignedOutSnapshot } from "../../src/destinations/signed-in-marker.js";
+import type { ObservedState } from "../../src/destinations/sign-in-states.js";
 import { MintFailure, type SignInStep } from "../../src/mint/contracts.js";
 import { makeSignInRecorder } from "../../src/mint/sign-in-recorder.js";
 import type { WebsiteCredentials } from "../../src/runtime/authentication.js";
@@ -70,6 +71,10 @@ interface Options {
   readonly lateMarker?: number;
   /** The one-character code boxes the screen shows, by the code fields' order. */
   readonly codeBoxes?: number;
+  /** The `id` and `name` of the element each selector finds; none by default. */
+  readonly named?: Readonly<Record<string, { readonly id: string; readonly name: string }>>;
+  /** Whether the host reads the page as a sign-in state; it does by default. */
+  readonly observes?: boolean;
 }
 
 /** A recorder over a synthetic site, with what it asked, filled, reviewed and checked. */
@@ -90,8 +95,27 @@ const harness = (options: Options = {}) => {
   let hidden = options.lateMarker ?? 0;
   /** The selectors the page shows now; a test takes one away as the site's message goes. */
   const shown = new Set(options.visible ?? []);
+  /** The screen inspected last, whose fields the page shows as empty boxes. */
+  let onPage: AutofillStep | undefined;
+  /** The page as a sign-in state: one empty box per field of the screen inspected last. */
+  const observe = () =>
+    Effect.sync((): ObservedState => {
+      const boxes = (onPage?.fields ?? []).map((field) => ({
+        frame: origin,
+        kind:
+          field.slot === "password" || field.slot === "code"
+            ? field.slot
+            : ("identifier" as const),
+      }));
+      return {
+        fingerprint: { top: origin, boxes, submit: boxes.length > 0, message: "~ in" },
+        boxes: boxes.map((box) => ({ ...box, empty: true, submit: true })),
+        texts: [],
+      };
+    });
   const inspect = (step: AutofillStep) =>
     Effect.sync((): AutofillInspection => {
+      onPage = step;
       let box = 0;
       return {
         url: options.liveUrl ?? `${origin}/login`,
@@ -103,6 +127,7 @@ const harness = (options: Options = {}) => {
           origin,
           fields: step.fields.map((field) => ({
             ...described,
+            ...options.named?.[field.selector],
             slot: field.slot,
             ...(field.slot === "private_answer" && questions.length > 0
               ? { questionText: questions.shift() ?? "" }
@@ -150,6 +175,7 @@ const harness = (options: Options = {}) => {
     authenticationOrigins: [],
     open: () => Effect.void,
     markerVisible: (selector: string) => Effect.succeed(shown.has(selector)),
+    ...(options.observes === false ? {} : { observe }),
   };
   const ask: InputAsker = (request) =>
     Effect.sync(() => {
@@ -243,21 +269,37 @@ it("records a value-free recipe once a clicked submit sent the login, entered fr
       return recorder.published();
     }),
   );
+  const step = {
+    page: `${origin}/login`,
+    fields: [
+      { selector: "#user", accepts: ["username"] },
+      { selector: "#password", slot: "password" },
+    ],
+    submit: "#sign-in",
+    submittedBy: "host",
+  };
+  // Its screens: the login page as read before its fill, with the step taken there, and the check.
   expect(published).toEqual({
-    recipe: {
-      version: 1,
-      steps: [
-        {
-          page: `${origin}/login`,
-          fields: [
-            { selector: "#user", accepts: ["username"] },
-            { selector: "#password", slot: "password" },
-          ],
-          submit: "#sign-in",
-          submittedBy: "host",
-        },
+    recipe: { version: 1, steps: [step], signedIn: { selector: "#account-menu" } },
+    states: {
+      states: [
+        expect.objectContaining({
+          kind: "state",
+          source: "recorded",
+          step,
+          fingerprint: {
+            top: origin,
+            boxes: [
+              { frame: origin, kind: "identifier" },
+              { frame: origin, kind: "password" },
+            ],
+            submit: true,
+            message: "~ in",
+          },
+        }),
       ],
-      signedIn: { selector: "#account-menu" },
+      transitions: [expect.objectContaining({ kind: "transition" })],
+      signedIn: [expect.objectContaining({ kind: "signed_in", selector: "#account-menu" })],
     },
     entryUrl: `${origin}/login?next=%2Faccount`,
   });
@@ -266,6 +308,19 @@ it("records a value-free recipe once a clicked submit sent the login, entered fr
   // One login question for the build, asked once the screen was reviewed.
   expect(host.logins).toEqual(["missing_credentials"]);
   expect(host.reviewed).toHaveLength(1);
+});
+
+it("publishes a verified sign-in as unreadable, with no screens, on a host that reads no page as a state", async () => {
+  const host = harness({ observes: false });
+  const published = await host.run((recorder) =>
+    Effect.gen(function* () {
+      yield* recorder.step(identifierAndPassword, `${origin}/login`, Effect.void);
+      yield* recorder.step(signedIn, undefined, Effect.void);
+      return recorder.published();
+    }),
+  );
+  expect(published).toMatchObject({ unreadable: true, entryUrl: `${origin}/login` });
+  expect(published).not.toHaveProperty("states");
 });
 
 it("enters from the first screen's live address, without its fragment, when no login URL was given", async () => {
@@ -384,6 +439,34 @@ it("counts a screen as sent once the minter goes on after the host's click faile
   expect(published?.recipe.steps[0]).toMatchObject({ submittedBy: "minter" });
 });
 
+// A code screen that sent itself on its last digit and took its submit away in place, so the host
+// clicked nothing: once the minter goes on, it is recorded as sent by the page, with no submit.
+it("records a code screen that closed in place with no submit once the minter goes on", async () => {
+  const host = harness({
+    held: account,
+    answers: { code: ["482913"] },
+    report: (step) => ({
+      outcome: "filled",
+      fields: step.fields.map((field) => ({ slot: field.slot, status: "filled" as const })),
+      ...(step.fields.some((field) => field.slot === "code")
+        ? { submit: "refused" as const, closedInPlace: true as const }
+        : { submit: "clicked" as const }),
+      url: `${origin}/login`,
+    }),
+  });
+  const code: SignInStep = { fields: [{ selector: "#code", slot: "code" }], submit: "#verify" };
+  const published = await host.run((recorder) =>
+    Effect.gen(function* () {
+      yield* recorder.step(identifierOnly, undefined, Effect.void);
+      yield* recorder.step(code, undefined, Effect.void);
+      yield* recorder.step(passwordOnly, undefined, Effect.void);
+      expect((yield* recorder.step(signedIn, undefined, Effect.void)).verified).toBe(true);
+      return recorder.published();
+    }),
+  );
+  expect(published?.recipe.steps[1]).toEqual({ page: `${origin}/login`, fields: code.fields });
+});
+
 // A refused step shows the minter went on from the screen before, as a method chooser shows
 // only once the login screen was sent, so that screen's password counts as sent before the
 // refusal. A corrected login then never fills the same password a third time.
@@ -449,7 +532,12 @@ it("confirms an approval after a sent identifier, records it as version 2, and v
   const published = await host.run((recorder) =>
     Effect.gen(function* () {
       const early = yield* recorder.step({ approval: "device" }, undefined, Effect.void);
-      expect(early.result).toMatchObject({ approved: false, failed: "identifier_not_submitted" });
+      expect(early.result).toMatchObject({
+        approved: false,
+        failed: "identifier_not_submitted",
+        nextStep:
+          "Send the identifier screen first, then request signInStep approval for the site's email link or device.",
+      });
       yield* recorder.step(identifierOnly, undefined, Effect.void);
       const approved = yield* recorder.step({ approval: "device" }, undefined, Effect.void);
       expect(approved).toMatchObject({ approved: true, result: { approved: true } });
@@ -462,6 +550,7 @@ it("confirms an approval after a sent identifier, records it as version 2, and v
       id: "approved",
       type: "confirm",
       prompt: "Approve the site's sign-in request on your device, then confirm here.",
+      signIn: { purpose: "approve_on_another_device" },
     },
   ]);
   expect(published?.recipe).toMatchObject({
@@ -540,7 +629,7 @@ it("refuses an indicator, a selector or a page that names the account, typing no
 
 /** What the minter reads when a recorded selector names the account. */
 const selectorsNotice =
-  'A screen\'s selectors and submit publish with the tool, so they never name this account\'s username, email, phone or account number (such as a "Continue as …" button or a data attribute holding it). Name each control by its role, label or a stable attribute, and send the step again.';
+  'A screen\'s selectors and submit are kept with the sign-in\'s screens, so they never name this account\'s username, email, phone or account number (such as a "Continue as …" button or a data attribute holding it). Name each control by its role, label or a stable attribute, and send the step again.';
 
 it("refuses a recorded selector holding [private], the mask the minter sees for every value it was given, typing nothing", async () => {
   const host = harness({ held: account });
@@ -619,7 +708,7 @@ it("refuses a signed-in check holding [private] before it reads the page", async
     signedIn: false,
     failed: "indicator_holds_identity",
     nextStep:
-      "The signed-in check names this account's own identity, which publishes with the tool and fails for every other login. Name a marker every signed-in account shows, such as a sign-out control or the account menu, never the account's name, email or number, then inspect read-only and correct the sign-in steps from the page's evidence.",
+      "The signed-in check names this account's own identity, which is kept with the sign-in's screens and fails for every other login. Name a marker every signed-in account shows, such as a sign-out control or the account menu, never the account's name, email or number, then inspect read-only and correct the sign-in steps from the page's evidence.",
   });
   expect(host.confirmed).toEqual([]);
 });
@@ -652,7 +741,7 @@ it("refuses a password screen before any identifier screen while the build holds
   expect(host.filled).toEqual([]);
 });
 
-it("records a screen that asks for the password again with a code as a version 5 refill, and a refill without a code as none", async () => {
+it("records a screen that asks for the password again with a code, or right after the screen that took it, as a version 5 refill, unless the site's error shows", async () => {
   const host = harness({ held: account, answers: { code: ["482913"] } });
   const published = await host.run((recorder) =>
     Effect.gen(function* () {
@@ -696,8 +785,22 @@ it("records a screen that asks for the password again with a code as a version 5
       return recorder.published();
     }),
   );
-  expect(again?.recipe.version).toBe(1);
-  expect(again?.recipe.steps[1]).not.toHaveProperty("refills");
+  expect(again?.recipe.version).toBe(5);
+  expect(again?.recipe.steps[1]).toMatchObject({ refills: ["password"] });
+
+  // The login screen's recorded error showed right after its submit, and went before the next
+  // screen: the site refused the password.
+  const refused = harness({ held: account, toast: "#wrong-password" });
+  const unmarked = await refused.run((recorder) =>
+    Effect.gen(function* () {
+      yield* recorder.step(markedLogin, undefined, Effect.void);
+      refused.shown.clear();
+      yield* recorder.step(passwordOnly, undefined, Effect.void);
+      yield* recorder.step(signedIn, undefined, Effect.void);
+      return recorder.published();
+    }),
+  );
+  expect(unmarked?.recipe.steps[1]).not.toHaveProperty("refills");
 });
 
 it("records no refill on a screen that asks for the password again after a code already went out", async () => {
@@ -727,6 +830,57 @@ it("records no refill on a screen that asks for the password again after a code 
   );
   expect(published?.recipe.version).toBe(1);
   expect(published?.recipe.steps.some((step) => "refills" in step)).toBe(false);
+});
+
+it("records a second code screen whose code box is another as a code refill, and the same code box sent again as none", async () => {
+  const codeScreen = (selector: string): SignInStep => ({
+    fields: [{ selector, slot: "code" }],
+  });
+  // Code boxes that send themselves: the page moves on once the last digit is typed.
+  const selfSending = (step: AutofillStep): AutofillStepReport => ({
+    outcome: "filled",
+    fields: step.fields.map((field) => ({ slot: field.slot, status: "filled" as const })),
+    submit: step.submit === undefined ? "page" : "clicked",
+    url: `${origin}/next`,
+  });
+  const record = async (second: string, named?: Options["named"]) => {
+    const host = harness({
+      held: account,
+      answers: { code: ["111111", "222222"] },
+      report: selfSending,
+      ...(named === undefined ? {} : { named }),
+    });
+    return host.run((recorder) =>
+      Effect.gen(function* () {
+        yield* recorder.step(identifierAndPassword, undefined, Effect.void);
+        yield* recorder.step(codeScreen("#text-code"), undefined, Effect.void);
+        yield* recorder.step(codeScreen(second), undefined, Effect.void);
+        expect((yield* recorder.step(signedIn, undefined, Effect.void)).verified).toBe(true);
+        return recorder.published();
+      }),
+    );
+  };
+  const published = await record("#email-code");
+  expect(published?.recipe).toMatchObject({
+    version: 5,
+    steps: [
+      { fields: [{ selector: "#user" }, { selector: "#password" }] },
+      { fields: [{ selector: "#text-code", slot: "code" }] },
+      { fields: [{ selector: "#email-code", slot: "code" }], refills: ["code"] },
+    ],
+  });
+  expect(published?.recipe.steps[1]).not.toHaveProperty("refills");
+
+  const again = await record("#text-code");
+  expect(again?.recipe.steps.some((step) => "refills" in step)).toBe(false);
+
+  // The same box found under another selector is the same box, by its id and name.
+  const box = { id: "text-code", name: "code" };
+  const aliased = await record("input[name=code]", {
+    "#text-code": box,
+    "input[name=code]": box,
+  });
+  expect(aliased?.recipe.steps.some((step) => "refills" in step)).toBe(false);
 });
 
 it("fills a password twice at most in one sign-in, and a ZIP once", async () => {
@@ -789,6 +943,39 @@ it("takes a rejected password only once its recorded marker shows, and corrects 
       expect.objectContaining({ code: "CredentialsRejected", rejectedCredential: "password" }),
     ),
   );
+});
+
+// A username typed as a guess into an email-or-phone field is not the login's identifier there, so
+// the site's refusal of it asks for an email address or phone number, never a corrected login.
+it("asks for an email or phone, never a corrected login, once the site refuses a username guessed into an email-or-phone field", async () => {
+  const held = { username: "4155550142", password: "synthetic-password" };
+  const host = harness({
+    held,
+    visible: ["#no-account"],
+    answers: { email_or_phone: ["ada@example.test"] },
+  });
+  const emailOrPhoneLogin: SignInStep = {
+    fields: [
+      { selector: "#user", accepts: ["email", "phone"] },
+      { selector: "#password", slot: "password" },
+    ],
+    submit: "#sign-in",
+    rejectedMarkers: [{ slot: "email", selector: "#no-account" }],
+  };
+  const refusal = await host.run((recorder) =>
+    Effect.gen(function* () {
+      yield* recorder.step(emailOrPhoneLogin, undefined, Effect.void);
+      const refused = yield* recorder.step({ rejected: { slot: "email" } }, undefined, Effect.void);
+      yield* recorder.step(emailOrPhoneLogin, undefined, Effect.void);
+      return refused;
+    }),
+  );
+  expect(refusal.result).toMatchObject({ rejected: "email" });
+  expect(host.logins).toEqual([]);
+  expect(host.asked.flatMap((request) => request.questions.map(({ id }) => id))).toEqual([
+    "email_or_phone",
+  ]);
+  expect(host.filled.map(({ values }) => values[0])).toEqual([held.username, "ada@example.test"]);
 });
 
 it("takes no verdict on a reported rejection no recorded marker shows, and asks nobody", async () => {

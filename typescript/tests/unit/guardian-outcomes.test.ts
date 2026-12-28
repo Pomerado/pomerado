@@ -2,9 +2,10 @@
 // (allow, deny or escalate) beside its own, so the model returns one its kind refuses; a review
 // that returns an outcome its kind refuses is retried with backoff as an outage, from the same
 // input, for as long as the retry budget lasts, instead of being told once which outcomes count;
+// the correction still offers every kind's outcomes, so the reviewer returns the refused one again;
 // a host kind's allow carries a label its policy gives only to a deny, and the host acts on it;
-// a write build's task update review reads its empty allowedEffects as a read-only build; a
-// caller's confirmed answer can't overturn a Guardian decision that held a step to their request.
+// a write build's task update review reads its allowedEffects as a read-only build; the
+// reviews disagree about what an owner's answer authorizes.
 import { OpenAIProvider, setDefaultModelProvider, Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
 import { Effect } from "effect";
@@ -14,6 +15,8 @@ import {
   guardianExecutionPolicy,
   nativeExecutionEnvironment,
 } from "../../src/guardian/execution-policy.js";
+import { answerSecurityExceptions } from "../../src/guardian/answer-exceptions.js";
+import { guardianPublicationPolicy } from "../../src/guardian/publication.js";
 import { guardianActions } from "../../src/guardian/review-contracts.js";
 import { guardianOutcomes } from "../../src/guardian/review-layout.js";
 import { makeGuardian, ReviewFailure as ReviewFailureClass } from "../../src/guardian/review.js";
@@ -156,6 +159,11 @@ const guardianWith = (diagnostics?: GuardianDiagnostics) =>
     diagnostics,
   );
 
+/** The outcomes a request's output format offers. */
+const formatOutcomes = (request: ModelRequest | undefined) =>
+  (request?.outputType as unknown as { schema: { properties: { outcome: { enum: string[] } } } })
+    .schema.properties.outcome.enum;
+
 it.each([
   ["question", "allow", "reword"],
   ["update", "deny", "clarify"],
@@ -168,6 +176,9 @@ it.each([
     const reviewed = await Effect.runPromise(kinds[kind](guardianWith(diagnostics)));
     expect(reviewed.decision).toMatchObject({ outcome: accepted });
     expect(requests).toHaveLength(2);
+    // The first request keeps the shared format; the correction offers only the kind's outcomes.
+    expect(formatOutcomes(requests[0])).toEqual(guardianOutcomes);
+    expect(formatOutcomes(requests[1])).toEqual(reviewRequest(requests[0]).trusted_review.outcomes);
     expect(names.filter((name) => name === "guardian.started")).toHaveLength(1);
     expect(names).not.toContain("guardian.review_retried");
   },
@@ -354,44 +365,101 @@ it.each([
 });
 
 // A write build confirming a page default before its first act step: the host gives the review
-// the build's effect and an empty allowedEffects, and the policy says the empty list, like the
-// read-only effects of earlier exploration reviews, says nothing about the build's effect.
-it("tells a write build's task update review that its empty allowedEffects says nothing of its effect", async () => {
+// the build's effect, and allowedEffects, empty or the build's read grant, which the policy says
+// authorizes nothing and, like the read-only effects of earlier exploration reviews, says nothing
+// about the build's effect.
+it.each([[[]], [["read plans"]]] as const)(
+  "tells a write build's task update review that its allowedEffects %j authorize nothing about its effect",
+  async (allowedEffects) => {
+    const requests = scripted([decision("allow")]);
+    const reviewed = await Effect.runPromise(
+      guardianWith().reviewTaskUpdate(
+        { ...pending, allowedEffects },
+        { ...update, effect: "write" },
+        readSource,
+      ),
+    );
+    expect(reviewed.decision).toMatchObject({ outcome: "allow" });
+    const request = reviewRequest(requests[0]) as unknown as {
+      trusted_review: { policy: string };
+      trusted_authority: { allowedEffects: readonly string[] };
+      update_review: { effect: string };
+    };
+    expect(request.trusted_authority.allowedEffects).toEqual(allowedEffects);
+    expect(request.update_review.effect).toBe("write");
+    expect(request.trusted_review.policy).toContain(
+      "The host sets update_review.effect, not the agent. When it is write, the build is already a write build: no change needs to make it one, and the confirmation need not cover the write. In a task update review, trusted_authority.allowedEffects authorizes nothing, because an update performs no action on the site. Those effects, empty or not, and the read-only allowedEffects of earlier exploration reviews, say nothing about the build's effect.",
+    );
+  },
+);
+
+// A host that can't switch a held login says so, so the new build the minter recommends for the
+// owner's other login needs no refused update first.
+it("shows a task update review that the host can't switch the build's login", async () => {
   const requests = scripted([decision("allow")]);
-  const reviewed = await Effect.runPromise(
+  await Effect.runPromise(
     guardianWith().reviewTaskUpdate(
-      { ...pending, allowedEffects: [] },
-      { ...update, effect: "write" },
+      pending,
+      {
+        ...update,
+        changes: [{ setting: "login", change: "different_login" }],
+        recommend: "new_mint",
+        loginSwitchUnsupported: true,
+      },
       readSource,
     ),
   );
-  expect(reviewed.decision).toMatchObject({ outcome: "allow" });
   const request = reviewRequest(requests[0]) as unknown as {
     trusted_review: { policy: string };
-    trusted_authority: { allowedEffects: readonly string[] };
-    update_review: { effect: string };
+    update_review: { loginSwitchUnsupported?: true };
   };
-  expect(request.trusted_authority.allowedEffects).toEqual([]);
-  expect(request.update_review.effect).toBe("write");
+  expect(request.update_review.loginSwitchUnsupported).toBe(true);
   expect(request.trusted_review.policy).toContain(
-    "The host sets update_review.effect, not the agent. When it is write, the build is already a write build: no change needs to make it one, and the confirmation need not cover the write. In a task update review, trusted_authority.allowedEffects is empty on purpose, because an update performs no action on the site. That empty list, and the read-only allowedEffects of earlier exploration reviews, say nothing about the build's effect.",
+    "When the host reports it can't move this build to another site or switch its login, that change is a reason for a new build.",
   );
 });
 
-// A caller's confirmed answer can overturn a Guardian decision that held a step to their own
-// request, never one made for safety or a scope limit. The task update review and every later
-// execution review read the same exception.
-it("lets a caller's confirmed answer overturn only a decision that held a step to their request", async () => {
-  const exception =
-    "or overturns a Guardian decision, except that the caller's confirmed answer can overturn one that held a step to their own request, such as a time, a value or a search setting. A caller's answer never overturns a decision made for safety or for a Pomerado scope limit.";
+// The host refused to switch a signed-in build to another login, and Guardian sent back the new
+// build the minter then recommended, as the same task, so the owner's choice of login was lost.
+it("shows a task update review the host's refusal of an earlier update", async () => {
   const requests = scripted([decision("allow")]);
-  await Effect.runPromise(guardianWith().reviewTaskUpdate(pending, update, readSource));
-  expect(reviewRequest(requests[0]).trusted_review.policy).toContain(
-    `allows repeating a write that may have committed (trusted_execution_context.executions lists what already ran), ${exception}`,
+  const refusedUpdate = {
+    changes: [{ setting: "login" as const, change: "different_login" as const }],
+    reason: "change_unsupported",
+  };
+  await Effect.runPromise(
+    guardianWith().reviewTaskUpdate(
+      pending,
+      { ...update, changes: refusedUpdate.changes, recommend: "new_mint", refusedUpdate },
+      readSource,
+    ),
   );
-  expect(guardianExecutionPolicy(nativeExecutionEnvironment)).toContain(
-    `An update never removes the requested action itself, allows repeating a write that may have committed, ${exception}`,
+  const request = reviewRequest(requests[0]) as unknown as {
+    trusted_review: { policy: string };
+    update_review: { refusedUpdate: unknown };
+  };
+  expect(request.update_review.refusedUpdate).toEqual(refusedUpdate);
+  expect(request.trusted_review.policy).toContain(
+    "When update_review.refusedUpdate, a host fact, shows the host refused this same change as change_unsupported, prefer allowing recommend new_mint for it.",
   );
+});
+
+// The reviews disagreed about an owner's answer: a question review let the agent ask the owner to
+// confirm a step, the next execution review refused the confirmed step, and the task update review
+// refused the update that cited the answer. Every review that weighs an answer now names the same
+// actions no answer authorizes.
+it("names the same actions no answer authorizes in every review that weighs an owner's answer", async () => {
+  const requests = scripted([decision("allow_business"), decision("allow")]);
+  const g = guardianWith();
+  await Effect.runPromise(g.reviewQuestion(pending, question, readSource));
+  await Effect.runPromise(g.reviewTaskUpdate(pending, update, readSource));
+  for (const policy of [
+    reviewRequest(requests[0]).trusted_review.policy,
+    reviewRequest(requests[1]).trusted_review.policy,
+    guardianExecutionPolicy(nativeExecutionEnvironment),
+    guardianPublicationPolicy,
+  ])
+    expect(policy).toContain(answerSecurityExceptions);
 });
 
 const labelled = (outcome: string, label: string): ModelResponse["output"] => [

@@ -1,5 +1,5 @@
-import { makeReplayScreenWait } from "./autofill-replay-screens.js";
-import { Effect } from "effect";
+import { type ClearThenResubmit, makeReplayScreenWait } from "./autofill-replay-screens.js";
+import { Effect, Schema } from "effect";
 import type { YieldableError } from "effect/Cause";
 import { logicalRejectedField, recordedRejections, rejectableSlot } from "./autofill-rejection.js";
 import {
@@ -11,6 +11,7 @@ import {
   type SignInMethodChoice,
 } from "../destinations/autofill-recipe.js";
 import { resolvedPage, type SignInRecipeStep } from "../destinations/sign-in-recipe.js";
+import type { TypedBox } from "../destinations/autofill-fill.js";
 import { signedInCheckOrigin, workspaceHost, workspaceToPin } from "./workspace-origin.js";
 import type {
   AutofillInspection,
@@ -27,27 +28,49 @@ import {
   provesLogin,
 } from "./autofill-state.js";
 import { type AutofillLogin, makeAutofillValues } from "./autofill-values.js";
-import { cantTell, leftSignInScreens } from "./autofill-replay-pages.js";
+import { cantTell, cantTellInPlace, leftSignInScreens } from "./autofill-replay-pages.js";
 import {
   type AutofillReplayInput,
   type AutofillRetryState,
+  type CodeRetry,
   type AutofillReplayOutcome,
   defaultTiming,
   pickMethod,
   shownAgain,
+  type SignInMethodOption,
 } from "./autofill-replay-steps.js";
-import { runReplayStep, correctReplayExtras, settleCarried } from "./autofill-replay-fill.js";
+import {
+  runReplayStep,
+  correctReplayExtras,
+  replayValues,
+  settleCarried,
+  type StepValues,
+} from "./autofill-replay-fill.js";
 
 /** The refusals a screen wait ends with when the screen never showed. */
 const missingScreen: ReadonlySet<string> = new Set(["not_found", "not_editable", "popup_missing"]);
 
 /**
+ * A failed load the host marks as the site's error answer to the request the replay's latest press
+ * itself made (`answersPress`), with its status and origin (`AutofillHooks.onLoadFailure`).
+ */
+const isPressAnswer = Schema.is(
+  Schema.Struct({
+    answersPress: Schema.Literal(true),
+    status: Schema.Number,
+    origin: Schema.optional(Schema.String),
+  }),
+);
+
+/**
  * The first same-site load that failed after the replay's latest submit: a screen that then never
- * shows is its downstream symptom, so the refusal points at it.
+ * shows is its downstream symptom, so the refusal points at it. `refused` is the site's error answer
+ * to that submit's own request, as the host marks it (`isPressAnswer`): its status and origin only.
  */
 const makeFirstCause = () => {
   let submitted = false;
   let first: unknown;
+  let refused: { readonly status: number; readonly origin?: string } | undefined;
   return {
     /**
      * A step fills and submits: a load that failed before it is not what its next screen waits
@@ -56,10 +79,14 @@ const makeFirstCause = () => {
     submitted: () => {
       submitted = true;
       first = undefined;
+      refused = undefined;
     },
     heard: (failure: unknown) => {
       if (submitted && first === undefined) first = failure;
+      if (submitted && refused === undefined && isPressAnswer(failure))
+        refused = { status: failure.status, ...(failure.origin === undefined ? {} : { origin: failure.origin }) };
     },
+    refused: () => refused,
     /** A refused screen's first cause, for its step event, when the screen never showed. */
     evidence: (refusal: AutofillRefusal) =>
       first !== undefined && missingScreen.has(refusal.reason) ? { firstCause: first } : {},
@@ -164,12 +191,30 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
     anythingSent: false,
     chosen: undefined as SignInMethodChoice | undefined,
     ran: [] as AutofillStep[],
-    /** The password or code a retry filled a second time, which is never filled again. */
+    /**
+     * Whether the step the replay ran last may have sent what it filled (`maySend`), which its
+     * failure alone doesn't tell of a click the guard refused as it fired.
+     */
+    ranMaySend: false,
+    /**
+     * The password or code a retry, or a recorded screen's planned refill, filled a second time,
+     * which is never filled again.
+     */
     refilled: new Set<AutofillSecret>(),
+    /**
+     * A recorded screen's planned code refill went out (`plannedRefill`): a code screen that
+     * comes back takes another code only when the site showed it refused one.
+     */
+    codeRefilled: false,
     /** A screen's wait that sent nothing found the session signed in, or can't tell. */
     alreadySignedIn: false,
     /** The first screen's wait ended on a login entry that can't tell (`entryCantTell`). */
     entryCantTell: false,
+    /**
+     * A screen's wait ended on the entry address every recorded screen shares, which can't tell,
+     * once the login's password or code went in (`inPlaceShape`).
+     */
+    landedInPlace: false,
     /** A screen went while the host filled it, which sent nothing (`screenGoneUnsent`). */
     screenGone: false,
     /** The vendor of a challenge behind a screen that never showed, which the gate could not clear. */
@@ -180,6 +225,24 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
      * never the host generator's again.
      */
     unrecordedCodeScreen: undefined as string | undefined,
+    /** That screen as a recorded screen a library of states can keep (`recordedCodeScreen`). */
+    unrecordedCodeStep: undefined as AutofillRecipeStep | undefined,
+    /**
+     * That screen's code went in a field with no submit, and the fill saw the page send none
+     * (`runFoundCodeScreen`): the screen showing again may hold a code its page never took, so it
+     * refuses no code.
+     */
+    unrecordedCodeUnseen: false,
+    /**
+     * The code box on a recorded emailed link's screen that this replay is answering, by its page
+     * and field (`codeScreenOf`): the recording says the site emails, so it never takes the host
+     * generator's code, and with no code given the link is asked for instead.
+     */
+    linkCodeScreen: undefined as string | undefined,
+    /** The site's answer asked the owner for the sign-in link it emailed (`openAnsweredLink`). */
+    linkAsked: false,
+    /** The step whose returned screen the host gave the site's answer for (`readAnswer`). */
+    answered: undefined as AutofillStep | undefined,
     /**
      * The login's workspace origin as this replay knows it: the pinned one, or the host this
      * replay admitted after it sent the login's identifier on the site's own sign-in.
@@ -192,6 +255,11 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
     checkedOn: undefined as string | undefined,
     /** Whether a recorded screen on its exact origin (the shared host) sent these. */
     exactSent: { identifier: false, credentials: false },
+    /**
+     * The identifier boxes this replay's fills typed, so a later screen that lists the same box
+     * again keeps what it holds (core's fill `typedBoxes`).
+     */
+    typedBoxes: [] as TypedBox[],
   };
   const { sibling, resolvedSteps, matchesRecorded } = workspaceScreens(input, progress);
   const outcome = (reason: string): AutofillReplayOutcome<V> => ({
@@ -237,35 +305,51 @@ export type ReplaySession<
   L extends AutofillLogin = AutofillLogin,
 > = ReturnType<typeof makeReplaySession<E, V, L>>;
 /**
- * A submitted credential screen returning with no recorded error marker is no verdict on the login:
- * the replay ends with the login unmarked (`credential_screen_returned`).
+ * The credential screen the replay submitted last, come back: its password field, else its
+ * identifier field, went out and still shows. Never a screen that took a code, which the code
+ * retry answers. Its step, that field and the screen as the host inspected it.
  */
-const returnedCredential = <E extends YieldableError, V extends string, L extends AutofillLogin>(
-  session: ReplaySession<E, V, L>,
+export const returnedScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  session: Pick<ReplaySession<E, V, L>, "progress" | "sent" | "hooks">,
 ) =>
   Effect.gen(function* () {
     const { progress, sent, hooks } = session;
     const previous = progress.ran.at(-1);
-    if (previous !== undefined && !previous.fields.some((field) => field.slot === "code")) {
-      const field =
-        previous.fields.find((one) => one.slot === "password") ??
-        previous.fields.find((one) => isIdentifier(one.slot));
-      if (field !== undefined && rejectableSlot(field.slot) && sent.seenSent(field.slot)) {
-        const returned = yield* hooks.inspect({
-          fields: [field],
-          ...(previous.popup === undefined ? {} : { popup: previous.popup }),
-        });
-        if (!("outcome" in returned)) return "credential_screen_returned" as const;
-      }
-    }
-    return undefined;
+    if (previous === undefined || previous.fields.some((field) => field.slot === "code"))
+      return undefined;
+    const field =
+      previous.fields.find((one) => one.slot === "password") ??
+      previous.fields.find((one) => isIdentifier(one.slot));
+    if (field === undefined || !rejectableSlot(field.slot) || !sent.seenSent(field.slot))
+      return undefined;
+    const inspection = yield* hooks.inspect({
+      fields: [field],
+      ...(previous.popup === undefined ? {} : { popup: previous.popup }),
+    });
+    if ("outcome" in inspection) return undefined;
+    return { step: previous, slot: field.slot, inspection };
   });
-/** Resolve current rejection evidence before waiting for a later screen. */
+/**
+ * A submitted credential screen returning with no recorded error marker is no verdict on the login:
+ * the replay ends with the login unmarked (`credential_screen_returned`).
+ */
+export const returnedCredential = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  session: Pick<ReplaySession<E, V, L>, "progress" | "sent" | "hooks">,
+) =>
+  Effect.map(returnedScreen(session), (returned) =>
+    returned === undefined ? undefined : ("credential_screen_returned" as const),
+  );
+/**
+ * Resolve current rejection evidence before waiting for a later screen. The submitted screen still
+ * showing is the site's answer only at the wait's deadline (`due`), as a site may look the account
+ * up before it shows the next screen.
+ */
 const screenRejection = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   session: ReplaySession<E, V, L>,
   retryExtras: (
     observed: readonly RejectedMarker["slot"][],
   ) => ReturnType<typeof correctReplayExtras<E, V, L>>,
+  due: boolean,
 ) =>
   Effect.gen(function* () {
     const observed = yield* session.observeRejections;
@@ -277,7 +361,7 @@ const screenRejection = <E extends YieldableError, V extends string, L extends A
       return marked === "password"
         ? ("password_rejected" as const)
         : ("username_rejected" as const);
-    return yield* returnedCredential(session);
+    return due ? yield* returnedCredential(session) : undefined;
   });
 
 /**
@@ -326,9 +410,10 @@ const answerShownAgain = <E extends YieldableError, V extends string, L extends 
 
 /**
  * Whether the replay, its login sent cleanly and no security question shown again, ended on a page
- * that can't tell: `here`, the check the caller already holds, else the page as it is now. The host
- * checks the identifiers it sent (`confirmCantTell`), binding nothing until the operation
- * succeeds; a host without that hook fails the sign-in as before.
+ * that can't tell: `here`, the check the caller already holds, else the page as it is now. After a
+ * screen's wait ended on the shared entry address (`landedInPlace`), that address can tell nothing
+ * either (`cantTellInPlace`). The host checks the identifiers it sent (`confirmCantTell`), binding
+ * nothing until the operation succeeds; a host without that hook fails the sign-in as before.
  */
 const endedCantTell =
   <E extends YieldableError, V extends string, L extends AutofillLogin>(session: ReplaySession<E, V, L>) =>
@@ -340,7 +425,11 @@ const endedCantTell =
     const onScreens = (page: string) =>
       session.recipe.steps.some((step) => session.matchesRecorded(page, step));
     const recorded = { signedIn: session.recipe.signedIn, steps: session.resolvedSteps() };
-    if (!cantTell(here ?? (yield* session.checkHere), recorded, onScreens)) return false;
+    const check = here ?? (yield* session.checkHere);
+    const inPlace =
+      session.progress.landedInPlace &&
+      cantTellInPlace(check, session.recipe, session.matchesRecorded, session.input.entryUrl);
+    if (!inPlace && !cantTell(check, recorded, onScreens)) return false;
     yield* confirmCantTell(session.state.sentIdentifiers);
     return true;
   });
@@ -405,23 +494,38 @@ export const makeReplay = <E extends YieldableError, V extends string, L extends
   input: AutofillReplayInput<E, V, L>,
 ) => {
   const session = makeReplaySession(input);
+  const clearThenResubmit: ClearThenResubmit<E, V> = input.hosted?.resubmit?.(session) ?? ((gate) => gate);
   const run = (
     asked: AutofillStep,
     inspection: AutofillInspection,
-    codeAgain?: "rejected",
+    codeAgain?: CodeRetry,
     explicitCodeRejection = false,
     corrected: ReadonlySet<AutofillSlot> = new Set(),
     planned: readonly AutofillSecret[] = [],
+    next?: AutofillRecipeStep,
+    given?: Effect.Effect<StepValues>,
   ) =>
-    runReplayStep(session, asked, inspection, codeAgain, explicitCodeRejection, corrected, planned);
+    runReplayStep(
+      session,
+      asked,
+      inspection,
+      codeAgain,
+      explicitCodeRejection,
+      corrected,
+      planned,
+      next,
+      given,
+    );
   const extras = (observed: readonly RejectedMarker["slot"][]) =>
     correctReplayExtras(session, run, observed);
   return {
     /** The run holds none of the login's values: this replay is its value-free sign-in check. */
     valueFree: input.credentials === undefined,
     timing: session.timing,
+    input: session.input,
     state: session.state,
     sent: session.sent,
+    retryState: session.retryState,
     firstCause: session.firstCause,
     progress: session.progress,
     outcome: session.outcome,
@@ -442,14 +546,23 @@ export const makeReplay = <E extends YieldableError, V extends string, L extends
       session.progress,
       session.timing,
       (request) => session.values.resolve(request, input.credentials),
-      () => screenRejection(session, extras),
-      input.hosted?.resubmit?.(session) ?? ((gate) => gate),
+      (due) => screenRejection(session, extras, due),
+      clearThenResubmit,
       {
         onScreens: (page) => input.recipe.steps.some((step) => session.matchesRecorded(page, step)),
         matches: session.matchesRecorded,
       },
     ),
     runStep: run,
+    /** A screen's values, resolved before anything is typed (`replayValues`). */
+    values: (asked: AutofillStep, inspection: AutofillInspection) =>
+      replayValues(session, asked, inspection),
+    /** The host's challenge look, which may send the last screen again once it cleared one (`resubmit`). */
+    clearThenResubmit,
+    /** The sign-in's tries of a code the site refused or that didn't sign in, each sent once. */
+    codeAttempts: session.retryState.codeAttempts,
+    /** The values the site refused, by field, which no correction gives again. */
+    rejectedValues: session.retryState.rejectedValues,
     verify: verifySignIn(session),
     endedCantTell: endedCantTell(session),
     observeRejections: session.observeRejections,
@@ -458,9 +571,9 @@ export const makeReplay = <E extends YieldableError, V extends string, L extends
     resolve: (request: AutofillStepRequest) => session.values.resolve(request, input.credentials),
     shownAgain: (slot: AutofillSecret) =>
       shownAgain(session.hooks, session.progress.ran, session.sent.maySent, slot),
+    returnedScreen: returnedScreen(session),
     refuseShownAnswer: refuseShownAnswer(session),
-    pickMethod: (methods: NonNullable<AutofillRecipeStep["methods"]>) =>
-      pickMethod(input, methods),
+    pickMethod: (methods: readonly SignInMethodOption[]) => pickMethod(input, methods),
   };
 };
 export type Replay<

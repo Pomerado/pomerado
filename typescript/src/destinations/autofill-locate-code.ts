@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { opensCode } from "../browser/action-waits.js";
 import { opaqueOrigins } from "./autofill-refusal.js";
 import { clipCode, controlNamingCode } from "./control-naming-code.js";
 
@@ -112,17 +113,56 @@ const controlShapeCode = String.raw`(element) => {
   }`;
 
 /**
+ * The messages of the React toolkit's placeholder form actions, `javascript:throw new Error(...)`:
+ * the two it writes on a form or submit whose action is its own function, as its server rendering
+ * writes it, then as its client rendering does; and the one it writes in place of an action that
+ * is a script of the app's own, such as `javascript:void(0)`, so that script never runs.
+ */
+const reactFormActionMessages = [
+  "React form unexpectedly submitted.",
+  "A React form was unexpectedly submitted. If you called form.submit() manually, consider using " +
+    "form.requestSubmit() instead. If you're trying to use event.stopPropagation() in a submit " +
+    "event handler, consider also calling event.preventDefault().",
+  "React has blocked a javascript: URL as a security precaution.",
+];
+
+/**
+ * A pattern of each message as a script string in single or double quotes. Its apostrophe is
+ * escaped in single quotes, as React writes it, and may be either way in double quotes.
+ */
+const reactFormActionStrings = reactFormActionMessages
+  .flatMap((message) => {
+    const text = message.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+    return [
+      `'${text.replaceAll("'", String.raw`\\'`)}'`,
+      `"${text.replaceAll("'", String.raw`\\?'`)}"`,
+    ];
+  })
+  .join("|");
+
+/**
  * Page code: whether an address is a script that does nothing, the only script action a sign-in
  * form may have: `javascript:`, `javascript:;`, `javascript:void(0)` or `javascript:void 0`, with
  * or without a closing semicolon, read as the browser runs it (the address as parsed, its body
- * percent-decoded). The scheme may be in any case, and whitespace may stand only between the
- * body's words and signs, where script reads it as whitespace: one inside `void` could split it into
- * two statements, the second a call of the page's own function. `void` is lowercase, as script
- * reads it; `Void(0)` calls a function of the page's. Any other body runs what it says, so it is
- * judged as any action off the site; one that does not decode, too. The step call and the
- * submission guard both judge by it.
+ * percent-decoded). As a form's own action (`formAction`), the React toolkit's placeholders count
+ * too (`reactFormActionMessages`), each in single or double quotes, which only throw: on a form
+ * whose submit its own code handles, `javascript:throw new Error('React form unexpectedly
+ * submitted.')`, as its server rendering writes it, and the longer message its client rendering
+ * writes; and `javascript:throw new Error('React has blocked a javascript: URL as a security
+ * precaution.')`, which it writes in place of a form action that is a script of the app's own.
+ * A link's address never counts them. As the address of a link in a form (`formLink`), the ASP.NET
+ * Web Forms postback of a control counts too, exactly `javascript:__doPostBack('<name>','')`: one
+ * name in a plain identifier's characters, as Web Forms writes a control's name, and an empty
+ * argument, with no whitespace, other quotes or closing semicolon. It only submits the page's form,
+ * whose own action is still judged, and the submission guard judges that submission as it fires.
+ * The scheme may be in any case, and whitespace may stand only between the body's words and signs,
+ * where script reads it as whitespace: one inside `void` could split it into two statements, the
+ * second a call of the page's own function, and a line break after `throw` is no script at all.
+ * The words are in the case script reads them; `Void(0)` calls a function of the page's. Any other
+ * body runs what it says, so it is judged as any action off the site; so is any other message, and
+ * a body that does not decode. The step call and the submission guard both judge by it.
  */
-export const noOpScriptCode = String.raw`(address) => {
+export const noOpScriptCode = String.raw`(address, formAction = false, formLink = false) => {
   let url;
   try {
     url = new URL(address);
@@ -136,15 +176,21 @@ export const noOpScriptCode = String.raw`(address) => {
   } catch {
     return false;
   }
-  return /^\s*(?:void\s*\(\s*0\s*\)|void\s+0)?\s*;?\s*$/.test(body);
+  return (
+    /^\s*(?:void\s*\(\s*0\s*\)|void\s+0)?\s*;?\s*$/.test(body) ||
+    (formAction === true &&
+      /^\s*throw[^\S\n\r\u2028\u2029]+new\s+Error\s*\(\s*(?:${reactFormActionStrings})\s*\)\s*;?\s*$/.test(body)) ||
+    (formLink === true && /^__doPostBack\('[A-Za-z_$][A-Za-z0-9_$]*',''\)$/.test(body))
+  );
 }`;
 
 /**
  * Page code: what a step call reads of one control it found (`readControls`): every form action
  * and method it could submit with, its form's own action first, whether that action is a script
  * that does nothing (`scriptAction`, `noOpScriptCode`), its link destination and whether that is a
- * script that does nothing (`scriptHref`), whether it is disabled, inert or editable, whether it is
- * empty, its shape and the words that label it, never its value.
+ * script that does nothing or, in a form, a postback (`scriptHref`), the code of its first script
+ * destination other than those (`scriptCode`), whether it is disabled, inert or editable, whether
+ * it is empty, its shape and the words that label it, never its value.
  */
 const controlReadCode = `(element) => {
   const associated =
@@ -157,15 +203,16 @@ const controlReadCode = `(element) => {
   const actions = associated ? [formProperty("action")] : [];
   const methods = associated ? [formProperty("method")] : [];
   // Whether the form's own action is a script that does nothing, which sends nothing by itself.
-  const scriptAction = associated !== null && (${noOpScriptCode})(actions[0]);
+  const scriptAction = associated !== null && (${noOpScriptCode})(actions[0], true);
   // Whether the form or a control in it says GET itself: a bare form reads as GET too, but a
   // page that submits it with code sends nothing in an address.
   let explicitGet = associated ? (associated.getAttribute("method") ?? "").trim().toLowerCase() === "get" : false;
   // A link-style sign-in action may navigate instead of submitting its containing form.
   const href = element instanceof HTMLAnchorElement ? element.getAttribute("href") : null;
   if (href !== null) actions.push(new URL(href, document.baseURI).href);
-  // Whether the link's own address is a script that does nothing, which sends nothing by itself.
-  const scriptHref = href !== null && (${noOpScriptCode})(actions[actions.length - 1]);
+  // Whether the link's own address is a script that does nothing, which sends nothing by itself,
+  // or in a form, a postback of a control, which only submits the page's form.
+  const scriptHref = href !== null && (${noOpScriptCode})(actions[actions.length - 1], false, associated !== null);
   // A form's elements leave out its image submits, so they are read beside them.
   const images = associated
     ? Array.from(associated.getRootNode().querySelectorAll("input[type=image]")).filter(
@@ -179,6 +226,23 @@ const controlReadCode = `(element) => {
     if (method !== null) methods.push(method.toLowerCase());
     if (method !== null && method.trim().toLowerCase() === "get") explicitGet = true;
   }
+  // For a refusal's evidence alone, which no check judges: the code of its first script destination
+  // other than one that does nothing, as the browser runs it, cut short. The host screens it.
+  const script = actions.find(
+    (action, index) =>
+      /^javascript:/i.test(action) &&
+      !(index === 0 && scriptAction) &&
+      !(href !== null && index === (associated ? 1 : 0) && scriptHref),
+  );
+  const decoded = (body) => {
+    try {
+      return decodeURIComponent(body);
+    } catch {
+      return body;
+    }
+  };
+  const scriptCode =
+    script === undefined ? undefined : decoded(script.slice("javascript:".length)).slice(0, 2000);
   // The method a submission with it as the submitter goes by, as the browser reads it: a submit
   // button's own formmethod, else its form's. Another control's, such as a "Forgot password"
   // button's, says nothing of it.
@@ -190,9 +254,9 @@ const controlReadCode = `(element) => {
       ? element.formMethod
       : formProperty("method")
     : null;
-  // Disabled, which a page may undo once the fields hold input, and inert, which takes no
-  // interaction at all, as an inactive or background form does. Page code can redefine what
-  // these read, so the submit call reads whether the submit is disabled again through Playwright.
+  // Disabled or inert, which a page may undo once the fields hold input; an inert field, as in an
+  // inactive or background form, takes no typing. Page code can redefine what these read, so the
+  // submit call reads whether the submit is disabled again through Playwright.
   const disabled = element.matches(":disabled") || element.closest('[aria-disabled="true"]') !== null;
   const inert = element.closest("[inert]") !== null;
   const editable =
@@ -208,7 +272,7 @@ const controlReadCode = `(element) => {
     disabled,
     inert,
     shape: (${controlShapeCode})(element),
-    target: { documentOrigin: self.origin, actions, scriptAction, scriptHref, methods, explicitGet, submitMethod, editable, empty },
+    target: { documentOrigin: self.origin, actions, scriptAction, scriptHref, scriptCode, methods, explicitGet, submitMethod, editable, empty },
     described: {
       role: element.getAttribute("role"),
       formMethod: methods.join(",") || null,
@@ -227,6 +291,35 @@ const controlReadCode = `(element) => {
 }`;
 
 /**
+ * Page code: the form a control belongs to, as `controlReadCode` reads it: its form owner, which a
+ * `form` attribute sets, else the form around it, for a control with no form owner of its own.
+ */
+export const ownFormCode = `(element) =>
+  "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form")`;
+
+/**
+ * Page code: a role selector that records its control's whole name exactly, case included, as
+ * `role=button[name="Sign in" s]` does, read as that role and a name that starts with the recorded
+ * one and goes on past a word's end, such as "Sign in with password", else null. A letter, digit,
+ * combining mark or underscore next continues the word ("Sign instantly", "Sign in_x"). Any other
+ * selector, a name match that is not exact among them, is never widened, and a name that makes no
+ * pattern widens to none.
+ */
+const widenedNameCode = String.raw`(selector) => {
+  const match = /^\s*role=([a-z]+)\[name="((?:[^"\\]|\\.)*)" s\]\s*$/.exec(selector);
+  if (match === null) return null;
+  const name = match[2].replace(/\\(.)/g, "$1");
+  if (name.trim() === "") return null;
+  // Only the pattern syntax characters, the escapes a unicode pattern accepts.
+  const escaped = name.replace(/[\\^$.*+?()[\]{}|\/]/g, (character) => "\\" + character);
+  try {
+    return { role: match[1], name: new RegExp("^" + escaped + "(?![\\p{L}\\p{N}\\p{M}_])", "u") };
+  } catch {
+    return null;
+  }
+}`;
+
+/**
  * Page code: `locate` finds a selector's one visible match across the primary tab's frames, and
  * `readControls` reads every control a call found. Where each sits is read from the element itself,
  * never from the frame the search started in: its own frame (or the first one above it with a real
@@ -235,6 +328,22 @@ const controlReadCode = `(element) => {
  * URL leaves only as `where` reads it; the destinations as found stay in the page
  * (`destinations`), for the guard. For the host's evidence it says which frame matched and how
  * many it searched, or, with no one visible match, each frame that matched and how often.
+ *
+ * A step's submit is found with the step's fields (`within`): when its selector has several
+ * visible matches, the one in the form every field sits in (`ownFormCode`) is its match, so a page
+ * that adds a second submit in another form, such as a sign-in with an app, still has one. With
+ * fields in no form or in more than one, or with none or several matches in their form, it has
+ * none, and the search says each frame that matched as before. A step with no fields, which types
+ * nothing, takes visible matches in one frame that are all links opening the same other page the
+ * same way (`opensCode`) as one, the first, and its `located` counts them (`sameDestinationMatches`),
+ * as a page that shows its sign-in link twice needs. A field's or a notice's search passes no
+ * `within`, so neither takes them.
+ *
+ * A step's field or submit search may pass `covered`, which says whether the step's `dismiss` shows
+ * now: a pop-up may hide the page beneath it from assistive technology with `aria-hidden`, which
+ * the role engine leaves out. A `role=` selector with no visible match is then looked for once
+ * more with those elements included (`include-hidden`), and its match must still show. Other
+ * engines never leave them out, and no search includes them while no dismiss shows.
  */
 const findCode = `${clipCode}
 // Questions are explicit observed locators, never inferred from names or routes.
@@ -254,7 +363,59 @@ const readQuestion = async (frame, selector) => {
     return text === null ? undefined : { locator: visible[0], text };
   } catch { return undefined; }
 };
-const locate = async (selector, questionSelector) => {
+// Of several visible matches, the one in the form every field of the step sits in, else null.
+// Fields in another frame from each other, or a read that fails, have no one form.
+const inFieldsForm = async (visible, within) => {
+  const [first, ...others] = within;
+  if (first === undefined || !first.handle || others.some((field) => field.frame !== first.frame || !field.handle))
+    return null;
+  const read = { timeout: ${elementReadMs} };
+  try {
+    const shared = await first.locator.evaluate((element, others) => {
+      const ownForm = ${ownFormCode};
+      const form = ownForm(element);
+      return form !== null && others.every((other) => ownForm(other) === form);
+    }, others.map((field) => field.handle), read);
+    if (!shared) return null;
+    const inForm = [];
+    for (const found of visible) {
+      if (found.frame !== first.frame) continue;
+      const same = await found.locator.evaluate((element, [field]) => {
+        const ownForm = ${ownFormCode};
+        const form = ownForm(element);
+        return form !== null && form === ownForm(field);
+      }, [first.handle], read);
+      if (same) inForm.push(found);
+    }
+    return inForm.length === 1 ? inForm[0] : null;
+  } catch {
+    return null;
+  }
+};
+// Whether a control submits the form a field sits in, as the step's recorded submit did: a button
+// of type submit, or an input of type submit or image, whose form owner is that form. A
+// type="button" control, a link or a control of another form doesn't; a read that fails says no.
+const submitsFieldsForm = async (found, field) => {
+  try {
+    return await found.locator.evaluate((element, field) => {
+      const ownForm = ${ownFormCode};
+      const form = ownForm(field);
+      const submits =
+        element instanceof HTMLButtonElement
+          ? element.type === "submit"
+          : element instanceof HTMLInputElement && (element.type === "submit" || element.type === "image");
+      return submits && form !== null && element.form === form;
+    }, field.handle, { timeout: ${elementReadMs} });
+  } catch {
+    return false;
+  }
+};
+// An exact role name widened to the names that start with it (\`widenedNameCode\`), else null.
+const widenedName = ${widenedNameCode};
+// A role selector with aria-hidden elements included, else null.
+const withHidden = (selector) =>
+  /^\\s*role=/.test(selector) && !selector.includes("include-hidden") ? selector.trimEnd() + "[include-hidden]" : null;
+const locate = async (selector, questionSelector, within, covered) => {
   const visible = [];
   const frames = primary.frames();
   const matches = [];
@@ -277,8 +438,50 @@ const locate = async (selector, questionSelector) => {
     if (count > 100) return { error: "ambiguous_match", searched: { frames: frames.length, matches } };
     for (const locator of shown) visible.push({ frame, locator });
   }
-  if (visible.length !== 1)
+  if (visible.length > 1 && within?.length > 0) {
+    const inForm = await inFieldsForm(visible, within);
+    if (inForm !== null) visible.splice(0, visible.length, inForm);
+  }
+  let sameDestinationMatches;
+  if (visible.length > 1 && within?.length === 0 && visible.every((found) => found.frame === visible[0].frame)) {
+    const opens = [];
+    for (const found of visible)
+      opens.push(await found.locator.evaluate(${opensCode}, undefined, { timeout: ${elementReadMs} }).catch(() => null));
+    if (opens[0] !== null && opens.every((one) => one === opens[0])) {
+      sameDestinationMatches = visible.length;
+      visible.splice(1);
+    }
+  }
+  // No control has the exact name a role selector recorded: the one visible control of that role in
+  // the form every field of the step sits in whose name starts with that name, as a site that
+  // renamed its button "Sign in" to "Sign in with password" shows, when it submits that form as the
+  // recorded control did (\`submitsFieldsForm\`). A "Sign in with Google" button of type button or a
+  // link starts the same way but does something else, so it is never pressed in its place. Two or
+  // more such controls there, one that doesn't submit the form, or a step with no fields to place
+  // the form, find none, as before.
+  const widened = visible.length === 0 && within?.length > 0 ? widenedName(selector) : null;
+  if (widened !== null) {
+    const found = [];
+    for (const frame of frames) {
+      try {
+        const located = frame.getByRole(widened.role, { name: widened.name });
+        const count = await located.count();
+        if (count <= 100)
+          for (let index = 0; index < count; index++)
+            if (await located.nth(index).isVisible()) found.push({ frame, locator: located.nth(index) });
+      } catch (error) {
+        if (frame.isDetached()) continue;
+        throw error;
+      }
+    }
+    const inForm = found.length === 0 ? null : await inFieldsForm(found, within);
+    if (inForm !== null && (await submitsFieldsForm(inForm, within[0]))) visible.push(inForm);
+  }
+  if (visible.length !== 1) {
+    const hidden = visible.length === 0 && covered !== undefined ? withHidden(selector) : null;
+    if (hidden !== null && (await covered())) return locate(hidden, questionSelector, within);
     return { error: visible.length === 0 ? "not_found" : "ambiguous_match", searched: { frames: frames.length, matches } };
+  }
   const [{ frame, locator }] = visible;
   const read = { timeout: ${elementReadMs} };
   const handle = await locator.elementHandle(read);
@@ -288,7 +491,9 @@ const locate = async (selector, questionSelector) => {
   const ancestors = [];
   for (let up = owner ? owner.parentFrame() : null; up && up.parentFrame(); up = up.parentFrame())
     if (!["about:blank", "about:srcdoc"].includes(up.url())) ancestors.push(where(up.url(), false));
-  return { frame, locator, handle, owner, ancestors, questionSelector, frames: frames.length };
+  // Whether its own frame is the tab's top document, for a refusal's evidence alone.
+  const topFrame = owner !== null && owner.parentFrame() === null;
+  return { frame, locator, handle, owner, ancestors, topFrame, questionSelector, frames: frames.length, sameDestinationMatches };
 };
 // The controls found in each frame, in the order found.
 const frameGroups = (founds) => {
@@ -327,7 +532,7 @@ const readControls = async (founds) => {
   }
   const controls = [];
   for (const found of founds) {
-    const { frame, locator, owner, ancestors, questionSelector, frames } = found;
+    const { frame, locator, owner, ancestors, topFrame, questionSelector, frames, sameDestinationMatches } = found;
     const read = reads.get(found);
     const described = Object.fromEntries(Object.entries(read.described).map(([key, value]) => [key, key === "tag" ? value : clip(value)]));
     const question = await readQuestion(frame, questionSelector);
@@ -344,12 +549,13 @@ const readControls = async (founds) => {
         ...read.target,
         ownerUrl: owner ? where(owner.url(), false) : null,
         ancestors,
+        ...(topFrame ? { topFrame } : {}),
         actions: read.target.actions.map((action) => where(action, true)),
         control,
       },
       destinations: read.target.actions,
       described,
-      located: { frameUrl: where(frame.url(), false), frames },
+      located: { frameUrl: where(frame.url(), false), frames, ...(sameDestinationMatches === undefined ? {} : { sameDestinationMatches }) },
     });
   }
   return controls;

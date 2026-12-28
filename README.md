@@ -1,6 +1,6 @@
 <h1 align="center"><a href="https://pomerado.ai">Pomerado</a></h1>
 
-<p align="center">Turn websites into MCP integrations your agent can rely on.</p>
+<p align="center">Turn any website into an API or MCP server your agent can rely on.</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="License MIT"></a>
@@ -23,7 +23,7 @@
 
 ## What Pomerado does
 
-Pomerado builds MCP integrations for websites, including sites without an API.
+Pomerado builds integrations for websites, including sites without an API. Each one runs on your machine as an MCP server, and you can also call it from the terminal or your own code. [Pomerado Cloud](#open-source-and-pomerado-cloud) adds a hosted REST API.
 
 - Our tool builds integrations with only a natural language description of the task. No HAR file or recording is needed
 - Integrations are deterministic, making them much faster and more reliable than computer use
@@ -132,7 +132,7 @@ When minting finishes, Pomerado saves the integration as a folder of source code
 pomerado-integrations/example_reader/
 ├── src/                 Generated operation modules
 ├── pomerado.json        Entrypoint, input and output schemas, and the questions a run may ask
-├── auth-fill.json       Sign-in screens a build that signed in recorded, with no value
+├── sign-in-states.json  Sign-in screens a build that signed in recorded, with no value
 ├── deployment.json      Tool name, description, URL, task, authority and sign-in origins
 ├── mcp.mjs              Launcher for the shared Pomerado runtime
 ├── mcp.json             Standard MCP server entry, with no key
@@ -166,11 +166,17 @@ This repository is the complete Pomerado core, released under the MIT license. E
 
 [Pomerado Cloud](https://pomerado.ai) runs this same core as a managed service. It adds the operations that production use needs.
 
-- Hosting for your integrations and their jobs
+- Hosting for your integrations and their jobs, with a REST API and hosted MCP servers
 - OAuth brokerage and saved logins
 - Access control over who can use each integration
 - A managed browser fleet that handles bot protection
 - Breakage detection that notices when a site changes and repairs the integration automatically
+
+Cloud also has [ready-made integrations](https://pomerado.ai/marketplace), each with its own API and MCP server, so you may not need to build one.
+
+- Travel and tickets: [Google Flights](https://pomerado.ai/marketplace/flights-google), [Airbnb](https://pomerado.ai/marketplace/airbnb), [Booking.com](https://pomerado.ai/marketplace/booking), [Expedia](https://pomerado.ai/marketplace/expedia), [Ticketmaster](https://pomerado.ai/marketplace/ticketmaster)
+- Shopping and delivery: [Amazon](https://pomerado.ai/marketplace/amazon), [Costco](https://pomerado.ai/marketplace/costco), [Target](https://pomerado.ai/marketplace/target), [Best Buy](https://pomerado.ai/marketplace/bestbuy), [DoorDash](https://pomerado.ai/marketplace/doordash), [Instacart](https://pomerado.ai/marketplace/instacart)
+- Work and shipping: [LinkedIn](https://pomerado.ai/marketplace/linkedin), [GitHub](https://pomerado.ai/marketplace/github), [QuickBooks Online](https://pomerado.ai/marketplace/qbo-intuit), [FedEx](https://pomerado.ai/marketplace/fedex), [UPS](https://pomerado.ai/marketplace/ups), [USPS](https://pomerado.ai/marketplace/usps)
 
 ## Documentation for humans and agents
 
@@ -189,9 +195,9 @@ This repository is the complete Pomerado core, released under the MIT license. E
 | `typescript/src/` | Minter, Guardian, runtime, browser helpers and the local MCP host |
 | `typescript/authoring/` | Shared prompts and examples, with sections a host can replace |
 | `typescript/tests/` | Unit tests and browser tests with local fixture sites |
-| `tools/` | Build helpers and the CI scans |
+| `tools/` | Build helpers, the CI scans and the browser shard planner |
 | `docs/` | Guides for users, agents and maintainers |
-| `third-party/` | Licenses for adapted third-party code |
+| `third-party/` | Licenses for adapted third-party code, and PlaceMatch's built address matcher |
 
 [How it works](docs/how-it-works.md#source-layout) lists each module under `typescript/src/`.
 
@@ -205,7 +211,7 @@ Join the [Pomerado Discord](https://discord.gg/QCwQFydAym) to get help, share in
 - Pomerado is agent friendly. [AGENTS.md](AGENTS.md) gives your coding agent the setup and the rules.
 - Alan or Akshay reviews every pull request before it merges.
 - Everyone follows our [code of conduct](CODE_OF_CONDUCT.md).
-- Security problems go privately through **Report a vulnerability** on the [Security tab](https://github.com/Pomerado/pomerado/security).
+- Security problems go privately to security@pomerado.ai or through **Report a vulnerability** on the [Security tab](https://github.com/Pomerado/pomerado/security). [SECURITY.md](SECURITY.md) has the details.
 - [CONTRIBUTING.md](CONTRIBUTING.md) has the steps to build, test and open a pull request.
 
 ## License
@@ -214,7 +220,7 @@ Copyright (c) 2026 Pomerado AI, Inc. Licensed under the MIT License (`MIT`). See
 
 Versions 0.1.2 and earlier were published under the GNU Affero General Public License version 3 only (`AGPL-3.0-only`).
 
-Third-party code keeps its own license. The Guardian policy in `typescript/src/guardian/upstream-policy.md` is adapted from [OpenAI Codex](https://github.com/openai/codex) under the Apache License 2.0. Its license and notice are in [third-party/codex/](third-party/codex/) and ship with the npm package. The accessible name computation in `typescript/src/destinations/accessible-name.ts` is adapted from [Playwright](https://github.com/microsoft/playwright) under the Apache License 2.0. Its license and notice are in [third-party/playwright/](third-party/playwright/) and ship with the npm package.
+Third-party code keeps its own license. The Guardian policy in `typescript/src/guardian/upstream-policy.md` is adapted from [OpenAI Codex](https://github.com/openai/codex) under the Apache License 2.0. Its license and notice are in [third-party/codex/](third-party/codex/) and ship with the npm package. The accessible name computation in `typescript/src/destinations/accessible-name.ts` is adapted from [Playwright](https://github.com/microsoft/playwright) under the Apache License 2.0. Its license and notice are in [third-party/playwright/](third-party/playwright/) and ship with the npm package. The address picker's matcher is [PlaceMatch](https://github.com/Pomerado/placematch), MIT, built as WebAssembly at the commit [third-party/placematch/source.json](third-party/placematch/source.json) names, with its license and the notice for the data it embeds; `tools/vendor-placematch.sh` builds it again at a new commit.
 
 ## Star History
 

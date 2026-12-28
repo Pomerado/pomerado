@@ -17,7 +17,8 @@ offline and checks against the caller's input.
 
 Use intermediate observations while exploring a site and building the flow. In a published
 multi-action browser operation, remove assertions whose only purpose is to declare each
-intermediate action successful. Validate the requested outcome after the full flow, using the
+intermediate action successful, and prefer removing steps and waits the requested outcome doesn't
+need. Validate the requested outcome after the full flow, using the
 site's meaningful result or saved-state readback. An intermediate UI state can be transient;
 an assertion about it can stop a flow before the final outcome is available.
 
@@ -28,8 +29,9 @@ part of executing the flow, not extra success assertions. Do not add fixed pause
 intermediate state pass. When a final check fails, use the retained execution evidence to
 diagnose where the flow diverged.
 
-Make this choice in source before running the full proving example. A changed read flow needs
-an example of that changed source under the usual read rules. Do not strip checks from source
+Make this choice in source before running the full proving example. After any edit to a read's flow
+that follows a test run, run its example again from the start before publishing, under the usual
+read rules: an example proves only the source it ran. Do not strip checks from source
 after its example and publish it against the old execution. For a write, preserve the recorded
 session, confirmation and no-replay rules; do not run a possibly committed action again merely
 to prove an edited script.
@@ -41,7 +43,13 @@ to prove an edited script.
 (`publication/definition.json`)
 pomerado:section publication.metadata-readers:end -->:
 
-- **Name.** A 2–5 word verb phrase naming what the tool does: "Search flights", "Get claim
+- **English.** Write the name, the description and every input and output field description in
+  English, whatever language the request or the site uses: people read them in catalogs and
+  agents in tool listings. When the site's content is in another language, say so in English
+  where a caller needs it, such as "Returns the site's articles in Spanish", and keep the site's
+  own labels and values as it shows them, in quotes.
+- **Name.** A 2–5 word verb phrase naming the action the tool does, never a choice its inputs
+  make: "Search flights", "Get claim
   status", "Cancel reservation". Leave out the site's name<!-- pomerado:section publication.integration-name --> and words
   like "tool".<!-- pomerado:section publication.unique-name -->
 - **Description.** 1–3 sentences for an agent deciding whether to call this tool: what it does,
@@ -50,29 +58,24 @@ pomerado:section publication.metadata-readers:end -->:
   page, date range, the site's default location, what it doesn't cover) and, for a write,
   exactly what changes on the site and whether it can be undone. Don't repeat the inputs; their field descriptions cover them.<!-- pomerado:section publication.site-naming -->
 
-## Check before `finish_build`
+## What publication refuses
 
-Before your first `finish_build`, prefer checking the tool against each rule the request states
-for its inputs, outputs and refusals.
-
-Before each `finish_build`, the first and every later one, prefer one pass over your own source
-with four questions: for each output field, which line fills it and whether its description says
-where that value comes from; for each branch that returns, whether it returns every required field
-with values read on this run; for each value the caller gave or answered through `ask`, whether the
-output labels it as caller input; and whether any live test case still ends failed or flaky on the
-source you publish. Fix what this finds before you call.
-
-Guardian reports what it finds in rounds, and each round costs minutes, so settle all of these
-first:
+Publication refuses a tool for any of these:
 
 - **Schemas.** The input schema accepts exactly what the code accepts, every input and output
   field has its own description, every output field is typed and each constraint has a JSON
-  Schema form (core skill, the input schema). A read's schemas come from current source, so
-  fix one there and call again with the same `executionId`; a required output field its example
-  did not return is refused (`contract_output_mismatch`). Values the request needs are required
+  Schema form (core skill, the input schema). Fix a read's schema in source, run the example
+  again and call with that new `executionId`; a required output field its example did not
+  return is refused (`contract_output_mismatch`). Values the request needs are required
   and non-null: never loosen one. Only a record whose own page shows no such value may return
   null, together with a field saying why; a description never excuses a nullable needed value,
-  and Guardian refuses a schema that makes one optional or nullable. No output is a constant
+  and Guardian refuses a schema that makes one optional or nullable. A list's item is the
+  exception: its fields a site might not show, other than its identity, are nullable, and
+  Guardian refuses one that isn't, or a throw that fails the whole list over one item (core
+  skill, list items). The one write exception: when
+  the commit's own response or page shows the write went through, and a later read-back of that
+  same record shows it cancelled, refunded or deleted, a value that read-back can no longer show
+  may be optional, and the field's description says so. No output is a constant
   where the page shows a value, and titles and names are returned in full (core skill, output
   fields).
 - **Typed output.** Prefer parsing what the page shows into typed fields over returning a
@@ -106,7 +109,8 @@ first:
   applied and read back (core skill, the input schema, and `AGENTS.md`; the search skill for a search). An input
   that tailors the answer, such as a location, store or vehicle, that the site won't apply
   returns what the site showed with the applied value beside the caller's and the site's
-  message, which review accepts in place of a refusal (core skill, "Inputs that tailor the
+  message, which review accepts in place of a refusal; when the registered source throws
+  `InputNotApplied` for it, the tool keeps that error (core skill, "Inputs that tailor the
   answer").
 - **Personal data.** No personal data from the session in source, schemas, examples or metadata:
   names, emails, account numbers, addresses or the owner's answers (the list below).
@@ -131,15 +135,26 @@ first:
   and its signed-in cases, and gets the same host record of the
   cases it ran signed in; the review judges a failing case but never a gap. A write reports its
   one run, the act session, and lists what that run did not exercise as untested without testing
-  it; the review judges that run alone.
+  it; the review judges that run alone. `leftOut` lists each part of the request the tool leaves
+  out, with why.
 - **Errors.** A thrown message states the cause the code observed, such as a status or a missing
   element, never a guessed one.
 - **Edge cases.** Review misses these most often, so check each before every `finish_build`; the
   name in brackets is the rule a miss comes back under:
-  - a search or filter with no results returns the empty result, never a throw ("Wrong
-    failure");
+  - a search or filter with no results returns the empty result, never a throw, unless other
+    evidence on the same page contradicts it for the same inputs: then it throws `OperationFailure`
+    naming what that evidence shows ("Wrong failure");
+  - a value one record lacks returns null where its field may be null, never a throw, unless it
+    is a needed value the page shows outside a list's items ("Wrong failure"); a list item whose
+    field can't be read stays with it null ("List item read");
   - every applied filter or option is read back from the page as the value the site applied,
     such as the chosen option's label, never `true` ("Applied without readback");
+  - a value chosen in a typeahead, combobox, dropdown, chip input or lookup dialog goes through
+    `pickValue` or `pickValues`, an address, pickup or drop-off value through the core skill's
+    address helpers ("Own address match"), or `chooseOption` where the control takes no typing
+    (forms skill);
+    review sends back a picker of the tool's own unless `pickValue` failed on that control and the
+    code says what the page showed ("Own picker");
   - a requested value the site does not offer throws `InvalidInput` with the site's choices, and
     one the page ignored throws `InputNotApplied` unless it tailors the answer (core skill) or is
     a search query the site corrected, returned with `applied_query` and `query_corrected` (search
@@ -148,23 +163,28 @@ first:
     input");
   - A write's `<input>_note` reporting a value the site rewrote as it was typed, on leaving the
     field, or through its one suggestion is not unapplied input; the tool read the site's version
-    back and returns it.
-  - a free-text place, name or venue that matches several of the site's options equally either
-    takes the first in the site's order and returns the one it used, as the site labels it, or
-    lists them for the caller to choose one, as the tool decides (core skill, the input schema);
-  - a check that refuses a past date compares with today in the site's time zone, or the
-    place's, not with today in UTC (caller-input skill) ("Past date in UTC");
+    back and returns it. Nor is a write's `saved_differences` listing a value the site saved
+    differently after the final commit, or free text a save before it rewrote.
+  - a free-text place, name or venue, other than an address, pickup or drop-off value, that
+    matches several of the site's options equally lists them for the caller to choose one, or,
+    in a read, takes the first in the site's order and returns the one it used, as the site
+    labels it (core skill, the input schema);
+  - a lookup counts matches by the site's own item ID where the page shows one, so one item
+    shown more than once is one match, not a failure or a refusal (core skill);
+  - a check that compares a date with today uses today in the site's time zone, or the place's,
+    not in UTC (caller-input skill) ("Date in UTC");
   - in a read signed out, each declared input is used, or changed from its default, by a passing
     case, and a case whose expectation you changed because the site itself gave another answer
     for that input names the capture of that answer, such as the site's no-results page for that
     search, by its exact path in its `purpose` and in `coverage` (testing skill).
 - **Write options.** Each option on the path is an input even when the caller left the choice to
   you; the script never takes the first, the alphabetically first or a hard-wired value.
-- **Login URL.** A signed-in tool publishes the `loginUrl` you signed in from, and every run opens
-  it. Check it is the site's own sign-in link as you clicked it (auth skill): no `state`, `nonce`,
-  `code_challenge`, `code`, `session_state` or signed token in its query or fragment, and no
-  identity provider's authorize endpoint. If it is not, follow that link again, call
-  `authenticate` again with it as `loginUrl`, then call `finish_build` with the same `executionId`.<!-- pomerado:section publication.http -->
+- **Login URL.** The `loginUrl` you signed in from is kept with the sign-in's screens, and every run
+  opens it. Check it is the site's own sign-in link as you clicked it (auth skill): no `state`, `nonce`,
+  `code_challenge`, `code`, `session_state`, signed token, or device or session identifier such as
+  a `did`, `device_id` or session id in its query or fragment, and no identity provider's
+  authorize endpoint. If it is not, follow that link again, call `authenticate` again with it as
+  `loginUrl`, then call `finish_build` with the same `executionId`.<!-- pomerado:section publication.http -->
 - **Page traffic.** Let the site's own scripts, fonts, images and analytics load. Guardian never
   refuses them for the username or keys they carry, so never block, route around or suppress
   them to satisfy review. Your code, page code it runs included, must never send the caller's
@@ -210,24 +230,29 @@ pomerado:section publication.saved-files:end -->.
      card or address, account ID) as an enum member, example or default; every input as general
      as the site's field, never narrowed to the example's value; on a write, every option the
      session met on the path is an input or a settled default, and a costly choice is an input
-     or a run-time question whose default may only decline it (writes skill); a paid upsell
+     or a run-time question whose default is one the writes skill allows; a paid upsell
      outside the tool's purpose is declined;
    - a pop-up that shows only for some accounts, states or visits is handled when present and
      never required;
+   - a tool's checks reject no run whose page shows the task went right, and one guarding what
+     neither the caller asked for nor the tool itself changes stops only for a problem the page
+     shows; a write never stops on page state the caller did not ask for and its action does not
+     depend on;
    - declared questions ask only what the page or the caller uniquely knows, never a login;
    <!-- pomerado:section publication.declared-refusal:start
 - a write runs every check that can refuse, such as a limit on its total, before the mark of
      the commit it guards, and refuses with `InvalidInput`, or returns a refusal its output
-     schema declares before its first mark, never in an undeclared output shape;
+     schema declares before its first mark, never in an undeclared output shape; one that takes
+     a price limit returns `over_price_limit` that way;
 pomerado:section publication.declared-refusal:end -->
    - a composed write reproduces the session's flow and returns the confirmation or read-back it
-     declares, without committing twice, and its checks reject no correct write: a
-     before-and-after comparison that compares whole objects or serialized text, reads through
-     another query after the commit than before it, or counts a field the site maintains as a
-     change, a branch the session did not run that confirms through its own code (its own commit
-     call is fine), and a throw after a confirmed commit whose requested fields read back as asked,
-     are findings too, as is a coverage claim that a check passed offline over a body that was not
-     saved whole.
+     declares, without committing twice; among its checks, a before-and-after comparison that
+     compares whole objects or serialized text, reads again after the commit through another
+     query than before it, or counts a field the site maintains as a change, a branch the session did
+     not run that confirms through its own code (its own commit call is fine), a throw after a
+     confirmed final commit once the read-back found the written record, and a stop before it on
+     free text a save rewrote, are findings, as is a coverage claim that a check passed
+     offline over a body that was not saved whole.
 
 ## Never put these in published files
 
@@ -245,22 +270,36 @@ pomerado:section publication.declared-refusal:end -->
 ## Reading a rejection
 
 A `not_published` result says why in `reason` and, for most reasons, what to do in
-`instruction`: follow it. A Guardian denial comes back as `code` `ReviewDenied` with no top-level
-`reason`; its `diagnostic` holds `review.reason` and `review.findings`. The common cases:
+`instruction`: follow it. One result holds every refusal found in that submission: Guardian's
+findings, and in `alsoRefused` each other host refusal with its own `reason` and `instruction`.
+Fix all of them before you call `finish_build` again; each one left unfixed costs another round.
+A Guardian denial comes back as `code` `ReviewDenied` with no top-level `reason`; its
+`diagnostic` holds `review.reason` and `review.findings`. The common cases:
 
 | Where                      | Value                                                                                                                                  | What it means                                                                      | What to do                                                                                                                                                                                                                                                                                   |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reason`                   | `input_feedback`                                                                                                                       | Guardian found `account_specific_enum` or `input_option` findings | Correct the source (make the value free-form or add the option as an input) and call `finish_build` again with the same `executionId`. Never run the write again. After the last round the host publishes privately and flags it                 |
+| `reason`                   | `input_feedback`                                                                                                                       | Guardian found `account_specific_enum` or `input_option` findings | Correct the source (make the value free-form or add the option as an input), then call `finish_build` again with the same `executionId` for a write, or run the example again and call with that new `executionId` for a read. Never run the write again. After the last round the host publishes privately and flags it                 |
 | `reason`                   | `host_owned`                                                                                                                           | Every finding is in a host-owned file                                              | The host ends the attempt as its own failure. Do not edit host files, repeat the action or call `finish_build` again.                                                                                                                                                                        |
 | `reason`                   | `input_feedback_unresolved`                                                                                                            | The feedback rounds are spent                                                      | End the attempt; do not execute again                                                                                                                                                                                                                                                        |<!-- pomerado:section publication.http-rejections -->
 | `reason`                   | `secret_handle`<!-- pomerado:section publication.token-codes -->                                                                  | A published file holds a handle<!-- pomerado:section publication.token-meaning -->                                         | Read the value at run time instead (a declared question<!-- pomerado:section publication.token-source -->), then call again.<!-- pomerado:section publication.token-retest -->                                                                                                                            |
-| `reason`                   | `confirmation_undeclared`, `commit_marks_undeclared`, `confirmation_unrecorded`, `confirm_action_unmatched`, `contract_input_mismatch` | The composed write's contract does not match its session                           | Fix the declaration the instruction names and call again with the same `executionId`. Never run the write again                                                                                                                                                                              |
-| `reason`                   | `commit_marks_unentered`                                                                                                               | The composed script declares a mark no session act step entered                    | Correct the declaration only to match marks the session actually entered, then call again with the same `executionId`. A completed session with no entered marks cannot publish: end and explain that its commit steps were not marked. Never repeat the write or enter a retrospective mark |
+| `reason`                   | `confirmation_undeclared`, `commit_marks_undeclared`, `commit_settings_invalid`, `confirmation_unrecorded`, `confirm_action_unmatched`, `contract_input_mismatch` | The composed write's contract does not match its session                           | Fix the declaration the instruction names and call again with the same `executionId`. Never run the write again                                                                                                                                                                              |
+| `reason`                   | `commit_marks_unentered`                                                                                                               | The composed script declares a mark no session act step entered                    | Correct the declaration only to match marks the session actually entered, then call again with the same `executionId`. When the session stopped before later save steps because the caller's facts ran out, keep those steps in `write.commits` after the entered ones and list them again in `write.commitsUnproven`. A completed session that sent its write with no entered marks cannot publish: end and explain that its commit steps were not marked. Never repeat the write or enter a retrospective mark |
 | `reason`                   | `write_not_submitted`                                                                                                                  | The session did not demonstrate the requested write                                | Follow the instruction: read back first, continue the remaining work, or ask about revising inputs the site cannot take                                                                                                                                                                                                                                                     |
-| `reason`                   | `write_path_unfinished`                                                                                                                | The session has not settled every mark of its recorded write path                  | Read back first where a receipt says so; run only steps that never ran, or declare a revised path when the site skips one; never redo one that finished or may have. Then call again naming the step that confirmed the path's end                                                                                                                                          |
+| `reason`                   | `write_path_unfinished`                                                                                                                | The session has not settled every mark of its recorded write path                  | Read back first where a receipt says so, which settles only marks a lost step entered; run only steps that never ran, or declare a revised path when the site skips a step or a step saves nothing; never redo one that finished or may have. Then call again naming the step that confirmed the path's end                                                                                                                                          |
 | `reason`                   | `write_path_undeclared`                                                                                                                | The composed script leaves marks of the recorded write path out of `write.commits` | Run and declare every step of the path in the composed script, then call again with the same `executionId`. Never run the write again                                                                                                                                                                                                                                       |<!-- pomerado:section publication.host-rejections -->
 | `reason`                   | `missing_receipt`, `receipt_incomplete`<!-- pomerado:section publication.protected-result -->, `wrong_execution_purpose`                                         | The `executionId` names no completed example or confirming act step                | Call again with the `executionId` of the completed read example or the write step that confirmed it                                                                                                                                                                                          |<!-- pomerado:section publication.screening-rejections -->
 | `diagnostic.review.reason` | `privacy`, `source_correction`, `unsupported_claim`, `authority`, `evidence`                                                           | Guardian's review blocked it                                                       | Each finding names a published file (`path`, and `file` as your workspace names it), a UTF-8 byte range (`byteStart`, `byteEnd`) and a `category`, and its `explanation` says what is wrong, the evidence and the fix. Fix every finding in source or metadata, then call again with the same `executionId`. For a host-owned file, see the check list |
+
+Each finding also has an `id`. When you hold a finding wrong, or no longer applying, under the
+review's rules, answer it rather than resubmitting unchanged: call `finish_build` again with
+`findingResponses`, one entry per finding you answer, each with its `id`, a short `response` and
+`evidence` that shows it, a live test `caseId` or a capture the host recorded under
+`captures/`, never a file you wrote. Guardian rules on each answer in the next review, and a
+denial returns its `responseRulings`. An answer never replaces a live run or capture a finding
+asks for: run it instead. When no live test batch can run again (`noRunsLeft` in the host's
+record), fix an unsupported claim by showing it with evidence you hold, removing it or listing it
+in `notTested`; when that choice is the owner's, ask with `request_input` and set its `finding`
+to the finding's `id`.
 
 Any other reason: read `diagnostic` and the instruction; the existing example stays recorded.
 

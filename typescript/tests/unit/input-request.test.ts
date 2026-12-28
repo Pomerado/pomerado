@@ -1,6 +1,18 @@
 import { Either, Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { InputRequest, noticeRequest, validateAnswer } from "../../src/runtime/input-request.js";
+import {
+  browserHandoffWaitMs,
+  declinedQuestions,
+  handsOff,
+  InputRequest,
+  inputWaitMs,
+  isProtectedQuestion,
+  maximumInputWaitMs,
+  noticeRequest,
+  ProposedChoiceQuestion,
+  ProposedMultiChoiceQuestion,
+  validateAnswer,
+} from "../../src/runtime/input-request.js";
 
 const request = Schema.decodeUnknownSync(InputRequest)({
   id: "3f0c2a4e-7c1e-4a55-9d3b-1f2e3d4c5b6a",
@@ -74,6 +86,26 @@ describe("validateAnswer", () => {
       "plan",
     ]);
     expect(reason("not an object")).toEqual(["malformed", undefined]);
+  });
+
+  it("lets an answer leave out only the questions its asker marked optional", () => {
+    const skippable = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions.map((question) =>
+          question.id === "note" ? { ...question, optional: true } : question,
+        ),
+        { id: "receipt", type: "file", prompt: "A photo of the receipt?", optional: true },
+      ],
+    });
+    expect(Either.getOrThrow(validateAnswer(skippable, { plan: "gold", extras: ["bag"] }))).toEqual(
+      { plan: { type: "choice", value: "gold" }, extras: { type: "multi_choice", value: ["bag"] } },
+    );
+    expect(reason({ extras: ["bag"] }, skippable)).toEqual(["missing_answer", "plan"]);
+    expect(reason({ plan: "gold", extras: ["bag"], note: "" }, skippable)).toEqual([
+      "malformed",
+      "note",
+    ]);
   });
 
   it("takes the caller's own option and note only where the question allows them", () => {
@@ -354,4 +386,133 @@ describe("validateAnswer", () => {
       "login",
     ]);
   });
+
+  // A private detail the host lets the caller decline: the decline is left out of the valid
+  // answers, ends the build, so the other questions may go unanswered, and is taken only there.
+  it("accepts a declined secret only where offered, leaving it and the other answers out", () => {
+    const secret = { id: "phone", type: "secret", secretKind: "private_text", prompt: "Phone?" };
+    const offered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [...request.questions, { ...secret, allowDecline: true }],
+    });
+    const declined = validateAnswer(offered, { plan: "gold", phone: { declined: true } });
+    expect(Either.getOrThrow(declined)).toEqual({ plan: { type: "choice", value: "gold" } });
+    expect(declinedQuestions(offered, Either.getOrThrow(declined)).map(({ id }) => id)).toEqual([
+      "phone",
+    ]);
+    expect(reason({ plan: "gold", extras: ["bag"], note: "x" }, offered)).toEqual([
+      "missing_answer",
+      "phone",
+    ]);
+    expect(
+      reason({ plan: "gold", extras: ["bag"], note: "x", phone: { declined: false } }, offered),
+    ).toEqual(["malformed", "phone"]);
+    const twoOffered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [
+        ...request.questions,
+        { ...secret, allowDecline: true },
+        { ...secret, id: "email", allowDecline: true },
+      ],
+    });
+    expect(reason({ phone: { declined: true } }, twoOffered)).toEqual(["missing_answer", "email"]);
+    const oneOfTwo = validateAnswer(twoOffered, { phone: { declined: true }, email: "x" });
+    expect(declinedQuestions(twoOffered, Either.getOrThrow(oneOfTwo)).map(({ id }) => id)).toEqual(
+      ["phone"],
+    );
+    const notOffered = Schema.decodeUnknownSync(InputRequest)({
+      ...request,
+      questions: [...request.questions, secret],
+    });
+    expect(
+      reason({ plan: "gold", extras: ["bag"], note: "x", phone: { declined: true } }, notOffered),
+    ).toEqual(["malformed", "phone"]);
+  });
+});
+
+describe("a browser hand-off", () => {
+  const handOff = {
+    id: "review_claim",
+    type: "browser_handoff",
+    prompt: "Check the claim form, then mark this step done.",
+    show_inputs: ["policy_number", "amount"],
+  } as const;
+  const requestOf = (source: string, questions: readonly unknown[] = [handOff]) =>
+    Schema.decodeUnknownEither(InputRequest)({
+      id: "3f0c2a4e-7c1e-4a55-9d3b-1f2e3d4c5b6a",
+      source,
+      questions,
+    });
+
+  it("is the only question of a script's or the host's request", () => {
+    expect(Either.isRight(requestOf("script"))).toBe(true);
+    expect(Either.isRight(requestOf("system"))).toBe(true);
+    expect(Either.isLeft(requestOf("agent"))).toBe(true);
+    expect(Either.isLeft(requestOf("kernel_auth"))).toBe(true);
+    expect(
+      Either.isLeft(
+        requestOf("script", [handOff, { id: "note", type: "text", prompt: "Anything else?" }]),
+      ),
+    ).toBe(true);
+  });
+
+  it("shows at most 20 unique input names", () => {
+    const named = (show_inputs: readonly string[]) => requestOf("script", [{ ...handOff, show_inputs }]);
+    expect(Either.isRight(named([]))).toBe(true);
+    expect(Either.isRight(named(Array.from({ length: 20 }, (_, index) => `field_${index}`)))).toBe(
+      true,
+    );
+    expect(Either.isLeft(named(Array.from({ length: 21 }, (_, index) => `field_${index}`)))).toBe(
+      true,
+    );
+    expect(Either.isLeft(named(["amount", "amount"]))).toBe(true);
+    expect(Either.isLeft(named(["policy number"]))).toBe(true);
+  });
+
+  it("takes only the host's done as its answer", () => {
+    const asked = Either.getOrThrow(requestOf("script"));
+    expect(validateAnswer(asked, { review_claim: { done: true } })).toEqual(
+      Either.right({ review_claim: { type: "browser_handoff", value: { done: true } } }),
+    );
+    for (const answer of [{ done: false }, { done: true, note: "ok" }, true, "done", {}])
+      expect(reason({ review_claim: answer }, asked)).toEqual(["malformed", "review_claim"]);
+  });
+
+  it("waits 30 minutes, while every other request keeps the ten-minute bound", () => {
+    expect(inputWaitMs(Either.getOrThrow(requestOf("script")))).toBe(browserHandoffWaitMs);
+    expect(browserHandoffWaitMs).toBe(30 * 60_000);
+    expect(inputWaitMs(request)).toBe(maximumInputWaitMs);
+    expect(maximumInputWaitMs).toBe(10 * 60_000);
+  });
+
+  it("is answered only on the protected page", () => {
+    expect(isProtectedQuestion(handOff)).toBe(true);
+    expect(isProtectedQuestion({ id: "note", type: "text", prompt: "Anything else?" })).toBe(false);
+  });
+
+  it("tells a host from an artifact's declared questions whether its runs may hand off", () => {
+    expect(handsOff(undefined)).toBe(false);
+    expect(handsOff({ seat: { type: "choice", prompt: "Which seat?" } })).toBe(false);
+    expect(handsOff({ seat: { prompt: "Which seat?" } })).toBe(false);
+    expect(
+      handsOff({
+        seat: { type: "choice", prompt: "Which seat?" },
+        review_claim: { type: "browser_handoff", prompt: "Check the claim form." },
+      }),
+    ).toBe(true);
+  });
+});
+
+// Only a script marks the option that is the caller's no; the minting agent's own question can't.
+it("takes the caller's-no mark on a script's option, never on an option the minting agent proposes", () => {
+  const strict = { onExcessProperty: "error" } as const;
+  const options = [
+    { id: "go", label: "Go on" },
+    { id: "stop", label: "Stop", declines: true },
+  ];
+  const choice = { id: "pick", type: "choice", prompt: "Which?", options };
+  const multi = { ...choice, type: "multi_choice", minSelections: 1, maxSelections: 1 };
+  expect(Either.isRight(Schema.decodeUnknownEither(InputRequest, strict)({ ...request, questions: [choice] }))).toBe(true);
+  expect(Either.isLeft(Schema.decodeUnknownEither(ProposedChoiceQuestion, strict)(choice))).toBe(true);
+  expect(Either.isLeft(Schema.decodeUnknownEither(ProposedMultiChoiceQuestion, strict)(multi))).toBe(true);
 });

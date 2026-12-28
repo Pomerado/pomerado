@@ -1,0 +1,88 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renders the pinned standalone authoring 1`] = `
+[
+  [
+    "743eebb7a417d845733c28e9c34f2fb86dc6d39bd150b4f9cd37a9af4853abbd",
+    "core",
+  ],
+  [
+    "621b8396a4deb793331228ce05bec76e67dc36a2de74cb836d15e082fc865bef",
+    "search",
+  ],
+  [
+    "3f8f801f04b9a8e1c10c97cc3ea730bcc17f147baadd0184eb7921f7701cb548",
+    "auth",
+  ],
+  [
+    "deb43653c02755043211b91f60329b1dac8f3cf87d16a5a1140164ef405e82b4",
+    "testing",
+  ],
+  [
+    "0028bf72f51116b6b6611455086d917704c2045c0ad83467be5f2e878d858919",
+    "pagination",
+  ],
+  [
+    "b365613f4ffcb919d54501695977923793daaac219a0712d643eb0678dbd6719",
+    "forms",
+  ],
+  [
+    "9fd124453027da02aa239bc28ad2bf89e8ea16783a4ae19ff990fa25f47bfdae",
+    "writes",
+  ],
+  [
+    "8a53e7f62a93482cb041bee0a7e3023e55c79db4c4dc8343dfd8ba3cbb7bb675",
+    "cart",
+  ],
+  [
+    "5a3da7e58e4e058e8d51057f04287b4783892eec59fa9ec9e7a8fb3a4493a7ed",
+    "caller-input",
+  ],
+  [
+    "1050aba519ace10fb04a0ef9bbbc39c94d3b2a8840b13a4ed38d13c53aec9c4c",
+    "publication",
+  ],
+  [
+    "aa050d939f3ca1d2e56a6a47039c7cafd9e1caa22fd81da2969e2120c84eeca8",
+    "workspace/AGENTS.md",
+  ],
+  [
+    "9501ae9c273d5d4db8976a544879f7aee44212c8a616b00e74263dcd3c593035",
+    "workspace/README.md",
+  ],
+]
+`;
+
+exports[`renders the pinned standalone input-feedback instructions 1`] = `
+[
+  [
+    "1a94b79fa24a04688858a40ff9dd2ac9032513c1db0a66f80f8df74897324826",
+    "read, 1 left",
+  ],
+  [
+    "8e76f66af49b8d1b3f11a878ffccacdb3c1130d296d94fdd95dcf18d63b8c5af",
+    "read, 0 left",
+  ],
+  [
+    "69251e38f92d913fa76481a0b64b8e1e7fdcc432343f7aee27f05d5c75854e61",
+    "write, 1 left",
+  ],
+  [
+    "aa9c3a9e371b8e866c38261effae2900476899a5f63d8bea12da3c15775c30f5",
+    "write, 0 left",
+  ],
+]
+`;
+
+exports[`renders the search URL fast path only when a host turns it on 1`] = `
+[
+  [
+    "2758b74bc5fac235e8217fb629bcb3dab97ae1099fc1c79a1692d6252310eddf",
+    "search",
+  ],
+  [
+    "c2aa452ada247dce3c271b1665938e7734076be621d23c59fa995c95520c1522",
+    "workspace/AGENTS.md",
+  ],
+]
+`;

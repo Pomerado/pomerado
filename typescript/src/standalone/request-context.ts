@@ -62,6 +62,7 @@ import type { StandaloneSession } from "./session.js";
 import { error } from "./errors.js";
 import { failureDetail } from "../runtime/failure-detail.js";
 import { runtimeSourceEntry } from "../execution/runtime-sources.js";
+import { markedAriaSnapshotCode } from "../runtime/host-execute.js";
 import {
   loadEntry,
   stopLoadingCode,
@@ -196,11 +197,11 @@ const captureMarker = "\n…[truncated at 256 KiB]";
  */
 const captureElements = 10_000;
 /**
- * Reads the page in the browser worker: its URL, and its accessibility snapshot cut to 256 KiB
- * there, so no more crosses to the host. A page over the element limit is not snapshotted. The
- * script ends on its own within 8 seconds: it waits at most 3 for the element count and 5 for the
- * snapshot, and a page that does not answer in time, as when its scripts keep it busy, is
- * reported unanswered.
+ * Reads the page in the browser worker: its URL, and its accessibility snapshot with hidden
+ * separators, unnamed forms and text held out of view marked (`markedAriaSnapshotCode`), cut to
+ * 256 KiB there, so no more crosses to the host. A page over the element limit is not snapshotted. The script ends on its
+ * own within 8 seconds: it waits at most 3 for the element count and 5 for the snapshot, and a
+ * page that does not answer in time, as when its scripts keep it busy, is reported unanswered.
  */
 const pageSnapshotCode = `const url = page.url();
 const late = Symbol("late");
@@ -214,11 +215,10 @@ const within = (seconds, work) => {
 const elements = await within(3, page.evaluate(() => document.getElementsByTagName("*").length));
 if (elements === late) return { url, unanswered: true };
 if (elements > ${captureElements}) return { url, elements };
+${markedAriaSnapshotCode}
 const snapshot = await within(
   5,
-  page
-    .locator("body")
-    .ariaSnapshot({ timeout: 4000 })
+  markedAriaSnapshot(page.locator("body"), { timeout: 4000 })
     .catch((error) => (error?.name === "TimeoutError" ? late : Promise.reject(error))),
 );
 if (snapshot === late) return { url, unanswered: true };
@@ -309,16 +309,21 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       undefined,
       {},
     );
+    /** Known only once a sign-in is verified: a session may be signed in before one. */
+    const reviewSession = () => (signedIn() ? ("signed_in" as const) : undefined);
     /** The build's tracked writes, once the harness's outcome reviewer binds them. */
     let writes: (() => readonly WriteOutcome[]) | undefined;
     /** The build's judged live test batches, once the harness binds them. */
     let liveTests: Effect.Effect<readonly ReviewedLiveTestBatch[]> | undefined;
     /** The build's recorded write path, once the mint state binds it. */
     let writePath: (() => WritePath | undefined) | undefined;
+    /** Whether the caller's own example came back with no results, once the mint state binds it. */
+    let callerExampleEmpty: (() => boolean) | undefined;
     const host: MintReviewHost = {
       writes: () => writes?.() ?? [],
       liveTests: () => liveTests,
       writePath: () => writePath?.(),
+      callerExampleEmpty: () => callerExampleEmpty?.() === true,
       repeatableRead: () => repeatableReadFor(buildEffect, claimed),
       browser: () => (navigated ? "active" : "not_opened"),
       // The page's place is redacted again on each read, as its capture is.
@@ -333,6 +338,7 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       executions: () => executions,
       inputSchema: () => inputSchema,
       signInCodes: () => (signedIn() ? [] : [...signInCodeHandles]),
+      session: reviewSession,
     };
     /** The pending review of `step`, and the files Guardian may read for it. */
     const pending = (step: ReviewStep) =>
@@ -352,9 +358,9 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
             ? {}
             : {
                 writePath: {
-                  steps: step.writePath.steps.map(({ commit, does }) => ({
-                    commit,
-                    does: secrets.redact(does),
+                  steps: step.writePath.steps.map((pathStep) => ({
+                    ...pathStep,
+                    does: secrets.redact(pathStep.does),
                   })),
                   ends: secrets.redact(step.writePath.ends),
                 },
@@ -432,15 +438,22 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
             ...publication.evidence,
           ]),
         });
+        const signedInSession = reviewSession();
         const reviewed = yield* withInlineFiles(
           {
             ...turn,
+            ...(turn.mintContext === undefined || signedInSession === undefined
+              ? {}
+              : { mintContext: { ...turn.mintContext, session: signedInSession } }),
             allowedEffects: publication.allowedEffects,
             publication: publicationScope(
               publication.files,
               publication.evidence,
               publication.references === undefined ? {} : { references: publication.references },
             ),
+            ...(publication.findingResponses === undefined
+              ? {}
+              : { findingResponses: publication.findingResponses }),
           },
           readSource,
           inline,
@@ -606,7 +619,8 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       });
     /**
      * Applies an update Guardian allowed, all or nothing. The local host has no intake screen,
-     * duplicate check, saved logins or checkpoint store: it rebinds the site, input and effect,
+     * duplicate check, saved logins or checkpoint store: it rebinds the site, input and effect
+     * (either way, since the harness lowers a write only before it sent anything),
      * and a sign-in on a new site asks the caller as any sign-in does. `rebind` binds the build's
      * browser pieces to a new site; only once it succeeds does anything switch, and the earlier
      * site's sign-in origins, sign-ins, codes and observed page are left behind.
@@ -637,6 +651,12 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
           // A read example's claim was the read's; the write session takes its own.
           claimed = false;
         }
+        // A write build lowers only before its write session started; the read's example takes
+        // its own claim.
+        if (next.effect === "read" && buildEffect === "write") {
+          buildEffect = "read";
+          claimed = false;
+        }
         taskUpdates.push({
           revision: update.revision,
           summary: update.summary,
@@ -661,6 +681,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       /** The task updates this build applied, in order. */
       get taskUpdates(): readonly ReviewedTaskUpdate[] {
         return taskUpdates;
+      },
+      /** The owner's answers every later review trusts, the latest to each prompt. */
+      get answeredQuestions(): readonly AnsweredQuestion[] {
+        return [...answeredQuestions.values()];
       },
       observations,
       review,
@@ -724,7 +748,11 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
         answersForReview(candidate, answers, projection.text).pipe(
           Effect.tap((entries) =>
             Effect.sync(() => {
-              for (const entry of entries) answeredQuestions.set(entry.question, entry);
+              // Oldest first, so a repeated question's latest answer comes last.
+              for (const entry of entries) {
+                answeredQuestions.delete(entry.question);
+                answeredQuestions.set(entry.question, entry);
+              }
             }),
           ),
           Effect.asVoid,
@@ -760,6 +788,10 @@ export const requestContext = (session: StandaloneSession, request: PomeradoRequ
       /** Gives every review the write session's recorded write path. */
       bindWritePath: (read: () => WritePath | undefined) => {
         writePath = read;
+      },
+      /** Gives execution reviews whether the caller's own example came back with no results. */
+      bindCallerExampleEmpty: (read: () => boolean) => {
+        callerExampleEmpty = read;
       },
     };
   });

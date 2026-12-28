@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import {
+  defaultedInput,
   defineOperation,
   formControlsCode,
   sameText,
@@ -21,9 +22,12 @@ import type { KernelOperationContext } from "../../src/browser/index.js";
 // input, never an enum member, example or default.
 export const OrderInput = Schema.Struct({
   item: Schema.NonEmptyString.pipe(Schema.pattern(/\S/u)).annotations({ description: "Item to order, as the site names it" }),
-  quantity: Schema.Int.pipe(Schema.between(1, 99)).annotations({
-    description: "How many to order, 1 to 99",
-  }),
+  quantity: defaultedInput(
+    Schema.Int.pipe(Schema.between(1, 99)).annotations({
+      description: "How many to order, 1 to 99",
+    }),
+    1,
+  ),
   gift_wrap: Schema.Boolean.annotations({ description: "Whether to add gift wrap" }),
   // Only when the request sets a limit; without one the tool places the order at any total.
   max_total_minor: Schema.optional(
@@ -38,6 +42,20 @@ const Placed = Schema.Struct({
     description: "Order number from the confirmation",
   }),
 });
+// A total over the caller's limit is a refusal the output declares and the write returns before
+// its first mark, never throws: a run with a limit below the price then tests the write without
+// buying. Its values are optional strings, so a change can add it to a published tool's output.
+const OverPriceLimit = Schema.Struct({
+  status: Schema.Literal("refused"),
+  reason: Schema.Literal("over_price_limit"),
+  total: Schema.optional(
+    Schema.String.annotations({ description: "Order total the review showed, in minor units" }),
+  ),
+  limit: Schema.optional(
+    Schema.String.annotations({ description: "The caller's max_total_minor" }),
+  ),
+});
+export const OrderOutcome = Schema.Union(Placed, OverPriceLimit);
 const RequiredField = Schema.Struct({
   label: Schema.String,
   shape: Schema.String,
@@ -126,7 +144,7 @@ const askAndFill = async (context: FillContext, form: string, shown: readonly Fi
       timeout_sec: 30,
       code: `
         ${formControlsCode}
-        const form = page.getByRole("form", { name: ${JSON.stringify(form)}, exact: true });
+        const form = page.getByRole("form", { name: ${JSON.stringify(form)} });
         const before = await visibleFieldLabels(form, { enabledOnly: true });
         for (const { label, answer } of ${JSON.stringify(answers)}) await fillRequiredField(form, label, answer);
         // Only a labelled field the answers showed or enabled is new.
@@ -142,14 +160,20 @@ const askAndFill = async (context: FillContext, form: string, shown: readonly Fi
 
 // The membership offer shows only to some accounts, so it is conditional: decline it when it
 // shows and go on when it does not. It is outside this tool's purpose, so declining needs no
-// input, and the tool never accepts it. Both calls before the commit mark check for it, so an
-// offer that opens late is declined too.
-const declineOffer = `
-  const offer = page.getByRole("dialog", { name: "Membership offer", exact: true });
-  if (await offer.isVisible()) {
-    await offer.getByRole("button", { name: "No thanks", exact: true }).click({ timeout: 5000 });
-    await offer.waitFor({ state: "hidden", timeout: 5000 });
-  }
+// input, and the tool never accepts it. Declining it is a check before the commit mark, so both
+// calls before the mark name it as an answer of their wait for the review, listed first so it
+// wins when both show, rather than closing it with `waitForReady`'s `dismiss`, which clicks only
+// while it covers the control, or before a later action, which may be the marked click. Neither
+// call probes for it on its own, so an offer that opens after the review loaded is declined too.
+// Paste after `waitCode`.
+const reviewOrOffer = `
+  const offer = page.getByRole("dialog", { name: "Membership offer" });
+  const place = page.getByRole("button", { name: "Place order" });
+  const declineOffer = async (shown) => {
+    if (shown !== "offer") return;
+    await offer.getByRole("button", { name: "No thanks" }).click({ timeout: 5000 });
+    await offer.waitFor({ state: "hidden", timeout: 30000 });
+  };
 `;
 
 /** From the site origin page: open the checkout, fill it from the input and stop at the review step. */
@@ -164,11 +188,11 @@ const fillCheckout = async (context: FillContext) => {
       const checkout = ${JSON.stringify(new URL("/checkout", siteOrigin).href)};
       const input = ${JSON.stringify(input)};
       await page.goto(checkout, { waitUntil: "domcontentloaded", timeout: ${timeoutDefaults.navigation} });
-      const form = page.getByRole("form", { name: "Checkout", exact: true });
+      const form = page.getByRole("form", { name: "Checkout" });
       if ((await form.count()) !== 1) return { failure: "checkout_changed" };
-      await form.getByLabel("Item", { exact: true }).fill(input.item, { timeout: 5000 });
-      await form.getByLabel("Quantity", { exact: true }).fill(String(input.quantity), { timeout: 5000 });
-      await form.getByLabel("Gift wrap", { exact: true }).setChecked(input.gift_wrap, { timeout: 5000 });
+      await form.getByLabel("Item").fill(input.item, { timeout: 5000 });
+      await form.getByLabel("Quantity").fill(String(input.quantity), { timeout: 5000 });
+      await form.getByLabel("Gift wrap").setChecked(input.gift_wrap, { timeout: 5000 });
       return { fields: await unfilledRequiredFields(form) };
     `,
   });
@@ -182,15 +206,18 @@ const fillCheckout = async (context: FillContext) => {
   if (!(await askAndFill(context, "Checkout", filled.fields)))
     throw new errors.OperationFailure("checkout_changed", { dispatch: "not_sent" });
   const continued = await kernel.browsers.playwright.execute(sessionId, {
-    timeout_sec: 60,
+    timeout_sec: 120,
     code: `
-      const form = page.getByRole("form", { name: "Checkout", exact: true });
+      ${waitCode}
+      ${reviewOrOffer}
+      const form = page.getByRole("form", { name: "Checkout" });
       if ((await form.count()) !== 1) return { failure: "checkout_changed" };
-      await form.getByRole("button", { name: "Continue", exact: true }).click({ timeout: 5000 });
-      const place = page.getByRole("button", { name: "Place order", exact: true });
-      await place.or(page.getByRole("dialog", { name: "Membership offer", exact: true })).first().waitFor({ timeout: 10000 });
-      ${declineOffer}
-      await place.waitFor({ timeout: 10000 });
+      const shown = await waitForOutcome(
+        { offer, place },
+        { action: () => form.getByRole("button", { name: "Continue" }).click({ timeout: 5000 }), deadline: Date.now() + 30000 },
+      );
+      await declineOffer(shown);
+      if (shown === "offer") await place.waitFor({ timeout: 30000 });
       return { review_shown: true };
     `,
   });
@@ -209,7 +236,7 @@ const fillCheckout = async (context: FillContext) => {
 // This site shows a two-decimal total with a "." separator, such as "$37.50"; parse the format
 // your site shows.
 const readTotal = `
-  const totalText = await page.getByLabel("Order total", { exact: true }).innerText({ timeout: 5000 });
+  const totalText = await page.getByLabel("Order total").innerText({ timeout: 5000 });
   const total_minor = Math.round(Number(totalText.replace(/[^0-9.]/g, "")) * 100);
 `;
 
@@ -219,13 +246,21 @@ const readTotal = `
  */
 export const checkReview = async ({ kernel, sessionId, input, errors }: Context) => {
   const answer = await kernel.browsers.playwright.execute(sessionId, {
-    timeout_sec: 30,
+    timeout_sec: 60,
     code: `
-      ${declineOffer}
-      if ((await page.getByRole("button", { name: "Place order", exact: true }).count()) !== 1)
-        return { failure: "review_missing" };
+      ${waitCode}
+      ${reviewOrOffer}
+      // The review is already there, so the first look answers; a short cap ends a wait on a page
+      // that shows neither, which is a missing review.
+      const shown = await waitForOutcome({ offer, place }, { deadline: Date.now() + 5000 }).catch((error) => {
+        if (error.name !== "OutcomeWaitFailure") throw error;
+        return undefined;
+      });
+      if (shown === undefined) return { failure: "review_missing" };
+      await declineOffer(shown);
+      if ((await place.count()) !== 1) return { failure: "review_missing" };
       ${readTotal}
-      const item = await page.getByLabel("Item", { exact: true }).innerText({ timeout: 5000 });
+      const item = await page.getByLabel("Item").innerText({ timeout: 5000 });
       return { item, total_minor };
     `,
   });
@@ -238,13 +273,15 @@ export const checkReview = async ({ kernel, sessionId, input, errors }: Context)
   // failure, never the caller's input.
   if (!sameText(review.item, input.item))
     throw new errors.OperationFailure("review_item_mismatch", { dispatch: "not_sent" });
-  // Over the caller's own limit is a refusal: InvalidInput naming the input, a stable kind and
-  // both values, thrown before the mark so the run reports that it changed nothing.
+  // Over the caller's own limit is the declared refusal with both values, which the write returns
+  // before its first mark, so the run reports that it changed nothing.
   if (input.max_total_minor !== undefined && review.total_minor > input.max_total_minor)
-    throw new errors.InvalidInput(
-      `The order total is ${review.total_minor}, over max_total_minor ${input.max_total_minor}`,
-      { field: "max_total_minor", kind: "over_price_limit" },
-    );
+    return {
+      status: "refused" as const,
+      reason: "over_price_limit" as const,
+      total: String(review.total_minor),
+      limit: String(input.max_total_minor),
+    };
   return review.total_minor;
 };
 
@@ -258,15 +295,15 @@ const clickPlace = async ({ kernel, sessionId, errors }: Context, checkedTotal: 
     code: `
       ${waitCode}
       ${formControlsCode}
-      const review = page.getByRole("form", { name: "Review", exact: true });
-      const place = review.getByRole("button", { name: "Place order", exact: true });
+      const review = page.getByRole("form", { name: "Review" });
+      const place = review.getByRole("button", { name: "Place order" });
       if ((await place.count()) !== 1) return { failure: "review_missing" };
       ${readTotal}
       if (total_minor !== ${JSON.stringify(checkedTotal)}) return { failure: "total_changed" };
       // The fields the review shows just before the click: one of them flagged after it proves nothing.
       const before = await visibleFieldLabels(review);
       // The confirmation, or the review again with a field it flagged. Anything else fails the wait.
-      const confirmation = page.getByRole("status", { name: "Order confirmation", exact: true });
+      const confirmation = page.getByRole("status", { name: "Order confirmation" });
       const answer = await waitForOutcomeResult(
         { placed: confirmation, flagged: { invalid: review } },
         { action: () => place.click({ noWaitAfter: true, timeout: 5000 }), deadline: Date.now() + 30000 },
@@ -279,7 +316,7 @@ const clickPlace = async ({ kernel, sessionId, errors }: Context, checkedTotal: 
         if (blocked === null) return { failure: "not_confirmed" };
         return blocked.unaskable === true ? { unaskable: blocked.labels } : { blocked: blocked.fields };
       }
-      const number = /^Order (ORD-[0-9]+)/.exec(await confirmation.innerText())?.[1];
+      const number = /^Order (ORD-[0-9]+)/.exec(await confirmation.filter({ visible: true }).first().innerText())?.[1];
       return number === undefined ? { failure: "not_confirmed" } : { order_number: number };
     `,
   });
@@ -317,6 +354,12 @@ export const placeAndConfirm = async (context: FillContext, checkedTotal: number
     if (!(await askAndFill(context, "Review", result.blocked)))
       throw new errors.OperationFailure("not_confirmed", { dispatch: "not_sent" });
     const recheckedTotal = await checkReview(context);
+    // After a mark, even one recorded unsent, the refusal is thrown, never returned.
+    if (typeof recheckedTotal !== "number")
+      throw new errors.InvalidInput(
+        `The order total is ${recheckedTotal.total}, over max_total_minor ${recheckedTotal.limit}`,
+        { field: "max_total_minor", kind: "over_price_limit" },
+      );
     enteringCommit("place-order");
     result = await clickPlace(context, recheckedTotal);
   }
@@ -331,6 +374,12 @@ export const placeAndConfirm = async (context: FillContext, checkedTotal: number
   // The site's own confirmation for this submission, read back: the write landed.
   verified();
   return result;
+};
+
+/** The review's checks, then the commit when they pass: the order, or the refusal they returned. */
+const placeChecked = async (context: FillContext) => {
+  const checked = await checkReview(context);
+  return typeof checked === "number" ? placeAndConfirm(context, checked) : checked;
 };
 
 /** Act step 1: fills the checkout on the site origin page and stops before the commit. */
@@ -354,10 +403,10 @@ export const placeStep = defineOperation(
   {
     name: "place_order",
     input: OrderInput,
-    output: Placed,
+    output: OrderOutcome,
     questions: fieldQuestions,
   },
-  async (context) => placeAndConfirm(context, await checkReview(context)),
+  placeChecked,
 );
 
 /** The composed script, published without another run: the whole flow from the site origin page. */
@@ -365,12 +414,12 @@ export default defineOperation(
   {
     name: "place_order",
     input: OrderInput,
-    output: Placed,
+    output: OrderOutcome,
     questions: fieldQuestions,
     write: { confirmation: "readback", commits: ["place-order"] },
   },
   async (context) => {
     await fillCheckout(context);
-    return placeAndConfirm(context, await checkReview(context));
+    return placeChecked(context);
   },
 );

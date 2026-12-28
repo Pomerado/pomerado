@@ -7,8 +7,9 @@ import { expect, test } from "@playwright/test";
 import type { Page, Route } from "playwright";
 import { Effect, Either, Exit, Schema, Scope } from "effect";
 import authEntry from "../../authoring/examples/auth-entry.js";
+import submitClaim from "../../authoring/examples/browser-handoff.js";
 import chooseAirport from "../../authoring/examples/custom-selection.js";
-import setDeparture from "../../authoring/examples/dates-and-dropdowns.js";
+import setDeparture, { setStartDate } from "../../authoring/examples/dates-and-dropdowns.js";
 import attachDocument, {
   downloadStatement,
   pickTravelDate,
@@ -21,7 +22,7 @@ import readCatalog, {
   detailNavigation,
   searchThenRead,
 } from "../../authoring/examples/navigation.js";
-import searchListings, { readRooms } from "../../authoring/examples/pagination.js";
+import searchListings, { readItemDetails, readRooms } from "../../authoring/examples/pagination.js";
 import searchOrigin from "../../authoring/examples/picker-first.js";
 import assignOwner from "../../authoring/examples/picker.js";
 import selectStatus from "../../authoring/examples/selection.js";
@@ -31,6 +32,7 @@ import placeOrder, {
   checkReview,
   fillStep,
   OrderInput,
+  OrderOutcome,
   placeAndConfirm,
   placeStep,
 } from "../../authoring/examples/write-session.js";
@@ -223,7 +225,9 @@ const recordsSite = async (page: Page, origin: string) => {
         });
       const found = records.filter((id) => id.includes(query));
       const listed =
-        found.map((id) => `<a href="/records/${id}">${id}</a>`).join("") ||
+        query === "record_twice"
+          ? `<a href="/records/record_twice">record_twice</a><a href="/records/record_42">record_twice</a>`
+          : found.map((id) => `<a href="/records/${id}">${id}</a>`).join("") ||
         `<p role="status">No matching records</p>`;
       if (query === "record_8")
         return html(`<section role="region" aria-label="Search results" aria-busy="true"><p>Loading results</p></section>
@@ -286,6 +290,11 @@ test("detail example searches the site for the record, follows its link and chec
     _tag: "OperationFailure",
     message: "results_unavailable",
   });
+  // Two links that read the same still lead to two records.
+  expect(failure(await read("record_twice"))).toMatchObject({
+    _tag: "OperationFailure",
+    message: "result_ambiguous",
+  });
   expect(site.searches).toEqual([
     "record_42",
     "record_7",
@@ -293,6 +302,7 @@ test("detail example searches the site for the record, follows its link and chec
     "record_9",
     "record_8",
     "record_down",
+    "record_twice",
   ]);
 });
 
@@ -373,7 +383,7 @@ test("detail example fails a record URL whose page shows no answer once the page
 // "proved" still answers that URL; "moved" now sends it to the entry page and its search box
 // submits to /find?term=; "ignored" answers /search for its last query whatever q says, and its
 // search box submits ?query=. Every results page shows its search box holding the query it answers.
-const roomsSite = async (page: Page, origin: string, template: "proved" | "moved" | "ignored") => {
+const roomsSite = async (page: Page, origin: string, template: "proved" | "moved" | "ignored", twice = false) => {
   const requests: string[] = [];
   const rooms = [
     ["room-1", "North room"],
@@ -387,7 +397,7 @@ const roomsSite = async (page: Page, origin: string, template: "proved" | "moved
     return `${searchForm(action, name, query)}${
       found.length === 0
         ? `<p role="status">No matching rooms</p>`
-        : `<ul aria-label="Rooms">${found.map(([id, room]) => `<li data-room-id="${id}"><span class="name">${room}</span></li>`).join("")}</ul>`
+        : `<ul aria-label="Rooms">${found.map(([id, room]) => `<li data-room-id="${id}"><span class="name">${room}</span></li>`).join("")}</ul>`.repeat(twice ? 2 : 1)
     }`;
   };
   await page.route(`${origin}/**`, (route) => {
@@ -434,6 +444,22 @@ test("search example opens the proved results URL once and reads the rows there"
   );
   expect(result).toEqual(roomRows);
   expect(requests).toEqual(["/search?q=room"]);
+});
+
+test("search example reads each row once from results the site shows twice", async ({ page }) => {
+  const origin = "https://rooms.example.test";
+  await roomsSite(page, origin, "proved", true);
+  const { result } = await runExample(page, searchThenRead, { query: "room", limit: 3 }, { siteOrigin: origin });
+  expect(result).toEqual(
+    Either.right({
+      rooms: [
+        { id: "room-1", name: "North room" },
+        { id: "room-2", name: "South room" },
+        { id: "room-3", name: "East room" },
+      ],
+      more: false,
+    }),
+  );
 });
 
 for (const [template, landing] of [
@@ -568,6 +594,59 @@ test("paged search example waits for the titles of the rows it returns to fill i
   );
 });
 
+test("paged search example reads each row once from results the site shows twice", async ({ page }) => {
+  const origin = "https://listings.example.test";
+  const results = `<ol id="results">${["L1", "L2", "L3"]
+    .map((id) => `<li data-id="${id}"><span class="title">Lamp ${id}</span></li>`)
+    .join("")}</ol>`;
+  // With paged=true, each copy has its own Next link and more results follow.
+  let paged = false;
+  await page.route(`${origin}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<form action="/search"><input id="q" name="q" value="lamps"><button id="go">Search</button></form>
+<p id="count">1-3 of ${paged ? 6 : 3}</p>${(results + (paged ? `<a rel="next" href="/search?q=lamps&page=2">Next</a>` : "")).repeat(2)}`,
+    }),
+  );
+  const read = async () =>
+    (await runExample(page, searchListings, { query: "lamps", limit: 3 }, { siteOrigin: origin, list: {} })).result;
+  expect(Either.getOrThrow(await read())).toMatchObject({
+    results: [
+      { id: "L1", title: "Lamp L1", sponsored: false },
+      { id: "L2", title: "Lamp L2", sponsored: false },
+      { id: "L3", title: "Lamp L3", sponsored: false },
+    ],
+    has_more: false,
+  });
+  // Two Next links are no answer to whether more follow.
+  paged = true;
+  expect(failure(await read())).toMatchObject({ _tag: "OperationFailure" });
+});
+
+test("detail-page list example reads each row once from a list the site shows twice", async ({ page }) => {
+  const origin = "https://items.example.invalid";
+  const items = `<ul aria-label="Items">${["a", "b", "c"]
+    .map((id) => `<li data-item-id="${id}"><a href="/items/${id}"><span class="name">Item ${id}</span></a></li>`)
+    .join("")}</ul>`;
+  await page.route(`${origin}/**`, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      // The list shows twice, as on a page that repeats it in two layouts.
+      body: new URL(route.request().url()).pathname === "/items" ? items + items : `<p data-testid="maker">Acme</p>`,
+    }),
+  );
+  // Every item fits the limit, so nothing more follows; the second copy's rows are no more items.
+  const { result } = await runExample(page, readItemDetails, { limit: 3 }, { siteOrigin: origin });
+  expect(Either.getOrThrow(result)).toMatchObject({
+    items: [
+      { id: "a", name: "Item a", maker: "Acme" },
+      { id: "b", name: "Item b", maker: "Acme" },
+      { id: "c", name: "Item c", maker: "Acme" },
+    ],
+    has_more: false,
+  });
+});
+
 test("append example reads each step's filled-in new rows until the control goes", async ({
   page,
 }) => {
@@ -588,6 +667,22 @@ test("append example ends at the control going beside a loader the page always s
     Either.right(lastRooms(roomList(4))),
   );
   await expect(page.locator("#clicks")).toHaveText("1");
+});
+
+test("append example reads each room once from a list the page shows twice", async ({ page }) => {
+  const list = `<ul aria-label="Rooms">${roomList(2)
+    .map(({ id, name }) => `<li data-room-id="${id}"><span class="name">${name}</span></li>`)
+    .join("")}</ul>`;
+  await page.setContent(`<main>${list}${list}</main>`);
+  expect((await runExample(page, readRooms, { limit: 2 }, { list: {} })).result).toEqual(
+    Either.right(lastRooms(roomList(2))),
+  );
+  // Two "Show more" controls, one with each copy, are no answer to whether more follow.
+  const more = `<button>Show more</button>`;
+  await page.setContent(`<main>${list}${more}${list}${more}</main>`);
+  expect(failure((await runExample(page, readRooms, { limit: 2 }, { list: {} })).result)).toMatchObject({
+    _tag: "OperationFailure",
+  });
 });
 
 test("append example stops at the limit without another step", async ({ page }) => {
@@ -1021,6 +1116,48 @@ test("date and dropdown example fills a split date and a custom dropdown by labe
   expect(await form()).toEqual({ month: "6", day: "9", year: "2027", cabin: "Business class" });
 });
 
+test("calendar picker example commits a typed date and reads the picker's label back", async ({
+  page,
+}) => {
+  // The box takes a typed date only on Enter or blur; `lose` drops it instead.
+  const picker = (lose: boolean) => `
+    <form>
+      <input name="text" aria-label="Start date" aria-haspopup="dialog" value="10/01/2026">
+      <input type="hidden" name="start" value="2026-10-01">
+      <button type="button" aria-label="Choose start date, selected date is Oct 1, 2026">Calendar</button>
+    </form>
+    <script>
+    (() => {
+      const box = document.querySelector("[name=text]"); const kept = document.querySelector("[name=start]");
+      let shown = box.value;
+      const take = () => {
+        const [month, day, year] = box.value.split("/");
+        if (${lose} || !year) { box.value = shown; return; }
+        shown = box.value; kept.value = year + "-" + month + "-" + day;
+        const named = new Date(Date.UTC(+year, +month - 1, +day)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+        document.querySelector("button").setAttribute("aria-label", "Choose start date, selected date is " + named);
+      };
+      box.onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); take(); } };
+      box.onblur = take;
+    })();
+    </script>`;
+  const form = () => page.evaluate(() => Object.fromEntries(new FormData(document.forms[0])));
+  await page.setContent(picker(false));
+  expect((await runExample(page, setStartDate, { date: "2026-11-14" })).result).toEqual(
+    Either.right({ date: "2026-11-14" }),
+  );
+  expect(await form()).toEqual({ text: "11/14/2026", start: "2026-11-14" });
+  // A date the picker drops fails once fillDate's 10 s timeout passes.
+  await page.setContent(picker(true));
+  expect(
+    failure(
+      (await runExample(page, setStartDate, { date: "2026-11-14" }, { deadlineMs: 20_000 }))
+        .result,
+    ),
+  ).toMatchObject({ _tag: "OperationFailure", message: "not_committed" });
+  expect(await form()).toEqual({ text: "10/01/2026", start: "2026-10-01" });
+});
+
 test("ARIA listbox example waits for this query's delayed options and reads the committed choice", async ({
   page,
 }) => {
@@ -1228,19 +1365,21 @@ test("write example takes its id from an absolute Location on its own origin", a
 });
 
 // A create that did not answer 201 with a Location naming the new task on the response's own
-// origin confirms nothing: the run fails as sent, without recording the write as landed.
-for (const [label, answer] of [
-  ["a 200", { status: 200, location: "/tasks/task-123" }],
-  ["a 4xx", { status: 422, location: "/tasks/task-123" }],
-  ["no Location", { status: 201 }],
-  ["a Location naming no task", { status: 201, location: "/tasks/" }],
-  ["a Location with a trailing slash", { status: 201, location: "/tasks/123/" }],
+// origin confirms nothing: the run fails as sent, without recording the write as landed, and as
+// unconfirmed where confirmCommit can't tell from the response and the page.
+for (const [label, answer, message] of [
+  ["a 200", { status: 200, location: "/tasks/task-123" }, "unconfirmed"],
+  ["a 4xx", { status: 422, location: "/tasks/task-123" }, "not_saved"],
+  ["no Location", { status: 201 }, "unconfirmed"],
+  ["a Location naming no task", { status: 201, location: "/tasks/" }, "not_saved"],
+  ["a Location with a trailing slash", { status: 201, location: "/tasks/123/" }, "not_saved"],
   [
     "a Location on another origin",
     { status: 201, location: "https://other.example.invalid/tasks/task-123" },
+    "not_saved",
   ],
 ] as const)
-  test(`write example fails as not_saved on ${label}`, async ({ page }) => {
+  test(`write example fails as ${message} on ${label}`, async ({ page }) => {
     const origin = "https://tasks.example.invalid";
     const site = await taskSite(page, origin, answer, (route) =>
       route.fulfill({ contentType: "text/html", body: "<p>Tasks</p>" }),
@@ -1255,7 +1394,7 @@ for (const [label, answer] of [
     expect(calls).toHaveLength(1);
     expect(failure(result)).toMatchObject({
       _tag: "OperationFailure",
-      message: "not_saved",
+      message,
       dispatch: "sent",
     });
     expect(effect).not.toBe("verified");
@@ -1478,14 +1617,31 @@ const checkoutSite = async (
             `<label>Promo code<input name="promo" value="SPRING" aria-invalid="true"></label>`,
           ),
         });
+      const confirmation = `<p role="status" aria-label="Order confirmation">Order ORD-${1000 + orders.length} is placed.</p>`;
       return route.fulfill({
         contentType: "text/html",
-        body: `<p role="status" aria-label="Order confirmation">Order ORD-${1000 + orders.length} is placed.</p>`,
+        // A mug's confirmation shows twice, as a banner and in the page.
+        body: posted.get("item") === "mug" ? confirmation.repeat(2) : confirmation,
       });
     }
     return route.fulfill({ status: 404, body: "Not found" });
   });
 };
+
+test("write-session example reads its order number from a confirmation the site shows twice", async ({ page }) => {
+  const origin = "https://shop.example.invalid";
+  const orders: string[] = [];
+  const input = { item: "mug", quantity: 1, gift_wrap: false, max_total_minor: 2500 };
+  await checkoutSite(page, origin, orders);
+  await page.goto("about:blank");
+  expect((await runExample(page, fillStep, input, { siteOrigin: origin })).result).toEqual(
+    Either.right({ review_shown: true }),
+  );
+  expect((await runExample(page, placeStep, input, { siteOrigin: origin })).result).toEqual(
+    Either.right({ order_number: "ORD-1001" }),
+  );
+  expect(orders).toEqual(["mug"]);
+});
 
 test("write-session example commits once across its act steps and reads the site's confirmation back", async ({
   page,
@@ -2595,7 +2751,7 @@ test("write-session example keeps the step sent when its second click shows anot
   expect(orders).toEqual([]);
 });
 
-test("write-session example refuses a total over the caller's limit before its commit mark", async ({
+test("write-session example returns its declared refusal of a total over the caller's limit before its commit mark", async ({
   page,
 }) => {
   const origin = "https://shop.example.invalid";
@@ -2604,15 +2760,10 @@ test("write-session example refuses a total over the caller's limit before its c
   await checkoutSite(page, origin, orders);
   await page.goto("about:blank");
   const refused = await runExample(page, placeOrder, input, { siteOrigin: origin });
-  expect(failure(refused.result)).toMatchObject({
-    _tag: "InvalidInput",
-    field: "max_total_minor",
-    kind: "over_price_limit",
-  });
-  // The caller sees the total the page showed beside the limit.
-  const { message } = failure(refused.result) as Error;
-  expect(message).toContain("3750");
-  expect(message).toContain("2500");
+  // The caller reads the total the page showed beside the limit, as a refusal the output declares.
+  expect(refused.result).toEqual(
+    Either.right({ status: "refused", reason: "over_price_limit", total: "3750", limit: "2500" }),
+  );
   // The refusal came before the mark, so the run shows nothing sent and no order exists.
   expect(refused.commits).toEqual([{ name: "place-order", state: "not_sent" }]);
   expect(orders).toEqual([]);
@@ -2632,7 +2783,7 @@ test("write-session example stops before clicking when the total moves after its
     {
       name: "place_order",
       input: OrderInput,
-      output: Schema.Struct({ order_number: Schema.String }),
+      output: OrderOutcome,
       questions: {
         extra_field: { type: "site_field" },
         extra_field_2: { type: "site_field" },
@@ -2642,6 +2793,7 @@ test("write-session example stops before clicking when the total moves after its
     },
     async (context) => {
       const checked = await checkReview(context);
+      if (typeof checked !== "number") return checked;
       await page.getByLabel("Order total", { exact: true }).evaluate((total) => {
         total.textContent = "$26.00";
       });
@@ -2919,6 +3071,11 @@ for (const fixture of [
     html: table("invoice_137") + table("invoice_463"),
     reason: "identity_mismatch",
   },
+  {
+    name: "a table whose own role makes it a list",
+    html: '<table role="list" aria-label="Invoices"><tbody><tr data-invoice-id="invoice_510"><td>New layout</td></tr></tbody></table>',
+    ids: ["invoice_510"],
+  },
 ])
   test(`variant example chooses a layout from one observation: ${fixture.name}`, async ({
     page,
@@ -2928,6 +3085,56 @@ for (const fixture of [
     if (fixture.ids) expect(result).toEqual(Either.right({ ids: fixture.ids }));
     else
       expect(failure(result)).toMatchObject({ _tag: "OperationFailure", message: fixture.reason });
+  });
+
+/**
+ * The claims form the hand-off example was written against. Submit claim shows the site's
+ * confirmation with the claim's reference in place of the form. What the person does while they
+ * hold the browser happens before the hand-off is answered.
+ */
+for (const handOff of [
+  { name: "the person submits the claim", person: "submit", submitted_by: "person" },
+  { name: "the person leaves the form for the tool", person: "leave", submitted_by: "tool" },
+  { name: "the page shows neither the form nor a confirmation", person: "leave_page", submitted_by: undefined },
+] as const)
+  test(`hand-off example reads what the page shows once the browser is back: ${handOff.name}`, async ({ page }) => {
+    const origin = "https://claims.example.invalid";
+    let submissions = 0;
+    await page.exposeFunction("submitted", () => {
+      submissions += 1;
+    });
+    await page.route(`${origin}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<form aria-label="Claim" data-form-id="claim-17">
+          <label>Policy number<input></label><label>Amount<input></label><label>Description<input></label>
+          <button type="button">Submit claim</button></form>
+          <script>
+            document.querySelector("button").onclick = () => {
+              window.submitted();
+              document.body.innerHTML = '<p role="status" aria-label="Claim submitted" data-reference="CLM-' + (Date.now() % 1000) + '">Claim submitted</p>';
+            };
+          </script>`,
+      }),
+    );
+    await page.goto(`${origin}/claim`);
+    const input = { policy_number: "P-100", amount: "120.50", description: "Cracked screen", review_claim_before_submit: true };
+    const { result } = await runExample(page, submitClaim, input, {
+      siteOrigin: origin,
+      deadlineMs: 30_000,
+      answer: async () => {
+        if (handOff.person === "submit") await page.getByRole("button", { name: "Submit claim" }).click();
+        if (handOff.person === "leave_page") await page.setContent("<p>Another page</p>");
+        return { review_claim: { done: true } };
+      },
+    });
+    if (handOff.submitted_by === undefined) {
+      expect(failure(result)).toMatchObject({ _tag: "HandoffStateChanged" });
+      expect(submissions).toBe(0);
+    } else {
+      expect(result).toEqual(Either.right({ reference: expect.stringMatching(/^CLM-/), submitted_by: handOff.submitted_by }));
+      expect(submissions).toBe(1);
+    }
   });
 
 test("calendar example moves to the requested month and reads the committed date", async ({
@@ -3060,7 +3267,7 @@ test("download example returns the statement as a file object the host keeps", a
   }
 });
 
-test("a download's type comes from its bytes, else the server's type, never its name", async ({
+test("a download's type comes from its bytes, else the server's type, never its name, and a name its bytes contradict fails the run", async ({
   page,
 }) => {
   test.info().annotations.push({ type: "slow", description: "Two downloads Chromium must save" });
@@ -3091,13 +3298,18 @@ test("a download's type comes from its bytes, else the server's type, never its 
       downloads: join(site.directory, "downloads"),
       scope: site.scope,
     });
-    const typeOf = async () => {
-      const { result } = await runExample(page, downloadStatement, {}, { files });
-      return (Either.getOrUndefined(result) as { statement: { $file: Record<string, unknown> } })
-        .statement.$file;
-    };
-    expect(await typeOf()).toMatchObject({ name: "statement.csv", media_type: "image/png" });
-    expect(await typeOf()).toMatchObject({ name: "statement.pdf", media_type: "text/csv" });
+    const first = await runExample(page, downloadStatement, {}, { files });
+    expect(
+      (Either.getOrUndefined(first.result) as { statement: { $file: Record<string, unknown> } })
+        .statement.$file,
+    ).toMatchObject({ name: "statement.csv", media_type: "image/png" });
+    // A name that claims a PDF over text is not a PDF, so the run fails rather than return it.
+    const second = await runExample(page, downloadStatement, {}, { files });
+    expect(failure(second.result)).toMatchObject({
+      _tag: "OperationFailure",
+      message:
+        "The host refused the file: invalid_download. Its name ends in .pdf, but its 4 bytes are not a PDF: they carry no sign of that type.",
+    });
   } finally {
     await site.close();
   }
@@ -3133,4 +3345,41 @@ test("dialog example keeps the confirm open for the host and applies accept in t
   ]);
   expect(calls).toHaveLength(2);
   await expect(page.getByRole("row")).toHaveCount(0);
+});
+
+test("dialog example enters its commit step only once the confirm is accepted", async ({ page }) => {
+  await page.setContent(`<table><tr><td>INV-7</td><td>
+        <button onclick="if (confirm('Delete invoice INV-7?')) this.closest('tr').remove()">Delete</button>
+      </td></tr></table>`);
+  const journal = await Effect.runPromise(makeEffectJournal);
+  const entered: unknown[] = [];
+  const runWith = (choice: "accept" | "dismiss") =>
+    runExample(
+      page,
+      deleteInvoice,
+      { invoice_id: "INV-7" },
+      {
+        journal,
+        dialogs: () =>
+          journal.commits.pipe(
+            Effect.map((commits) => {
+              entered.push(commits.filter(({ state }) => state !== "not_sent"));
+              return { choice };
+            }),
+          ),
+      },
+    );
+  const declined = await runWith("dismiss");
+  expect(failure(declined.result)).toMatchObject({
+    _tag: "OperationFailure",
+    message: "dialog_declined",
+  });
+  await expect(page.getByRole("row")).toHaveCount(1);
+  const accepted = await runWith("accept");
+  expect(accepted.result).toEqual(Either.right({ deleted: true }));
+  // Neither run had entered it when it asked, and the declined one never did.
+  expect(entered).toEqual([[], []]);
+  expect(await Effect.runPromise(journal.commits)).toMatchObject([
+    { name: "delete-invoice", state: "confirmed" },
+  ]);
 });

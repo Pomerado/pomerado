@@ -1,5 +1,4 @@
-import type { HostRefusal } from "../destinations/autofill-refusal.js";
-import type { InsertionRefusal } from "../destinations/credential-keyboard.js";
+import type { HostRefusal, RefusalCause } from "../destinations/autofill-refusal.js";
 import { MintFailure, type SessionLoss, type SpentSignIn } from "./contracts.js";
 import { signInOutcomeUnknown, type SignInDiagnostic } from "../execution/sign-in-diagnostics.js";
 
@@ -81,8 +80,16 @@ const bindingUnresolved = {
   why: "the host could not find the one field it focused when it went to insert: that control was gone, more than one control claimed to be it, or it no longer resolved, so nothing was inserted",
   next: "Inspect the field read-only and name it more precisely: the one control that holds the typed text itself, not a wrapper, a copy or a decoy, then send the signInStep again.",
 };
-/** Why a native insertion inserted nothing, by its cause, and what may get past it; value-free. */
-const insertionNotices: Readonly<Record<InsertionRefusal, RefusalNotice>> = {
+/** A `change` refusal whose cause is a field whose page put back what it held once emptied. */
+const notEmptied = {
+  why: "the page put back what the field held after the host emptied it, such as a remembered username or a password or code the site refused, and the host never types a value after what a field holds",
+  next: 'Use the site\'s own control to change or forget what the screen remembers, such as "Not you?", "Use another account" or "Change", in an explore, then read the screen again read-only and send the signInStep for the screen it shows. Nothing was typed into the field.',
+};
+/**
+ * Why a refusal's check refused, by the cause it found: why a native insertion inserted nothing,
+ * or that a field's page put back what it held; and what may get past it; value-free.
+ */
+const causeNotices: Readonly<Record<RefusalCause, RefusalNotice>> = {
   focus_moved: focusLeft,
   document_unfocused: focusLeft,
   detached: fieldReplaced,
@@ -95,6 +102,7 @@ const insertionNotices: Readonly<Record<InsertionRefusal, RefusalNotice>> = {
   binding_not_in_world: bindingUnresolved,
   insertion_rejected: insertionRejected,
   question_changed: questionChanged,
+  not_emptied: notEmptied,
 };
 
 /** What the host refused to type and where, value-free. */
@@ -152,6 +160,7 @@ const spentReason: Record<SpentSignIn, string> = {
   guardian_denials_repeated: `Guardian denied the same sign-in step ${maximumSignInDenials} times in a row, and the step did not change between them`,
   sign_in_origin_untrusted:
     "the caller did not trust the origin the site's sign-in sent the login to, so no sign-in of the site can verify",
+  site_sign_in_refused: "the host refused to save the verified sign-in for every login on the site",
 };
 
 /**
@@ -254,7 +263,7 @@ const refusalFeedback = (failure: SignInDiagnostic, refusal: HostRefusal) => {
   const notice =
     refusal.cause === undefined
       ? (refusalNotices[refusal.check] ?? otherRefusal)
-      : insertionNotices[refusal.cause];
+      : causeNotices[refusal.cause];
   const field = refusedField(refusal);
   return {
     signInOutcome: "signed_out" as const,
@@ -271,11 +280,14 @@ const refusalFeedback = (failure: SignInDiagnostic, refusal: HostRefusal) => {
  */
 const spentSignInFeedback = (spent: SpentSignIn | undefined, sessionLoss?: SessionLoss) => ({
   nextStep: "report_sign_in_unavailable" as const,
-  credentialSent: false as const,
+  // A sign-in the host refused for every login on the site was sent, and verified.
+  ...(spent === "site_sign_in_refused" ? {} : { credentialSent: false as const }),
   notice:
     sessionLoss !== undefined
       ? `The host could not keep the site signed in: ${sessionLossReason[sessionLoss]}${spent === undefined ? "" : `, and ${spentReason[spent]}`}. The host sent nothing again. ${unavailableInBuild} Report that the site did not keep its signed-in session, with this cause.`
-      : `The host started no sign-in, and sent nothing${spent === undefined ? "" : `: ${spentReason[spent]}`}. ${unavailableInBuild} Report that the site could not be signed in in this attempt.`,
+      : spent === "site_sign_in_refused"
+        ? `The sign-in worked, but the host refused to save it for every login on the site. ${unavailableInBuild} Report that the site's sign-in could not be saved for every login on the site.`
+        : `The host started no sign-in, and sent nothing${spent === undefined ? "" : `: ${spentReason[spent]}`}. ${unavailableInBuild} Report that the site could not be signed in in this attempt.`,
 });
 
 /**
@@ -350,6 +362,9 @@ export const signInUnavailableSummary = (
   spent: SpentSignIn | undefined,
   sessionLoss?: SessionLoss,
 ) => {
+  // The sign-in worked: the host would not keep it as one every login on the site may run.
+  if (failure === undefined && spent === "site_sign_in_refused")
+    return "The build stopped without publishing because the host could not save a sign-in that every login on this site can use. Nothing was sent again.";
   const stopped =
     "The build stopped without publishing because the website could not be signed in.";
   if (failure?.code === "AccountLocked")

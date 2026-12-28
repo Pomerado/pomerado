@@ -88,3 +88,27 @@ it.each([
   expect(answer).toMatchObject({ status: "not_published", reason: "receipt_incomplete" });
   expect(publishes).toBe(0);
 });
+
+// A test run is a receipt only where the host allows it (`canPublishRepair`), as an inspection or
+// residual step is.
+it("publishes a repair on a failed test run the host allows as its receipt", async () => {
+  let publishes = 0;
+  const f = await fixture(
+    (turn) =>
+      Effect.gen(function* () {
+        yield* turn.actions.execute({ ...example, purpose: "test" });
+        yield* turn.actions.finish(publication);
+      }),
+    {
+      reviewAndExecute: () => Effect.succeed(refused()),
+      canPublishRepair: () => true,
+      publish: () =>
+        Effect.sync(() => {
+          publishes += 1;
+          return { publicationRef: "published-revision", diagnostics: [] };
+        }),
+    },
+  );
+  await f.run(repair);
+  expect(publishes).toBe(1);
+});

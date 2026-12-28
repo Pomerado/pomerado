@@ -8,7 +8,13 @@ import {
   type LiveTestCaseRun,
   type LiveTestOutcome,
 } from "../mint/live-tests.js";
-import { InputRequestFailure } from "../runtime/input-request.js";
+import { draftQuestionDeclarations } from "../mint/draft-questions.js";
+import {
+  InputRequestFailure,
+  isProtectedQuestion,
+  validateAnswer,
+  type InputAsker,
+} from "../runtime/input-request.js";
 import { admitListCursor, sealListOutput } from "../runtime/list-cursor.js";
 import { siteDomain } from "../runtime/same-site.js";
 import type { MintState } from "./mint-state.js";
@@ -20,7 +26,7 @@ const caseTimeoutMs = defaultLiveTestCaseMs;
 const authoredSource = /^(?:src|explore|test|scratch)\//u;
 
 /** What one local run of a case's input showed. Outputs stay in memory. */
-const outcomeOf = (
+export const outcomeOf = (
   executed: Either.Either<{ readonly output: unknown }, unknown>,
 ): LiveTestOutcome => {
   if (Either.isRight(executed)) return { status: "completed", output: executed.right.output };
@@ -35,9 +41,14 @@ const outcomeOf = (
       status: "invalid_input",
       message: failure.message,
       ...(failure.refusal?.field === undefined ? {} : { field: failure.refusal.field }),
-      ...(failure.refusal?.available === undefined
-        ? {}
-        : { available: failure.refusal.available }),
+      ...(failure.refusal?.available !== undefined
+        ? { available: failure.refusal.available }
+        : failure.offersNone === true
+          ? { available: [] }
+          : {}),
+      ...(failure.refusal?.kind === undefined ? {} : { kind: failure.refusal.kind }),
+      // The runtime's own refusal of the input schema names its issues, not the tool's choices.
+      ...(failure.inputIssues === undefined ? { choicesReported: true } : {}),
     };
   return {
     status: "failed",
@@ -48,10 +59,37 @@ const outcomeOf = (
 };
 
 /**
+ * A test asks nobody: a case's own answers settle a request whose every question they answer
+ * validly, adding each to `answered`, and any other leaves the case unjudged. A secret, login or
+ * browser hand-off is never answered from a case.
+ */
+const caseAnswers =
+  (answers: Readonly<Record<string, unknown>> | undefined, answered: Set<string>): InputAsker =>
+  (request) => {
+    const valid =
+      answers === undefined || request.questions.some(isProtectedQuestion)
+        ? undefined
+        : Either.getOrUndefined(
+            validateAnswer(
+              request,
+              Object.fromEntries(
+                request.questions
+                  .filter((question) => Object.hasOwn(answers, question.id))
+                  .map((question) => [question.id, answers[question.id]]),
+              ),
+            ),
+          );
+    if (valid === undefined) return Effect.fail(new InputRequestFailure({ code: "Unavailable" }));
+    for (const id of Object.keys(valid)) answered.add(id);
+    return Effect.succeed(valid);
+  };
+
+/**
  * The local host's live tests: one Guardian review of the batch, whose input lists every case's
  * input marked `agent_chosen_batch`, then each case in turn on the build's own browser, its page
  * reset like any live test's first. It has one browser, so it runs one case at a time, each warm,
- * and none cold: the record shows that gap. It runs no
+ * and none cold: the record shows that gap. A script's question that the draft declares is
+ * answered from the case's answers alone (`caseAnswers`). It runs no
  * anti-bot handling, which is a hosted concern, and keeps no output past the batch.
  */
 export const localLiveTests = (state: MintState): LiveTestHost => {
@@ -114,7 +152,11 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
         // A case's cursor is checked and its output's next cursor signed as an example step's
         // are, so a next-page case's page two runs from the position its page one returned.
         const listScope = () => mintListScope(state.session, context.siteOrigin, batch.entrypoint);
-        const runInput = (input: Readonly<Record<string, unknown>>) =>
+        const declaredQuestions = draftQuestionDeclarations(
+          batch.entrypoint,
+          sources.find(([path]) => path === batch.entrypoint)?.[1] ?? "",
+        );
+        const runInput = (input: Readonly<Record<string, unknown>>, ask: InputAsker) =>
           Effect.gen(function* () {
             const admission = admitListCursor(input, listScope());
             if (!admission.ok) return outcomeOf(Either.left(refusedCursor(admission)));
@@ -132,12 +174,13 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
                 browser,
                 siteOrigin: context.siteOrigin,
                 ...(domain === undefined ? {} : { siteDomain: domain }),
+                ...(browser.timeZone === undefined ? {} : { browserTimeZone: browser.timeZone }),
                 timeoutMs: caseTimeoutMs,
                 mode: "run",
                 target: "browser",
                 dispatchAtFirstCall: true,
-                // A test asks nobody: a case whose script asks a question is not judged.
-                ask: () => Effect.fail(new InputRequestFailure({ code: "Unavailable" })),
+                ask,
+                declaredQuestions,
                 signIn: state.sessionSignIn.hook(() => undefined),
               }).pipe(
                 Effect.map((result) => ({
@@ -160,8 +203,11 @@ export const localLiveTests = (state: MintState): LiveTestHost => {
             continue;
           }
           // One browser, which keeps the site data earlier steps left: every case runs warm.
+          const answered = new Set<string>();
+          const ask = caseAnswers(testCase.answers, answered);
           cases.push({
-            ...(yield* runLiveTestCase(testCase, runInput)),
+            ...(yield* runLiveTestCase(testCase, (input) => runInput(input, ask))),
+            answered: [...answered],
             lane: 0,
             start: "warm" as const,
           });

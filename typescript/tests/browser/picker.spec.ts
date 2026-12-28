@@ -1,5 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { call, callFailure, serve, submitted } from "./picker-fixture.js";
+import type { Page } from "@playwright/test";
+import { Schema } from "effect";
+import { pickedOptionMark } from "../../src/browser/form-controls.js";
+import { matchAddressRows } from "../../src/browser/picker-address.js";
+import { pickChoices } from "../../src/browser/picker.js";
+import { type Api, call, callFailure, callRead, serve, submitted } from "./picker-fixture.js";
+
+/** What `pickerAddressRows` returns. */
+const Listed = Schema.Struct({
+  rows: Schema.Array(Schema.Struct({ text: Schema.String, categorized: Schema.Boolean })),
+  read: Schema.Boolean,
+});
 
 // The picker helper, run as a Kernel call body runs it, on synthetic pages that each model one
 // kind of picker or one way a picker misbehaves. Chromium must generate the events: the widgets
@@ -44,9 +55,176 @@ test("pickValue types into an ARIA combobox and clicks the matching option", asy
   expect(await submitted(page)).toEqual({ person: "3" });
 });
 
-// With the stem option, a word picks the one suggestion whose whole name is a word it begins, ahead
-// of the suggestions that hold that word among others.
-test("pickValue picks the suggestion whose whole name shares the value's stem when asked", async ({ page }) => {
+test("pickValue counts a pick whose option opens its own page as done, with no wait for the field that went", async ({ page }) => {
+  await serve(page, combobox.replace("hidden.value = option.dataset.value;", 'location.href = "/person/" + option.dataset.value;'), undefined, { "/person/3": "<h1>Jordan Reyes</h1>" });
+  const started = Date.now();
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", fast);`),
+  ).toMatchObject({ result: { picked: true, label: "Jordan Reyes", refills: 0 } });
+  // Waiting for the field to come back would take the action's 5 s.
+  expect(Date.now() - started).toBeLessThan(3000);
+  await page.waitForURL("**/person/3");
+});
+
+// A place search that lists matches for the typed words, and a name search behind "See more
+// results" with other place data, as some ride and map sites show.
+const moreResults = `
+<form><label for="pickup">Pickup</label>
+<div class="field">
+  <input id="pickup" role="combobox" aria-expanded="false" aria-controls="places" autocomplete="off">
+  <div id="drop" hidden><ul id="places" role="listbox" style="margin:0;padding:0;list-style:none"></ul><button type="button" id="more">See more results</button></div>
+  <input type="hidden" name="pickup">
+</div></form>
+<script>
+const shown = [["a1","Harbor Gallery","15 Third St, Example City, CA, USA"],["a2","Harbor Gallery Cafe","12 Pier Rd, Example City, CA, USA"]];
+const more = [["b1","Example Museum of Harbor Art","15 3rd St, Example City, CA, US"],["b2","Harbor Gallery Annex","9 Bay St, Example City, CA, US"]];
+const input = document.getElementById("pickup"), list = document.getElementById("places"), drop = document.getElementById("drop"), hidden = document.querySelector("[name=pickup]");
+window.moreClicks = 0;
+const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const render = (rows) => {
+  list.innerHTML = rows.map(([value, name, line]) => '<li role="option" data-value="' + value + '"><div>' + name + '</div><div>' + line + '</div></li>').join("");
+  drop.hidden = input.value === "";
+  input.setAttribute("aria-expanded", String(!drop.hidden));
+};
+input.addEventListener("input", () => render(shown.filter(([, name, line]) => words(input.value).every((word) => words(name + " " + line).includes(word)))));
+document.getElementById("more").addEventListener("click", () => {
+  window.moreClicks++;
+  render(more.filter(([, name]) => name.toLowerCase().includes(input.value.toLowerCase().trim())));
+});
+drop.addEventListener("mousedown", (event) => event.preventDefault());
+list.addEventListener("click", (event) => {
+  const option = event.target.closest("[role=option]");
+  if (!option) return;
+  hidden.value = option.dataset.value;
+  input.value = option.firstElementChild.textContent;
+  drop.hidden = true;
+  input.setAttribute("aria-expanded", "false");
+});
+</script>`;
+
+test("pickValue picks from the list shown for the typed text, opening more results only without a clean match there", async ({ page }) => {
+  test.setTimeout(60_000);
+  await serve(page, moreResults);
+  const button = 'page.getByRole("button", { name: "See more results" })';
+  const pick = (value: string, more = button, extra = "") =>
+    `return await pickValue(page.getByRole("combobox", { name: "Pickup" }), ${JSON.stringify(value)}, { ...fast, timeout: 15000, more: ${more}${extra} });`;
+  expect(await call(page, pick("Harbor Gallery, 15 Third St, Example City, CA"))).toEqual({
+    result: { picked: true, kind: "typeahead", label: "Harbor Gallery", value: "a1", rank: "leading", refills: 0 },
+  });
+  expect(await page.evaluate(() => (window as unknown as { moreClicks: number }).moreClicks)).toBe(0);
+  // With no clean match in either list, both lists' options come back, the shown list's first,
+  // each by its lines joined with commas.
+  const unclear = await call(page, pick("Harbor"));
+  const candidates = [
+    "Harbor Gallery, 15 Third St, Example City, CA, USA",
+    "Harbor Gallery Cafe, 12 Pier Rd, Example City, CA, USA",
+    "Example Museum of Harbor Art, 15 3rd St, Example City, CA, US",
+    "Harbor Gallery Annex, 9 Bay St, Example City, CA, US",
+  ];
+  expect(unclear).toMatchObject({ result: { picked: false, reason: "option_unclear", matches: candidates } });
+  // A candidate only the further results list, which a function opens here, is picked by its
+  // first line typed alone, as written; typing the long candidate at a person's pace takes longer
+  // than one action's limit.
+  expect(await call(page, pick(candidates[2] ?? "", `() => ${button}.click()`), 30)).toEqual({
+    result: { picked: true, kind: "typeahead", label: "Example Museum of Harbor Art", value: "b1", rank: "exact", refills: 0 },
+  });
+  expect(await submitted(page)).toEqual({ pickup: "b1" });
+  // A value with no ranked match for itself or its first comma part matches the site's first result
+  // only as one that shares a word, so a write lists what both typings found; with query set, it is
+  // typed once.
+  expect(await call(page, pick("Gallery, Example City"), 30)).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: [candidates[0]], available: [candidates[0], candidates[1], candidates[3]] },
+  });
+  expect(await call(page, pick("Gallery, Example City", button, ', query: "Gallery, Example City"'), 30)).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: [candidates[0]], available: [candidates[0], candidates[1]] },
+  });
+});
+
+// The first comma part's typing that never settles, as a list still loading, leaves the answer to
+// the value's own typing instead of failing the call.
+test("pickValue keeps the value's own answer when typing its first comma part alone fails", async ({ page }) => {
+  await serve(
+    page,
+    moreResults.replace(
+      'input.addEventListener("input", () => render(',
+      'input.addEventListener("input", () => (input.value.includes(",") ? list.removeAttribute("aria-busy") : list.setAttribute("aria-busy", "true")));\ninput.addEventListener("input", () => input.value.includes(",") && render(',
+    ),
+  );
+  expect(await call(page, `return await pickValue(page.getByRole("combobox", { name: "Pickup" }), "Gallery, Example City", { ...fast, timeout: 12000 });`, 30)).toEqual({
+    result: {
+      picked: false,
+      reason: "option_unclear",
+      wanted: "Gallery, Example City",
+      available: ["Harbor Gallery, 15 Third St, Example City, CA, USA", "Harbor Gallery Cafe, 12 Pier Rd, Example City, CA, USA"],
+      matches: ["Harbor Gallery, 15 Third St, Example City, CA, USA"],
+    },
+  });
+});
+
+// A site that lists a hotel named after a square first for the whole value, and the square first
+// for its name alone: the square, named by its first line below a row that names it, stays a
+// candidate rather than being picked from the shorter text's list.
+test("pickValue keeps a first-line match an earlier row names as a candidate when the site reorders for the shorter text", async ({ page }) => {
+  await serve(
+    page,
+    moreResults
+      .replace(/const shown = .*;/, 'const shown = [["ht","The Sample Hotel - Example Square","10 Sample St, Exampleton, CA, US"],["sq","Example Square","Main St, Exampleton, CA, US"]];')
+      .replace('render(shown.filter(', 'render((input.value.includes(",") ? shown : [...shown].reverse()).filter('),
+  );
+  expect(await call(page, `return await pickValue(page.getByRole("combobox", { name: "Pickup" }), "Example Square, Exampleton, CA", fast);`)).toMatchObject({
+    result: {
+      picked: false,
+      reason: "option_unclear",
+      matches: ["The Sample Hotel - Example Square, 10 Sample St, Exampleton, CA, US", "Example Square, Main St, Exampleton, CA, US"],
+    },
+  });
+});
+
+// A candidate the site lists only for its first line, passed back where the whole text's list
+// withdraws a same-named row below one that names it, is still picked by its whole text.
+test("pickValue picks a candidate by its whole text from the first line's list after the whole text's list withdrew another row", async ({ page }) => {
+  await serve(
+    page,
+    moreResults
+      .replace(
+        /const shown = .*;/,
+        'const shown = [["gr","Example Square Garage","1 Main St, Exampleton, CA, US"],["ud","Example Square","Main St, Union District, Exampleton, CA, US"],["sq","Example Square","Main St, Exampleton, CA, US"]];',
+      )
+      .replace('render(shown.filter(', 'render((input.value.includes(",") ? shown.slice(0, 2) : shown.slice(2)).filter('),
+  );
+  expect(await call(page, `return await pickValue(page.getByRole("combobox", { name: "Pickup" }), "Example Square, Main St, Exampleton, CA, US", fast);`)).toEqual({
+    result: { picked: true, kind: "typeahead", label: "Example Square", value: "sq", rank: "exact", refills: 0 },
+  });
+  expect(await submitted(page)).toEqual({ pickup: "sq" });
+});
+
+// In a dropdown, whose order is fixed, an option named as the value is picked though an option
+// above it holds the value among its words.
+test("pickValue picks the option named as the value in a dropdown of several-line options", async ({ page }) => {
+  await serve(page, `<form><button type="button" id="pick" aria-label="Size" aria-haspopup="listbox" aria-expanded="false" aria-controls="sizes">Choose</button>
+<ul id="sizes" role="listbox" hidden><li role="option" data-value="xs"><div>X-Small</div><div>Out of stock</div></li><li role="option" data-value="s"><div>Small</div><div>In stock</div></li></ul>
+<input type="hidden" name="size"></form>
+<script>
+const button = document.getElementById("pick"), list = document.getElementById("sizes");
+button.addEventListener("click", () => { list.hidden = !list.hidden; button.setAttribute("aria-expanded", String(!list.hidden)); });
+list.addEventListener("click", (event) => {
+  const option = event.target.closest("[role=option]");
+  if (!option) return;
+  button.textContent = option.firstElementChild.textContent;
+  document.querySelector("[name=size]").value = option.dataset.value;
+  list.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+});
+</script>`);
+  expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Size" }), "Small", fast);`)).toEqual({
+    result: { picked: true, kind: "dropdown", label: "Small", value: "s", rank: "exact", refills: 0 },
+  });
+  expect(await submitted(page)).toEqual({ size: "s" });
+});
+
+// With the stem option, a word finds the one suggestion whose whole name is a word it begins, ahead
+// of the suggestions that hold that word among others, but no stem is a clean match.
+test("pickValue lists the suggestion whose whole name shares the value's stem when asked, never picking it", async ({ page }) => {
   const specialties = '[["1","Example Dentistry"],["2","Dentistry"],["3","Sample Dentistry"],["4","Placeholder Dentistry (Test Annex)"]]';
   await serve(page, combobox.replace("Assignee", "Specialty").replace(/const people = \[.*\];/, `const people = ${specialties};`));
   const field = 'page.getByRole("combobox", { name: "Specialty" })';
@@ -54,10 +232,222 @@ test("pickValue picks the suggestion whose whole name shares the value's stem wh
   expect(await call(page, `return await pickValue(${field}, "Dentist", fast);`)).toMatchObject({
     result: { picked: false, reason: "option_missing" },
   });
-  expect(await call(page, `return await pickValue(${field}, "Dentist", { ...fast, stem: true });`)).toEqual({
-    result: { picked: true, kind: "typeahead", label: "Dentistry", value: "2", rank: "stem", refills: 0 },
+  expect(await call(page, `return await pickValue(${field}, "Dentist", { ...fast, stem: true });`)).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: ["Dentistry"] },
   });
-  expect(await submitted(page)).toEqual({ person: "2" });
+  expect(await submitted(page)).toEqual({ person: "" });
+});
+
+// An address field whose suggestions, every one for any text, show each of their lines in its own
+// element, such as the street on one line and the town on the next.
+const twoLines = (places: string, tag = "div") => `<form><label>Address <input id="address" role="combobox" aria-controls="places" autocomplete="off"></label>
+<ul id="places" role="listbox" hidden></ul><input type="hidden" name="address"></form>
+<script>
+const input = document.getElementById("address"), list = document.getElementById("places");
+const places = ${places};
+input.addEventListener("input", () => {
+  list.innerHTML = places.map(([value, ...lines]) => '<li role="option" data-value="' + value + '">' + lines.map((line) => "<${tag}>" + line + "</${tag}>").join("") + "</li>").join("");
+  list.hidden = false;
+});
+list.addEventListener("mousedown", (event) => event.preventDefault());
+list.addEventListener("click", (event) => {
+  const option = event.target.closest("[role=option]");
+  document.querySelector("[name=address]").value = option.dataset.value;
+  input.value = option.innerText.replace(/\\n/g, " ");
+  list.hidden = true;
+});
+</script>`;
+
+// A place search that lists places by name over a short address with no state or ZIP, and a last
+// row that lists them again with their whole addresses, as some ride sites do.
+const shortPlaces = `<form><label for="pickup">Pickup</label>
+<input id="pickup" role="combobox" aria-controls="places" autocomplete="off">
+<ul id="places" role="listbox" hidden></ul><input type="hidden" name="pickup"></form>
+<script>
+const input = document.getElementById("pickup"), list = document.getElementById("places");
+const short = [["s1", "Example Building", "1 Example Bldg, Example City"], ["s2", "Example Building Garage", "5 Sample St, Example City"]];
+const whole = [["w1", "Example Building", "1 Example Bldg, Example City, CA 94000, US"], ["w2", "Example Building Garage", "5 Sample St, Example City, CA 94000, US"]];
+const render = (rows, more) => {
+  list.innerHTML = rows.map(([value, ...lines]) => '<li role="option" data-value="' + value + '">' + lines.map((line) => "<div>" + line + "</div>").join("") + "</li>").join("") +
+    (more ? '<li role="option" id="more">See more results for ' + input.value + "</li>" : "");
+  list.hidden = false;
+};
+input.addEventListener("input", () => render(short, true));
+list.addEventListener("mousedown", (event) => event.preventDefault());
+list.addEventListener("click", (event) => {
+  const option = event.target.closest("[role=option]");
+  if (option.id === "more") return render(whole, false);
+  document.querySelector("[name=pickup]").value = option.dataset.value;
+  input.value = option.firstElementChild.textContent;
+  list.hidden = true;
+});
+</script>`;
+
+/**
+ * Resolves an address as a tool does: one call types it and reads the list's rows, the script
+ * matches them with `matchAddressRows`, and the next call finds the row it took and clicks it.
+ */
+const pickAddressRow = async (page: Page, field: string, address: string, options: { readonly before?: string; readonly read?: boolean; readonly rows?: string } = {}) => {
+  const listed = await call(
+    page,
+    `const field = ${field};
+await pickerTypeAddress(field, ${JSON.stringify(address)}, fast);
+${options.before ?? ""}
+return await pickerAddressRows(field, { ...fast, ${options.rows ?? ""} });`,
+    20,
+    options.read === true ? "read" : "write",
+  );
+  const match = await matchAddressRows(address, Schema.decodeUnknownSync(Listed)(listed.result), { country: "US" });
+  const clicked = await call(page, `const { row, ...match } = await pickerMatchAddress(${field}, ${JSON.stringify(match)}, { ...fast, ${options.rows ?? ""} });
+await row?.click();
+return match;`);
+  return { rows: Schema.decodeUnknownSync(Listed)(listed.result).rows.map((row) => row.text), match, clicked: clicked.result };
+};
+
+// The address is typed with its unit split off; the short list, whose rows leave out the state and
+// ZIP, is asked about, listing no control that lists more results; once the tool opens the whole
+// addresses, the row that leaves out the caller's suite is taken, the suite for the unit field, and
+// clicked.
+test("pickerTypeAddress types the address, and the whole row is taken once the tool opens the site's whole addresses", async ({ page }) => {
+  await serve(page, shortPlaces);
+  const field = 'page.getByRole("combobox", { name: "Pickup" })';
+  const address = "1 Example Building, Suite 5, Example City, CA 94000";
+  const typed = await call(page, `return await pickerTypeAddress(${field}, ${JSON.stringify(address)}, fast);`);
+  expect(typed).toEqual({ result: { query: "1 Example Building, Example City, CA 94000" } });
+  const more = 'page.getByRole("option", { name: /^See more results/ })';
+  const short = await pickAddressRow(page, field, address, { before: `await ${more}.waitFor();` });
+  expect(short.match).toEqual({
+    picked: false,
+    reason: "option_unclear",
+    wanted: address,
+    available: ["Example Building, 1 Example Bldg, Example City", "Example Building Garage, 5 Sample St, Example City"],
+    matches: ["Example Building, 1 Example Bldg, Example City"],
+    unit: "Suite 5",
+  });
+  // Each press on a row, as a host that tells a script's own picks from core's sees it.
+  await page.evaluate((mark) => {
+    const presses: unknown[] = [];
+    Reflect.set(window, "presses", presses);
+    document.addEventListener("pointerdown", (event) => {
+      presses.push((event.target as Element).closest(`[${mark}]`) !== null);
+    }, true);
+  }, pickedOptionMark);
+  const whole = await pickAddressRow(page, field, address, { before: `await ${more}.click(); await ${more}.waitFor({ state: "detached" });` });
+  expect(whole.clicked).toEqual({ picked: true, label: "Example Building, 1 Example Bldg, Example City, CA 94000, US", unit: "Suite 5" });
+  expect(await submitted(page)).toEqual({ pickup: "w1" });
+  // The script's own press on the list's control to list more is its own; the row core returned is core's.
+  expect(await page.evaluate(() => Reflect.get(window, "presses"))).toEqual([false, true]);
+});
+
+// A row the list no longer shows, once the page changed it, is no row to click: the refusal quotes
+// the caller's address, not the site's row.
+test("pickerMatchAddress refuses a row the list no longer shows, quoting the caller's address", async ({ page }) => {
+  await serve(page, shortPlaces);
+  const address = "1 Example Building, Suite 5, Example City, CA 94000";
+  const match = { picked: true, index: 0, label: "Example Building, 1 Example Bldg, Example City", unit: "Suite 5", wanted: address };
+  const gone = await call(
+    page,
+    `const field = page.getByRole("combobox", { name: "Pickup" });
+await pickerTypeAddress(field, ${JSON.stringify(address)}, fast);
+await page.getByRole("option", { name: /^See more results/ }).click();
+await page.getByRole("option", { name: /^See more results/ }).waitFor({ state: "detached" });
+const { row, ...refused } = await pickerMatchAddress(field, ${JSON.stringify(match)}, fast);
+return { row: row === undefined ? null : "row", match: refused };`,
+  );
+  expect(gone).toEqual({
+    result: {
+      row: null,
+      match: {
+        picked: false,
+        reason: "option_missing",
+        wanted: address,
+        available: ["Example Building, 1 Example Bldg, Example City, CA 94000, US", "Example Building Garage, 5 Sample St, Example City, CA 94000, US"],
+        matches: [],
+        unit: "Suite 5",
+      },
+    },
+  });
+});
+
+// A field that names no list, with the page's other lists about: suggestions in a plain list beside
+// it are read over the page's longer menu, and suggestions in a listbox added to the page's end over
+// a plain list beside it.
+test("pickerAddressRows reads the popup, else the list closest to a field that names none", async ({ page }) => {
+  const field = (list: string) => `<nav><ul><li>Home</li><li>Rides</li><li>Drive</li><li>Business</li><li>Help</li><li>Sign in</li></ul></nav>
+<form><div><label>Pickup <input id="pickup" autocomplete="off"></label>${list}</div><input type="hidden" name="pickup"></form>
+<script>
+const input = document.getElementById("pickup");
+input.addEventListener("input", () => {
+  let list = document.querySelector(".suggestions");
+  if (!list) {
+    list = document.body.appendChild(document.createElement("div"));
+    list.className = "suggestions";
+    list.setAttribute("role", "listbox");
+  }
+  list.innerHTML = '<li data-value="w1"><div>Example Building</div><div>1 Example Bldg, Example City, CA 94000, US</div></li>';
+  list.onclick = (event) => (document.querySelector("[name=pickup]").value = event.target.closest("li").dataset.value);
+});
+</script>`;
+  for (const list of ['<ul class="suggestions"></ul>', '<ul class="rides"><li>Standard</li><li>Comfort</li><li>XL</li></ul>']) {
+    await serve(page, field(list));
+    const picked = await pickAddressRow(page, 'page.getByLabel("Pickup")', "1 Example Building, Example City, CA 94000", { before: 'await page.locator(".suggestions li").waitFor();' });
+    expect(picked.clicked).toEqual({ picked: true, label: "Example Building, 1 Example Bldg, Example City, CA 94000, US", unit: "" });
+    expect(await submitted(page)).toEqual({ pickup: "w1" });
+  }
+});
+
+// A place's name with no house number: the row with that name is taken over a longer name the site
+// lists first, a longer name alone is asked about, and a more-results control is never a row.
+test("matchAddressRows takes a place by its name from the rows pickerAddressRows read, past a longer name and a more-results control", async ({ page }) => {
+  const field = 'page.getByRole("combobox", { name: "Address" })';
+  const first = 'await page.getByRole("option").first().waitFor();';
+  const longer = ["f1", "Example Park Ferry Terminal", "Example City, CA, US"];
+  const place = ["b1", "Example Park", "12 Sample Plaza, Example City, CA, US"];
+  await serve(page, twoLines(JSON.stringify([longer, place])));
+  expect((await pickAddressRow(page, field, "Example Park, Example City, CA", { before: first })).clicked).toEqual({
+    picked: true,
+    label: "Example Park, 12 Sample Plaza, Example City, CA, US",
+    unit: "",
+  });
+  expect(await submitted(page)).toEqual({ address: "b1" });
+  await serve(page, twoLines(JSON.stringify([longer])));
+  expect((await pickAddressRow(page, field, "Example Park, Example City, CA", { before: first })).clicked).toMatchObject({
+    picked: false,
+    reason: "option_unclear",
+    matches: ["Example Park Ferry Terminal, Example City, CA, US"],
+  });
+  const airport = "Example International Airport (EXA), Example City, CA";
+  await serve(page, twoLines(JSON.stringify([
+    ["m1", "See more results for " + airport],
+    ["t2", "Terminal 2", "EXA"],
+    ["a1", "Example International Airport (EXA)", "400 Sample Rd, Example City, CA, US"],
+  ])));
+  expect((await pickAddressRow(page, field, airport, { before: first })).clicked).toEqual({
+    picked: true,
+    label: "Example International Airport (EXA), 400 Sample Rd, Example City, CA, US",
+    unit: "",
+  });
+  expect(await submitted(page)).toEqual({ address: "a1" });
+});
+
+// A map pin named as typed, beside the venue the site shows with a category: options.category
+// marks the venue's row and leaves the category's text out of it; a write asks, a read in the area the
+// caller gave takes the venue.
+test("pickerAddressRows marks a row the site shows with a category, and a read takes the venue over a same-name pin", async ({ page }) => {
+  const rows = JSON.stringify([
+    ["p1", "Example Center", "Exampleton, NY, USA"],
+    ["v1", "Jane Q. Example Convention Center", "<span class=kind>Convention center</span>", "429 Sample Ave, Exampleton, NY 10001, USA"],
+  ]);
+  const field = 'page.getByRole("combobox", { name: "Address" })';
+  const options = { before: 'await page.getByRole("option").first().waitFor();', rows: 'category: ".kind"' };
+  await serve(page, twoLines(rows));
+  const venue = "Jane Q. Example Convention Center, 429 Sample Ave, Exampleton, NY 10001, USA";
+  const asked = await pickAddressRow(page, field, "Example Center, Exampleton, NY", options);
+  expect(asked.rows).toEqual(["Example Center, Exampleton, NY, USA", venue]);
+  expect(asked.clicked).toMatchObject({ picked: false, reason: "option_unclear", matches: ["Example Center, Exampleton, NY, USA", venue] });
+  const read = await pickAddressRow(page, field, "Example Center, Exampleton, NY", { ...options, read: true });
+  expect(read.clicked).toEqual({ picked: true, label: venue, unit: "" });
+  expect(await submitted(page)).toEqual({ address: "v1" });
 });
 
 test("pickValue picks a native select's option by label, value or another spelling", async ({ page }) => {
@@ -79,22 +469,69 @@ test("pickValue picks a native select's option by label, value or another spelli
   });
 });
 
-// A list that writes the wanted town short is refused, never picked without a word.
-test("pickValue refuses a town the list writes short", async ({ page }) => {
+// A select whose options depend on another field, such as times on a date, still holds the old
+// field's options when the pick starts right after that field was set: the picker reads the list
+// again while it lacks the value or holds it disabled, rather than refusing a value the new list
+// offers.
+test("pickValue waits for a native select's options to load after the field they depend on", async ({ page }) => {
+  const times: Record<string, readonly (readonly [string, string, boolean?])[]> = {
+    "2030-03-04": [["17:00", "5:00 PM"], ["18:30", "6:30 PM", true], ["19:00", "7:00 PM"]],
+    "2030-03-05": [["17:30", "5:30 PM"], ["18:00", "6:00 PM"], ["18:30", "6:30 PM"]],
+  };
+  await serve(
+    page,
+    `<form><label>Date <select name="date"><option value="2030-03-04">March 4</option><option value="2030-03-05">March 5</option></select></label>
+<label>Time <select name="time"><option value="17:00">5:00 PM</option><option value="18:30" disabled>6:30 PM</option><option value="19:00">7:00 PM</option></select></label></form>
+<script>
+const date = document.querySelector("[name=date]"), time = document.querySelector("[name=time]");
+date.addEventListener("change", async () => {
+  const slots = await (await fetch("/times?date=" + date.value)).json();
+  time.innerHTML = slots.map(([value, label, disabled]) => '<option value="' + value + '"' + (disabled ? " disabled" : "") + '>' + label + '</option>').join("");
+});
+</script>`,
+    (params) => ({ body: times[params.get("date") ?? ""] ?? [], delayMs: 600 }),
+  );
+  expect(
+    await call(page, `await page.getByLabel("Date").selectOption("2030-03-05");
+return await pickValue(page.getByLabel("Time"), "6:00 PM", fast);`),
+  ).toEqual({ result: { picked: true, kind: "select", label: "6:00 PM", value: "18:00", rank: "exact", refills: 0 } });
+  expect(await submitted(page)).toEqual({ date: "2030-03-05", time: "18:00" });
+  // A time the old date lists greyed out, open on the new date, is picked too.
+  expect(
+    await call(page, `await page.getByLabel("Date").selectOption("2030-03-04");
+await page.getByLabel("Time").locator("option", { hasText: "5:00 PM" }).waitFor({ state: "attached" });
+await page.getByLabel("Date").selectOption("2030-03-05");
+return await pickValue(page.getByLabel("Time"), "6:30 PM", fast);`),
+  ).toMatchObject({ result: { picked: true, label: "6:30 PM", value: "18:30" } });
+  expect(await submitted(page)).toEqual({ date: "2030-03-05", time: "18:30" });
+});
+
+// A town the list writes in one of the usual other forms, such as St for Saint, is picked; one it
+// writes short in any other way, such as Pte for Pointe, is only a candidate.
+test("pickValue picks a town the list writes with a usual short form, and lists one written short otherwise", async ({ page }) => {
   await serve(page, `<form><label>Town <select name="town">
-<option value="">Choose a town</option><option value="1">St-Exemple-sur-Lac</option></select></label></form>`);
+<option value="">Choose a town</option><option value="1">St-Exemple-sur-Lac</option><option value="2">Pte-Exemple</option></select></label></form>`);
   expect(
     await call(page, `return await pickValue(page.getByLabel("Town"), "Saint-Exemple-sur-Lac", fast);`),
-  ).toEqual({
-    result: {
-      picked: false,
-      reason: "option_missing",
-      wanted: "Saint-Exemple-sur-Lac",
-      available: ["St-Exemple-sur-Lac"],
-      matches: [],
-    },
+  ).toMatchObject({ result: { picked: true, label: "St-Exemple-sur-Lac", value: "1" } });
+  expect(await call(page, `return await pickValue(page.getByLabel("Town"), "Pointe-Exemple", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: ["Pte-Exemple"] },
   });
-  expect(await submitted(page)).toEqual({ town: "" });
+  expect(await submitted(page)).toEqual({ town: "1" });
+});
+
+// A value the list lacks lists the options closest to it first, so the nearest ones survive the cap
+// of 100 on a long list.
+test("pickValue lists the options closest to a missing value first, within its cap", async ({ page }) => {
+  const stores = Array.from({ length: 120 }, (_, index) => `<option value="${index + 1}">Store ${String(index + 1).padStart(3, "0")}</option>`).join("");
+  await serve(page, `<form><label>Store <select name="store"><option value="">Choose a store</option>${stores}
+<option value="near">Example Fifth Plaza</option></select></label></form>`);
+  const refused = (await call(page, `return await pickValue(page.getByLabel("Store"), "Example Fifth Mall", fast);`)) as {
+    readonly result: { readonly reason: string; readonly available: readonly string[] };
+  };
+  expect(refused.result.reason).toBe("option_missing");
+  expect(refused.result.available[0]).toBe("Example Fifth Plaza");
+  expect(refused.result.available).toHaveLength(100);
 });
 
 test("pickValue prefers an exact match and reports options that tie once case is ignored", async ({ page }) => {
@@ -181,7 +618,7 @@ const countryApi = (params: URLSearchParams) => ({
     .map(([code, name]) => ({ code, name })),
 });
 
-test("pickValue waits out an autocomplete's loading panel and picks among partial matches", async ({ page }) => {
+test("pickValue waits out an autocomplete's loading panel and picks among partial matches, listing a loose one", async ({ page }) => {
   await serve(page, remoteAutocomplete, countryApi);
   const country = 'page.getByRole("combobox", { name: "Country" })';
   // "Chile" also matches "Chilean Antarctic Territory" as a prefix: the exact name wins.
@@ -189,9 +626,9 @@ test("pickValue waits out an autocomplete's loading panel and picks among partia
     result: { picked: true, kind: "typeahead", label: "Chile", value: "CL", rank: "exact", refills: 0 },
   });
   expect(await submitted(page)).toEqual({ country: "CL" });
-  // A whole word of one option's name picks it.
+  // A whole word of one option's name is no clean match: it comes back as a candidate.
   expect(await call(page, `return await pickValue(${country}, "antarctic", fast);`)).toMatchObject({
-    result: { picked: true, value: "AQ", rank: "words" },
+    result: { picked: false, reason: "option_unclear", matches: ["Chilean Antarctic Territory"] },
   });
 });
 
@@ -207,7 +644,7 @@ test("pickValue reports no match, with what the site suggested, instead of timin
   });
 });
 
-test("pickValue types again key by key when the field listens only to keys, and answers that land out of order never win", async ({ page }) => {
+test("pickValue types the value once more, its last key once the page goes quiet, when an older, slower answer to an earlier key landed last", async ({ page }) => {
   const cities = ["Sacramento", "Salem", "San Diego", "San Jose", "Santa Fe", "Santiago", "Seattle", "Spokane"];
   const asked: string[] = [];
   await serve(
@@ -241,6 +678,39 @@ list.addEventListener("click", (event) => {
     result: { picked: true, label: "Santiago", rank: "exact" },
   });
   expect(await submitted(page)).toEqual({ city: "Santiago" });
+});
+
+test("pickValue picks on its first try, typing key by key, from a field whose page reacts only to keys", async ({ page }) => {
+  const asked: string[] = [];
+  await serve(
+    page,
+    `<form><label>Street <input id="street" role="combobox" aria-controls="streets" autocomplete="off"></label>
+<ul id="streets" role="listbox"></ul><input type="hidden" name="street"></form>
+<script>
+const input = document.getElementById("street"), list = document.getElementById("streets");
+// Only a key asks for suggestions; a value set at once asks nothing.
+input.addEventListener("keyup", async () => {
+  const answer = await (await fetch("/api/streets?q=" + encodeURIComponent(input.value))).json();
+  list.innerHTML = answer.map((name) => '<li role="option">' + name + "</li>").join("");
+});
+list.addEventListener("click", (event) => {
+  input.value = event.target.textContent;
+  document.querySelector("[name=street]").value = event.target.textContent;
+  list.innerHTML = "";
+});
+</script>`,
+    (params) => {
+      const query = params.get("q") ?? "";
+      asked.push(query);
+      return { delayMs: 40, body: ["Oak Lane", "Oak Street", "Orchard Road"].filter((name) => name.startsWith(query)) };
+    },
+  );
+  expect(await call(page, `return await pickValue(page.getByLabel("Street"), "Oak Lane", fast);`)).toMatchObject({
+    result: { picked: true, label: "Oak Lane", rank: "exact" },
+  });
+  expect(await submitted(page)).toEqual({ street: "Oak Lane" });
+  // Typed once, a key at a time: the page asked for each prefix once, from the first key.
+  expect(asked).toEqual(["O", "Oa", "Oak", "Oak ", "Oak L", "Oak La", "Oak Lan", "Oak Lane"]);
 });
 
 test("pickValue types the value once more when a slower, older answer replaced the list", async ({ page }) => {
@@ -339,6 +809,30 @@ test("pickValue still refuses a place a starting-up page never offers, and its o
   expect(await submitted(page)).toEqual({ where: "" });
 });
 
+// A value with a first comma part is typed once; on a page that drops that typing, as one still
+// starting up does, typing the first part is the second try, and finding nothing then is the answer.
+test("pickValue types a value's first comma part when the page ignored the value's own typing", async ({ page }) => {
+  const queries: string[] = [];
+  await serve(
+    page,
+    startingUp.replace(/input\.addEventListener\("focus"[\s\S]*?\n\}\);/, 'input.addEventListener("input", () => { if (input.value === "") ready = true; });'),
+    (params) => {
+      queries.push(params.get("q") ?? "");
+      return { delayMs: 60, body: ["Tokyo, Japan", "Tokyo Bay, Japan", "Toronto, Canada"].filter((place) => place.startsWith(params.get("q") ?? "")) };
+    },
+  );
+  const field = 'page.getByLabel("Destination")';
+  expect(await call(page, `return await pickValue(${field}, "Tokyo, Japan", { ...fast, option: ${notAiRow} });`)).toEqual({
+    result: { picked: true, kind: "typeahead", label: "Tokyo, Japan", value: "Tokyo, Japan", rank: "exact", refills: 0 },
+  });
+  // The whole value was typed once, while the page ignored it, and never again.
+  expect(queries.filter((query) => query.includes(","))).toEqual([]);
+  await page.reload();
+  expect(await call(page, `return await pickValue(${field}, "Qxzvw, Japan", { ...fast, option: ${notAiRow} });`)).toEqual({
+    result: { picked: false, reason: "option_missing", wanted: "Qxzvw, Japan", available: [], matches: [] },
+  });
+});
+
 /**
  * A search box that asks the site for its default list, with an empty term, when it takes focus,
  * and for matches as you type, drawing each answer as it lands. A new visitor's default list is
@@ -412,8 +906,8 @@ input.addEventListener("keydown", (event) => {
     result: { picked: true, kind: "typeahead", values: [{ label: "urgent", value: "", added: true }], removed: [] },
   });
   expect(await submitted(page)).toEqual({ tags: "urgent" });
-  // Filled once and committed with Enter: never typed again key by key.
-  expect(await page.evaluate(() => (window as unknown as { keys: string[] }).keys)).toEqual(["Enter"]);
+  // Typed once, key by key, and committed with Enter: never typed again.
+  expect(await page.evaluate(() => (window as unknown as { keys: string[] }).keys)).toEqual(["u", "r", "g", "e", "n", "t", "Enter"]);
 });
 
 test("pickValue types an empty list's search box again key by key, never with Enter", async ({ page }) => {
@@ -436,7 +930,9 @@ search.addEventListener("keydown", (event) => { if (event.key === "Enter") windo
 });
 
 test("pickValue refuses as the empty list did when typing it again runs out of time", async ({ page }) => {
-  // Typing draws "No matches" at once; each key also asks the site, which never answers.
+  // Typing draws "No matches" at once; each key also asks the site, which answers until it has
+  // been asked for the whole term, then never answers again.
+  let whole = false;
   await serve(
     page,
     `<form><label>Branch <input id="branch" role="combobox" aria-controls="branches" autocomplete="off"></label>
@@ -444,9 +940,13 @@ test("pickValue refuses as the empty list did when typing it again runs out of t
 <script>
 const input = document.getElementById("branch"), list = document.getElementById("branches");
 input.addEventListener("input", () => { list.hidden = false; list.innerHTML = '<li class="no-results">No matches</li>'; });
-input.addEventListener("keydown", () => { fetch("/api/branches?q=" + encodeURIComponent(input.value)); });
+input.addEventListener("keyup", () => { fetch("/api/branches?q=" + encodeURIComponent(input.value)); });
 </script>`,
-    () => ({ delayMs: 20_000, body: [] }),
+    (params) => {
+      const delayMs = whole ? 20_000 : 0;
+      if (params.get("q") === "Northside") whole = true;
+      return { delayMs, body: [] };
+    },
   );
   expect(await call(page, `return await pickValue(page.getByLabel("Branch"), "Northside", { ...fast, timeout: 3000 });`)).toEqual({
     result: { picked: false, reason: "option_missing", wanted: "Northside", available: [], matches: [] },
@@ -454,7 +954,8 @@ input.addEventListener("keydown", () => { fetch("/api/branches?q=" + encodeURICo
 });
 
 test("pickValue still refuses, and never types again, when too little of its time is left", async ({ page }) => {
-  // The site answers every term with nothing, after 2.3 s of the call's 3 s.
+  // The site answers every term with nothing, 2.4 s after each key of the call's 4 s, so once typed
+  // at a person's pace less than a third of the call is left.
   await serve(
     page,
     `<form><label>Branch <input id="branch" role="combobox" aria-controls="branches" autocomplete="off"></label>
@@ -469,12 +970,13 @@ input.addEventListener("input", async () => {
   list.innerHTML = '<li class="no-results">No matches</li>';
 });
 </script>`,
-    () => ({ delayMs: 2300, body: [] }),
+    () => ({ delayMs: 2400, body: [] }),
   );
-  expect(await call(page, `return await pickValue(page.getByLabel("Branch"), "Northside", { ...fast, timeout: 3000 });`)).toEqual({
+  expect(await call(page, `return await pickValue(page.getByLabel("Branch"), "Northside", { ...fast, timeout: 4000 });`)).toEqual({
     result: { picked: false, reason: "option_missing", wanted: "Northside", available: [], matches: [] },
   });
-  expect(await page.evaluate(() => (window as unknown as { inputs: number }).inputs)).toBe(1);
+  // Typed once, key by key: never typed again.
+  expect(await page.evaluate(() => (window as unknown as { inputs: number }).inputs)).toBe("Northside".length);
 });
 
 test("pickValue's wait for the page to go quiet is bounded on a page that never does", async ({ page }) => {
@@ -491,6 +993,55 @@ test("pickValue's wait for the page to go quiet is bounded on a page that never 
   // About 1.3 s for each wait the page's requests stretch, and 2 s for the quiet the page never
   // reaches; waiting on until a third of the call is left would take over 9 s.
   expect(Date.now() - started).toBeLessThan(9000);
+});
+
+test("pickValue's confirm stops waiting on a request of the page's that stays open", async ({ page }) => {
+  // Every 200 ms the page opens a request of its own to a new address, which the server holds
+  // open for 6 s, as a long-poll does; the pick sends none of them.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>let beat = 0; setInterval(() => fetch("/api/live?n=" + beat++, { method: "POST", body: "{}" }), 200);</script>`,
+    () => ({ delayMs: 6000, body: {} }),
+  );
+  const started = Date.now();
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", fast);`)).toMatchObject({
+    result: { picked: true, label: "4" },
+  });
+  // The requests that started within a second of the pick hold the confirm until they have been
+  // open 2 s, about 3 s in all; waiting for them to end would take over 7 s.
+  expect(Date.now() - started).toBeLessThan(5000);
+});
+
+test("pickValue's confirm waits for a slow save of the pick's own that puts the old value back", async ({ page }) => {
+  // The pick's save takes 3 s, longer than a request of the page's own is waited for, then the
+  // site sets the old value back.
+  await serve(
+    page,
+    `<form><label>Quantity <select name="quantity"><option>1</option><option>2</option><option>3</option><option>4</option></select></label></form>
+<script>const field = document.querySelector("select"); field.addEventListener("change", async () => { await fetch("/api/save"); field.value = "1"; });</script>`,
+    () => ({ delayMs: 3000, body: {} }),
+  );
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "4", { ...fast, refills: 1 });`)).toEqual({
+    error: "not_committed",
+  });
+});
+
+test("pickValue's confirm waits for a slow save that posts to the same address as the page's searches", async ({ page }) => {
+  // The page's searches and the pick's 3 s save both post to /graphql, told apart only by their
+  // operation names, then the site sets the old value back.
+  await serve(
+    page,
+    `${combobox}<script>
+const graphql = (operationName, query = "") => fetch("/graphql" + query, { method: "POST", body: JSON.stringify({ operationName, variables: { q: input.value } }) });
+input.addEventListener("input", () => graphql("Search"));
+list.addEventListener("click", async () => { await graphql("Save", "?wait=1"); input.value = ""; hidden.value = ""; });
+</script>`,
+    (params) => ({ delayMs: params.has("wait") ? 3000 : 0, body: {} }),
+  );
+  expect(
+    await call(page, `return await pickValue(page.getByRole("combobox", { name: "Assignee" }), "jordan reyes", { ...fast, refills: 0 });`),
+  ).toEqual({ error: "not_committed" });
 });
 
 test("pickValue waits for debounced suggestions that show no loading sign", async ({ page }) => {
@@ -602,6 +1153,67 @@ test("pickValue matches an option by the name in its title or the value in its d
   expect(await submitted(page)).toEqual({ customer: "ACM-3" });
 });
 
+test("pickValue opens a menu whose given listbox the page adds only once open, with no wait for it first", async ({ page }) => {
+  await serve(page, `<form><button type="button" aria-label="Size">Choose</button><input type="hidden" name="size"></form>
+<script>
+const button = document.querySelector("button");
+button.addEventListener("click", () => {
+  const list = document.createElement("ul");
+  list.id = "sizes";
+  list.setAttribute("role", "listbox");
+  list.innerHTML = '<li role="option" data-value="s">Small</li><li role="option" data-value="m">Medium</li>';
+  list.addEventListener("click", (event) => {
+    document.querySelector("[name=size]").value = event.target.dataset.value;
+    button.textContent = event.target.textContent;
+    list.hidden = true;
+  });
+  document.body.append(list);
+});
+</script>`);
+  const started = Date.now();
+  expect(
+    await call(page, `return await pickValue(page.getByRole("button", { name: "Size" }), "Medium", { ...fast, listbox: page.locator("#sizes") });`),
+  ).toEqual({ result: { picked: true, kind: "dropdown", label: "Medium", value: "m", rank: "exact", refills: 0 } });
+  // Waiting for the listbox before the click took the call's whole budget.
+  expect(Date.now() - started).toBeLessThan(4000);
+  expect(await submitted(page)).toEqual({ size: "m" });
+});
+
+test("pickValue and pickerOptions end with no wait for a given listbox the page removes once it closes", async ({ page }) => {
+  await serve(page, `<form><button type="button" aria-label="Size">Choose</button><input type="hidden" name="size"></form>
+<script>
+const button = document.querySelector("button");
+const close = () => document.getElementById("sizes")?.remove();
+button.addEventListener("click", () => {
+  const list = document.createElement("ul");
+  list.id = "sizes";
+  list.setAttribute("role", "listbox");
+  list.innerHTML = '<li role="option" data-value="s">Small</li><li role="option" data-value="m">Medium</li>';
+  list.addEventListener("click", (event) => {
+    document.querySelector("[name=size]").value = event.target.dataset.value;
+    button.textContent = event.target.textContent;
+    close();
+  });
+  document.body.append(list);
+});
+document.addEventListener("keydown", (event) => event.key === "Escape" && close());
+</script>`);
+  let started = Date.now();
+  expect(
+    await call(page, `return await pickValue(page.getByRole("button", { name: "Size" }), "Medium", { ...fast, listbox: page.locator("#sizes") });`),
+  ).toEqual({ result: { picked: true, kind: "dropdown", label: "Medium", value: "m", rank: "exact", refills: 0 } });
+  // Waiting for the removed listbox in the reads after the pick took the call's whole budget.
+  expect(Date.now() - started).toBeLessThan(4000);
+  expect(await submitted(page)).toEqual({ size: "m" });
+  await expect(page.getByRole("button", { name: "Size" })).toHaveText("Medium");
+  started = Date.now();
+  expect(
+    await call(page, `return (await pickerOptions(page.getByRole("button", { name: "Size" }), { ...fast, listbox: page.locator("#sizes") })).options.map((option) => option.label);`),
+  ).toEqual({ result: ["Small", "Medium"] });
+  expect(Date.now() - started).toBeLessThan(4000);
+  await expect(page.locator("#sizes")).toHaveCount(0);
+});
+
 test("pickValue reports two options with one label as ambiguous, each by its full text", async ({ page }) => {
   await serve(
     page,
@@ -617,14 +1229,179 @@ test("pickValue reports two options with one label as ambiguous, each by its ful
       picked: false,
       reason: "option_ambiguous",
       wanted: "John Smith",
-      available: ["John Smith", "Jane Smith"],
-      matches: ["John Smith john.s@example.com", "John Smith jsmith@example.org"],
+      available: ["John Smith, john.s@example.com", "John Smith, jsmith@example.org", "Jane Smith"],
+      matches: ["John Smith, john.s@example.com", "John Smith, jsmith@example.org"],
     },
   });
   expect(await submitted(page)).toEqual({ customer: "" });
   expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Customer" }), "Jon Smithers", fast);`)).toMatchObject({
     result: { picked: false, reason: "option_disabled", matches: ["Jon Smithers"] },
   });
+});
+
+// A place that only a longer name holds among its parts, such as a hotel named after it, is no
+// clean match: the options come back, each by its full text, and one passed back is picked.
+test("pickValue returns the options by their full text when no match is clean, even with tie first", async ({ page }) => {
+  await serve(
+    page,
+    dropdown([
+      ["sq", "Example Square<br>First St, Otherton, IL, US"],
+      ["mk", "Example Square<br>Second St, Otherton, IL, US"],
+      ["ht", "The Sample Hotel - Example Square, Sample Collection<br>10 Sample St, Exampleton, IL, US"],
+    ]),
+  );
+  const field = 'page.getByRole("button", { name: "Customer" })';
+  expect(await call(page, `return await pickValue(${field}, "Example Square, Exampleton, IL", { ...fast, tie: "first" });`)).toEqual({
+    result: {
+      picked: false,
+      reason: "option_unclear",
+      wanted: "Example Square, Exampleton, IL",
+      available: [
+        "Example Square, First St, Otherton, IL, US",
+        "Example Square, Second St, Otherton, IL, US",
+        "The Sample Hotel - Example Square, Sample Collection, 10 Sample St, Exampleton, IL, US",
+      ],
+      matches: ["The Sample Hotel - Example Square, Sample Collection, 10 Sample St, Exampleton, IL, US"],
+    },
+  });
+  expect(await submitted(page)).toEqual({ customer: "" });
+  expect(await call(page, `return await pickValue(${field}, "Example Square, Second St, Otherton, IL, US", fast);`)).toMatchObject({
+    result: { picked: true, value: "mk", rank: "exact" },
+  });
+  // Options that tie cleanly still take the first with tie first, and one in its town is a place.
+  expect(await call(page, `return await pickValue(${field}, "example square", { ...fast, tie: "first" });`)).toMatchObject({
+    result: { picked: true, value: "sq", rank: "normalized", tied: ["Example Square, First St, Otherton, IL, US", "Example Square, Second St, Otherton, IL, US"] },
+  });
+  expect(await call(page, `return await pickValue(${field}, "Example Square, Otherton, IL", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_ambiguous", matches: ["Example Square, First St, Otherton, IL, US", "Example Square, Second St, Otherton, IL, US"] },
+  });
+});
+
+// The hotel named after the place is a loose match, the place itself being in another town: a
+// write asks among the site's options, the hotel first, and picks the answer passed back; a read
+// takes it and says it was loose.
+test("pickValue in a write lists a loose match first to ask about, and in a read takes it and names it", async ({ page }) => {
+  await serve(
+    page,
+    dropdown([
+      ["sq", "Example Square<br>First St, Otherton, WI, US"],
+      ["ht", "The Sample Hotel - Example Square, Sample Collection<br>10 Sample St, Exampleton, IL, US"],
+    ]),
+  );
+  const field = 'page.getByRole("button", { name: "Customer" })';
+  const hotel = "The Sample Hotel - Example Square, Sample Collection, 10 Sample St, Exampleton, IL, US";
+  const asked = await call(page, `return await pickValue(${field}, "Example Square, Exampleton, IL", fast);`, 20, "write");
+  expect(asked).toMatchObject({ result: { picked: false, reason: "option_unclear", matches: [hotel] } });
+  const { options } = pickChoices((asked as { result: { available: string[]; matches: string[] } }).result);
+  expect(options).toEqual([
+    { value: hotel, label: hotel },
+    { value: "Example Square, First St, Otherton, WI, US", label: "Example Square, First St, Otherton, WI, US" },
+  ]);
+  expect(await submitted(page)).toEqual({ customer: "" });
+  expect(await call(page, `return await pickValue(${field}, ${JSON.stringify(options[0]?.value)}, fast);`, 20, "write")).toMatchObject({
+    result: { picked: true, value: "ht", rank: "exact" },
+  });
+  expect(await callRead(page, `return await pickValue(${field}, "Example Square, Exampleton, IL", fast);`)).toEqual({
+    result: { picked: true, kind: "dropdown", label: "The Sample Hotel - Example Square, Sample Collection", value: "ht", rank: "anyOrder", refills: 0, loose: true },
+  });
+  expect(await submitted(page)).toEqual({ customer: "ht" });
+});
+
+// A state's code stands only for its own state, so a write never takes another state for it.
+test("pickValue in a write never takes another place for a short word with known forms", async ({ page }) => {
+  await serve(page, `<form><label>Store <select name="store">
+<option value="">Choose a store</option><option value="mo">Jackson, Missouri</option><option value="tn">Jackson, Tennessee</option>
+</select></label></form>`);
+  expect(await call(page, `return await pickValue(page.getByLabel("Store"), "Jackson, MS", fast);`, 20, "write")).toMatchObject({
+    result: { picked: false, reason: "option_missing" },
+  });
+  expect(await submitted(page)).toEqual({ store: "" });
+});
+
+// The same name written another way is clean, so a write picks it without asking.
+test("pickValue in a write picks a name written short, with a hyphen for a space, or without an apostrophe", async ({ page }) => {
+  await serve(page, `<form><label>Place <select name="place">
+<option value="">Choose a place</option><option value="us">Union Square</option><option value="ut">Union Station</option>
+<option value="ex">29 59 Example Ave</option><option value="jo">Joe's on Union Square</option></select></label></form>`);
+  const place = 'page.getByLabel("Place")';
+  expect(await call(page, `return await pickValue(${place}, "Union Sq", fast);`, 20, "write")).toEqual({
+    result: { picked: true, kind: "select", label: "Union Square", value: "us", rank: "alike", refills: 0 },
+  });
+  expect(await call(page, `return await pickValue(${place}, "29-59 Example Ave", fast);`, 20, "write")).toMatchObject({
+    result: { picked: true, value: "ex", rank: "alike" },
+  });
+  expect(await call(page, `return await pickValue(${place}, "joes on union sq", fast);`, 20, "write")).toMatchObject({
+    result: { picked: true, value: "jo", rank: "alike" },
+  });
+  expect(await submitted(page)).toEqual({ place: "jo" });
+});
+
+// A number followed only by the value's own unit, however the site spells, spaces or cases the
+// unit, is the value; a count never takes an option in a unit, a pack or a deal.
+test("pickValue in a write picks the value's number in its own unit however the site writes it, and none for a count", async ({ page }) => {
+  const labels = ["2lb", "2 lbs", "2 pounds", "2 LB"];
+  await serve(page, `<form>${labels.map((label, index) => `<label>Weight ${index} <select name="w${index}">
+<option value="">Choose</option><option value="kg">2 kg</option><option value="lb">${label}</option></select></label>`).join("")}
+<label>Quantity <select name="quantity"><option value="">Choose</option><option value="a">2 lb</option>
+<option value="b">Pack of 2</option><option value="c">2-pack</option><option value="d">2 for $5</option></select></label>
+<label>Small <select name="small"><option value="">Choose</option><option>.5 lb</option><option>1 lb</option><option>10 lb</option></select></label>
+<label>Bit <select name="bit"><option value="">Choose</option><option>.5mm</option><option>.7mm</option><option>0.9mm</option></select></label>
+<label>Size <select name="size"><option value="">Choose</option><option>2"</option><option>3 in</option></select></label></form>`);
+  for (const [index, label] of labels.entries())
+    expect(await call(page, `return await pickValue(page.getByLabel("Weight ${index}"), "2 lb", fast);`, 20, "write")).toEqual({
+      result: { picked: true, kind: "select", label, value: "lb", rank: label === "2 LB" ? "normalized" : "alike", refills: 0 },
+    });
+  expect(await call(page, `return await pickValue(page.getByLabel("Quantity"), "2", fast);`, 20, "write")).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: ["2 lb", "Pack of 2", "2-pack", "2 for $5"] },
+  });
+  // A decimal's leading point is part of its number, so 5 is never .5, and a state's code is no unit.
+  expect(await call(page, `return await pickValue(page.getByLabel("Small"), "5 lb", fast);`, 20, "write")).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: [".5 lb"] },
+  });
+  for (const [field, wanted] of [["Small", "5 pounds"], ["Bit", "5 mm"], ["Size", "2 Indiana"]])
+    expect(await call(page, `return await pickValue(page.getByLabel("${field}"), "${wanted}", fast);`, 20, "write")).toMatchObject({
+      result: { picked: false, reason: "option_missing" },
+    });
+  expect(await submitted(page)).toEqual({ w0: "lb", w1: "lb", w2: "lb", w3: "lb", quantity: "", small: "", bit: "", size: "" });
+});
+
+// A read takes a name holding the value among other words, and says so; a write, or code the
+// runtime declared nothing for, lists it to ask about.
+test("pickValue in a read takes a product holding the value among other words, and a write lists it", async ({ page }) => {
+  await serve(page, `<form><label>Product <select name="product">
+<option value="">Choose a product</option><option value="ab">Apple Bag</option><option value="bb">Banana Bunch</option></select></label></form>`);
+  const product = 'page.getByLabel("Product")';
+  expect(await call(page, `return await pickValue(${product}, "banana", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: ["Banana Bunch"] },
+  });
+  expect(await callRead(page, `return await pickValue(${product}, "banana", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "Banana Bunch", value: "bb", rank: "words", refills: 0, loose: true },
+  });
+  expect(await submitted(page)).toEqual({ product: "bb" });
+});
+
+// The site's search answers the typed text: its first result is taken in a read when it shares a
+// word with the value, listed to ask about in a write, and never taken when it shares none.
+test("pickValue takes the site's first search result that shares a word only in a read, and none that shares no word", async ({ page }) => {
+  const results: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
+    "push mower": [["mb", "Mower Blade 21 in"], ["gh", "Garden Hose"]],
+    "lawn mower": [["gh", "Garden Hose"], ["lb", "Leaf Blower"]],
+  };
+  await serve(page, remoteAutocomplete.replace(/Country/g, "Product"), (params) => ({
+    delayMs: 100,
+    body: (results[params.get("q") ?? ""] ?? []).map(([code, name]) => ({ code, name })),
+  }));
+  const product = 'page.getByRole("combobox", { name: "Product" })';
+  expect(await call(page, `return await pickValue(${product}, "push mower", fast);`, 20, "write")).toMatchObject({
+    result: { picked: false, reason: "option_unclear", matches: ["Mower Blade 21 in"] },
+  });
+  expect(await callRead(page, `return await pickValue(${product}, "lawn mower", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_missing", available: ["Garden Hose", "Leaf Blower"] },
+  });
+  expect(await callRead(page, `return await pickValue(${product}, "push mower", fast);`)).toEqual({
+    result: { picked: true, kind: "typeahead", label: "Mower Blade 21 in", value: "mb", rank: "searched", refills: 0, loose: true },
+  });
+  expect(await submitted(page)).toEqual({ country: "mb" });
 });
 
 test("pickValue with tie first takes the first of the options that tie, in the site's order, and names them", async ({ page }) => {
@@ -671,24 +1448,50 @@ test("pickValue with tie first takes the first of the options that tie, in the s
   expect(await submitted(page)).toEqual({ city: "shb" });
 });
 
-test("pickValue with tie first takes a city whose name before its comma is the value over one holding it as a word", async ({ page }) => {
-  await serve(page, `<form><label>City <select name="city">
-<option value="">Choose a city</option><option value="nyc">New York</option>
-<option value="yrk">York, UK</option><option value="ykt">Yorktown</option></select></label></form>`);
-  const city = 'page.getByLabel("City")';
-  // Without tie first, both hold York as a word and tie, refused as before.
-  expect(await call(page, `return await pickValue(${city}, "York", fast);`)).toEqual({
+test("pickValue takes the first of an option listed twice, and still refuses options with one label and other values", async ({ page }) => {
+  await serve(page, `<form><label>Country <select name="country"><option value="">Choose a country</option>
+<option value="US">United States</option><option value="CA">Canada</option><option value="US">United States</option></select></label>
+<label>Branch <select name="branch"><option value="">Choose a branch</option>
+<option value="b-40">Springfield</option><option value="b-12">Springfield</option></select></label></form>`);
+  expect(await call(page, `return await pickValue(page.getByLabel("Country"), "United States", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "United States", value: "US", rank: "exact", refills: 0 },
+  });
+  expect(await call(page, `return await page.getByLabel("Country").evaluate((select) => select.selectedIndex);`)).toEqual({ result: 1 });
+  expect(await call(page, `return await pickValue(page.getByLabel("Branch"), "Springfield", fast);`)).toEqual({
     result: {
       picked: false,
       reason: "option_ambiguous",
-      wanted: "York",
-      available: ["New York", "York, UK", "Yorktown"],
-      matches: ["New York", "York, UK"],
+      wanted: "Springfield",
+      available: ["Springfield [b-40]", "Springfield [b-12]"],
+      matches: ["Springfield [b-40]", "Springfield [b-12]"],
     },
   });
-  expect(await submitted(page)).toEqual({ city: "" });
-  // With it, York, UK is York before its comma, while New York only holds York as a word, so
-  // nothing ties.
+  // An option listed twice is one option among those available, and one passed back as listed is picked.
+  expect(await call(page, `return (await pickValue(page.getByLabel("Country"), "Mexico", fast)).available;`)).toEqual({ result: ["United States", "Canada"] });
+  expect(await call(page, `return await pickValue(page.getByLabel("Branch"), "Springfield [b-12]", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "Springfield", value: "b-12", rank: "exact", refills: 0 },
+  });
+  expect(await submitted(page)).toEqual({ country: "US", branch: "b-12" });
+});
+
+test("pickValue takes a city whose name before its comma is the value over one holding it as a word, with or without tie first", async ({ page }) => {
+  await serve(page, `<form><label>City <select name="city">
+<option value="">Choose a city</option><option value="nyc">New York</option>
+<option value="yrk">York, UK</option><option value="ykt">Yorktown</option><option value="spf">Springfield, IL, USA</option>
+<option value="aus">Austin, TX, USA</option></select></label></form>`);
+  const city = 'page.getByLabel("City")';
+  // York, UK is York before its comma, while New York only holds York as a word, so nothing ties.
+  expect(await call(page, `return await pickValue(${city}, "York", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "York, UK", value: "yrk", rank: "leading", refills: 0 },
+  });
+  expect(await call(page, `return await pickValue(${city}, "Springfield", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "Springfield, IL, USA", value: "spf", rank: "leading", refills: 0 },
+  });
+  expect(await submitted(page)).toEqual({ city: "spf" });
+  // The value may itself run to a later comma of the name.
+  expect(await call(page, `return await pickValue(${city}, "Austin, TX", fast);`)).toEqual({
+    result: { picked: true, kind: "select", label: "Austin, TX, USA", value: "aus", rank: "leading", refills: 0 },
+  });
   expect(await call(page, `return await pickValue(${city}, "York", { ...fast, tie: "first" });`)).toEqual({
     result: { picked: true, kind: "select", label: "York, UK", value: "yrk", rank: "leading", refills: 0 },
   });
@@ -862,6 +1665,99 @@ list.addEventListener("click", (event) => { button.textContent = event.target.te
   await expect(page.getByRole("button", { name: "Region" })).toHaveText("Region 87");
 });
 
+/**
+ * A dropdown of `total` locations the site sends 100 at a time, the next page once the list scrolls
+ * to its bottom, asked for `lateMs` after it does. With a search box, it lists the locations holding
+ * the box's text. `window.pages` counts the pages of the whole list it asked for.
+ */
+const locations = (search: boolean, lateMs = 0, total = 3000) => `<form><button type="button" aria-label="Location" aria-haspopup="listbox" aria-controls="location-popup" aria-expanded="false">Choose</button>
+<div id="location-popup" hidden>${search ? '<input aria-label="Find location" autocomplete="off">' : ""}
+<ul role="listbox" id="locations" style="height:200px;overflow-y:auto;margin:0;padding:0"></ul></div></form>
+<script>
+const button = document.querySelector("button"), popup = document.getElementById("location-popup"), list = document.getElementById("locations"), search = popup.querySelector("input");
+const rows = async (from, q) => (await (await fetch("/api/locations?from=" + from + "&q=" + encodeURIComponent(q))).json())
+  .map((name) => '<li role="option" style="height:20px">' + name + "</li>").join("");
+window.pages = 0;
+let next = 0, busy = false;
+const more = async () => {
+  if (busy || next >= ${total} || search?.value) return;
+  busy = true;
+  if (next > 0) await new Promise((resolve) => setTimeout(resolve, ${lateMs}));
+  window.pages++;
+  list.insertAdjacentHTML("beforeend", await rows(next, ""));
+  next += 100;
+  busy = false;
+};
+list.addEventListener("scroll", () => { if (list.scrollTop + list.clientHeight >= list.scrollHeight - 10) more(); });
+button.addEventListener("click", () => { popup.hidden = false; button.setAttribute("aria-expanded", "true"); if (next === 0) more(); });
+search?.addEventListener("input", async () => { list.innerHTML = await rows(0, search.value); });
+list.addEventListener("click", (event) => { button.textContent = event.target.textContent; popup.hidden = true; button.setAttribute("aria-expanded", "false"); });
+</script>`;
+const locationApi: Api = (params) => {
+  const query = (params.get("q") ?? "").toLowerCase();
+  const from = Number(params.get("from"));
+  const names = Array.from({ length: 3000 }, (_, index) => `Location ${index + 1}`).filter((name) => name.toLowerCase().includes(query));
+  return { body: names.slice(from, from + 100) };
+};
+
+test("pickValue reads a long list with no search box to its end, or fails as options_loading, never refusing from part of it", async ({ page }) => {
+  test.setTimeout(90_000);
+  await serve(page, locations(false), locationApi);
+  // Read to its end, the list gives the value; a slower machine may run out of time first.
+  const read = await call(
+    page,
+    `try { const { picked, label } = await pickValue(page.getByRole("button", { name: "Location" }), "Location 2500", { ...fast, timeout: 40000 }); return { picked, label }; }
+    catch (error) { return { failed: error.message }; }`,
+    60,
+  );
+  expect([{ picked: true, label: "Location 2500" }, { failed: "options_loading" }]).toContainEqual(read.result);
+  await page.reload();
+  expect(
+    await call(
+      page,
+      `try { return await pickValue(page.getByRole("button", { name: "Location" }), "Location 2500", { ...fast, timeout: 3000 }); }
+      catch (error) { return { name: error.name, message: error.message, listRead: error.loading?.listRead > 0 }; }`,
+    ),
+  ).toEqual({ result: { name: "PickerFailure", message: "options_loading", listRead: true } });
+});
+
+test("pickValue narrows a list longer than 50 options with its search box once the first lack the value", async ({ page }) => {
+  await serve(page, locations(true), locationApi);
+  expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Location" }), "Location 2500", fast);`)).toMatchObject({
+    result: { picked: true, label: "Location 2500", rank: "exact" },
+  });
+  await expect(page.getByRole("button", { name: "Location" })).toHaveText("Location 2500");
+  // One page of the whole list, then the search: never scrolled on through it.
+  expect(await page.evaluate(() => (window as unknown as { pages: number }).pages)).toBe(1);
+  // A value among the first 50 is still searched for, so an option that ties further down shows.
+  await page.reload();
+  expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Location" }), "Location 20", fast);`)).toMatchObject({
+    result: { picked: true, label: "Location 20", rank: "exact" },
+  });
+  expect(await page.getByLabel("Find location").inputValue()).toBe("Location 20");
+});
+
+// A search that shows only a looser match than the list showed leaves the list's clean match, which
+// shows again once the search box is emptied.
+test("pickValue keeps a clean match the list showed when its search box finds only a looser one", async ({ page }) => {
+  const names = ["Union Sq", "Union Square Park", "Harbor Point", "Elm Grove"];
+  await serve(page, locations(true, 0, names.length), (params) => {
+    const query = (params.get("q") ?? "").toLowerCase();
+    return { body: Number(params.get("from")) > 0 ? [] : names.filter((name) => name.toLowerCase().includes(query)) };
+  });
+  expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Location" }), "Union Square", fast);`, 20, "write")).toMatchObject({
+    result: { picked: true, label: "Union Sq", rank: "alike" },
+  });
+  await expect(page.getByRole("button", { name: "Location" })).toHaveText("Union Sq");
+});
+
+test("pickValue waits for the next page a scroll asks for a moment late before calling the list's end", async ({ page }) => {
+  await serve(page, locations(false, 250, 300), locationApi);
+  expect(await call(page, `return await pickValue(page.getByRole("button", { name: "Location" }), "Location 250");`)).toMatchObject({
+    result: { picked: true, label: "Location 250" },
+  });
+});
+
 test("pickValue works inside a shadow root", async ({ page }) => {
   await serve(page, `<form><picker-box></picker-box></form>
 <script>
@@ -953,8 +1849,8 @@ list.addEventListener("click", (event) => { input.value = event.target.textConte
 input.addEventListener("blur", () => { if (airports.includes(input.value)) document.getElementById("chosen").textContent = input.value; });
 </script>`);
   expect(
-    await call(page, `return await pickValue(page.getByLabel("Airport"), "OSL", { ...fast, committed: page.locator("#chosen") });`),
-  ).toMatchObject({ result: { picked: true, label: "Oslo (OSL)", rank: "words", refills: 0 } });
+    await call(page, `return await pickValue(page.getByLabel("Airport"), "Oslo (OSL)", { ...fast, committed: page.locator("#chosen") });`),
+  ).toMatchObject({ result: { picked: true, label: "Oslo (OSL)", rank: "exact", refills: 0 } });
   await expect(page.locator("#chosen")).toHaveText("Oslo (OSL)");
 });
 
@@ -1077,7 +1973,7 @@ test("pickValue fails as options_loading when the list never finishes loading", 
   });
 });
 
-test("pickValue's options_loading names a request its typing started that never answered", async ({ page }) => {
+test("pickValue's options_loading names the requests its typing started that never answered", async ({ page }) => {
   await serve(
     page,
     `<label>Account <input id="account" autocomplete="off"></label><ul id="accounts" role="listbox"></ul>
@@ -1086,7 +1982,7 @@ test("pickValue's options_loading names a request its typing started that never 
   );
   const failed = await callFailure(page, `return await pickValue(page.getByLabel("Account"), "Savings", { ...fast, timeout: 2000 });`);
   expect(failed.error).toBe("options_loading");
-  expect(failed.stack).toMatch(/^PickerFailure: options_loading \(1 request it started in flight \(fetch, \d+\.\d s\)\)$/u);
+  expect(failed.stack).toMatch(/^PickerFailure: options_loading \(7 requests it started in flight \(fetch, the oldest \d+\.\d s\)\)$/u);
 });
 
 test("pickValue waits for a site's own answered signal when given one", async ({ page }) => {
@@ -1095,9 +1991,10 @@ test("pickValue waits for a site's own answered signal when given one", async ({
 <script>
 const input = document.getElementById("code"), list = document.getElementById("codes");
 input.addEventListener("input", () => {
-  // The old options stay until the new answer, which arrives in two parts.
-  setTimeout(() => { list.insertAdjacentHTML("beforeend", '<li role="option">' + input.value + '-A</li>'); }, 150);
-  setTimeout(() => { list.innerHTML = '<li role="option">' + input.value + '</li><li role="option">' + input.value + '-B</li>'; list.dataset.query = input.value; }, 450);
+  // The old options stay until the new answer for what was typed, which arrives in two parts.
+  const query = input.value;
+  setTimeout(() => { list.insertAdjacentHTML("beforeend", '<li role="option">' + query + '-A</li>'); }, 150);
+  setTimeout(() => { list.innerHTML = '<li role="option">' + query + '</li><li role="option">' + query + '-B</li>'; list.dataset.query = query; }, 450);
 });
 list.addEventListener("click", (event) => { input.value = event.target.textContent; list.innerHTML = ""; });
 </script>`);
@@ -1105,6 +2002,32 @@ list.addEventListener("click", (event) => { input.value = event.target.textConte
     await call(
       page,
       `return await pickValue(page.getByLabel("Code"), "ZX9", { ...fast, answered: async (popup, query) => (await popup.getAttribute("data-query")) === query });`,
+    ),
+  ).toMatchObject({ result: { picked: true, label: "ZX9", rank: "exact" } });
+});
+
+// The answer can land after the picker read the list and before answered() looks at the marker:
+// answered() is then true while the options read are still the older answer's. Here the site's
+// answer lands exactly then, as answered() starts its look, once the older answer has held still.
+test("pickValue never ranks options it read before the site's answered signal turned true", async ({ page }) => {
+  await serve(page, `<label>Code <input id="code" role="combobox" aria-controls="codes" autocomplete="off"></label>
+<ul id="codes" role="listbox" data-query=""></ul>
+<script>
+const input = document.getElementById("code"), list = document.getElementById("codes");
+const show = (query, names) => { list.innerHTML = names.map((name) => '<li role="option">' + name + "</li>").join(""); list.dataset.query = query; };
+let typed = "", typedAt = 0;
+// An older query's answer shows at once; the answer for what was typed waits for answerLate.
+input.addEventListener("input", () => { typed = input.value; typedAt = Date.now(); show("ZX", ["ZX10", "ZX9 Legacy"]); });
+window.answerLate = () => { if (list.dataset.query !== typed && Date.now() - typedAt >= 1000) show(typed, [typed, typed + " Legacy"]); };
+list.addEventListener("click", (event) => { input.value = event.target.textContent; list.innerHTML = ""; });
+</script>`);
+  expect(
+    await call(
+      page,
+      `return await pickValue(page.getByLabel("Code"), "ZX9", { ...fast, answered: async (popup, query) => {
+        await popup.evaluate(() => window.answerLate());
+        return (await popup.getAttribute("data-query")) === query;
+      } });`,
     ),
   ).toMatchObject({ result: { picked: true, label: "ZX9", rank: "exact" } });
 });

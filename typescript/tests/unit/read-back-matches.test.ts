@@ -28,6 +28,21 @@ it("reads words ignoring case, accents and punctuation between letters", () => {
   expect(rankByWords("Joe’s Diner", ["joes diner"])).toEqual([1]);
 });
 
+it("matches a Korean, Chinese or Japanese word inside a compound below a whole one, and Latin words only whole", () => {
+  const [hand, foot, magnet] = rankByWords("젤 제거", ["손젤제거", "발젤제거", "자석젤", "펌"]);
+  expect(hand).toBe(foot);
+  expect(hand ?? 0).toBeGreaterThan(magnet ?? 0);
+  expect(magnet ?? 0).toBeGreaterThan(0);
+  expect(rankByWords("손젤제거", ["손젤 제거", "발젤 제거"])[0]).toBeGreaterThan(0);
+  const [middle, large, extra] = rankByWords("大杯", ["中杯", "大杯", "超大杯"]);
+  expect(middle).toBe(0);
+  expect(large ?? 0).toBeGreaterThan(extra ?? 0);
+  expect(extra ?? 0).toBeGreaterThan(0);
+  expect(readBackMatches("超大杯", "大杯")).toBe(false);
+  expect(rankByWords("Tシャツ", ["メンズTシャツ", "パンツ"])[0]).toBeGreaterThan(0);
+  expect(rankByWords("Bay", ["Bayside"])).toEqual([0]);
+});
+
 it("reads one date, one phone number or one amount however the page writes it", () => {
   expect(rankByWords("2026-11-05", ["Wed, Nov 4, 2026", "Thu, Nov 5, 2026", "5 November 2026", "Nov. 5th 2026"])).toEqual([
     0, 1, 1, 1,
@@ -60,6 +75,42 @@ it("keeps a number's decimal point and every one of its digits", () => {
   expect(readBackMatches("14155551234", "4155551234")).toBe(false);
   expect(readBackMatches("+1 (555) 010-0199", "(555) 010-0199")).toBe(false);
   expect(readBackMatches("1 555 010 0199", "15550100199")).toBe(true);
+});
+
+it("reads one comma or point between a number's digits as its decimal mark, without zeros after it", () => {
+  // Each pair gives the same answer in either order.
+  const same = [
+    ["1,5", "1.5"],
+    ["28,0", "28"],
+    ["8,20", "8.2"],
+    ["-0,5", "-0.5"],
+    ["10.0", "10"],
+  ] as const;
+  const different = [
+    ["1,5", "15"],
+    ["28,1", "28"],
+    ["1,25", "1.2"],
+    ["10.0", "100"],
+    // Three digits after a lone mark keep today's reading, so neither is ever 1.25.
+    ["1,250", "1.25"],
+    ["1.250", "1.25"],
+  ] as const;
+  for (const [pairs, equal] of [
+    [same, true],
+    [different, false],
+  ] as const) {
+    for (const [one, other] of pairs) {
+      for (const [shown, wanted] of [
+        [one, other],
+        [other, one],
+      ] as const) {
+        expect(sameText(shown, wanted), `sameText ${shown} | ${wanted}`).toBe(equal);
+        expect(sameText(shown, wanted, { rewrite: true }), `rewrite ${shown} | ${wanted}`).toBe(equal);
+        expect(rankByWords(wanted, [shown]), `rankByWords ${wanted} | ${shown}`).toEqual([equal ? 1 : 0]);
+        expect(readBackMatches(shown, wanted), `readBackMatches ${shown} | ${wanted}`).toBe(equal);
+      }
+    }
+  }
 });
 
 it("ignores characters that never show, and reads a combining accent as the letter's", () => {
@@ -103,6 +154,27 @@ it("embeds as self-contained source, so page code can use it", () => {
   expect(embedded("Exemple Bay", ["Exemple Bay Marina", "Hillcrest"])).toEqual(
     rankByWords("Exemple Bay", ["Exemple Bay Marina", "Hillcrest"]),
   );
+});
+
+it("reads character references on both of its steps", () => {
+  expect(rankByWords("Café Lumière", ["Caf&eacute; Lumi&egrave;re", "Caf&eacute; Noir"])).toEqual([1, expect.any(Number)]);
+  expect(rankByWords("Pens & Pencils", ["Pens &amp; Pencils"])).toEqual(rankByWords("Pens & Pencils", ["Pens & Pencils"]));
+  expect(rankByWords("Acme Pens", ["Acme&lrm; Pens&rlm;"])).toEqual([1]);
+  expect(readBackMatches("Caf&eacute; Lumi&egrave;re Paris", "Café Lumière")).toBe(true);
+  expect(readBackMatches("Café Lumière Paris", "Caf&eacute; Lumi&egrave;re")).toBe(true);
+  expect(readBackMatches("Joe&#x2019;s &amp; Sons Diner", "Joe's & Sons")).toBe(true);
+  expect(readBackMatches("Caf&eacute; Noir Paris", "Café Lumière")).toBe(false);
+});
+
+it("embeds rankByWords alone, and readBackMatches after the two it calls, with their reading of references", () => {
+  const ranked = new Function(`return ${String(rankByWords)};`)() as typeof rankByWords;
+  expect(ranked("Café Lumière", ["Caf&eacute; Lumi&egrave;re"])).toEqual([1]);
+  const embedded = new Function(
+    `const sameText = ${String(sameText)};\nconst rankByWords = ${String(rankByWords)};\nreturn ${String(readBackMatches)};`,
+  )() as typeof readBackMatches;
+  expect(embedded("Caf&eacute; Lumi&egrave;re Paris", "Café Lumière")).toBe(true);
+  expect(embedded("Caf&eacute; Lumi&egrave;re", "Café Lumière")).toBe(true);
+  expect(embedded("Caf&eacute; Noir Paris", "Café Lumière")).toBe(false);
 });
 
 it("confirms whatever sameText confirms, the short-word rule included", () => {
@@ -168,6 +240,23 @@ it("confirms the wanted words among a few words more, and refuses them among mor
   expect(readBackMatches(`${wanted} ${words(12)}`, wanted)).toBe(false);
 });
 
+// An approved choice read again before a commit can show a time that moved with the clock. With
+// ignoreClockTimes it still confirms when its kind and price are the same, on both steps.
+it("confirms an approved choice whose time moved with the clock, only when asked", () => {
+  const options = { ignoreClockTimes: true };
+  expect(readBackMatches("Express 7:23pm–8:53pm $3.99", "Express 7:21pm–8:51pm $3.99", options)).toBe(true);
+  expect(readBackMatches("Express delivery today 7:23pm–8:53pm $3.99", "Express 7:21pm–8:51pm $3.99", options)).toBe(
+    true,
+  );
+  expect(readBackMatches("Express 7:23pm–8:53pm $3.99", "Express 7:21pm–8:51pm $3.99")).toBe(false);
+  expect(readBackMatches("Express 7:23pm–8:53pm $4.99", "Express 7:21pm–8:51pm $3.99", options)).toBe(false);
+  expect(readBackMatches("Standard 7:23pm–8:53pm $3.99", "Express 7:21pm–8:51pm $3.99", options)).toBe(false);
+  // Each function holds its own copy of the times it leaves out, so page code can embed it alone.
+  const times = (fn: unknown) => /\/\(\?<!.*?\/giu/u.exec(String(fn))?.[0];
+  expect(times(readBackMatches)).toBeDefined();
+  expect(times(readBackMatches)).toBe(times(sameText));
+});
+
 it("refuses text that drops a wanted word or names another value", () => {
   expect(readBackMatches("Lakeside", "North Lakeside")).toBe(false);
   expect(readBackMatches("Hillcrest", "Exemple Bay")).toBe(false);
@@ -175,4 +264,11 @@ it("refuses text that drops a wanted word or names another value", () => {
   expect(readBackMatches("12", "123")).toBe(false);
   expect(readBackMatches("Wed, Nov 4, 2026", "2026-11-05")).toBe(false);
   expect(readBackMatches("j.smith@example.com", "jo.smith@example.com")).toBe(false);
+});
+
+it("reads & as and on both of its steps", () => {
+  expect(sameText("Salt & Pepper Grill", "Salt and Pepper Grill")).toBe(true);
+  expect(sameText("Salt and Pepper Grill", "Salt ＆ Pepper Grill")).toBe(true);
+  expect(readBackMatches("Salt ＆ Pepper Grill Austin", "Salt and Pepper Grill")).toBe(true);
+  expect(readBackMatches("Pepper Grill", "Salt and Pepper Grill")).toBe(false);
 });

@@ -7,6 +7,7 @@ import { makeInputAsker } from "../../src/inputs/callback.js";
 import {
   draftQuestionDeclarationFailure,
   draftQuestionDeclarations,
+  draftQuestionsUnread,
 } from "../../src/mint/draft-questions.js";
 import type { InputRequest } from "../../src/runtime/input-request.js";
 import {
@@ -37,6 +38,33 @@ describe("draftQuestionDeclarations", () => {
       `{name:"ask_note",input:Schema.Unknown,output:Schema.Unknown,questions:{note:{type:"text",prompt:"Which note should I keep?"} as const} satisfies object}`,
     );
     expect(draftQuestionDeclarations("src/tool.ts", source)).toEqual({ note });
+  });
+
+  it("reads the questions of a contract passed by the name of a top-level const", () => {
+    const source = operation(`export const definition = {name:"ask_note",input:Schema.Unknown,output:Schema.Unknown,questions:{note:{type:"text",prompt:"Which note should I keep?"}}};
+export default defineOperation(definition, async () => ({}));`);
+    expect(draftQuestionDeclarations("src/tool.mjs", source)).toEqual({ note });
+  });
+
+  it("reads a spread const's questions, a later key winning", () => {
+    const base = `const base = {name:"ask_note",input:Schema.Unknown,output:Schema.Unknown,questions:{seat:{type:"text",prompt:"Which seat?"}}};`;
+    const read = (contract: string) =>
+      draftQuestionDeclarations("src/tool.mjs", operation(`${base}
+export default defineOperation(${contract}, async () => ({}));`));
+    const seat = { seat: { type: "text", prompt: "Which seat?" } };
+    const noteKey = `questions:{note:{type:"text",prompt:"Which note should I keep?"}}`;
+    expect(read("{...base}")).toEqual(seat);
+    expect(read(`{${noteKey},...base}`)).toEqual(seat);
+    expect(read(`{...base,${noteKey}}`)).toEqual({ note });
+    // A spread it can't resolve keeps only a questions key written before it, as before.
+    expect(read(`{${noteKey},...imported}`)).toEqual({ note });
+    expect(read("{...base,...imported}")).toEqual({});
+  });
+
+  it("tells questions it can't read without running the code from none declared", () => {
+    expect(draftQuestionsUnread("src/tool.mjs", operation("makeContract()"))).toBe(true);
+    expect(draftQuestionsUnread("src/tool.mjs", operation(`{name:"a",input:Schema.Unknown,output:Schema.Unknown}`))).toBe(false);
+    expect(draftQuestionsUnread("src/tool.mjs", "export default {};")).toBe(false);
   });
 
   it.each([
@@ -146,6 +174,26 @@ describe("asksAsDeclared", () => {
     expect(asksAsDeclared(asked, Object.create({ note }) as ScriptQuestionDeclarations)).toBe(false);
     expect(asksAsDeclared({ ...asked, notice: "Read this first." }, declared)).toBe(false);
     expect(asksAsDeclared({ ...asked, source: "agent" }, declared)).toBe(false);
+  });
+
+  it("refuses a question the script marked as a sign-in's, which only the host marks", () => {
+    const asked = requestFor(declared, { code: {} });
+    const marked = {
+      ...asked,
+      questions: asked.questions.map((question) =>
+        question.type === "secret"
+          ? { ...question, signIn: { purpose: "verification_code" as const, channel: "text" as const } }
+          : question,
+      ),
+    };
+    expect(asksAsDeclared(asked, declared)).toBe(true);
+    expect(asksAsDeclared(marked, declared)).toBe(false);
+    // No declaration makes a question optional, so the script can't either.
+    const optional = {
+      ...asked,
+      questions: asked.questions.map((question) => ({ ...question, optional: true })),
+    };
+    expect(asksAsDeclared(optional, declared)).toBe(false);
   });
 });
 
@@ -313,8 +361,8 @@ describe("a site-field question", () => {
     expect(as({ maxLength: 10 })).toBe(false);
     expect(as({ type: "choice", options: [{ id: "o1", label: "A" }], allowOther: true })).toBe(false);
     expect(as({ type: "choice", options: [{ id: "o1", label: "A" }], allowNote: true })).toBe(false);
-    expect(as({ prompt: "l".repeat(256) })).toBe(true);
-    expect(as({ prompt: "l".repeat(257) })).toBe(false);
+    expect(as({ prompt: "l".repeat(2000) })).toBe(true);
+    expect(as({ prompt: "l".repeat(2001) })).toBe(false);
   });
 
   it("still refuses an ordinary undeclared ask, and an ordinary question asked by another prompt", () => {
@@ -330,5 +378,85 @@ describe("a site-field question", () => {
     );
     expect(draftQuestionDeclarations("src/tool.mjs", source)).toEqual({ extra: { type: "site_field" } });
     expect(draftQuestionDeclarationFailure("src/tool.mjs", source)).toBeUndefined();
+  });
+});
+
+describe("a declared browser hand-off", () => {
+  const review = {
+    type: "browser_handoff",
+    prompt: "Check the claim form, then mark this step done.",
+    show_inputs: ["policy_number", "amount"],
+  } as const;
+  const declared: ScriptQuestionDeclarations = { review_claim: review };
+
+  it("is asked alone with its declared prompt and shown inputs, which the host checks", () => {
+    const asked = requestFor(declared, "review_claim");
+    expect(asked.questions).toEqual([{ id: "review_claim", ...review }]);
+    expect(asksAsDeclared(asked, declared)).toBe(true);
+    expect(asksAsDeclared(asked, { review_claim: { ...review, show_inputs: ["amount"] } })).toBe(
+      false,
+    );
+    expect(asksAsDeclared(asked, { review_claim: { ...review, prompt: "Check it." } })).toBe(false);
+    expect(asksAsDeclared(asked, { review_claim: { type: "confirm", prompt: review.prompt } })).toBe(
+      false,
+    );
+  });
+
+  it("shows no inputs when its declaration lists none", () => {
+    const bare = { review_claim: { type: "browser_handoff", prompt: review.prompt } } as const;
+    const asked = requestFor(bare, "review_claim");
+    expect(asked.questions).toEqual([
+      { id: "review_claim", type: "browser_handoff", prompt: review.prompt, show_inputs: [] },
+    ]);
+    expect(asksAsDeclared(asked, bare)).toBe(true);
+  });
+
+  it("refuses options, and another question in the same ask, before anyone is asked", () => {
+    const both = { ...declared, note };
+    const refused = (asked: Parameters<ReturnType<typeof makeScriptInput>["ask"]>[0]) => {
+      let sent = false;
+      const result = Effect.runSync(
+        Effect.either(
+          makeScriptInput(both, () =>
+            Effect.sync(() => {
+              sent = true;
+              return {};
+            }),
+          ).ask(asked),
+        ),
+      );
+      return { sent, code: Either.isLeft(result) ? result.left.code : undefined };
+    };
+    expect(refused(["review_claim", "note"])).toEqual({ sent: false, code: "InvalidOptions" });
+    expect(refused({ review_claim: { options: [{ value: "a", label: "A" }] } })).toEqual({
+      sent: false,
+      code: "InvalidOptions",
+    });
+  });
+
+  it("returns the person's done to the script", () => {
+    const answer = Effect.runSync(
+      makeScriptInput(declared, () => Effect.succeed({ review_claim: { done: true } })).ask(
+        "review_claim",
+      ),
+    );
+    expect(answer).toEqual({ done: true });
+  });
+
+  it("is a declaration a draft may make, and one with an invalid shown input is refused", () => {
+    const source = operation(
+      `{name:"submit_claim",input:Schema.Unknown,output:Schema.Unknown,questions:{review_claim:{type:"browser_handoff",prompt:"Check it.",show_inputs:["amount"]}}}`,
+    );
+    expect(draftQuestionDeclarations("src/tool.mjs", source)).toEqual({
+      review_claim: { type: "browser_handoff", prompt: "Check it.", show_inputs: ["amount"] },
+    });
+    expect(
+      draftQuestionDeclarationFailure(
+        "src/tool.mjs",
+        operation(
+          `{name:"a",input:Schema.Unknown,output:Schema.Unknown,questions:{review_claim:{type:"browser_handoff",prompt:"Check it.",show_inputs:["amount","amount"]}}}`,
+        ),
+      ),
+    ).toContain("Invalid script questions");
   });
 });

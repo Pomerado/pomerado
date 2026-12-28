@@ -120,6 +120,29 @@ describe("exampleInputRefusal", () => {
     ).toBeUndefined();
   });
 
+  it("lets a write's act step add values the request states to the caller's input, keeping each value as sent", () => {
+    const caller = { store: "Main St", payer: { name: "Pat Example" } };
+    const extending = { ...scope("write", caller), extendsCallerInput: true };
+    expect(
+      exampleInputRefusal(act({ ...caller, item: "Tea", maxPrice: 10 }), extending),
+    ).toBeUndefined();
+    // A value the caller sent that the input changes or leaves out is refused, by name.
+    expect(exampleInputRefusal(act({ ...caller, store: "Elm St", item: "Tea" }), extending)).toEqual({
+      supported: false,
+      reason:
+        'An act step\'s exampleInput keeps every value the caller sent as sent and only adds values the request states; this one changes or leaves out "store". Correct or remove exampleInput and execute again. Nothing was executed.',
+    });
+    expect(
+      exampleInputRefusal(act({ store: "Main St", item: "Tea" }), extending)?.reason,
+    ).toContain('changes or leaves out "payer".');
+    // With no caller input, the session runs the agent's reading of the request, as before.
+    expect(exampleInputRefusal(act(), { ...scope("write"), extendsCallerInput: true })).toBeUndefined();
+    // A host that does not opt in runs the caller's input as it is.
+    expect(exampleInputRefusal(act({ ...caller, item: "Tea" }), scope("write", caller))?.reason).toContain(
+      "The caller supplied input, and the session runs it as it is.",
+    );
+  });
+
   it("lets a later act step fix the session's input after steps that ran on the caller's empty input", () => {
     // The session's earlier act steps passed none, so they ran the caller's empty input.
     const ranEmpty = { started: true, input: undefined };
@@ -150,6 +173,48 @@ describe("exampleInputRefusal", () => {
     expect(refusal).toMatchObject({ supported: false });
     expect(refusal?.reason).toContain("exampleInput");
     expect(refusal?.reason).toContain("Nothing was executed.");
+  });
+
+  it("lets a read's example run a substitute once the tool refused the caller's own input", () => {
+    const refused = { ...scope("read", { venue: "Venue Y" }), callerExampleRefused: true };
+    const live = request({ exampleInput, target: "liveBrowser" });
+    expect(exampleInputRefusal(live, refused)).toBeUndefined();
+    // A substitute runs live only.
+    expect(exampleInputRefusal(request({ exampleInput }), refused)).toMatchObject({
+      supported: false,
+    });
+    // Until the host records that refusal, the example runs the caller's input as it is.
+    expect(exampleInputRefusal(live, scope("read", { venue: "Venue Y" }))).toMatchObject({
+      supported: false,
+    });
+    // A write's session, a test and maintenance still run what they ran before.
+    expect(
+      exampleInputRefusal(act(), { ...scope("write", { item: "desk" }), callerExampleRefused: true }),
+    ).toMatchObject({ supported: false });
+    expect(
+      exampleInputRefusal(request({ exampleInput, purpose: "test" }), refused),
+    ).toMatchObject({ supported: false });
+    expect(exampleInputRefusal(live, { ...refused, maintenance: true })).toMatchObject({
+      supported: false,
+    });
+  });
+
+  it("lets a read's example run a substitute once the caller's own input came back with no results", () => {
+    const empty = { ...scope("read", { venue: "Venue Y" }), callerExampleEmpty: true };
+    const live = request({ exampleInput, target: "liveBrowser" });
+    expect(exampleInputRefusal(live, empty)).toBeUndefined();
+    expect(exampleInputRefusal(request({ exampleInput }), empty)).toMatchObject({
+      supported: false,
+    });
+    expect(
+      exampleInputRefusal(act(), { ...scope("write", { item: "desk" }), callerExampleEmpty: true }),
+    ).toMatchObject({ supported: false });
+    // The refusal names the empty answer only on a host that records it.
+    const caller = scope("read", { venue: "Venue Y" });
+    expect(exampleInputRefusal(live, { ...caller, callerExampleEmpty: false })?.reason).toContain(
+      "or returns no results on it",
+    );
+    expect(exampleInputRefusal(live, caller)?.reason).not.toContain("no results");
   });
 
   it("says why a session's step cannot change its input", () => {
@@ -207,6 +272,13 @@ describe("stepInput", () => {
     });
   });
 
+  it("runs a read's example on a substitute in place of the caller's own input, marked substitute", async () => {
+    const store = { store: "open" };
+    expect(
+      await run(request({ exampleInput: JSON.stringify(store) }), { store: "moved" }),
+    ).toMatchObject({ _tag: "Right", right: { input: store, mark: "substitute" } });
+  });
+
   it("runs a write session's act steps on the input the first act step that passed one fixed", async () => {
     const order = { item: "lamp", quantity: 2 };
     const act = (extra: Partial<ExecutionRequest> = {}) =>
@@ -227,36 +299,34 @@ describe("stepInput", () => {
     });
   });
 
-  it("runs a session's first act steps on the caller's empty input until one passes exampleInput, then that input", async () => {
-    const order = { item: "lamp", quantity: 2 };
+  it("names as the caller's only the keys whose values the act step's input holds as the caller's input has them", async () => {
     const act = (extra: Partial<ExecutionRequest> = {}) =>
       request({ purpose: "act", target: "liveBrowser", ...extra });
-    const writeScope = (session: { readonly started: boolean; readonly input?: typeof order }) => ({
-      buildEffect: "write" as const,
-      callerInput: {},
-      writeSession: { started: session.started, input: session.input },
-    });
-    // Step 1 passes none and runs the caller's empty input, unmarked.
-    expect(exampleInputRefusal(act(), writeScope({ started: false }))).toBeUndefined();
+    const select = (
+      submitted: ExecutionRequest,
+      callerInput: unknown,
+      sessionInput?: Readonly<Record<string, unknown>>,
+    ) => Effect.runPromise(stepInput(submitted, { callerInput, sessionInput }));
+    const session = { store: "Main St", item: "Tea" };
     expect(
-      await Effect.runPromise(stepInput(act(), { callerInput: {}, sessionInput: undefined })),
-    ).toEqual({ input: {} });
-    // Step 2 is the first to pass one, so it fixes the session's input.
-    const fixing = act({ exampleInput: JSON.stringify(order) });
-    expect(exampleInputRefusal(fixing, writeScope({ started: true }))).toBeUndefined();
-    expect(await run(fixing, {})).toMatchObject({
-      _tag: "Right",
-      right: { input: order, mark: "intent_derived" },
+      await select(act({ exampleInput: JSON.stringify(session) }), { store: "Main St" }),
+    ).toStrictEqual({ input: session, mark: "intent_derived", callerKeys: ["store"] });
+    // An update changed the caller's input after the session fixed its own: only a value both hold
+    // is the caller's, never the one the update replaced.
+    expect(await select(act(), { store: "Elm St", item: "Tea" }, session)).toStrictEqual({
+      input: session,
+      mark: "intent_derived",
+      callerKeys: ["item"],
     });
-    // Step 3 omits it and runs that input; step 4 passes another and is refused.
-    expect(await run(act(), {}, order)).toMatchObject({
-      _tag: "Right",
-      right: { input: order, mark: "intent_derived" },
+    expect(await select(act(), { store: "Elm St" }, session)).toStrictEqual({
+      input: session,
+      mark: "intent_derived",
     });
-    const changed = act({ exampleInput: JSON.stringify({ ...order, quantity: 3 }) });
-    expect(
-      exampleInputRefusal(changed, writeScope({ started: true, input: order }))?.reason,
-    ).toContain("Repeat it unchanged or omit it");
+    // With no caller input, nothing in the session's input is the caller's.
+    expect(await select(act({ exampleInput: JSON.stringify(session) }), {})).toStrictEqual({
+      input: session,
+      mark: "intent_derived",
+    });
   });
 
   it("runs an agent-chosen test input, marked agent_chosen, and otherwise the caller's input", async () => {
