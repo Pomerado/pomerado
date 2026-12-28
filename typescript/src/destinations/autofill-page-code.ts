@@ -407,7 +407,7 @@ ${phoneFieldsCode(phoneReads)}return {
   submit: submit === null ? null : { target: submit.target, described: submit.described },
   located,
   buttons,
-  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
+  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, ...(submit.filled > fields.filter(({ target }) => target.empty === false).length ? { otherFilled: true } : {}) } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
   ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),
@@ -1875,7 +1875,8 @@ return {
  * Page code: `keySubmit` stands a step's last field in as its submit when the step submits with a
  * key: the field's own place and destinations (its form's action and method, every form action and
  * method its controls could submit with), described for Guardian as that form, by its own name,
- * id and label and its method, never a value; and how many submit controls the form shows. A
+ * id and label and its method, never a value; how many submit controls the form shows; and how
+ * many boxes of its document that take typing hold a value, shown or not (`filled`). A
  * field in no form submits nothing (`submitMethod` null), which the host refuses but for a
  * replay's key in a code box (`codeKey`).
  */
@@ -1894,7 +1895,12 @@ const keySubmitCode = `const keySubmit = async (field) => {
       const box = control.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && control.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     };
+    const roots = new Set([document, element.getRootNode()]);
+    const boxes = new Set([...roots].flatMap((root) => [...root.querySelectorAll("input, textarea")]));
+    const untyped = ["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset", "range", "color"];
+    const holds = (box) => !untyped.includes(box.type) && (box.value !== "" || box.matches(":autofill"));
     return {
+      filled: [...boxes].filter(holds).length,
       name: associated.getAttribute("name"),
       id: associated.getAttribute("id"),
       ariaLabel: associated.getAttribute("aria-label"),
@@ -1904,6 +1910,7 @@ const keySubmitCode = `const keySubmit = async (field) => {
   return {
     ...field,
     submitControls: form?.submitControls ?? 0,
+    filled: form?.filled ?? 0,
     described: {
       tag: "form",
       role: null,

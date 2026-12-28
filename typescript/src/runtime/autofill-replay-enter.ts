@@ -163,8 +163,16 @@ export interface PressAt<E> {
   readonly enterMs: number;
   /** Whether a recorded error marker shows, or the markers could not be read. */
   readonly marked: Effect.Effect<boolean, E>;
-  /** Whether the page still looks as it did once typed, each box typed still holding something. */
-  readonly still: Effect.Effect<boolean, E>;
+  /**
+   * Whether the page still looks as it did once typed, each box typed still holding something; or
+   * `taken` where the caller presses a control of its own instead, so nothing is pressed here.
+   */
+  readonly still: Effect.Effect<boolean | "taken", E>;
+  /**
+   * Why Enter does not go in a form that shows a submit control, on that reading, or undefined
+   * where it may; absent, it never does (`submit_control`).
+   */
+  readonly overSubmit?: (inspection: AutofillInspection) => Effect.Effect<string | undefined, E>;
   /** The press's controls found and admitted where the screen was typed, or why not. */
   readonly shown: (step: AutofillStep) => Effect.Effect<AutofillInspection | string, E>;
   /** Whether a press on that reading could send what was typed by GET or elsewhere (`submitsChanged`). */
@@ -186,15 +194,16 @@ export interface PressAt<E> {
  * none; nor does one whose code the page sent itself since the typing began, as the host's reading
  * of the tab's requests right before the press tells (`pageSentCode`); nor does a page that moved,
  * or could not be read, at once. Never where the host refuses the key, nor where the field's form
- * shows a submit control, nor on a host with no click again. On a host that tells a code the page
- * sent itself (`checksCodeSent`), a step whose every field takes a code gets its Enter even in a
+ * shows a submit control, unless the caller lets it (`overSubmit`), nor on a host with no click
+ * again. On a host that tells a code the page sent itself (`checksCodeSent`), a step whose every field takes a code gets its Enter even in a
  * box in no form, whose page's own script may listen for it (`codeKey`), and when no request left
  * the page from that Enter until it settled (`requestSent`) and the page then held once more, Tab
  * in that box, once, for a page that sends the code as the focus leaves the box: Tab types nothing
  * and repeats no key a page may already have sent the code on. Another host presses no key in a
  * code box in no form. A press that may have gone out is heard as `retried`, and one not made as
  * `key_skipped`, with why: the page's own send, the host's refusal, a submit control, a host that
- * can't tell a code the page sent, or a request the Enter sent. The Enter that may have gone out
+ * can't tell a code the page sent, a request the Enter sent, an error marker that shows, or a page
+ * that moved. The Enter that may have gone out
  * sends what was typed, and after a code typed again (`retry`) counts as one try of the code retry
  * bound, as a submit would; the Tab counts nothing more. A screen whose page sent what was typed
  * itself as it was recorded (`own`) gets its own submit or submit key in place of Enter, under the
@@ -218,13 +227,16 @@ export const pressAfterTyping = <E extends YieldableError, V extends string, L e
     const held = Effect.gen(function* () {
       const since = yield* Clock.currentTimeMillis;
       for (;;) {
-        if (yield* at.marked) return false;
-        if ((yield* Clock.currentTimeMillis) - since >= at.enterMs) return true;
+        if (yield* at.marked) return "error_shown";
+        if ((yield* Clock.currentTimeMillis) - since >= at.enterMs) return "held";
         yield* Effect.sleep(Duration.millis(replay.timing.pollMs));
-        if (!(yield* at.still)) return false;
+        const still = yield* at.still;
+        if (still !== true) return still === "taken" ? still : "page_moved";
       }
     });
-    if (!(yield* held)) return;
+    const first = yield* held;
+    if (first === "taken") return;
+    if (first !== "held") return yield* skipped(own ? "submit" : "Enter", first);
     const codeOnly = step.fields.every((field) => field.slot === "code");
     const keyed: AutofillStep = own
       ? { fields: step.fields, ...screenSubmit(step) }
@@ -236,8 +248,10 @@ export const pressAfterTyping = <E extends YieldableError, V extends string, L e
         };
     const here = yield* at.shown(keyed);
     if (typeof here === "string") return yield* skipped(own ? "submit" : "Enter", here);
-    if (!own && (here.screen.submitKey?.submitControls ?? 0) > 0)
-      return yield* skipped("Enter", "submit_control");
+    if (!own && (here.screen.submitKey?.submitControls ?? 0) > 0) {
+      const why = at.overSubmit === undefined ? "submit_control" : yield* at.overSubmit(here);
+      if (why !== undefined) return yield* skipped("Enter", why);
+    }
     // Nothing else shows that a page sent its code itself, or that a box in no form did: a host
     // that can't tell presses nothing.
     const checked = input.hooks.checksCodeSent === true;
@@ -259,7 +273,7 @@ export const pressAfterTyping = <E extends YieldableError, V extends string, L e
     // A press whose answer was lost may have had the page send the code, as one a request left on.
     if (own || !codeOnly || !checked || pressed.outcome !== "filled") return;
     if (pressed.requestSent === true) return yield* skipped("Tab", "request_sent");
-    if (!(yield* held)) return;
+    if ((yield* held) !== "held") return;
     const tabbed: AutofillStep = { ...keyed, codeKey: "Tab" };
     const shown = yield* at.shown(tabbed);
     if (typeof shown === "string") return yield* skipped("Tab", shown);

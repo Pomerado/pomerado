@@ -89,6 +89,23 @@ test("a form that shows a submit control says so to Guardian", async ({ page }) 
   expect(inspection.screen.submitKey).toEqual({ key: "Enter", field: 0, submitControls: 1 });
 });
 
+test("a submit key's reading says when another box of the page holds a value, shown or not, and never which", async ({ page }) => {
+  const read = async (more: string) => {
+    await serve(page, codeForm("/verify", `<button>Verify</button>${more}`));
+    const inspection = await Effect.runPromise(
+      inspectAutofillStep({ step: codeStep, page: await hostPage(page), siteOrigin: site, authenticationOrigins: [] }),
+    );
+    if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+    return inspection.screen.submitKey;
+  };
+  const plain = { key: "Enter", field: 0, submitControls: 1 };
+  expect(await read('<input type="password"><input type="hidden" value="token"><input type="checkbox" checked>')).toEqual(plain);
+  expect(await read('<input type="password" style="display:none" value="kept-by-the-browser">')).toEqual({
+    ...plain,
+    otherFilled: true,
+  });
+});
+
 test("a code field in no form is refused before anything is typed", async ({ page }) => {
   const requests = await serve(
     page,
