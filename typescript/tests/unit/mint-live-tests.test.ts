@@ -1110,6 +1110,28 @@ it("does not excuse a failure with answers by a pass of the same input with othe
   expect(record.retired[0]).not.toHaveProperty("excusedBy");
 });
 
+// A run for another country tested other pages, so it never excuses a failure for this one.
+it("does not excuse a failure for one country by a pass of the same input for none", async () => {
+  const [storeCase] = (JSON.parse(otherStore("result")) as { cases: object[] }).cases;
+  const record = await batchesThenPublish(
+    (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
+    [
+      {
+        "src/tool.ts": toolSource,
+        "test/cases.json": JSON.stringify({ cases: [{ ...storeCase, country: "MX" }] }),
+      },
+      {
+        "src/tool.ts": `${toolSource}void "fixed";\n`,
+        "test/cases.json": JSON.stringify({ cases: [{ ...storeCase, id: "second-store" }] }),
+      },
+    ],
+  );
+  expect(record.retired).toEqual([
+    expect.objectContaining({ id: "other-store", country: "MX", testRetired: true }),
+  ]);
+  expect(record.retired[0]).not.toHaveProperty("excusedBy");
+});
+
 it("keeps a failure that passed when run again on the same code as flaky", async () => {
   const record = await batchesThenPublish(
     (batch) => (batch === 0 ? { "other-store": emptyList } : {}),
