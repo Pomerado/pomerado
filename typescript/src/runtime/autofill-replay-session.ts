@@ -191,6 +191,7 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
     anythingSent: false,
     chosen: undefined as SignInMethodChoice | undefined,
     ran: [] as AutofillStep[],
+    admissions: new WeakMap<AutofillStep, AutofillInspection>(),
     /**
      * Whether the step the replay ran last may have sent what it filled (`maySend`), which its
      * failure alone doesn't tell of a click the guard refused as it fired.

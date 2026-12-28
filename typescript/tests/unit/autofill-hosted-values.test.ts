@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Data, Deferred, Effect, Fiber } from "effect";
 import { expect, it } from "vitest";
 import type { AutofillStep } from "../../src/destinations/autofill-step.js";
 import {
@@ -81,6 +81,31 @@ it("takes the host's code for a code field, with the step's login, and asks the 
   expect(heard).toHaveLength(1);
   expect(heard[0]).toBe(held);
   expect(heard[0]).not.toHaveProperty("codeBoxes");
+});
+
+it("gives a recovery code back if a later field is interrupted while resolving", async () => {
+  const recovered = await Effect.runPromise(Effect.gen(function* () {
+    const asking = yield* Deferred.make<void>();
+    const recovered: string[] = [];
+    const recoveryCode = { code: "synthetic-recovery-code", remaining: 1 };
+    const autofill = values({
+      recoveryCode: () => Effect.succeed({
+        slot: "recovery_code",
+        value: recoveryCode.code,
+        recoveryCode,
+      }),
+      giveBack: (_login, codes) => Effect.sync(() => {
+        recovered.push(...codes.map(({ code }) => code));
+      }),
+    });
+    const fiber = yield* Effect.fork(autofill.valuesFor({
+      fields: [{ selector: "#recovery", slot: "recovery_code" }, { selector: "#code", slot: "code" }],
+    }, login(() => Deferred.succeed(asking, undefined).pipe(Effect.zipRight(Effect.never)))));
+    yield* Deferred.await(asking);
+    yield* Fiber.interrupt(fiber);
+    return recovered;
+  }));
+  expect(recovered).toEqual(["synthetic-recovery-code"]);
 });
 
 it("asks the host once for a screen of several code fields, naming how many it fills", async () => {

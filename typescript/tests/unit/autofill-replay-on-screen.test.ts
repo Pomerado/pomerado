@@ -151,6 +151,23 @@ const replay = async (
 
 const login = { username: "synthetic-user" };
 
+it("does not press a fieldless verification step until replay has the login", async () => {
+  const recipe: AutofillRecipe = {
+    version: 1,
+    steps: [
+      { page, fields: [], submit: "#send" },
+      { page, fields: [{ selector: "#confirmation", slot: "code" }], submit: "#confirm" },
+    ],
+    signedIn,
+  };
+  const check = await replay(recipe);
+  expect(check.outcome).toMatchObject({ outcome: "unsent", reason: "values_needed" });
+  expect(check.heard).toEqual([]);
+  const full = await replay(recipe, { credentials: login, codeBox: "123456" });
+  expect(full.outcome).toMatchObject({ outcome: "signed_in" });
+  expect(full.heard.filter((event) => event === "fill #send")).toEqual(["fill #send"]);
+});
+
 it("tells the host each screen just before the replay fills or presses it", async () => {
   const { outcome, heard } = await replay(
     { version: 2, steps: [username, { page, fields: [], submit: "#confirm" }], signedIn },

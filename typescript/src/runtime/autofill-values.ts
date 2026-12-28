@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import type { YieldableError } from "effect/Cause";
 import type {
   AutofillField,
@@ -226,7 +226,7 @@ const valuesInOrder =
         if (found.recoveryCode !== undefined) recoveryCodes.push(found.recoveryCode);
       }
       return { values, step: { ...step, fields }, recoveryCodes };
-    }).pipe(Effect.tapError(() => giveBack));
+    }).pipe(Effect.onExit((exit) => Exit.isFailure(exit) ? giveBack : Effect.void));
   };
 
 /**

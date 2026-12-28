@@ -23,6 +23,7 @@ import {
   emptyRetryFields,
   askOne,
   isTwoFactorOption,
+  retryStillAdmitted,
   valuesNeeded,
 } from "./autofill-replay-steps.js";
 import { alreadySignedIn, makeReplay, type Replay, workspaceOf } from "./autofill-replay-session.js";
@@ -411,6 +412,15 @@ const handOffScreen = <E extends YieldableError, V extends string, L extends Aut
     return "continue" as const;
   });
 
+const sendsOnPress = (later: readonly AutofillRecipeStep[]) => {
+  for (const screen of later) {
+    if (screen.approval !== undefined) return screen.approval !== "handoff";
+    if (screen.fields.length > 0)
+      return screen.fields.some((field) => "slot" in field && field.slot === "code");
+  }
+  return false;
+};
+
 /** Fill only a recorded screen whose live controls and origin passed inspection. */
 const runScreen = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
@@ -425,7 +435,10 @@ const runScreen = <E extends YieldableError, V extends string, L extends Autofil
     if (typeof inspected === "string" || !("inspection" in inspected)) return inspected;
     let { step, inspection } = inspected;
     // The screen is shown and needs the login: a value-free replay stops before anything is sent.
-    if (replay.valueFree && (recorded.approval !== undefined || step.fields.length > 0))
+    if (replay.valueFree && (
+      recorded.approval !== undefined || step.fields.length > 0 ||
+      (step.submit !== undefined && sendsOnPress(later))
+    ))
       return replay.outcome(valuesNeeded);
     // A screen that names a choice is pressed only when the run's caller allowed that choice.
     if (
@@ -699,6 +712,8 @@ const retryCode = <E extends YieldableError, V extends string, L extends Autofil
     };
     const inspected = yield* input.hooks.inspect(retryStep);
     if ("outcome" in inspected) return "none" as const;
+    if (!retryStillAdmitted(shown, replay.progress.admissions.get(shown), retryStep, inspected))
+      return "screen_origin_changed" as const;
     // Whether the site showed its code refusal, or only the code screen came back.
     yield* input.emit({ stage: "retried", reason: "code", refusalShown: rejected === "code" });
     const tries = replay.codeAttempts.current;
