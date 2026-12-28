@@ -2139,6 +2139,32 @@ it("runs nothing when Guardian denies the batch, and says why", async () => {
   expect(record.cases.every((testCase) => testCase.results.playwright.status === "not_run")).toBe(true);
 });
 
+it.each(["ReviewDenied", "ReviewUnavailable"] as const)(
+  "reports %s from schema review before validating the pagination case",
+  async (code) => {
+    const { host, batches } = liveTestHost({});
+    const f = await fixture(
+      (_request, index) => index === 0 ? call("live_tests", runAll, "run") : prose(),
+      {
+        liveTests: {
+          ...host,
+          schemas: () => Effect.fail(new MintFailure({ code })),
+        },
+        deadline: Deadline.after(30 * 60_000),
+        reviewAndExecute: completedExample,
+      },
+      read,
+    );
+    const root = (f.workspace as unknown as { root: string }).root;
+    await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(cases) });
+    await f.run();
+    expect(resultOf(f.requests[1], "run")).toMatchObject({
+      status: code === "ReviewDenied" ? "review_denied" : "review_unavailable",
+    });
+    expect(batches).toHaveLength(0);
+  },
+);
+
 const httpSource = "export default { name: 'search_catalog_http' };\n";
 const runHttp = { action: "run", entrypoint: "src/tool-http.mjs", cases: null, maxWorkers: 3 };
 const planOf = (entrypoint: string) => ({ action: "plan", entrypoint, cases: null, maxWorkers: null });
