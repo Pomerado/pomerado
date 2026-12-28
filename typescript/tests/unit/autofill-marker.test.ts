@@ -1,8 +1,8 @@
 // Failure modes covered: a rejection marker read sends a selector that chains into other content,
-// reads a screen off the site and its sign-in origins, reads a frame off the site and its sign-in
-// origins or a tab that left the screen's origin, misses a marker in the sign-in's own frame on
-// another host of the site, checks unbounded matches, or reads a missing popup it never recorded,
-// or an answer that is not one, as no marker.
+// reads a screen off the site and its sign-in origins, throws on a screen with no web origin, reads
+// a frame off the site and its sign-in origins or a tab that left the screen's origin, misses a
+// marker in the sign-in's own frame on another host of the site, checks unbounded matches, or reads
+// a missing popup it never recorded, or an answer that is not one, as no marker.
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 import { autofillMarkerVisible } from "../../src/destinations/autofill-marker.js";
@@ -94,6 +94,14 @@ describe("autofillMarkerVisible", () => {
 
   it("answers false without a host call for a screen off the site and its sign-in origins", async () => {
     for (const screenPage of ["https://elsewhere.example/login", "not a url"]) {
+      const { page, calls } = recordingPage();
+      expect(await read({ screenPage, page })).toEqual(Exit.succeed(false));
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("answers false without a host call for a screen with no web origin", async () => {
+    for (const screenPage of ["about:blank", "data:text/html,<p>Sign in</p>"]) {
       const { page, calls } = recordingPage();
       expect(await read({ screenPage, page })).toEqual(Exit.succeed(false));
       expect(calls).toEqual([]);
