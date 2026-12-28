@@ -2859,6 +2859,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
           noteExactSent(replay, step, full, here);
           return acted();
         }
+        if (replay.progress.ranMaySend) noteExactSent(replay, step, asked, here);
         const look = yield* lookAgain(run, state, reached);
         if (look.kind === "moved") return acted();
         if (look.kind === "fuller") {

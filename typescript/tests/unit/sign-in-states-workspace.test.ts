@@ -37,7 +37,7 @@ const screens: Readonly<Record<string, { readonly box?: "identifier" | "password
 const named = (origin: string) => (origin !== site && workspaceHost(site, parent, origin) ? "workspace" : origin);
 
 /** The site, opening on `opensOn` when given (a page the browser was left on), else the URL. */
-const workspaceSite = (opensOn?: string, signedInOn?: string) => {
+const workspaceSite = (opensOn?: string, signedInOn?: string, pageSendsIdentifier = false) => {
   const state = {
     at: new URL(`${site}/login`),
     signedInOn,
@@ -82,7 +82,8 @@ const workspaceSite = (opensOn?: string, signedInOn?: string) => {
           fills.push(page());
           state.typed = values[0];
         }
-        if (step.submit !== undefined) {
+        const pageSent = pageSendsIdentifier && state.at.pathname === "/login" && step.fields.length > 0;
+        if (step.submit !== undefined || pageSent) {
           if (state.at.pathname === "/login") state.at = new URL(`${accounts[state.typed ?? ""] ?? site}/login/password`);
           else if (state.at.pathname === "/login/password" && state.typed === password) {
             state.signedInOn = state.at.origin;
@@ -93,7 +94,7 @@ const workspaceSite = (opensOn?: string, signedInOn?: string) => {
         return {
           outcome: "filled" as const,
           fields: step.fields.map((field) => ({ slot: field.slot, status: "filled" as const })),
-          submit: step.submit === undefined ? ("none" as const) : ("clicked" as const),
+          submit: pageSent ? ("page" as const) : step.submit === undefined ? ("none" as const) : ("clicked" as const),
           url: state.at.href,
         };
       }),
@@ -217,6 +218,21 @@ it("replays the same library on another account's own workspace", async () => {
   const ended = await signIn(fake, "grace-owner");
   expect(ended).toMatchObject({ outcome: "signed_in", workspaceOrigin: globex });
   expect(fake.fills).toEqual([`${site}/login`, `${globex}/login/password`]);
+});
+
+it("continues on the workspace after the shared sign-in page sends the identifier itself", async () => {
+  const id = library.states.find((state) => state.step.page === `${site}/login`);
+  if (id === undefined) throw new Error("Missing shared sign-in state");
+  const autoAdvancing = {
+    ...library,
+    states: library.states.map((state) =>
+      state === id ? { ...state, step: { ...state.step, pageSends: true as const } } : state,
+    ),
+  };
+  const fake = workspaceSite(undefined, undefined, true);
+  const ended = await signIn(fake, "ada-owner", undefined, [], autoAdvancing);
+  expect(ended).toMatchObject({ outcome: "signed_in", workspaceOrigin: acme });
+  expect(fake.fills).toEqual([`${site}/login`, `${acme}/login/password`]);
 });
 
 it("never types the password on a workspace host the browser was left on before anything was sent", async () => {
