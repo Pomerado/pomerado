@@ -83,6 +83,8 @@ type Input = Readonly<Record<string, unknown>>;
 
 const CaseId = Schema.String.pipe(Schema.pattern(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/u));
 const Text = Schema.String.pipe(Schema.minLength(1), Schema.maxLength(600));
+/** An ISO 3166-1 alpha-2 country code, such as `MX`. */
+const CountryCode = Schema.String.pipe(Schema.pattern(/^[A-Z]{2}$/u));
 
 /** What a case expects the tool to do. */
 export const LiveTestExpectation = Schema.Literal("result", "empty", "invalid_input", "error");
@@ -116,6 +118,13 @@ export const LiveTestCase = Schema.Struct({
    * digest; a case without it keeps its digest.
    */
   answers: Schema.optionalWith(InputAnswers, { exact: true }),
+  /**
+   * The country the case's place, region or storefront is in, when the request, its examples or
+   * the case's input names one: a host that can leave from there runs the case from there
+   * (`LiveTestBatchCase.country`); any other host runs it as a case without one. It changes where
+   * the case runs, so it is part of the case's digest; a case without it keeps its digest.
+   */
+  country: Schema.optionalWith(CountryCode, { exact: true }),
 });
 /**
  * Where a case read through the host's projection keeps its input as its cases file holds it, when
@@ -375,6 +384,8 @@ export interface LiveTestBatchCase {
   readonly picks?: true;
   /** The case's answers to the tool's declared questions (`LiveTestCase.answers`). */
   readonly answers?: Readonly<Record<string, unknown>>;
+  /** The country the case is for (`LiveTestCase.country`), which a host may run it from. */
+  readonly country?: string;
 }
 
 /**
@@ -1062,8 +1073,9 @@ export const countedTestInput = (testCase: LiveTestCase): unknown =>
 
 /**
  * A digest of what a case runs and expects, so an edited case's earlier result is stale. Its
- * purpose is a description: rewording it leaves the result standing. Its answers count only when
- * it has them, so a case without them keeps the digest it had before cases took answers.
+ * purpose is a description: rewording it leaves the result standing. Its answers and its country
+ * count only when it has them, so a case without them keeps the digest it had before cases took
+ * them.
  */
 export const caseDigest = (testCase: LiveTestCase) =>
   createHash("sha256")
@@ -1073,6 +1085,7 @@ export const caseDigest = (testCase: LiveTestCase) =>
         testCase.expect,
         testCase.next_page === true,
         ...(testCase.answers === undefined ? [] : [testCase.answers]),
+        ...(testCase.country === undefined ? [] : [testCase.country]),
       ]),
     )
     .digest("hex")
@@ -1761,6 +1774,7 @@ export const liveTestsEvidence = (options: {
     ...(testCase.skipped_note === undefined ? {} : { skipped_note: testCase.skipped_note }),
     input: testCase.input,
     ...(testCase.answers === undefined ? {} : { answers: testCase.answers }),
+    ...(testCase.country === undefined ? {} : { country: testCase.country }),
     results: Object.fromEntries(
       versions.map((entry) => {
         const {
