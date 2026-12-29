@@ -878,6 +878,7 @@ that depends on them:
    - When a multi-select filter combines choices as alternatives and lists one value under
      several labels, use `matchEquivalentOptions(value, labels)` from `pomerado/runtime`. It
      returns all complete labels, even spacing and punctuation variants beside an exact label.
+     Dashes next to digits may mark a negative number or a range, so they stay significant.
      Add `aliases` (groups of spellings) or `descriptorWords` (extra describing words) only
      when the site's own evidence supports them. A describing word the caller supplied still
      counts. Apply all distinct selectable matches by their site values and confirm them.

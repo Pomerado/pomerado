@@ -13,7 +13,17 @@ it("keeps all complete filter labels without guessing an alias or dropping a req
     candidates: ["River Stone", "River Stone Matte Dark"],
   });
   const codes = ["R1020X", "R-1020-X", "R 1020 X", "R -1020X", "R10-20X", "R10.20X"];
-  expect(matchEquivalentOptions("R1020X", codes)).toEqual(codes.slice(0, 3));
+  expect(matchEquivalentOptions("R1020X", codes)).toEqual(["R1020X", "R 1020 X"]);
+  expect(matchEquivalentOptions("R1020X", codes, { aliases: [["R1020X", "R-1020-X"]] })).toEqual(codes.slice(0, 3));
+});
+
+it.each([
+  ["Zone 10°C", "Zone10°C", ["Zone-10°C", "Zone -10°C", "Zone−10°C", "Zone+10°C"]],
+  ["Depth 2.5 m", "Depth2.5m", ["Depth-2.5m", "Depth -2.5 m", "Depth-25m"]],
+])("keeps the sign in alternatives to %s", (value, matching, distinct) => {
+  const labels = [matching, ...distinct];
+  expect(matchEquivalentOptions(value, labels)).toEqual([matching]);
+  expect(matchOption(value, labels, {})).toEqual({ status: "matched", label: matching });
 });
 
 it("takes a label equal to the value, even when longer labels hold it", () => {
