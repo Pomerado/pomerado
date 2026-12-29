@@ -77,6 +77,7 @@ import {
   noConsentQuestionLabels,
   questionNotNeededLabels,
   type QuestionFinding,
+  type SkippedQuestion,
 } from "../guardian/question.js";
 import { ownerNamedOrigins } from "../guardian/owner-named-origins.js";
 import type { ReviewedLiveTestBatch } from "../guardian/review.js";
@@ -1570,6 +1571,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const answeredQuestions = new Map<string, AnsweredQuestion>(
         (recovered?.answeredQuestions ?? []).map(({ id, answer }) => [id, answer]),
       );
+      const skippedQuestions = new Map<string, SkippedQuestion>(
+        (recovered?.skippedQuestions ?? []).map((question) => [question.id, question]),
+      );
       /**
        * The review each confirm question the minter marked with `confirmsReview` named, by the
        * question's id, once asked: an id names one review, so an answer under it binds to that one.
@@ -2651,6 +2655,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
+          const skipped = submitted.questions.filter(
+            (question) => isOptional(question) && !Object.hasOwn(answers, question.id),
+          );
+          const rememberSkips = request.mode === "mint" && skipped.length > 0;
+          const onlySkipped = rememberSkips && skipped.length === submitted.questions.length;
+          if (rememberSkips)
+            for (const { id, prompt } of skipped)
+              skippedQuestions.set(id, {
+                id,
+                question: yield* screenMintText(dependencies, prompt),
+              });
           const markedAnswers = (mark: ConfirmMark) =>
             submitted.questions.flatMap((question) =>
               marks.get(question.id) === mark ? [answers[question.id]] : [],
@@ -2664,11 +2679,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             : stopAnswers.length === 0 && allNo(markedAnswers("narrowsRequest"))
               ? "narrowsRequest"
               : undefined;
-          acceptedAnswers.push({
-            questions: submitted.questions.map((question) => question.prompt),
-            answers: visibleAnswers,
-          });
-          yield* reviewer.taskUpdated("The caller answered a question.");
+          if (!onlySkipped) {
+            acceptedAnswers.push({
+              questions: submitted.questions.map((question) => question.prompt),
+              answers: visibleAnswers,
+            });
+            yield* reviewer.taskUpdated("The caller answered a question.");
+          }
           const cardQuestion = (id: string) =>
             submitted.questions.some(
               (question) =>
@@ -2681,23 +2698,28 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // A card answer never goes into source, so the source handle rule is only for the rest.
           const handles = secretIds.some((id) => !cardQuestion(id));
           const file = Object.values(answers).some((answer) => answer.type === "file");
-          // Optional questions the caller left out (`isOptional`), which the agent goes on without.
-          const skipped = submitted.questions.flatMap(({ id }) =>
-            Object.hasOwn(answers, id) ? [] : [id],
-          );
           const answered = {
-            status: "answered",
+            status: onlySkipped ? "skipped" : "answered",
             answers: visibleAnswers,
-            ...(skipped.length === 0 ? {} : { skipped }),
+            ...(skipped.length === 0 ? {} : { skipped: skipped.map(({ id }) => id) }),
           };
           const withdrawn = reported
-            ? "The caller answered the question you reported unanswered, so the build has not ended. "
+            ? onlySkipped
+              ? "The build has not ended. "
+              : "The caller answered the question you reported unanswered, so the build has not ended. "
             : "";
           if (askAgain !== undefined)
             return JSON.stringify({ ...answered, instruction: `${withdrawn}${askAgain}` });
+          const skipInstruction =
+            "The caller skipped the listed optional questions. Continue without those details and do not ask for them again in this build.";
+          if (onlySkipped)
+            return JSON.stringify({
+              ...answered,
+              instruction: `${withdrawn}${skipInstruction} Verify the current page before any further write.`,
+            });
           return JSON.stringify({
             ...answered,
-            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
+            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${rememberSkips ? ` ${skipInstruction}` : ""}${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
           });
         });
       /**
@@ -9418,6 +9440,18 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "Unavailable",
                   reason: "executor_unavailable",
                 });
+              const repeated = submitted.questions.filter(
+                (question) => isOptional(question) && skippedQuestions.has(question.id),
+              );
+              if (repeated.length > 0)
+                return JSON.stringify({
+                  status: "question_rejected",
+                  ...(repeated.length === submitted.questions.length
+                    ? { questionNeeded: false }
+                    : {}),
+                  userInputRequired: false,
+                  instruction: `The caller skipped these optional questions: ${repeated.map(({ id }) => id).join(", ")}. Do not ask for those details again in this build. Continue without them, asking only any remaining questions.`,
+                });
               // The capability question is the host's own, so it cannot collect private data. Every
               // request the agent writes, the effect question included, is reviewed before the
               // caller sees it: the caller may answer any of its choices in their own words.
@@ -9443,6 +9477,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...(finding === undefined ? {} : { finding }),
                   ...(hostConfirmation === undefined ? {} : { hostConfirmation }),
                   ...(hostRequested ? { hostRequested: true as const } : {}),
+                  ...(skippedQuestions.size === 0
+                    ? {}
+                    : { skippedQuestions: [...skippedQuestions.values()] }),
                 });
                 yield* reviewCompleted;
                 if (review.outcome === "allow_business") {
@@ -10829,6 +10866,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           : {
               answeredQuestions: [...answeredQuestions].map(([id, answer]) => ({ id, answer })),
             }),
+        ...(skippedQuestions.size === 0 ? {} : { skippedQuestions: [...skippedQuestions.values()] }),
         ...(signInUnavailable === undefined ? {} : { signInUnavailable }),
         ...(publicationDenial === undefined ? {} : { publicationDenial }),
         ...(inputFeedbackReview === undefined ? {} : { inputFeedbackReview }),

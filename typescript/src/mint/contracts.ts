@@ -80,6 +80,7 @@ import {
   type HostConfirmation,
   type QuestionFinding,
   type QuestionDecision,
+  SkippedQuestion,
 } from "../guardian/question.js";
 import { MintFile } from "./file-handles.js";
 import {
@@ -2778,6 +2779,7 @@ export interface MintHarnessSnapshot {
     readonly id: string;
     readonly answer: AnsweredQuestion;
   }[];
+  readonly skippedQuestions?: readonly SkippedQuestion[];
   /**
    * Sign-in is unavailable in this build and its outcome waits while a retained receipt may still
    * publish: the answer a later authenticate gets again, and that outcome. Optional, so a
@@ -2935,6 +2937,7 @@ export const MintHarnessSnapshot: Schema.Schema<MintHarnessSnapshot> = Schema.St
     Schema.Array(Schema.Struct({ id: Schema.String, answer: AnsweredQuestion })),
     { exact: true },
   ),
+  skippedQuestions: Schema.optionalWith(Schema.Array(SkippedQuestion), { exact: true }),
   signInUnavailable: Schema.optionalWith(
     Schema.Struct({ answer: Schema.String, outcome: HarnessTerminal }),
     { exact: true },
@@ -3290,6 +3293,7 @@ export interface MintDependencies {
        * does the task once, for real, before it publishes; an older host leaves it out.
        */
       readonly buildEffect?: "read" | "write";
+      readonly skippedQuestions?: readonly SkippedQuestion[];
       /**
        * The agent's confirm questions that ask the owner to confirm a step an execution review of
        * this build refused (`confirmsReview`), each with that review's id. A host that forwards it
