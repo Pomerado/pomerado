@@ -659,9 +659,29 @@ export interface ObservedState {
   readonly fingerprint: StateFingerprint;
   readonly boxes: readonly ObservedBox[];
   readonly texts: readonly string[];
+  readonly loading?: boolean | undefined;
+  readonly noBoxKind?: "no_box_chooser" | "no_box_consent" | undefined;
+  readonly screenKind?: ReturnType<typeof observedScreenKind> | undefined;
   readonly shownTexts?: readonly string[] | undefined;
   readonly opener?: ObservedState | undefined;
 }
+
+export const observedScreenKind = (
+  observed: Pick<ObservedState, "boxes" | "fingerprint" | "noBoxKind"> | undefined,
+) => {
+  if (observed === undefined) return "unreadable";
+  const boxes = observed.boxes.filter((box) => box.role !== "captcha");
+  const identifier = boxes.some((box) => box.kind === "identifier");
+  if (boxes.some((box) => box.kind === "code")) return "code";
+  if (boxes.some((box) => box.kind === "password")) return identifier ? "combined" : "password";
+  if (identifier)
+    return boxes.some((box) => box.kind === "identifier" && box.takes === "email") ? "email" : "identifier";
+  if (boxes.length > 0) return "other_form";
+  if (observed.noBoxKind === "no_box_chooser" || observed.noBoxKind === "no_box_consent")
+    return observed.noBoxKind;
+  return (observed.fingerprint.buttons?.length ?? 0) > 0 ? "no_box_action" : "no_box_other";
+};
+
 /** The page as the tab that opened its pop-up read beside it (`opener`), else as read. */
 export const openerOf = (observed: ObservedState) => observed.opener ?? observed;
 

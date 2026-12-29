@@ -4,7 +4,7 @@ import { type AutofillRecipeStep, handsOffSignIn, type RejectedMarker } from "..
 import { handOffPrompt, type SignInMethodChoice } from "../destinations/autofill-contracts.js";
 import { urlOrigin } from "../destinations/autofill-refusal.js";
 import { resolvedPage } from "../destinations/sign-in-recipe.js";
-import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
+import { refusalEvidence, refusedCheckOf } from "../destinations/autofill-refusal-evidence.js";
 import {
   type AutofillInspection,
   type AutofillRefusal,
@@ -23,6 +23,7 @@ import {
   fingerprintShape,
   fingerprintText,
   heldOpener,
+  observedScreenKind,
   type Look,
   type ObservedState,
   openerLook,
@@ -219,6 +220,8 @@ export type SignInStatesOutcome<V extends string = string> = AutofillReplayOutco
   };
 };
 
+type MatchCheck = "origin" | "shape" | "field" | "submit" | "route" | "unreadable";
+
 interface Run<E extends YieldableError, V extends string, L extends AutofillLogin> {
   /** The replay's input, its library with a pop-up's states in the main tab once `mainTab`. */
   input: SignInStatesReplayInput<E, V, L>;
@@ -283,10 +286,9 @@ interface Run<E extends YieldableError, V extends string, L extends AutofillLogi
    * Why each known state was not the page in this wait, by its key, as a code: its controls'
    * refusal (`shownOn`), or why one was not told by its controls (`ownControls`),
    * from the last match that looked for states by their control too (`matchState`) and any after
-   * it; and how many reads of the page came back empty while the replay waited for one.
+   * it.
    */
-  readonly checks: Map<string, string>;
-  unread: number;
+  readonly checks: Map<string, MatchCheck>;
   /**
    * In place (`inPlace`), the markers the page showed before the replay acted, which tell nothing
    * of a step-up's own sign-in (`markersNow`).
@@ -418,14 +420,26 @@ const shownOn = <E extends YieldableError, V extends string, L extends AutofillL
   Effect.gen(function* () {
     const inspection = yield* inspect(step);
     run.refused = "outcome" in inspection ? { state: state.key, refusal: inspection } : undefined;
-    if ("outcome" in inspection) return inspection.reason;
-    if (!onStateFrames(run, state, inspection)) return "screen_origin_changed" as const;
-    if (placed.has(state) && step.fields.length > 0 && !(yield* placedRow(run, state, inspection)))
+    if ("outcome" in inspection) {
+      run.checks.set(state.key, refusedCheckOf(inspection));
+      return inspection.reason;
+    }
+    if (!onStateFrames(run, state, inspection)) {
+      run.checks.set(state.key, "origin");
+      return "screen_origin_changed" as const;
+    }
+    if (placed.has(state) && step.fields.length > 0 && !(yield* placedRow(run, state, inspection))) {
+      run.checks.set(state.key, "field");
       return "ambiguous_match" as const;
+    }
     const refused = yield* admitScreen(run.as, run.replay, state.step, inspection.page, inspection);
-    if (refused !== undefined) run.admission = refused;
+    if (refused === undefined) run.checks.delete(state.key);
+    else {
+      run.checks.set(state.key, "origin");
+      run.admission = refused;
+    }
     return refused ?? inspection;
-  }).pipe(Effect.tap((shown) => Effect.sync(() => typeof shown === "string" && run.checks.set(state.key, shown))));
+  });
 
 /** The states whose code is typed by place (`byPlace`). */
 const placed = new WeakSet<StateEntry>();
@@ -972,6 +986,7 @@ const pageSent = <E extends YieldableError, V extends string, L extends Autofill
       if (!sent.right) continue;
       settleCarried(replay);
       run.unsent = undefined;
+      yield* run.input.emit({ stage: "page_sent_confirmed" });
       return true;
     }
     return false;
@@ -1325,7 +1340,7 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
     // Where a state a first choice holds back fits, the page is that choice's: only it may be taken.
     const choices = fit.flatMap((state) => {
       const first = firstChoice(run, state, after, waited);
-      if (first !== undefined) run.checks.set(state.key, "held_back");
+      if (first !== undefined) run.checks.set(state.key, "route");
       return first === undefined ? [] : [first];
     });
     const fitting = choices.length === 0 ? fit : fit.filter((state) => choices.includes(state));
@@ -1358,12 +1373,12 @@ const ownControls = <E extends YieldableError, V extends string, L extends Autof
           hashless(URL.parse(taken.step.page, inspection.page)?.href ?? "") &&
           addresses(run).some((here) => here(inspection.page, taken.step)));
       if (!at) {
-        run.checks.set(state.key, "address");
+        run.checks.set(state.key, "route");
         continue;
       }
       if (!learned.includes(state) && (yield* returnedTo(run, state))) {
         returned ??= state;
-        run.checks.set(state.key, "returned");
+        run.checks.set(state.key, "route");
         continue;
       }
       // The state just acted in, where it did not come back, still stands: it is never taken again.
@@ -1476,7 +1491,7 @@ const inMainTab = <E extends YieldableError, V extends string, L extends Autofil
       return { state: moved, inspection, library: { ...library, states } };
     // Why the state was not the page stays that no pop-up opened.
     run.refused = refused;
-    run.checks.set(state.key, "popup_missing");
+    run.checks.set(state.key, "route");
     return undefined;
   });
 
@@ -1612,17 +1627,34 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     const looks = (state: StateEntry) =>
       sameFingerprint(state, fingerprint) && (fingerprint.message === undefined || !untold(state));
     // In place, a state in a pop-up where the route leads is told by its controls, not the look.
-    const shows = (state: StateEntry) =>
-      (looks(state) || (inPopup(run, state) && next.has(state.key))) &&
-      (after !== undefined || run.input.inPlace !== true || leadsToNewMarker(run, state));
+    const shows = (state: StateEntry) => looks(state) || (inPopup(run, state) && next.has(state.key));
+    const leads = (state: StateEntry) =>
+      after !== undefined || run.input.inPlace !== true || leadsToNewMarker(run, state);
     const held = (state: StateEntry) => firstChoice(run, state, after, waited) !== undefined;
     // A state of the page's look only as the page reads on its top origin (`readsOn`).
     const framed = (state: StateEntry) => readsOn(fingerprint, state) && !(inPopup(run, state) && next.has(state.key));
-    const told = (state: StateEntry) => shows(state) && !framed(state);
+    const told = (state: StateEntry) => shows(state) && leads(state) && !framed(state);
     const taken = (state: StateEntry) =>
       state !== skip && (!codeSent || next.has(state.key) || (loose && takesCodeIn(run, state)));
-    const candidates = states.filter((state) => told(state) && !held(state) && taken(state) && forLogin(run, state));
+    const candidates = states.filter((state) => {
+      if (!shows(state)) {
+        run.checks.set(
+          state.key,
+          state.fingerprint.top !== fingerprint.top && !readsOn(fingerprint, state)
+            ? "origin"
+            : state.fingerprint.submit && !fingerprint.submit && looks({ ...state, fingerprint: { ...state.fingerprint, submit: false } })
+              ? "submit"
+              : "shape",
+        );
+        return false;
+      }
+      if (leads(state) && !framed(state) && !held(state) && taken(state) && forLogin(run, state)) return true;
+      run.checks.set(state.key, "route");
+      return false;
+    });
     const alike = ranked(run, candidates, told, next, fingerprint);
+    const route = new Set(alike);
+    for (const state of candidates) if (!route.has(state)) run.checks.set(state.key, "route");
     let refused: string | undefined;
     let returned: StateEntry | undefined;
     // A look-alike a sign-in learned after the last one whose controls have not shown yet.
@@ -1630,6 +1662,7 @@ const matchState = <E extends YieldableError, V extends string, L extends Autofi
     const missing: StateEntry[] = [];
     for (const state of alike) {
       if (!learned.includes(state) && (yield* returnedTo(run, state))) {
+        run.checks.set(state.key, "route");
         returned ??= state;
         continue;
       }
@@ -1805,6 +1838,38 @@ const notFound = <E extends YieldableError, V extends string, L extends Autofill
     ...(run.seen === undefined
       ? {}
       : { shape: fingerprintShape(run.seen, run.page, states.map((known) => known.step.page)) }),
+  });
+};
+
+const screenStopped = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  run: Run<E, V, L>,
+  observed: ObservedState | undefined,
+  reason: string,
+) => {
+  const { refused } = run;
+  const unmatched =
+    reason === "not_found" || reason === "unknown_state" || reason === "state_not_shown" ||
+    reason === "not_editable" || reason === "popup_missing" || reason === ownStateNotShown;
+  const terminal = refused?.refusal.reason === reason
+    ? refusedCheckOf(refused.refusal)
+    : reason === "screen_origin_changed" || reason === run.admission
+      ? "origin"
+      : reason.startsWith("submit_")
+        ? "submit"
+        : undefined;
+  const checked = [...new Set(run.checks.values())];
+  const failedChecks = unmatched && observed !== undefined && checked.length > 0
+    ? checked
+    : terminal !== undefined
+      ? [terminal]
+      : unmatched
+        ? [observed === undefined ? "unreadable" : "no_recorded_candidate"]
+        : undefined;
+  return run.input.emit({
+    stage: unmatched ? "states_unmatched" : "states_stopped",
+    screenKind: observedScreenKind(observed),
+    ...(observed?.loading === undefined ? {} : { loading: observed.loading }),
+    ...(failedChecks === undefined ? {} : { failedChecks }),
   });
 };
 
@@ -2202,11 +2267,9 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
     let lateChecked = false;
     // A value-free check's login entry, while it may end as one that can't tell (`entryCantTell`).
     const entry: { at: OffScreens | undefined } = { at: undefined };
-    run.unread = 0;
     run.checks.clear();
     for (;;) {
       const read = yield* run.input.observe;
-      if (read === undefined) run.unread += 1;
       const at = yield* now;
       // Once anything may have gone out, on a page that shows a password or code box the marker
       // signs in only where no known state shows, nor until the step wait one not acted in yet with
@@ -3568,9 +3631,18 @@ export const replaySignInStates = <
   V extends string,
   L extends AutofillLogin,
 >(
-  given: SignInStatesReplayInput<E, V, L>,
+  request: SignInStatesReplayInput<E, V, L>,
 ): Effect.Effect<SignInStatesOutcome<V>, E> =>
   Effect.gen(function* () {
+    let observed: ObservedState | undefined;
+    const given = {
+      ...request,
+      observe: request.observe.pipe(
+        Effect.tap((read) => Effect.sync(() => {
+          observed = read;
+        })),
+      ),
+    };
     const stepUp = new Set(
       [...given.library.states, ...given.library.signedIn].filter((entry) => entry.stepUp === true).map((entry) => entry.key),
     );
@@ -3593,13 +3665,15 @@ export const replaySignInStates = <
     // Every state in library order, as `markersShown` reads its steps by their place there. Not in
     // place the library holds no step-up, so this is the login's recipe with the marker it takes.
     const recipe = signInStatesStepUpRecipe(library, input.choices);
-    if (recipe === undefined)
+    if (recipe === undefined) {
+      yield* input.emit({ stage: "states_unmatched", screenKind: "unreadable", failedChecks: ["no_recorded_candidate"] });
       return {
         outcome: "unsent",
         reason: "states_empty",
         visited: [],
         ...(input.from === undefined ? {} : { fromStop: { continued: false, reason: "states_empty" } }),
       } as SignInStatesOutcome<V>;
+    }
     // A library that hands off signs in only once a marker shows, never on a page that can't tell,
     // as a recipe that hands off (`markerOnly`).
     const { confirmCantTell: _cantTell, ...markerOnly } = input.hooks;
@@ -3625,7 +3699,6 @@ export const replaySignInStates = <
       admission: undefined,
       refused: undefined,
       checks: new Map(),
-      unread: 0,
       shownBefore: new Set(),
     };
     if (input.inPlace === true) yield* noteShownBefore(run);
@@ -3642,15 +3715,8 @@ export const replaySignInStates = <
         : yield* walk(run, typeof from === "object" ? from : here);
     }).pipe(Effect.ensuring(Effect.sync(() => removeFailureListener?.())));
     if ("reason" in ended && ended.reason === "not_found") yield* notFound(run);
-    // Why no known state on the page's top origin was the page, with codes and counts alone.
-    if ("reason" in ended && (ended.reason === "not_found" || ended.reason === "unknown_state"))
-      yield* input.emit({
-        stage: "states_unmatched",
-        unread: run.unread,
-        checks: library.states
-          .filter((state) => state.fingerprint.top === run.seen?.top)
-          .map((state) => ({ state: state.key, check: run.checks.get(state.key) ?? "look" })),
-      });
+    if ("reason" in ended && ended.reason !== "values_needed")
+      yield* screenStopped(run, observed, ended.reason);
     // As the recipe replay's last check: a password box that shows again is the site's answer.
     const password = run.replay.progress.ran.findLast((step) => step.fields.some((field) => field.slot === "password"));
     if (

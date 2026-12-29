@@ -1,4 +1,13 @@
-import type { AutofillStepReport } from "./autofill-step.js";
+import type { AutofillRefusal, AutofillStepReport } from "./autofill-step.js";
+
+export const refusedCheckOf = ({ reason, target, failureDetail }: AutofillRefusal) => {
+  if (reason === "popup_missing" || reason === "popup_ambiguous") return "route";
+  const check = failureDetail?.context?.["check"];
+  if (reason === "credential_target_refused" && (check === "destination" || check === "top_document"))
+    return "origin";
+  if (target === "submit") return "submit";
+  return typeof target === "number" ? "field" : "unreadable";
+};
 
 /** A step report's refusal evidence for its step event: empty unless a check refused it. */
 export const refusalEvidence = (report: AutofillStepReport) => {
