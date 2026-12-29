@@ -915,7 +915,10 @@ const typedUnsent = <E extends YieldableError, V extends string, L extends Autof
   );
 };
 
-/** Notes what `state` typed and still holds unsent (`unsent`), from `since` on. */
+/**
+ * Notes what `state` typed and still holds unsent (`unsent`), from `since` on, keeping whether the
+ * page left the boxes since that same typing.
+ */
 const noteUnsent = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
   state: StateEntry,
@@ -924,7 +927,13 @@ const noteUnsent = <E extends YieldableError, V extends string, L extends Autofi
   const values = resolved(run, state.step).fields.flatMap(({ slot }) =>
     isIdentifier(slot) ? (run.replay.state.filled.get(slot) ?? []) : [],
   );
-  run.unsent = values.length === 0 ? undefined : { state, since, values, left: false };
+  const left = run.unsent?.since === since && run.unsent.left;
+  run.unsent = values.length === 0 ? undefined : { state, since, values, left };
+};
+
+/** Notes that the page left the boxes that hold what was typed unsent (`unsent`), blank or not. */
+const noteLeft = <E extends YieldableError, V extends string, L extends AutofillLogin>(run: Run<E, V, L>) => {
+  if (run.unsent !== undefined) run.unsent.left = true;
 };
 
 /** Whether what is held unsent (`unsent`) is in `state`'s boxes, as it or another state of them typed it. */
@@ -2291,7 +2300,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
           (yield* apartFrom(run, acted.acted, shape));
         const again = looksAgain && !apart;
         stood = stands && !apart;
-        if (!stood && run.unsent !== undefined && acted !== undefined && typedIn(run, acted.acted)) run.unsent.left = true;
+        if (!stood && acted !== undefined && typedIn(run, acted.acted)) noteLeft(run);
         if (stood && acted?.typed !== undefined) {
           const saved = yield* savedPress(run, acted.acted, acted.typed, acted.reached, read);
           if (saved !== undefined) return saved;
@@ -2400,7 +2409,7 @@ const arrive = <E extends YieldableError, V extends string, L extends AutofillLo
             (yield* shownOn(run, state, resolved(run, state.step))) === "not_found";
           if (popupLeft) {
             settleCarried(replay);
-            if (run.unsent !== undefined) run.unsent.left = true;
+            noteLeft(run);
           }
           const learned = learnedNext(run, state, false);
           const page = shape;
@@ -3126,6 +3135,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         const look = yield* lookAgain(run, state, reached);
         // A submit no known state has, drawn once identifiers were typed, leaves the page this state.
         if (look.kind === "moved" && !(look.boxesStand && !hostSubmits(full) && typedUnsent(run, state))) {
+          if (!look.boxesStand) noteLeft(run);
           yield* unpressedFor(full, "page_moved");
           return acted();
         }
@@ -3138,7 +3148,10 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         if (input.library.states.some((other) => forLogin(run, other) && containsFingerprint(state, other))) {
           const look = yield* holdStill(run, state, reached);
           if (look.kind === "moved") {
-            if (typed.size > 0) yield* unpressedFor(full, "page_moved");
+            if (typed.size > 0) {
+              if (!look.boxesStand) noteLeft(run);
+              yield* unpressedFor(full, "page_moved");
+            }
             return acted();
           }
           if (look.kind === "fuller") fuller = look;
@@ -3341,7 +3354,10 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
     const first = yield* input.observe;
     if (first === undefined) return yield* skipped("page_unread");
     const look = stateAfter(reached, first);
-    if (!sameBoxes(look, reached.fingerprint)) return yield* skipped("page_moved");
+    if (!sameBoxes(look, reached.fingerprint)) {
+      noteLeft(run);
+      return yield* skipped("page_moved");
+    }
     if (typed(first) === 0) return yield* skipped("box_emptied");
     const slots = new Set(step.fields.map((field) => field.slot));
     let saved: (Shown & { readonly observed: ObservedState }) | undefined;
@@ -3354,7 +3370,9 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
         if (read === undefined) return false;
         saved = yield* savedPress(run, state, { slots, readBefore }, reached, read);
         if (saved !== undefined) return "taken" as const;
-        return sameFingerprint(stateAfter(reached, read), look) && typed(read) >= typed(first);
+        const shape = stateAfter(reached, read);
+        if (!sameBoxes(shape, reached.fingerprint)) noteLeft(run);
+        return sameFingerprint(shape, look) && typed(read) >= typed(first);
       }),
       refusesEnter: (here) =>
         Effect.gen(function* () {

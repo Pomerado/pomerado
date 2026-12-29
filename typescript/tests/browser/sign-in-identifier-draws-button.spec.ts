@@ -19,13 +19,13 @@ test.describe.configure({ timeout: 60_000 });
 /**
  * The page: its Continue, by `id`, drawn `lateMs` after the box takes its first input, `more` in its
  * form and `button` the control drawn. It posts the email itself `pingMs` after its last input, if
- * given. With `blinks`, it hides its form for half a second once the fill is done, and only then
- * draws its Continue.
+ * given. With `blinks`, it hides its form that many ms, or until a read saw it so, once the fill is done, and only then draws its
+ * Continue; with `posts` too, it posts the email itself as it hides the form.
  */
 const signInPage = (
   id: string,
   lateMs: number,
-  { more = "", button = `<button id="${id}">Continue</button>`, pingMs, blinks = false }: { more?: string; button?: string; pingMs?: number; blinks?: boolean } = {},
+  { more = "", button = `<button id="${id}">Continue</button>`, pingMs, blinks, posts = false }: { more?: string; button?: string; pingMs?: number; blinks?: number | "one read"; posts?: boolean } = {},
 ) => `<main><form id="form" method="post" action="/session">
 <input id="email" name="email" type="email" aria-label="Email">${more}</form></main>
 <script>
@@ -38,14 +38,17 @@ document.getElementById("email").addEventListener("input", () => {
   ping = setTimeout(() => fetch("/api/look-up", { method: "POST", body: JSON.stringify({ email: document.getElementById("email").value }) }), ${pingMs});`}
   if (drawn) return;
   drawn = true;
-  ${blinks ? "" : "draw();"}
+  ${blinks === undefined ? "draw();" : ""}
 });
 const draw = () => setTimeout(() => form.insertAdjacentHTML("beforeend", '${button}'), ${lateMs});
 window.filled = () => {
-  if (!${blinks}) return;
+  if (${blinks === undefined}) return;
+  if (${posts}) fetch("/api/look-up", { method: "POST", body: JSON.stringify({ email: document.getElementById("email").value }) });
   form.hidden = true;
-  setTimeout(() => { form.hidden = false; draw(); }, 500);
+  ${typeof blinks === "number" ? `setTimeout(back, ${blinks});` : ""}
 };
+const back = () => { form.hidden = false; draw(); };
+window.read = () => { if (${blinks === "one read"} && form.hidden) back(); };
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   window.sends.push(document.activeElement.id);
@@ -104,7 +107,9 @@ const run = async (page: Page, html: string, submits = false) => {
     Effect.either(
       replaySignInStates({
         library: recorded.library,
-        observe: observeSignInState({ page: browser, siteOrigin: site, authenticationOrigins: [] }),
+        observe: Effect.tap(observeSignInState({ page: browser, siteOrigin: site, authenticationOrigins: [] }), () =>
+          Effect.promise(() => page.evaluate(() => Reflect.get(window, "read")?.())),
+        ),
         hooks,
         entryUrl: `${site}/sign-in`,
         credentials: login,
@@ -172,10 +177,16 @@ test("Enter doesn't go in a form that shows another submit before its Continue",
 });
 
 test("a form that blinks out right after its identifier is typed still gets its saved Continue pressed", async ({ page }) => {
-  const { ended, sends, events } = await run(page, signInPage("continue", 300, { blinks: true }));
+  const { ended, sends, events } = await run(page, signInPage("continue", 300, { blinks: 500 }));
   expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
   expect(sends).toEqual(["continue"]);
   expect(events).toContainEqual(expect.objectContaining({ stage: "state", reason: "fuller_state" }));
+});
+
+test("a form that blinks out for one read as its page posts the identifier gets no saved Continue pressed", async ({ page }) => {
+  const { ended, sends } = await run(page, signInPage("continue", 0, { blinks: "one read", posts: true }));
+  expect(ended).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+  expect(sends).toEqual([]);
 });
 
 for (const [what, more] of [

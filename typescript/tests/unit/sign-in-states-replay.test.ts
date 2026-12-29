@@ -5980,6 +5980,42 @@ it("presses no saved button on a box that comes back after a blank once the page
   expect(site.clicks).toEqual([]);
 });
 
+it("remembers a blank of one read after an identifier is typed, whichever read sees it", async () => {
+  const blanked = (at: number, options: Parameters<typeof drawsButton>[0]) => {
+    let typedAt: number | undefined;
+    const made = drawsButton({
+      late: at + 1,
+      start: (typed) => {
+        if (!typed && typedAt === undefined) return {};
+        typedAt ??= made.site.site.looks;
+        return made.site.site.looks - typedAt === at ? { boxes: [], buttons: [] } : {};
+      },
+      ...options,
+    });
+    const { codeSent: _sent, checksCodeSent: _checks, ...deaf } = made.site.hooks;
+    return { ...made, deaf: { ...made.site, hooks: deaf } };
+  };
+  for (const at of [1, 2, 3, 4]) {
+    const sent = blanked(at, { sent: () => Effect.succeed(true) });
+    expect(await replay(sent.site, sent.library, { stepWaitMs: 600 }), `sent, read ${at}`).toMatchObject({
+      outcome: "unclear",
+      reason: "credential_screen_returned",
+    });
+    expect(sent.site.fills).toEqual(["email"]);
+    expect(sent.site.clicks).toEqual([]);
+    const untold = blanked(at, {});
+    expect(await replay(untold.deaf, untold.library), `untold, read ${at}`).toMatchObject({ outcome: "signed_in" });
+    expect(untold.site.fills).toEqual(["email", "password"]);
+    expect(untold.site.clicks).toEqual(["#continue", "#go"]);
+    const stuck = blanked(at, { button: "#renamed" });
+    expect(await replay(stuck.deaf, stuck.library, { stepWaitMs: 600 }), `stuck, read ${at}`).toMatchObject({
+      outcome: "unclear",
+      reason: "credential_screen_returned",
+    });
+    expect(stuck.site.clicks).toEqual([]);
+  }
+}, 20_000);
+
 it("presses a saved button drawn while the replay waits before Enter, looking for nothing more", async () => {
   const { site, library } = drawsButton({ late: 4 });
   const events: Readonly<Record<string, unknown>>[] = [];
