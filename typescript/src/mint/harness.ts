@@ -9443,15 +9443,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
               const repeated = submitted.questions.filter(
                 (question) => isOptional(question) && skippedQuestions.has(question.id),
               );
-              if (repeated.length > 0)
+              if (repeated.length > 0) {
+                const allRepeated = repeated.length === submitted.questions.length;
+                if (allRepeated && ownerAskSent()) ownerAskTurnedAway = "final";
                 return JSON.stringify({
                   status: "question_rejected",
-                  ...(repeated.length === submitted.questions.length
-                    ? { questionNeeded: false }
-                    : {}),
+                  ...(allRepeated ? { questionNeeded: false } : {}),
                   userInputRequired: false,
                   instruction: `The caller skipped these optional questions: ${repeated.map(({ id }) => id).join(", ")}. Do not ask for those details again in this build. Continue without them, asking only any remaining questions.`,
                 });
+              }
               // The capability question is the host's own, so it cannot collect private data. Every
               // request the agent writes, the effect question included, is reviewed before the
               // caller sees it: the caller may answer any of its choices in their own words.
