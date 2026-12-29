@@ -7,6 +7,7 @@ import { format } from "node:util";
 import type { Browser, BrowserContext, CDPSession, Frame, Page } from "playwright";
 import { Cause, Effect, Either, Exit, Schema } from "effect";
 import type { BrowserExecuteResponse } from "../runtime/browser-execution.js";
+import type { NativeWorkerPhase } from "./playwright-protocol.js";
 
 // Match the lease/screening entries: compiled packages need no hook; source tests resolve NodeNext imports.
 if (import.meta.url.endsWith(".ts"))
@@ -31,6 +32,7 @@ if (import.meta.url.endsWith(".ts"))
         : nextLoad(url, context),
   });
 const { makeCredentialKeyboard } = await import("../destinations/credential-keyboard.js");
+const { observeCdp } = await import("./playwright-cdp-phases.js");
 const {
   NativeWorkerAttach,
   NativeWorkerOptions,
@@ -256,6 +258,8 @@ const watchTypingCalls = (
   };
 };
 
+type RunObserved = <A>(work: () => A) => A;
+
 const script = (
   code: string,
   page: Page,
@@ -263,6 +267,7 @@ const script = (
   browser: Browser,
   resultLimit: number,
   watch?: readonly string[],
+  observe?: RunObserved,
 ) =>
   Effect.gen(function* () {
     const typed: Delivery[] = [];
@@ -287,42 +292,40 @@ const script = (
       warn: (...args: unknown[]) => append(true, args),
       error: (...args: unknown[]) => append(true, args),
     };
+    const execute = async () => {
+      const invoke = compileFunction(`return (async () => {\n${code}\n})();`, [
+        "page",
+        "context",
+        "browser",
+        "console",
+      ]);
+      const value: unknown = await Reflect.apply(invoke, undefined, [
+        page,
+        context,
+        browser,
+        console,
+      ]);
+      if (overflow) throw new Error("Native script output exceeds 1 MiB");
+      if (value === undefined) return undefined;
+      const json = JSON.stringify(value, (_key, item: unknown) => {
+        if (
+          typeof item === "bigint" ||
+          typeof item === "function" ||
+          typeof item === "symbol" ||
+          (typeof item === "number" && !Number.isFinite(item))
+        )
+          throw new Error("Native script result is not JSON serializable");
+        return item;
+      });
+      if (json === undefined) throw new Error("Native script result is not JSON serializable");
+      if (Buffer.byteLength(json) > resultLimit)
+        throw new Error(`Native script result exceeds ${limitLabel(resultLimit)}`);
+      return JSON.parse(json) as unknown;
+    };
     const result = yield* Effect.tryPromise({
-      try: async () => {
-        const invoke = compileFunction(`return (async () => {\n${code}\n})();`, [
-          "page",
-          "context",
-          "browser",
-          "console",
-        ]);
-        const value: unknown = await Reflect.apply(invoke, undefined, [
-          page,
-          context,
-          browser,
-          console,
-        ]);
-        if (overflow) throw new Error("Native script output exceeds 1 MiB");
-        if (value === undefined) return undefined;
-        const json = JSON.stringify(value, (_key, item: unknown) => {
-          if (
-            typeof item === "bigint" ||
-            typeof item === "function" ||
-            typeof item === "symbol" ||
-            (typeof item === "number" && !Number.isFinite(item))
-          )
-            throw new Error("Native script result is not JSON serializable");
-          return item;
-        });
-        if (json === undefined) throw new Error("Native script result is not JSON serializable");
-        if (Buffer.byteLength(json) > resultLimit)
-          throw new Error(`Native script result exceeds ${limitLabel(resultLimit)}`);
-        return JSON.parse(json) as unknown;
-      },
+      try: () => (observe === undefined ? execute() : observe(execute)),
       catch: asError,
-    }).pipe(
-      Effect.either,
-      Effect.ensuring(Effect.sync(() => restore?.())),
-    );
+    }).pipe(Effect.either, Effect.ensuring(Effect.sync(() => restore?.())));
     const delivered = watch === undefined ? {} : { typed: [...typed] };
     if (result._tag === "Left") {
       const error = result.left;
@@ -345,10 +348,18 @@ const script = (
   });
 
 /** Runs `then` once the browser answers a command of its own, which a hung page doesn't hold up. */
-const browserAnswers = (browser: Browser, then: () => void) =>
-  promise(() => browser.newBrowserCDPSession()).pipe(
+const browserAnswers = (browser: Browser, then: () => void, observe?: RunObserved) =>
+  promise(() =>
+    observe === undefined
+      ? browser.newBrowserCDPSession()
+      : observe(() => browser.newBrowserCDPSession()),
+  ).pipe(
     Effect.flatMap((session) =>
-      promise(() => session.send("Browser.getVersion")).pipe(
+      promise(() =>
+        observe === undefined
+          ? session.send("Browser.getVersion")
+          : observe(() => session.send("Browser.getVersion")),
+      ).pipe(
         Effect.tap(() => Effect.sync(then)),
         Effect.ensuring(promise(() => session.detach()).pipe(Effect.ignore)),
       ),
@@ -544,26 +555,59 @@ await Effect.runPromise(
       ...(timeZone === undefined ? {} : { timeZone }),
     });
     const gate = yield* makeCallGate(options.callsAtOnce ?? 1);
+    let cdp: ReturnType<typeof observeCdp> | false;
     port.on("message", (value: unknown) => {
       const handle = Effect.gen(function* () {
         const request = yield* Schema.decodeUnknown(NativeWorkerRequest)(value).pipe(
           Effect.mapError(asError),
         );
+        const snapshot = request.kind === "execute" ? request.cdpSnapshot : undefined;
+        const report =
+          snapshot === undefined
+            ? undefined
+            : (
+                phase: typeof NativeWorkerPhase.Type.phase,
+                fields?: Pick<typeof NativeWorkerPhase.Type, "method" | "result">,
+              ) => {
+                try {
+                  port.postMessage({
+                    kind: "phase",
+                    id: request.id,
+                    phase,
+                    monotonicMs: Math.round(performance.now()),
+                    ...fields,
+                  } satisfies typeof NativeWorkerPhase.Encoded);
+                } catch {}
+              };
+        report?.("worker_received");
         // A plain call takes one place; a typing watch or credential call takes them all.
         yield* Effect.gen(function* () {
+          report?.("worker_started");
+          if (report !== undefined) cdp ??= (attached && observeCdp(browser)) ?? false;
+          const trace = snapshot && report && cdp ? cdp(snapshot, report) : undefined;
+          if (trace === undefined) report?.("cdp_unavailable");
           // One answer per call: its code's, or Kernel's timeout once the code ran `timeoutSec`.
           // That one waits for the browser to answer, so a browser that stopped answering leaves
           // the call unanswered, as Kernel's executor, on the browser's machine, can't answer then.
           let answered = false;
-          const answer = (message: object) => {
+          const answer = (
+            message: object,
+            result: NonNullable<typeof NativeWorkerPhase.Type.result>,
+          ) => {
             if (answered) return;
             answered = true;
+            report?.("worker_replied", { result });
+            trace?.end();
             port.postMessage(message);
           };
           const timer =
             request.kind === "execute" && request.timeoutSec !== undefined
               ? setTimeout(() => {
-                  void browserAnswers(browser, () => answer({ kind: "timeout", id: request.id }));
+                  void browserAnswers(
+                    browser,
+                    () => answer({ kind: "timeout", id: request.id }, "timeout"),
+                    trace?.run,
+                  );
                 }, request.timeoutSec * 1_000)
               : undefined;
           const response = yield* Effect.gen(function* () {
@@ -575,6 +619,7 @@ await Effect.runPromise(
                 browser,
                 resultLimit,
                 request.watch,
+                trace?.run,
               );
             return yield* credential(request, context, target.targetId);
           }).pipe(Effect.either);
@@ -590,6 +635,13 @@ await Effect.runPromise(
                       ? "Credential insertion unavailable"
                       : response.left.message,
                 },
+            response._tag === "Right" &&
+              (request.kind !== "execute" ||
+                (typeof response.right === "object" &&
+                  "success" in response.right &&
+                  response.right.success === true))
+              ? "ok"
+              : "error",
           );
         }).pipe(gate(request));
       });

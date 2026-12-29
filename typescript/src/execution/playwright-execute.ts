@@ -9,6 +9,7 @@ import {
 import { BrowserExecuteResponse, type BrowserExecute } from "../runtime/browser-execution.js";
 import type { Dispatch } from "../runtime/errors.js";
 import type { HostExecute } from "../runtime/host-execute.js";
+import { oldestCdpCommand } from "./playwright-cdp-phases.js";
 import {
   NativeWorkerAttach,
   NativeWorkerLoaded,
@@ -16,12 +17,14 @@ import {
   NativeWorkerReply,
   NativeWorkerWarm,
   NativeWorkerRequest,
+  type NativeWorkerPhase,
   PlaywrightLibrary,
   makeCallGate,
 } from "./playwright-protocol.js";
 
-type WithoutId<A> = A extends { readonly id: string } ? Omit<A, "id"> : never;
-type NativePayload = WithoutId<typeof NativeWorkerRequest.Type>;
+type NativePayload<A = typeof NativeWorkerRequest.Type> = A extends { readonly id: string }
+  ? Omit<A, "id" | "cdpSnapshot">
+  : never;
 export type { PlaywrightLibrary };
 
 /**
@@ -127,7 +130,18 @@ export type NativeExecute = (
   code: string,
   timeoutSec?: number,
   graceSec?: number,
+  onPhase?: (phase: NativeCallPhase) => void,
 ) => Effect.Effect<typeof NativeResponse.Type, Error>;
+
+export interface NativeCallPhase {
+  readonly phase: typeof NativeWorkerPhase.Type.phase | "posted" | "timed_out";
+  readonly monotonicMs: number;
+  readonly timeoutMs: number;
+  readonly graceMs: number;
+  readonly method?: NonNullable<typeof NativeWorkerPhase.Type.method>;
+  readonly result?: NonNullable<typeof NativeWorkerPhase.Type.result>;
+  readonly outstandingMs?: number;
+}
 
 /** Why a native executor stopped; `failed` is another failure, such as a malformed worker reply. */
 export type NativeStopReason =
@@ -200,7 +214,10 @@ const callsLimit = (value: number) => {
   return value;
 };
 
-type PendingResponse = (result: Effect.Effect<unknown, Error>) => void;
+interface PendingResponse {
+  readonly complete: (result: Effect.Effect<unknown, Error>) => void;
+  readonly report?: (phase: Omit<NativeCallPhase, "timeoutMs" | "graceMs">) => void;
+}
 interface NativeOwnership {
   readonly remote: boolean;
   readonly cleanupTimeoutMs: number;
@@ -293,7 +310,7 @@ const releaseNativeOwnership = (owner: NativeOwnership, reason: Error, others: E
         ? new AggregateError([error, ...failures], "Native execution stopped; cleanup unconfirmed")
         : error;
     const othersFailure = unconfirmed(others);
-    for (const resume of owner.pending.values()) resume(Effect.fail(othersFailure));
+    for (const { complete } of owner.pending.values()) complete(Effect.fail(othersFailure));
     owner.pending.clear();
     if (failures.length > 0) return yield* Effect.fail(unconfirmed(reason));
   });
@@ -360,11 +377,19 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
           fail(stoppedBy("disconnected", "Native browser disconnected; completion uncertain"));
       } else if (reply.kind === "loaded") {
         // A warm worker's library load, which a spare's own listener tracks.
+      } else if (reply.kind === "phase") {
+        const { phase, monotonicMs, method, result } = reply;
+        owner.pending.get(reply.id)?.report?.({
+          phase,
+          monotonicMs,
+          ...(method === undefined ? {} : { method }),
+          ...(result === undefined ? {} : { result }),
+        });
       } else {
         if (owner.stopped) return;
         const complete = owner.pending.get(reply.id);
         owner.pending.delete(reply.id);
-        complete?.(
+        complete?.complete(
           reply.kind === "failure"
             ? Effect.fail(new Error(reply.error))
             : reply.kind === "timeout"
@@ -409,6 +434,7 @@ const dispatchNative = (
   payload: NativePayload,
   timeoutSec: number,
   graceSec?: number,
+  onPhase?: (phase: NativeCallPhase) => void,
 ) =>
   Effect.gen(function* () {
     yield* Effect.try({
@@ -431,29 +457,65 @@ const dispatchNative = (
     });
     return yield* Effect.async<unknown, Error>((resume) => {
       const id = randomUUID();
+      const snapshot =
+        onPhase === undefined ? undefined : new BigInt64Array(new SharedArrayBuffer(8));
+      const report: PendingResponse["report"] =
+        onPhase === undefined
+          ? undefined
+          : (phase) => {
+              try {
+                onPhase({
+                  ...phase,
+                  timeoutMs: timeoutSec * 1_000,
+                  graceMs: (graceSec ?? 0) * 1_000,
+                });
+              } catch {}
+            };
       // A call that ends early stops the executor; the other calls running on it say why.
-      const timer = setTimeout(() => {
-        owner.pending.delete(id);
-        stopFromCallback(
-          owner,
-          stoppedBy(
-            "timeout",
-            "Native browser execution timed out; completion uncertain; call was not replayed",
-          ),
-          resume,
-          stoppedBy(
-            "timeout",
-            "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
-          ),
-        );
-      }, (timeoutSec + (graceSec ?? 0)) * 1_000);
-      owner.pending.set(id, (result) => {
-        clearTimeout(timer);
-        resume(result);
+      const timer = setTimeout(
+        () => {
+          if (snapshot !== undefined) {
+            const monotonicMs = Math.round(performance.now());
+            report?.({
+              phase: "timed_out",
+              monotonicMs,
+              result: "timeout",
+              ...oldestCdpCommand(snapshot, monotonicMs),
+            });
+          }
+          owner.pending.delete(id);
+          stopFromCallback(
+            owner,
+            stoppedBy(
+              "timeout",
+              "Native browser execution timed out; completion uncertain; call was not replayed",
+            ),
+            resume,
+            stoppedBy(
+              "timeout",
+              "Native browser execution stopped because another call timed out; completion uncertain; call was not replayed",
+            ),
+          );
+        },
+        (timeoutSec + (graceSec ?? 0)) * 1_000,
+      );
+      owner.pending.set(id, {
+        complete: (result) => {
+          clearTimeout(timer);
+          resume(result);
+        },
+        ...(report === undefined ? {} : { report }),
       });
       try {
+        const monotonicMs = report === undefined ? undefined : Math.round(performance.now());
         // Given a grace, the worker answers at `timeoutSec` itself, as Kernel does.
-        worker.postMessage({ id, ...payload, ...(graceSec === undefined ? {} : { timeoutSec }) });
+        worker.postMessage({
+          id,
+          ...payload,
+          ...(graceSec === undefined ? {} : { timeoutSec }),
+          ...(snapshot === undefined ? {} : { cdpSnapshot: snapshot.buffer }),
+        });
+        if (monotonicMs !== undefined) report?.({ phase: "posted", monotonicMs });
       } catch (cause) {
         clearTimeout(timer);
         owner.pending.delete(id);
@@ -744,10 +806,14 @@ export const makePlaywrightExecutor = (
       }
     // A plain call takes one place; a typing watch or credential call takes them all and runs alone.
     const gate = yield* makeCallGate(callsAtOnce);
-    const call = (payload: NativePayload, timeoutSec: number, graceSec?: number) =>
-      dispatchNative(owner, worker, payload, timeoutSec, graceSec).pipe(gate(payload));
-    const executeResponse: NativeExecute = (code, timeoutSec = 60, graceSec) =>
-      call({ kind: "execute", code }, timeoutSec, graceSec).pipe(
+    const call = (
+      payload: NativePayload,
+      timeoutSec: number,
+      graceSec?: number,
+      onPhase?: (phase: NativeCallPhase) => void,
+    ) => dispatchNative(owner, worker, payload, timeoutSec, graceSec, onPhase).pipe(gate(payload));
+    const executeResponse: NativeExecute = (code, timeoutSec = 60, graceSec, onPhase) =>
+      call({ kind: "execute", code }, timeoutSec, graceSec, onPhase).pipe(
         Effect.flatMap((response) => Schema.decodeUnknown(NativeResponse)(response)),
         Effect.mapError(asError),
       );

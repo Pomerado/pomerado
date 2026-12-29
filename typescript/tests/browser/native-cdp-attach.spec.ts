@@ -15,6 +15,7 @@ import {
   prewarmPlaywrightSpare,
 } from "../../src/execution/playwright-execute.js";
 import type {
+  NativeCallPhase,
   PlaywrightExecutor,
   PlaywrightLibrary,
   PlaywrightOptions,
@@ -605,6 +606,32 @@ test("CDP attach runs on Patchright when asked", async () => {
     expect(await native(title, { cdp: { url: browser.url }, library: "patchright" })).toBe(
       "Existing page",
     );
+  } finally {
+    await browser.close();
+  }
+});
+
+test("an unanswered CDP command is visible at the executor deadline", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const phases: NativeCallPhase[] = [];
+    await expect(
+      native(
+        (executor) =>
+          Effect.runPromise(
+            executor.executeResponse(
+              "await page.evaluate(() => new Promise(() => {}));",
+              1,
+              undefined,
+              (phase) => phases.push(phase),
+            ),
+          ),
+        { cdp: { url: browser.url }, library: "patchright" },
+      ),
+    ).rejects.toThrow("Native browser execution timed out");
+    const timeout = phases.find((phase) => phase.phase === "timed_out");
+    expect(timeout?.method).toMatch(/^Runtime\.(evaluate|callFunctionOn)$/u);
+    expect(timeout?.outstandingMs).toBeGreaterThan(0);
   } finally {
     await browser.close();
   }
