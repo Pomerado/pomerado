@@ -213,31 +213,31 @@ const form = document.querySelector("form");
 const box = document.getElementById("email");
 const submit = (by) => {
   window.sends.push(by);
-  fetch("/api/session", { method: "POST", body: JSON.stringify({ email: box.value, by }) })
-    .then(() => setTimeout(() => {
-      document.querySelector("main").innerHTML = '<p id="account">Signed in</p>';
-    }, 2500));
+  return fetch("/api/session", { method: "POST", body: JSON.stringify({ email: box.value, by }) })
+    .then(() => { window.sessionRequests = (window.sessionRequests ?? 0) + 1; });
 };
-let queued;
+let sent;
+let filled;
 box.addEventListener("input", () => {
-  clearTimeout(queued);
-  queued = setTimeout(() => {
-    if (window.sends.length > 0 || box.value !== ${JSON.stringify(login.username)}) return;
-    submit("page");
-    setTimeout(() => {
-      form.insertAdjacentHTML("beforeend", '<button id="continue">Continue</button>');
-      window.continueDrawn = true;
-    }, 500);
-  }, 100);
+  if (box.value === ${JSON.stringify(login.username)}) sent ??= submit("page");
 });
+window.filled = async () => {
+  await sent;
+  filled = true;
+};
+window.read = () => {
+  if (!filled || window.continueDrawn) return;
+  form.insertAdjacentHTML("beforeend", '<button id="continue">Continue</button>');
+  window.continueDrawn = true;
+};
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   submit(event.submitter?.id || "enter");
 });
 </script>`;
   const { sends } = await run(page, html);
-  await expect(page.locator("#account")).toBeVisible();
   expect(await page.evaluate(() => Reflect.get(window, "continueDrawn"))).toBe(true);
   expect(sends).toEqual(["page"]);
   expect(submissions).toEqual([{ by: "page", email: login.username }]);
+  expect(await page.evaluate(() => Reflect.get(window, "sessionRequests"))).toBe(1);
 });
