@@ -67,7 +67,7 @@ test("a code form with no submit control is submitted by Enter in its field, its
   const { inspection, report } = await inspectAndFill(page, codeStep, [code]);
   if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
   expect(inspection.screen.submit).toMatchObject({ tag: "form", formMethod: "post" });
-  expect(inspection.screen.submitKey).toEqual({ key: "Enter", field: 0, submitControls: 0, otherFilled: false });
+  expect(inspection.screen.submitKey).toEqual({ key: "Enter", field: 0, submitControls: 0, otherFilled: false, otherPassword: false });
   expect(report).toMatchObject({
     outcome: "filled",
     fields: [{ slot: "code", status: "filled" }],
@@ -86,7 +86,7 @@ test("a form that shows a submit control says so to Guardian", async ({ page }) 
     inspectAutofillStep({ step: codeStep, page: host, siteOrigin: site, authenticationOrigins: [] }),
   );
   if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
-  expect(inspection.screen.submitKey).toEqual({ key: "Enter", field: 0, submitControls: 1, otherFilled: false });
+  expect(inspection.screen.submitKey).toEqual({ key: "Enter", field: 0, submitControls: 1, otherFilled: false, otherPassword: false });
 });
 
 test("a submit key's reading says whether another field of the page holds a value, shown or not, and never which", async ({ page }) => {
@@ -98,7 +98,7 @@ test("a submit key's reading says whether another field of the page holds a valu
     if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
     return inspection.screen.submitKey;
   };
-  const plain = { key: "Enter", field: 0, submitControls: 1, otherFilled: false };
+  const plain = { key: "Enter", field: 0, submitControls: 1, otherFilled: false, otherPassword: false };
   const frame = (html: string) => `<iframe srcdoc="${html.replaceAll('"', "&quot;")}"></iframe>`;
   const shadow = (html: string) => `<div><template shadowrootmode="open">${html}</template></div>`;
   const kept = '<input type="password" style="display:none" value="kept">';
@@ -120,7 +120,7 @@ test("a submit key's reading says whether another field of the page holds a valu
     shadow(kept),
     shadow(shadow(kept)),
   ])
-    expect(await read(filled), filled).toEqual({ ...plain, otherFilled: true });
+    expect(await read(filled), filled).toEqual({ ...plain, otherFilled: true, otherPassword: filled.includes("password") });
 });
 
 test("a code field in no form is refused before anything is typed", async ({ page }) => {

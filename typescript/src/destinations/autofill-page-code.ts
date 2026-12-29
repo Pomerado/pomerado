@@ -407,7 +407,7 @@ ${phoneFieldsCode(phoneReads)}return {
   submit: submit === null ? null : { target: submit.target, described: submit.described },
   located,
   buttons,
-  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, otherFilled: submit.filled > fields.filter(({ target }) => target.empty === false && target.documentOrigin === submit.target.documentOrigin).length } }),
+  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, ...othersFilled(submit) } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
   ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),
@@ -1878,12 +1878,19 @@ return {
  * id and label and its method, never a value; how many submit controls the form shows; and how
  * many fields hold a value, shown or not (`filled`), in the outermost document its page can read
  * and each frame and open shadow root in it: a box that takes typing, an editable element with text,
- * or a select whose choice is not the page's own default. A
- * field in no form submits nothing (`submitMethod` null), which the host refuses but for a
- * replay's key in a code box (`codeKey`).
+ * or a select whose choice is not the page's own default; and how many of those are password boxes
+ * (`passwords`). A field in no form submits nothing (`submitMethod` null), which the host refuses
+ * but for a replay's key in a code box (`codeKey`).
  */
-const keySubmitCode = `const keySubmit = async (field) => {
-  const { filled, form } = await field.locator.evaluate((element) => {
+const keySubmitCode = `const othersFilled = ({ filled, passwords, target: { documentOrigin } }) => {
+  const own = fields.filter(({ target }) => target.empty === false && target.documentOrigin === documentOrigin);
+  return {
+    otherFilled: filled > own.length,
+    otherPassword: passwords > own.filter(({ described }) => described.type === "password").length,
+  };
+};
+const keySubmit = async (field) => {
+  const { filled, passwords, form } = await field.locator.evaluate((element) => {
     let outer = element.ownerDocument.defaultView;
     while (outer.parent !== outer) {
       try { if (!outer.parent.document) break; } catch { break; }
@@ -1907,16 +1914,20 @@ const keySubmitCode = `const keySubmit = async (field) => {
       return edited && box.isContentEditable && box.textContent.trim() !== "";
     };
     let filled = 0;
+    let passwords = 0;
     const roots = [outer.document];
     for (const root of roots)
       for (const box of root.querySelectorAll("*")) {
-        if (holds(box)) filled += 1;
+        if (holds(box)) {
+          filled += 1;
+          if (box.localName === "input" && box.type === "password") passwords += 1;
+        }
         if (box.shadowRoot) roots.push(box.shadowRoot);
         if ((box.localName === "iframe" || box.localName === "frame") && box.contentDocument) roots.push(box.contentDocument);
       }
     const associated =
       "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form");
-    if (associated === null) return { filled, form: null };
+    if (associated === null) return { filled, passwords, form: null };
     const controls = Array.from(
       Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(associated),
     );
@@ -1927,7 +1938,7 @@ const keySubmitCode = `const keySubmit = async (field) => {
       const box = control.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && control.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     };
-    return { filled, form: {
+    return { filled, passwords, form: {
       name: associated.getAttribute("name"),
       id: associated.getAttribute("id"),
       ariaLabel: associated.getAttribute("aria-label"),
@@ -1938,6 +1949,7 @@ const keySubmitCode = `const keySubmit = async (field) => {
     ...field,
     submitControls: form?.submitControls ?? 0,
     filled,
+    passwords,
     described: {
       tag: "form",
       role: null,

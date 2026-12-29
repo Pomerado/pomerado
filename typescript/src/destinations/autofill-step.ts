@@ -487,7 +487,7 @@ const Located = Schema.Union(
     buttons: Schema.Array(Schema.String),
     /** A step's submit key: how many submit controls its last field's form shows (`submitKey`). */
     keySubmit: Schema.optional(
-      Schema.Struct({ submitControls: Schema.Number, otherFilled: Schema.Boolean }),
+      Schema.Struct({ submitControls: Schema.Number, otherFilled: Schema.Boolean, otherPassword: Schema.Boolean }),
     ),
     popupTargetId: Schema.optional(Schema.String),
     /** The other boxes of the row the step's one code field begins (`codeBoxRow`). */
@@ -638,8 +638,9 @@ export interface AutofillInspection {
      * Guardian reads to judge the key as the submit; and whether another field of the page than
      * the step's own holds a value, shown or not, as one the browser filled (`otherFilled`), never
      * which or what: a box that takes typing, an editable element with text, or a select not on the
-     * page's own default, in the documents and open shadow roots the field's page can read. Absent,
-     * the host's inspection doesn't say.
+     * page's own default, in the documents and open shadow roots the field's page can read; and
+     * whether one of those is a password box (`otherPassword`). Absent, the host's inspection
+     * doesn't say.
      */
     readonly submitKey?:
       | {
@@ -647,6 +648,7 @@ export interface AutofillInspection {
           readonly field: number;
           readonly submitControls: number;
           readonly otherFilled?: boolean | undefined;
+          readonly otherPassword?: boolean | undefined;
         }
       | undefined;
     /** Visible native and ARIA actions, links included, for a step that names no submit. */
@@ -1302,6 +1304,7 @@ export const inspectAutofillStep = (input: {
                 field: step.fields.length - 1,
                 submitControls: found.keySubmit.submitControls,
                 otherFilled: found.keySubmit.otherFilled,
+                otherPassword: found.keySubmit.otherPassword,
               },
             }),
         buttons: found.buttons,

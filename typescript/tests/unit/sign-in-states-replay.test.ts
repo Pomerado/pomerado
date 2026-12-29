@@ -5465,6 +5465,8 @@ const drawsButton = (
     readonly resubmit?: boolean;
     /** What the host says of other fields that hold a value; `unread` a host that says nothing. */
     readonly otherFilled?: boolean | "unread";
+    /** Whether one of those is a password box, which a host may leave out. */
+    readonly otherPassword?: boolean;
     /** Whether the host finds a request of the page's own that carried a typed value. */
     readonly sent?: (value: string) => Effect.Effect<boolean, Error>;
     readonly start?: (typed: boolean) => Partial<Screen>;
@@ -5505,6 +5507,7 @@ const drawsButton = (
                 field: 0,
                 submitControls: drawn() ? (options.controls ?? 1) : 0,
                 ...(options.otherFilled === "unread" ? {} : { otherFilled: options.otherFilled === true }),
+                ...(options.otherPassword === undefined ? {} : { otherPassword: options.otherPassword }),
               },
             },
           },
@@ -5528,7 +5531,7 @@ const drawsButton = (
     ...(options.more === undefined ? [] : [options.more]),
   );
   const codeSent: NonNullable<typeof scripted.hooks.codeSent> = ({ code: value }) => options.sent?.(value) ?? Effect.succeed(false);
-  return { site: { ...scripted, hooks: { ...scripted.hooks, inspect, codeSent }, observe }, library, alone };
+  return { site: { ...scripted, hooks: { ...scripted.hooks, inspect, codeSent, ...(options.sent === undefined ? {} : { checksCodeSent: true }) }, observe }, library, alone };
 };
 const skips = (events: readonly Readonly<Record<string, unknown>>[]) =>
   events.filter((event) => event.stage === "key_skipped").map((event) => event.reason);
@@ -5679,8 +5682,9 @@ it("presses no second Enter where the host refused the first, once the saved but
   expect(skips(events)).toEqual(["already_tried"]);
 });
 
-/** A second page that asks for another identifier, recorded with no submit, its form's submits `controls`. */
-const usernameNext = (controls: number) => {
+/** A second page that asks for another identifier, recorded with no submit, its form's submits `controls`, and
+ * the first page's box kept there out of sight with its value, if `kept`. */
+const usernameNext = (controls: number, kept = false) => {
   const user: Screen = {
     path: "/user",
     boxes: [
@@ -5703,7 +5707,13 @@ const usernameNext = (controls: number) => {
     Effect.map(site.hooks.inspect(step), (found) =>
       "outcome" in found || found.screen.submitKey === undefined || site.site.screen === "start"
         ? found
-        : { ...found, screen: { ...found.screen, submitKey: { ...found.screen.submitKey, submitControls: controls } } },
+        : { ...found, screen: { ...found.screen, submitKey: {
+                ...found.screen.submitKey,
+                submitControls: controls,
+                ...(kept ? { otherFilled: true, otherPassword: false } : {}),
+              },
+            },
+          },
     );
   return { site: { ...site, hooks: { ...site.hooks, inspect } }, library };
 };
@@ -5747,7 +5757,7 @@ it("presses Enter over an unknown button after a first fill the page redrew unde
   expect(site.clicks).toEqual(["Enter", "#go"]);
 });
 
-it("presses no Enter that sends an identifier beside another filled field or a saved button of the page, with no submit in its form", async () => {
+it("presses no Enter that sends an identifier beside a filled password or a saved button of the page, with no submit in its form", async () => {
   const both: Screen = {
     path: "/sign-in",
     boxes: [
@@ -5756,7 +5766,7 @@ it("presses no Enter that sends an identifier beside another filled field or a s
     ],
   };
   for (const [options, reason] of [
-    [{ otherFilled: true }, "other_field_filled"],
+    [{ otherFilled: true, otherPassword: true }, "other_field_filled"],
     [{ button: "#sign-in", more: [{ fingerprint: arrival(both), step: stepAt("/sign-in", [email, password], "#sign-in") }] }, "saved_button"],
   ] as const) {
     const { site, library } = drawsButton({ controls: 0, button: "#renamed", ...options });
@@ -5765,15 +5775,102 @@ it("presses no Enter that sends an identifier beside another filled field or a s
     expect(site.clicks).toEqual([]);
     expect(skips(events)).toEqual([reason]);
   }
-  // Nor in place of a submit that went once the identifier was typed.
-  const gone = drawsButton({ otherFilled: true, start: (typed) => ({ buttons: typed ? [] : ["#continue"] }) });
-  const submits = libraryOf([{ fingerprint: gone.alone, step: stepAt("/sign-in", [email], "#continue") }]);
-  expect(await replay(gone.site, submits)).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
-  expect(gone.site.clicks).toEqual([]);
   // A host whose inspection says nothing of other fields presses as before in a form with no submit.
   const unread = drawsButton({ controls: 0, button: "#renamed", otherFilled: "unread" });
   expect(await replay(unread.site, unread.library)).toMatchObject({ outcome: "signed_in" });
   expect(unread.site.clicks).toEqual(["Enter", "#go"]);
+});
+
+it("still presses Enter with no submit in the form beside another filled field that is no password", async () => {
+  // A box the site hid with its value kept, a captcha's answer, or a hidden box with the page's default.
+  const kept: Partial<Screen> = {
+    boxes: [
+      { selector: "#email", kind: "identifier", takes: "email" },
+      { selector: "#phone", kind: "identifier", takes: "phone" },
+    ],
+    filled: ["#phone"],
+  };
+  for (const options of [{ otherFilled: true, otherPassword: false }, { otherFilled: true }, { start: () => kept }]) {
+    const { site, library } = drawsButton({ controls: 0, button: "#renamed", ...options });
+    expect(await replay(site, library)).toMatchObject({ outcome: "signed_in" });
+    expect(site.clicks).toEqual(["Enter", "#go"]);
+  }
+});
+
+it("still presses Enter on a later page that keeps the box filled before out of sight with its value", async () => {
+  const { site, library } = usernameNext(0, true);
+  expect(await replay(site, library)).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["Enter", "Enter"]);
+});
+
+/** The box recorded with the submit `#continue`, which goes, undrawn, once the identifier is typed. */
+const submitGone = (options: Parameters<typeof drawsButton>[0] = {}) => {
+  const made = drawsButton({ controls: 0, ...options });
+  const { inspect } = made.site.hooks;
+  const observe = Effect.map(made.site.observe, (read) =>
+    made.site.site.screen !== "start"
+      ? read
+      : { ...read, fingerprint: { ...read.fingerprint, submit: true }, boxes: read.boxes.map((box) => ({ ...box, submit: true })) },
+  );
+  const start = { ...made.alone, submit: true };
+  return {
+    site: {
+      ...made.site,
+      observe,
+      hooks: {
+        ...made.site.hooks,
+        inspect: ((step) =>
+          step.submit === "#continue" && made.site.site.typed.has("#email")
+            ? Effect.succeed({ outcome: "refused", reason: "not_found", target: "submit" })
+            : inspect(step)) satisfies typeof inspect,
+      },
+    },
+    library: libraryOf([
+      { fingerprint: start, step: stepAt("/sign-in", [email], "#continue") },
+      { fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") },
+    ]),
+  };
+};
+
+it("presses no Enter in place of a submit that went beside a filled password, over two submits, or once the page sent the identifier", async () => {
+  const start = (typed: boolean): Partial<Screen> => ({ buttons: typed ? [] : ["#continue"] });
+  for (const [options, reason, ending] of [
+    [{ otherFilled: true, otherPassword: true }, "other_field_filled", "identifier_not_submitted"],
+    [{ controls: 2 }, "several_submits", "identifier_not_submitted"],
+    [{ controls: 1, sent: () => Effect.succeed(true) }, "page_sent", "credential_screen_returned"],
+  ] as const) {
+    const { site, library } = submitGone({ start, ...options });
+    const events: Readonly<Record<string, unknown>>[] = [];
+    expect(await replay(site, library, { events })).toMatchObject({ outcome: "unclear", reason: ending });
+    expect(site.clicks).toEqual([]);
+    expect(skips(events)).toEqual([reason]);
+  }
+  for (const options of [{}, { otherFilled: true }, { controls: 1 }]) {
+    const { site, library } = submitGone({ start, ...options });
+    expect(await replay(site, library)).toMatchObject({ outcome: "signed_in" });
+    expect(site.clicks).toEqual(["Enter", "#go"]);
+  }
+});
+
+it("says an identifier the page sent itself came back, whatever kept Enter from it", async () => {
+  for (const [options, reason] of [
+    [{ otherFilled: true }, "other_field_filled"],
+    [{ controls: 2 }, "several_submits"],
+    [{ button: "#go" }, "saved_button"],
+    [{ resubmit: false }, "no_press_again"],
+  ] as const) {
+    const { site, library } = drawsButton({ button: "#renamed", sent: () => Effect.succeed(true), ...options });
+    const events: Readonly<Record<string, unknown>>[] = [];
+    expect(await replay(site, library, { events })).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+    expect(site.clicks).toEqual([]);
+    expect(skips(events)).toEqual([reason]);
+  }
+});
+
+it("ends a later identifier nothing sent as not submitted, whatever an earlier page sent", async () => {
+  const over = usernameNext(1);
+  expect(await replay(over.site, over.library)).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
+  expect(over.site.clicks).toEqual(["Enter"]);
 });
 
 it("presses Enter over a button only where the form shows that one, the host reads the other fields, and no known state's button shows", async () => {
@@ -5814,16 +5911,23 @@ it("presses no Enter after an identifier the page sent in the background, nor on
 });
 
 it("ends an identifier whose page went on by itself and came back as a returned screen", async () => {
+  // Where the host finds the page sent it, or can't tell; else a page that went and came back sent nothing.
   const checking: Screen = { path: "/sign-in", boxes: [], texts: ["checking"] };
   const blank: Screen = { path: "/sign-in", boxes: [] };
   // The page goes on while the replay waits before Enter, or once it gave Enter up, then comes back.
-  for (const between of [checking, blank])
-    for (const at of [3, 60]) {
+  for (const [sends, reason, pages] of [
+    [undefined, "credential_screen_returned", [[checking, 3], [checking, 60], [blank, 3], [blank, 60]]],
+    [true, "credential_screen_returned", [[blank, 3]]],
+    [false, "identifier_not_submitted", [[blank, 3]]],
+  ] as const)
+    for (const [between, at] of pages) {
       let typedAt: number | undefined;
       const { site, library } = drawsButton({
         known: false,
         late: 1_000_000,
         otherFilled: true,
+        otherPassword: true,
+        sent: () => Effect.succeed(sends === true),
         start: (typed) => {
           if (!typed && typedAt === undefined) return {};
           typedAt ??= site.site.looks;
@@ -5831,13 +5935,49 @@ it("ends an identifier whose page went on by itself and came back as a returned 
           return since >= at && since < at + 5 ? between : {};
         },
       });
-      expect(await replay(site, library, { stepWaitMs: 600 })).toMatchObject({
-        outcome: "unclear",
-        reason: "credential_screen_returned",
-      });
+      const { codeSent: _sent, checksCodeSent: _checks, ...deaf } = site.hooks;
+      const hosted = sends === undefined ? { ...site, hooks: deaf } : site;
+      expect(await replay(hosted, library, { stepWaitMs: 600 })).toMatchObject({ outcome: "unclear", reason });
       expect(site.fills).toEqual(["email"]);
       expect(site.clicks).toEqual([]);
     }
+});
+
+it("presses the saved button of a box that comes back still filled after a blank, on any host", async () => {
+  for (const tells of [true, false])
+    for (const [at, reads] of [[1, 5], [3, 5], [1, 1]] as const) {
+      let typedAt: number | undefined;
+      const { site, library } = drawsButton({
+        late: at + reads,
+        start: (typed) => {
+          if (!typed && typedAt === undefined) return {};
+          typedAt ??= site.site.looks;
+          const since = site.site.looks - typedAt;
+          return since >= at && since < at + reads ? { boxes: [], buttons: [] } : {};
+        },
+      });
+      const { codeSent: _sent, checksCodeSent: _checks, ...deaf } = site.hooks;
+      expect(await replay(tells ? site : { ...site, hooks: deaf }, library)).toMatchObject({ outcome: "signed_in" });
+      expect(site.fills).toEqual(["email", "password"]);
+      expect(site.clicks).toEqual(["#continue", "#go"]);
+    }
+});
+
+it("presses no saved button on a box that comes back after a blank once the page sent the identifier", async () => {
+  let typedAt: number | undefined;
+  const { site, library } = drawsButton({
+    late: 6,
+    sent: () => Effect.succeed(true),
+    start: (typed) => {
+      if (!typed && typedAt === undefined) return {};
+      typedAt ??= site.site.looks;
+      const since = site.site.looks - typedAt;
+      return since >= 1 && since < 6 ? { boxes: [], buttons: [] } : {};
+    },
+  });
+  expect(await replay(site, library)).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+  expect(site.fills).toEqual(["email"]);
+  expect(site.clicks).toEqual([]);
 });
 
 it("presses a saved button drawn while the replay waits before Enter, looking for nothing more", async () => {

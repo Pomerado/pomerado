@@ -18,12 +18,14 @@ test.describe.configure({ timeout: 60_000 });
 
 /**
  * The page: its Continue, by `id`, drawn `lateMs` after the box takes its first input, `more` in its
- * form and `button` the control drawn. It posts the email itself `pingMs` after its last input, if given.
+ * form and `button` the control drawn. It posts the email itself `pingMs` after its last input, if
+ * given. With `blinks`, it hides its form for half a second once the fill is done, and only then
+ * draws its Continue.
  */
 const signInPage = (
   id: string,
   lateMs: number,
-  { more = "", button = `<button id="${id}">Continue</button>`, pingMs }: { more?: string; button?: string; pingMs?: number } = {},
+  { more = "", button = `<button id="${id}">Continue</button>`, pingMs, blinks = false }: { more?: string; button?: string; pingMs?: number; blinks?: boolean } = {},
 ) => `<main><form id="form" method="post" action="/session">
 <input id="email" name="email" type="email" aria-label="Email">${more}</form></main>
 <script>
@@ -36,8 +38,14 @@ document.getElementById("email").addEventListener("input", () => {
   ping = setTimeout(() => fetch("/api/look-up", { method: "POST", body: JSON.stringify({ email: document.getElementById("email").value }) }), ${pingMs});`}
   if (drawn) return;
   drawn = true;
-  setTimeout(() => form.insertAdjacentHTML("beforeend", '${button}'), ${lateMs});
+  ${blinks ? "" : "draw();"}
 });
+const draw = () => setTimeout(() => form.insertAdjacentHTML("beforeend", '${button}'), ${lateMs});
+window.filled = () => {
+  if (!${blinks}) return;
+  form.hidden = true;
+  setTimeout(() => { form.hidden = false; draw(); }, 500);
+};
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   window.sends.push(document.activeElement.id);
@@ -77,7 +85,10 @@ const run = async (page: Page, html: string, submits = false) => {
   const failed = (code: string) => () => new TestFailure({ code });
   const hooks: AutofillHooks<TestFailure> = {
     inspect: signIn.inspect,
-    fill: (input) => signIn.fill({ ...input, values: typedValues(input.step, input.values) }),
+    fill: (input) =>
+      Effect.tap(signIn.fill({ ...input, values: typedValues(input.step, input.values) }), () =>
+        Effect.promise(() => page.evaluate(() => Reflect.get(window, "filled")?.())),
+      ),
     checksCodeSent: true,
     codeSent,
     ...(signIn.resubmit === undefined ? {} : { resubmit: signIn.resubmit }),
@@ -159,3 +170,20 @@ test("Enter doesn't go in a form that shows another submit before its Continue",
   expect(sends).toEqual([]);
   expect(events).toContainEqual({ stage: "key_skipped", key: "Enter", reason: "several_submits" });
 });
+
+test("a form that blinks out right after its identifier is typed still gets its saved Continue pressed", async ({ page }) => {
+  const { ended, sends, events } = await run(page, signInPage("continue", 300, { blinks: true }));
+  expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+  expect(sends).toEqual(["continue"]);
+  expect(events).toContainEqual(expect.objectContaining({ stage: "state", reason: "fuller_state" }));
+});
+
+for (const [what, more] of [
+  ["a hidden captcha answer", '<textarea name="captcha-response" style="display:none">synthetic-answer</textarea>'],
+  ["a hidden box of another form with the page's default", '<input type="text" name="lang" form="language" value="en" style="display:none">'],
+] as const)
+  test(`Enter still sends an identifier beside ${what}, in a form that shows no button`, async ({ page }) => {
+    const { ended, sends } = await run(page, signInPage("renamed", 0, { more, button: "" }));
+    expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+    expect(sends).toEqual(["email"]);
+  });
