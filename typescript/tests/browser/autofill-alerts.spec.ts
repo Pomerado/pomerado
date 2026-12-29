@@ -105,6 +105,55 @@ test("a submit's answer is the alert text a person sees that was not there befor
   expect(report.controls?.newAlerts).toBe(2);
 });
 
+for (const scenario of ["visible copy", "hidden only", "already shown"] as const)
+  test(`a screen-reader alert with ${scenario} after an identifier submit`, async ({ page }) => {
+    const message = "Sign-in is temporarily unavailable. Please wait before trying again.";
+    const alert = `<div role="alert" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">${message}</div>`;
+    const copy = `<p>Sign-in is temporarily <span>unavailable.</span>
+      Please wait before trying again.</p>`;
+    const answer = `${alert}${scenario === "hidden only" ? "" : copy}`;
+    const login = `<form action="/session" method="post"><label>Username<input id="username" name="username"></label><button id="continue">Continue</button></form>`;
+    const submitted: string[] = [];
+    await page.route(`${site}/**`, async (route) => {
+      const posted = route.request().method() === "POST";
+      if (posted) submitted.push(route.request().url());
+      await route.fulfill({
+        contentType: "text/html",
+        body: `${login}${posted || scenario === "already shown" ? answer : ""}`,
+      });
+    });
+    await page.goto(`${site}/login`);
+    const username: AutofillStep = {
+      fields: [{ selector: "#username", slot: "username" }],
+      submit: "#continue",
+    };
+    const inspection = await Effect.runPromise(
+      inspectAutofillStep({
+        step: username,
+        page: await hostPage(page),
+        siteOrigin: site,
+        authenticationOrigins: [],
+      }),
+    );
+    if ("outcome" in inspection) throw new Error(`Inspection refused: ${inspection.reason}`);
+    const report = await Effect.runPromise(
+      fillAutofillStep({
+        step: username,
+        values: ["synthetic-member"],
+        inspection,
+        page: await hostPage(page),
+        keyboard: (await hostKeyboard(page)).keyboard,
+        settleMs: 500,
+        countNewAlerts: true,
+      }),
+    );
+    expect(submitted).toHaveLength(1);
+    expect(report.outcome).toBe("filled");
+    if (report.outcome !== "filled") return;
+    expect(report.controls?.alerts).toEqual(scenario === "hidden only" ? [] : [message]);
+    expect(report.controls?.newAlerts).toBe(scenario === "visible copy" ? 1 : 0);
+  });
+
 // Only a host that reads the count pays for the read before the click: a run's replay, and any
 // host that did not ask, clicks without it, and its report counts nothing.
 test("a fill that does not ask for the count never reads the alerts before its click", async ({
