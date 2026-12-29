@@ -990,8 +990,8 @@ const onTypedPage = (known: StateEntry, reached: ObservedState, read: ObservedSt
  * while nothing may have been sent (`typedUnsent`), as a Continue the site draws only once
  * something is typed: one with the page's boxes, each of which it types and the page still holds,
  * and a submit of its own, in the order this login takes them (`ranked`). It is taken as a fuller
- * state is, with what was typed, so only its submit is pressed. Where the page left the boxes
- * meanwhile, never once the host finds the page sent what they hold (`pageSent`).
+ * state is, with what was typed, so only its submit is pressed, and never once the host finds
+ * the page sent what the boxes hold (`pageSent`).
  */
 const savedPress = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1022,7 +1022,7 @@ const savedPress = <E extends YieldableError, V extends string, L extends Autofi
     for (const other of ranked(run, known, presses, nextKeys(run, state), read.fingerprint)) {
       const inspection = yield* shownOn(run, other, resolved(run, other.step));
       if (typeof inspection === "string") continue;
-      if (run.unsent?.left === true && (yield* pageSent(run)) === true) return undefined;
+      if ((yield* pageSent(run)) === true) return undefined;
       return {
         state: other,
         inspection,

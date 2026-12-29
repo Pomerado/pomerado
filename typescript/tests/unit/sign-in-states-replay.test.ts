@@ -5963,6 +5963,12 @@ it("presses the saved button of a box that comes back still filled after a blank
     }
 });
 
+it("presses no late saved button once the page sent the identifier with its box still showing", async () => {
+  const { site, library } = drawsButton({ late: 3, sent: () => Effect.succeed(true) });
+  expect(await replay(site, library)).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+  expect(site.clicks).toEqual([]);
+});
+
 it("presses no saved button on a box that comes back after a blank once the page sent the identifier", async () => {
   let typedAt: number | undefined;
   const { site, library } = drawsButton({
