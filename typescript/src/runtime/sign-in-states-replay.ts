@@ -2727,7 +2727,10 @@ const holdStill = <E extends YieldableError, V extends string, L extends Autofil
     }
   });
 
-/** Whether every control of a press, its submit too, sits in the page's top frame. */
+/**
+ * Whether every control of a press, its submit too, sits in the page's top frame, as the inspection
+ * reads it: an inline frame (`about:blank`, `about:srcdoc`) counts as part of the page that holds it.
+ */
 const inTopFrame = ({ targets }: AutofillInspection) =>
   [...targets.fields, targets.submit].every((target) => target?.topFrame === true);
 
@@ -3173,7 +3176,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
           });
       }
       // Whether the state's own submit may still go once a page that moved comes back (`cameBack`):
-      // never in a frame, whose address the inspection doesn't tell.
+      // never in a frame with its own address, which the inspection doesn't tell.
       const mayComeBack = () =>
         !latePress &&
         !sendsItself &&
