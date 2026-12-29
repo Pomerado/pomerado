@@ -1057,16 +1057,12 @@ const grownFrom = (
  * Why an Enter that sends an identifier does not go, or undefined where it may, by the page as
  * shown (`read`) and what the host's inspection finds out of sight too. In a form that shows a
  * submit control where nothing was pressed yet (`strict`), another field than the step's own holds
- * a value, or a submit or method of any known state shows. Elsewhere, another password box holds
- * one, as one the browser filled, which Enter could send with it, or such a button of the page's own
- * states shows while the identifier is held unsent. A request carrying it may be a lookup, so
- * outside a form with a submit control it does not block the older Enter path. Only a control the
- * host finds nowhere doesn't show.
+ * a value, or a submit or method of any known state shows. The older Enter paths only refuse
+ * another filled password box, shown or not.
  */
 const identifierEnterRefused = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
   step: AutofillStep,
-  reached: ObservedState,
   inspection: AutofillInspection,
   strict: boolean,
 ) =>
@@ -1077,15 +1073,12 @@ const identifierEnterRefused = <E extends YieldableError, V extends string, L ex
     const own = step.fields.filter((field) => strict || field.slot === "password").length;
     const { otherFilled, otherPassword } = inspection.screen.submitKey ?? {};
     if (filled > own || (strict ? otherFilled : otherPassword) === true) return "other_field_filled";
-    const states = run.input.library.states.filter(
-      (known) =>
-        strict ||
-        (run.unsent !== undefined &&
-          (onTypedPage(known, reached, read) ||
-            known.step.fields.some((field) => step.fields.some((typed) => typed.selector === field.selector)))),
-    );
+    if (!strict) return undefined;
     const buttons = new Set(
-      states.flatMap(({ step: known }) => [known.submit ?? [], (known.methods ?? []).map((option) => option.selector)].flat()),
+      run.input.library.states.flatMap(({ step: known }) => [
+        ...(known.submit === undefined ? [] : [known.submit]),
+        ...(known.methods ?? []).map((option) => option.selector),
+      ]),
     );
     for (const submit of buttons) {
       const found = yield* run.input.hooks.inspect({ fields: [], submit });
@@ -2984,6 +2977,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
     const { inspection } = shown;
     let reached = arrival;
     const typed = new Set<AutofillSlot>(shown.typed?.slots);
+    let latePress = shown.typed !== undefined;
     // The code this state typed, held unsent, for the host's look right before the press alone
     // after it; or true once the fill that typed it may have sent it, as a page that sends the code
     // on its last digit does (`clickAgain`).
@@ -3058,6 +3052,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
             recoveryCodes: field.slot === "recovery_code" ? values.recoveryCodes : [],
           });
       }
+      let movedAfterTyping = false;
       for (const [index, fields] of groups.entries()) {
         const keyed = index === groups.length - 1 && full.submitKey !== undefined && !sendsItself;
         const typing: AutofillStep = {
@@ -3135,11 +3130,13 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
           return acted();
         }
         const look = yield* lookAgain(run, state, reached);
-        // A submit no known state has, drawn once identifiers were typed, leaves the page this state.
-        if (look.kind === "moved" && !(look.boxesStand && !hostSubmits(full) && typedUnsent(run, state))) {
-          if (!look.boxesStand) noteLeft(run);
-          yield* unpressedFor(full, "page_moved");
-          return acted();
+        if (look.kind === "moved") {
+          if (!(look.boxesStand && !hostSubmits(full) && typedUnsent(run, state))) {
+            if (!look.boxesStand) noteLeft(run);
+            yield* unpressedFor(full, "page_moved");
+            return acted();
+          }
+          movedAfterTyping = true;
         }
         if (look.kind === "fuller") {
           fuller = look;
@@ -3164,10 +3161,11 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
           if (typed.size > 0) yield* unpressedFor(full, "typed_before");
           return acted();
         }
-        const after = yield* enterAfterTyping(run, state, full, reached, false, readBefore);
+        const after = yield* enterAfterTyping(run, state, full, reached, false, readBefore, movedAfterTyping);
         if (typeof after === "string") return stopped(run, after);
         if (after === undefined) return acted();
         fuller = after;
+        latePress = true;
       }
       if (fuller !== undefined) {
         if (run.visited.length >= maximumStateVisits) return stopped(run, "state_limit");
@@ -3196,12 +3194,16 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         full.fields.length > 0 &&
         full.fields.every((field) => field.slot === "email" || field.slot === "username");
       const until = (yield* now) + replay.timing.stepWaitMs;
-      let here = enterInstead
+      let here = enterInstead || latePress
         ? yield* shownOn(run, state, press)
         : yield* shownWithin(run, state, press, until);
       if (typeof here === "object" && "ended" in here) return here;
       if (typeof here === "object" && (yield* submitsChanged(run, state, readBefore, press, here)))
         return stopped(run, "credential_target_refused");
+      if (latePress && typeof here === "object" && (yield* pageSent(run)) === true) {
+        yield* unpressedFor(full, "page_sent");
+        return actedNow();
+      }
       // A press without the code's boxes, as a fuller state's after a box of its own, still goes
       // once the page sent the code.
       const pressedCode = press.fields.some((field) => field.slot === "code") ? code : undefined;
@@ -3218,10 +3220,14 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         failed = typeof here === "string" ? here : yield* replay.runStep(press, here);
       }
       if (
-        enterInstead &&
+        (enterInstead || latePress) &&
         (failed === "not_found" ||
           (failed === "submit_refused" && !replay.progress.ranMaySend && (yield* submitGone(run, press))))
       ) {
+        if (latePress) {
+          yield* unpressedFor(full, "submit_gone");
+          return acted();
+        }
         run.gone = true;
         yield* input.emit({ stage: "retried", reason: "submit_gone_after_typing" });
         const { submit: _gone, submitVia: _via, ...rest } = full;
@@ -3229,14 +3235,7 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         const shown = yield* shownOn(run, state, keyed);
         if (typeof shown === "string") return stopped(run, shown);
         if (yield* submitsChanged(run, state, readBefore, keyed, shown)) return stopped(run, "credential_target_refused");
-        // In a form that shows a submit control, one alone, and never once the page sent it itself.
-        const controls = shown.screen.submitKey?.submitControls ?? 0;
-        const why = replay.progress.entered
-          ? "already_tried"
-          : controls > 1
-            ? "several_submits"
-            : ((yield* identifierEnterRefused(run, keyed, reached, shown, false)) ??
-              (controls > 0 && (yield* pageSent(run)) === true ? "page_sent" : undefined));
+        const why = yield* identifierEnterRefused(run, keyed, shown, false);
         if (why !== undefined) {
           yield* input.emit({ stage: "key_skipped", key: "Enter", reason: why });
           return stopped(run, yield* returnedReason(run, state));
@@ -3325,8 +3324,9 @@ const clickAgain = <E extends YieldableError, V extends string, L extends Autofi
  * `credential_target_refused`, which ends the replay. The replay then waits for the next state as
  * after any typing. Where the state typed identifiers alone and nothing may have been sent, a known
  * state whose submit the page shows meanwhile is given back instead, to press that (`savedPress`).
- * No Enter that sends an identifier goes while another password box holds a value or a saved button
- * of the page shows (`identifierEnterRefused`). In a form that shows a submit control, Enter
+ * No Enter that sends an identifier goes while another password box holds a value
+ * (`identifierEnterRefused`). If the page changed after typing, a now buttonless form does not
+ * qualify for the older Enter path. In a form that shows a submit control, Enter
  * goes only as a last resort, for an email or username typed alone that nothing may have sent: where
  * the replay pressed no Enter before (`entered`), the form shows that one submit alone, the reading
  * says no other field holds a value, no button of any known state shows, and the host, right before
@@ -3340,6 +3340,7 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
   reached: ObservedState,
   retry: boolean,
   readBefore: ReadBefore,
+  movedAfterTyping = false,
 ) =>
   Effect.gen(function* () {
     const { replay, input } = run;
@@ -3379,6 +3380,7 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
       refusesEnter: (here) =>
         Effect.gen(function* () {
           const { submitControls = 0, otherFilled } = here.screen.submitKey ?? {};
+          if (submitControls === 0 && movedAfterTyping) return "page_moved";
           if (submitControls > 0) {
             if (!step.fields.every(({ slot }) => slot === "email" || slot === "username")) return "submit_control";
             if (replay.progress.entered) return "already_tried";
@@ -3387,7 +3389,7 @@ const enterAfterTyping = <E extends YieldableError, V extends string, L extends 
             if (otherFilled === undefined) return "fields_unread";
           }
           if (!step.fields.some(({ slot }) => isIdentifier(slot))) return undefined;
-          return yield* identifierEnterRefused(run, step, reached, here, submitControls > 0);
+          return yield* identifierEnterRefused(run, step, here, submitControls > 0);
         }),
       unsentCheck: Effect.map(pageSent(run), (sent) =>
         sent === undefined ? "no_code_sent_check" : sent ? "page_sent" : undefined,
