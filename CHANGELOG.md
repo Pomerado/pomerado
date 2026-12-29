@@ -443,6 +443,7 @@
   - Migrate a host that reads a refusal's `available` as text, or `errors.InvalidInput`'s own, by taking a true/false or number choice too, so it neither drops the choice nor turns it back into text.
 ### Other changes
 
+- A question asked after the host sent a blocked report back (`hostRequested`) now gets one chance to reword when its review returns `reword` with `host_internal`, `already_authorized` or `optional_field`, beside `unclear` and `misdescribed`, before `report_blocked` is taken. Before, any of those three labels turned the ask away for good on the first try, so a draft that mentioned host details or hit a mislabelled review could not reword to reach the owner. A second reword of any label, and non-retryable labels such as `unsafe`, `repeat` and `readable`, still turn the ask away so a build cannot deadlock.
 - A build remembers an optional question the caller skipped. The builder continues without that detail, and question review turns away the same optional question in different words.
 
 - When a save returns a newly created record's location, a later page notice alone no longer decides that the save was refused. The outcome stays uncertain if no selected result confirms it.

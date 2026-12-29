@@ -2028,8 +2028,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       let ownerAskReached = false;
       /**
        * That question can't reach the owner, so the next report is taken: its review or the host
-       * turned it away (`final`). One its review only wants in other words (`reworded`) is still
-       * to ask, once.
+       * turned it away (`final`). One its review reworded as `unclear`, `misdescribed`,
+       * `host_internal`, `already_authorized` or `optional_field` (`reworded`) is still to ask,
+       * once.
        */
       let ownerAskTurnedAway: "reworded" | "final" | undefined;
       /**
@@ -9495,7 +9496,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 } else if (hostRequested)
                   ownerAskTurnedAway =
                     ownerAskTurnedAway === undefined &&
-                    (review.label === "unclear" || review.label === "misdescribed")
+                    review.outcome === "reword" &&
+                    (review.label === "unclear" ||
+                      review.label === "misdescribed" ||
+                      review.label === "host_internal" ||
+                      review.label === "already_authorized" ||
+                      review.label === "optional_field")
                       ? "reworded"
                       : "final";
                 reviewId = review.reviewId;
@@ -9605,12 +9611,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   // still needed is asked again, and the attempt's model calls bound the rounds. A
                   // label that names no rule never drops it: the rationale says whether to ask.
                   const unlabelled = review.label === undefined || review.label === "other";
-                  // One label can't drop a whole batch: its rationale says which questions stay.
+                  // One label can't drop a whole batch, and a first retryable reword on a
+                  // host-requested ask keeps the ask open: the rationale says whether to reword.
                   const questionNeeded =
                     effectQuestion || unlabelled
                       ? undefined
                       : !questionNotNeededLabels.includes(review.label) ||
-                        (submitted.questions.length > 1 ? undefined : false);
+                        (submitted.questions.length > 1 ||
+                        (hostRequested && ownerAskTurnedAway === "reworded")
+                          ? undefined
+                          : false);
                   return JSON.stringify({
                     status: "question_rejected",
                     rationale,
