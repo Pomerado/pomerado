@@ -458,6 +458,7 @@ const refusedAmbiguous = {
   stage: "step",
   outcome: "refused",
   reason: "ambiguous_match",
+  failedCheck: "submit",
   ...refusalEvidence(ambiguous),
 };
 
