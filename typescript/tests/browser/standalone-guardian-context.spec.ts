@@ -78,6 +78,8 @@ test("an optional build question stays skipped when asked again in other words",
     prompt: "What label should the export use, if any?",
     optional: true,
   };
+  const ask = (candidate: typeof question, id: string) =>
+    call("request_input", { intent: "Ask for an optional export label", questions: [candidate] }, id);
   const guardian = recordingGuardian({
     decideQuestion: ({ input }) =>
       objects(input["question_review"]).some(
@@ -95,15 +97,9 @@ test("an optional build question stays skipped when asked again in other words",
       url: site.url,
       guardian,
       turns: [
-        () => [call("request_input", { questions: [question] }, "first")],
-        () => [call("request_input", { questions: [question] }, "same")],
-        () => [
-          call(
-            "request_input",
-            { questions: [{ ...question, id: "label", prompt: "Name the export, if desired." }] },
-            "reworded",
-          ),
-        ],
+        () => [ask(question, "first")],
+        () => [ask(question, "same")],
+        () => [ask({ ...question, id: "label", prompt: "Name the export, if desired." }, "reworded")],
       ],
     });
     expect(asked.map(({ questions }) => questions[0]?.id)).toEqual(["export_label"]);
