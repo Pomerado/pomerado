@@ -555,6 +555,8 @@ export interface AutofillInspection {
   readonly judgedBeforeTyping?: readonly string[] | undefined;
   /** The guarded live address, for entry selection; never part of the recorded recipe. */
   readonly url?: string;
+  /** When the primary page's document began loading, which tells one document from the next. */
+  readonly document?: number | undefined;
   /** The page the step's controls are on, origin and path only. */
   readonly page: string;
   readonly targets: typeof Targets.Type;
@@ -1262,6 +1264,7 @@ export const inspectAutofillStep = (input: {
     const frame = (found.submit ?? found.fields[0])?.target.ownerUrl;
     return {
       url: found.url,
+      ...(found.document === undefined ? {} : { document: found.document }),
       page: at === null ? "" : `${at.origin}${at.pathname}`,
       ...(found.popupTargetId === undefined ? {} : { popupTargetId: found.popupTargetId }),
       judgment,

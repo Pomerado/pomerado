@@ -314,7 +314,8 @@ const replay = (
     readonly approve?: () => void;
     /** The owner approves off the page (`approve`) and never answers the approval's question. */
     readonly silent?: boolean;
-    /** The longest a page gets to hold still, for a page that ends its wait sooner. */
+    /** How long a page holds still, and the longest it gets to. */
+    readonly quietMs?: number;
     readonly capMs?: number;
   } = {},
 ) => {
@@ -393,7 +394,7 @@ const replay = (
         ...(options.rankMethod === undefined ? {} : { rankMethod: options.rankMethod }),
         ...(options.loginWay === undefined ? {} : { loginWay: options.loginWay }),
         timing: { stepWaitMs: options.stepWaitMs ?? 300, pollMs: 2 },
-        quiet: { quietMs: 20, capMs: options.capMs ?? 120, enterMs: 40 },
+        quiet: { quietMs: options.quietMs ?? 20, capMs: options.capMs ?? 120, enterMs: 40 },
         sent: { current: false },
         ...(options.from === undefined ? {} : { from: options.from }),
         ...(options.codeRowByPlace === undefined ? {} : { codeRowByPlace: options.codeRowByPlace }),
@@ -6184,13 +6185,15 @@ it("ends an identifier it typed and never pressed as not submitted on a host tha
  * password box, which holds it, so the box is typed alone. `after` changes what the page shows once
  * the box was typed, by the page reads since then: its `Screen`, whether the box's
  * form shows a `submit`, which it does as recorded, and whether the box comes back `empty`. The host
- * tells whether the page sent what was typed itself (`sent`), or can't tell (`deaf`).
+ * tells whether the page sent what was typed itself (`sent`), or has no such reading (`deaf`) or one
+ * it doesn't vouch for (`unflagged`).
  */
 const redraws = (
   after: (since: number) => Partial<Screen> & { readonly submit?: boolean; readonly empty?: boolean },
   options: {
     readonly sent?: () => Effect.Effect<boolean, Error>;
     readonly deaf?: boolean;
+    readonly unflagged?: boolean;
     readonly step?: object;
     readonly screens?: Readonly<Record<string, Screen>>;
     readonly more?: readonly { readonly fingerprint: StateFingerprint; readonly step: AutofillRecipeStep }[];
@@ -6234,64 +6237,54 @@ const redraws = (
   return {
     site: {
       ...scripted,
-      hooks: { ...hooks, inspect, ...(deaf ? {} : { checksCodeSent: true, codeSent: sent ?? (() => Effect.succeed(false)) }) },
+      hooks: { ...hooks, inspect, ...(deaf ? {} : { checksCodeSent: options.unflagged !== true, codeSent: sent ?? (() => Effect.succeed(false)) }) },
       observe,
     },
     library,
   };
 };
 const blank = { boxes: [], buttons: [] } as const;
-const blinks = (since: number) => (since < 6 ? blank : {});
-// Long enough that a page that comes back is never cut off on a slow machine.
-const capMs = 5_000;
+const blinks = (since: number) => (since < 3 ? blank : {});
+// Long enough that no page is cut off, or read as holding still while it is away, on a slow machine.
+const slow = { quietMs: 100, capMs: 5_000 };
 
-it("presses the saved button once where only a submit of its page came or went after the typing, on any host", async () => {
-  for (const host of [{}, { deaf: true }, { sent: () => Effect.fail(new Error("unread")) }]) {
-    const { site, library } = redraws(() => ({ submit: false }), host);
+it("presses the saved button once after a submit of its page came or went, or its form or button went for a moment", async () => {
+  for (const after of [
+    () => ({ submit: false }),
+    blinks,
+    (since: number) => (since < 3 ? { buttons: [], submit: false } : {}),
+    // The page redraws once the replay already waits for it to hold still.
+    (since: number) => (since >= 2 && since < 5 ? blank : {}),
+  ]) {
+    const { site, library } = redraws(after);
     const events: Readonly<Record<string, unknown>>[] = [];
-    expect(await replay(site, library, { events, capMs })).toMatchObject({ outcome: "signed_in" });
+    expect(await replay(site, library, { ...slow, events })).toMatchObject({ outcome: "signed_in" });
     expect(site.fills).toEqual(["email"]);
     expect(site.clicks).toEqual(["#continue"]);
     expect(skips(events)).toEqual([]);
   }
 });
 
-it("presses the saved button once after its form or the button alone went for a moment", async () => {
-  for (const after of [
-    blinks,
-    (since: number) => (since < 6 ? { buttons: [], submit: false } : {}),
-    // The page redraws once the replay already waits for it to hold still.
-    (since: number) => (since >= 2 && since < 8 ? blank : {}),
-  ]) {
-    const { site, library } = redraws(after);
-    expect(await replay(site, library, { capMs })).toMatchObject({ outcome: "signed_in" });
-    expect(site.fills).toEqual(["email"]);
-    expect(site.clicks).toEqual(["#continue"]);
-  }
-});
-
-it("presses nothing after a page left its boxes on a host that can't tell whether it sent them", async () => {
-  for (const host of [{ deaf: true }, { sent: () => Effect.fail(new Error("unread")) }]) {
-    const { site, library } = redraws(blinks, host);
-    const events: Readonly<Record<string, unknown>>[] = [];
-    expect(await replay(site, library, { events })).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
-    expect(site.fills).toEqual(["email"]);
-    expect(site.clicks).toEqual([]);
-    expect(skips(events)).toEqual(["page_moved"]);
-  }
+it("presses nothing after a page moved on a host that can't tell whether it sent the identifier", async () => {
+  for (const after of [() => ({ submit: false }), (since: number) => (since < 3 ? { buttons: [], submit: false } : {}), blinks])
+    for (const host of [{ deaf: true }, { unflagged: true }, { sent: () => Effect.fail(new Error("unread")) }]) {
+      const { site, library } = redraws(after, host);
+      const events: Readonly<Record<string, unknown>>[] = [];
+      expect(await replay(site, library, { ...slow, events })).toMatchObject({
+        outcome: "unclear",
+        reason: after === blinks ? "credential_screen_returned" : "identifier_not_submitted",
+      });
+      expect(site.fills).toEqual(["email"]);
+      expect(site.clicks).toEqual([]);
+      expect(skips(events)).toEqual(["page_moved"]);
+    }
 });
 
 it("presses nothing after a page that moved and sent the identifier itself", async () => {
-  // Its boxes stood, or left and came back; or it sent them only as its button was found again.
-  let asked = 0;
-  for (const [after, sent] of [
-    [() => ({ submit: false }), () => Effect.succeed(true)],
-    [blinks, () => Effect.succeed(true)],
-    [blinks, () => Effect.sync(() => (asked += 1) > 3)],
-  ] as const) {
-    const { site, library } = redraws(after, { sent });
+  for (const after of [() => ({ submit: false }), blinks]) {
+    const { site, library } = redraws(after, { sent: () => Effect.succeed(true) });
     const events: Readonly<Record<string, unknown>>[] = [];
-    expect(await replay(site, library, { events, capMs })).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+    expect(await replay(site, library, { ...slow, events })).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
     expect(site.fills).toEqual(["email"]);
     expect(site.clicks).toEqual([]);
     expect(skips(events)).toEqual(["page_sent"]);
@@ -6301,7 +6294,7 @@ it("presses nothing after a page that moved and sent the identifier itself", asy
 it("presses nothing and types nothing again on a page whose box or button did not come back, or that never holds still", async () => {
   for (const [after, reason] of [
     [() => blank, undefined],
-    [(since: number) => (since < 6 ? blank : { empty: true }), "identifier_not_submitted"],
+    [(since: number) => (since < 3 ? blank : { empty: true }), "identifier_not_submitted"],
     [() => ({ buttons: [], submit: false }), "identifier_not_submitted"],
     [(since: number) => ({ submit: since % 2 === 1 }), "identifier_not_submitted"],
   ] as const) {
@@ -6316,13 +6309,32 @@ it("presses nothing and types nothing again on a page whose box or button did no
   }
 });
 
-it("goes on at once from a page that moved to other boxes or to another known state", async () => {
+it("presses nothing on the same controls at another address, in another document or in a frame that went on", async () => {
+  for (const moved of ["url", "document", "frame"] as const) {
+    const { site, library } = redraws(blinks);
+    const inspect: typeof site.hooks.inspect = (step) =>
+      Effect.map(site.hooks.inspect(step), (found) => {
+        if ("outcome" in found || !site.site.typed.has("#email")) return found;
+        if (moved === "url") return { ...found, url: `${found.url}?step=reset` };
+        if (moved === "document") return { ...found, document: 2 };
+        const fields = found.targets.fields.map((field) => ({ ...field, ownerUrl: `${origin}/reset` }));
+        return { ...found, targets: { ...found.targets, fields } };
+      });
+    const events: Readonly<Record<string, unknown>>[] = [];
+    const ended = await replay({ ...site, hooks: { ...site.hooks, inspect } }, library, { ...slow, events });
+    expect(ended).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
+    expect(site.clicks).toEqual([]);
+    expect(skips(events)).toEqual(["page_moved"]);
+  }
+});
+
+it("goes on from a page that moved as soon as it holds still or shows another known state", async () => {
   // Far past the test's own time, so a wait to its end fails it.
   const capMs = 600_000;
-  const phone = redraws(() => ({ boxes: [{ selector: "#phone", kind: "identifier", takes: "phone" }, { selector: "#pin", kind: "code" }] }));
-  expect((await replay(phone.site, phone.library, { capMs })).outcome).not.toBe("signed_in");
-  expect(phone.site.fills).toEqual(["email"]);
-  expect(phone.site.clicks).toEqual([]);
+  const others = redraws(() => ({ boxes: [{ selector: "#phone", kind: "identifier", takes: "phone" }, { selector: "#pin", kind: "code" }] }));
+  expect((await replay(others.site, others.library, { capMs })).outcome).not.toBe("signed_in");
+  expect(others.site.fills).toEqual(["email"]);
+  expect(others.site.clicks).toEqual([]);
   const offer: Screen = { path: "/", boxes: [], texts: ["stay signed in?"], labels: ["no thanks"], buttons: ["#no-thanks"] };
   const { site, library } = redraws(() => offer, {
     more: [{ fingerprint: arrival(offer), step: stepAt("/", [], "#no-thanks") }],
@@ -6332,14 +6344,29 @@ it("goes on at once from a page that moved to other boxes or to another known st
   expect(site.clicks).toEqual(["#no-thanks"]);
 });
 
-it("takes a fuller known state that comes back with the identifier still typed, typing only the rest", async () => {
-  for (const after of [
-    (since: number) => (since < 6 ? blank : combined),
-    (since: number) => (since < 3 ? { submit: false } : combined),
-  ]) {
-    const { site, library } = redraws(after);
-    expect(await replay(site, library, { capMs })).toMatchObject({ outcome: "signed_in", visited: library.states.map(({ key }) => key) });
-    expect(site.fills).toEqual(["email", "password"]);
+it("signs in without waiting for a form that went as the page signed in by itself", async () => {
+  // Far past the test's own time, so a wait to its end fails it.
+  const capMs = 600_000;
+  const alone = redraws((since) => {
+    if (since >= 3) alone.site.site.screen = "home";
+    return blank;
+  });
+  expect(await replay(alone.site, alone.library, { capMs })).toMatchObject({ outcome: "signed_in" });
+  expect(alone.site.clicks).toEqual([]);
+});
+
+it("types a fuller known state whole where a page that moved redraws it empty", async () => {
+  let emptied = false;
+  for (const first of [{ submit: false }, { buttons: [], submit: false }]) {
+    emptied = false;
+    const { site, library } = redraws((since) => {
+      if (since < 3) return first;
+      const shows = { ...combined, empty: !emptied };
+      emptied = true;
+      return shows;
+    });
+    expect(await replay(site, library, slow)).toMatchObject({ outcome: "signed_in", visited: library.states.map(({ key }) => key) });
+    expect(site.fills).toEqual(["email", "email", "password"]);
     expect(site.clicks).toEqual(["#continue"]);
   }
 });
@@ -6353,7 +6380,7 @@ it("never presses Enter in place of a saved button that went again right before 
       target: step.submit === undefined ? 0 : "submit",
     });
   const events: Readonly<Record<string, unknown>>[] = [];
-  expect(await replay({ ...site, hooks: { ...site.hooks, resubmit } }, library, { events, capMs })).toMatchObject({
+  expect(await replay({ ...site, hooks: { ...site.hooks, resubmit } }, library, { ...slow, events })).toMatchObject({
     outcome: "unclear",
     reason: "identifier_not_submitted",
   });
@@ -6364,7 +6391,7 @@ it("never presses Enter in place of a saved button that went again right before 
 
 it("never presses a saved button whose form came back submitting by GET", async () => {
   const { site, library } = redraws(blinks);
-  expect(await replay(getOnceTyped(site, "#email"), library, { capMs })).toMatchObject({ reason: "credential_target_refused" });
+  expect(await replay(getOnceTyped(site, "#email"), library, slow)).toMatchObject({ reason: "credential_target_refused" });
   expect(site.clicks).toEqual([]);
 });
 
