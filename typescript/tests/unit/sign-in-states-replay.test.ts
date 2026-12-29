@@ -5969,6 +5969,12 @@ it("presses no late saved button once the page sent the identifier with its box 
   expect(site.clicks).toEqual([]);
 });
 
+it("keeps Enter after an identifier lookup when the late saved button is not a form submit", async () => {
+  const { site, library } = drawsButton({ late: 3, controls: 0, sent: () => Effect.succeed(true) });
+  expect(await replay(site, library)).toMatchObject({ outcome: "signed_in" });
+  expect(site.clicks).toEqual(["Enter", "#go"]);
+});
+
 it("presses no saved button on a box that comes back after a blank once the page sent the identifier", async () => {
   let typedAt: number | undefined;
   const { site, library } = drawsButton({

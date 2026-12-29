@@ -1059,8 +1059,9 @@ const grownFrom = (
  * submit control where nothing was pressed yet (`strict`), another field than the step's own holds
  * a value, or a submit or method of any known state shows. Elsewhere, another password box holds
  * one, as one the browser filled, which Enter could send with it, or such a button of the page's own
- * states shows, those with its boxes or that type a box of `step`. Only a control the host finds
- * nowhere doesn't show.
+ * states shows while the identifier is held unsent. A request carrying it may be a lookup, so
+ * outside a form with a submit control it does not block the older Enter path. Only a control the
+ * host finds nowhere doesn't show.
  */
 const identifierEnterRefused = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -1079,8 +1080,9 @@ const identifierEnterRefused = <E extends YieldableError, V extends string, L ex
     const states = run.input.library.states.filter(
       (known) =>
         strict ||
-        onTypedPage(known, reached, read) ||
-        known.step.fields.some((field) => step.fields.some((typed) => typed.selector === field.selector)),
+        (run.unsent !== undefined &&
+          (onTypedPage(known, reached, read) ||
+            known.step.fields.some((field) => step.fields.some((typed) => typed.selector === field.selector)))),
     );
     const buttons = new Set(
       states.flatMap(({ step: known }) => [known.submit ?? [], (known.methods ?? []).map((option) => option.selector)].flat()),
