@@ -105,13 +105,15 @@ test("a submit's answer is the alert text a person sees that was not there befor
   expect(report.controls?.newAlerts).toBe(2);
 });
 
-for (const scenario of ["visible copy", "hidden only", "already shown"] as const)
+for (const scenario of ["visible copy", "boxless visible copy", "hidden only", "already shown", "visible alert already shown"] as const)
   test(`a screen-reader alert with ${scenario} after an identifier submit`, async ({ page }) => {
     const message = "Sign-in is temporarily unavailable. Please wait before trying again.";
-    const alert = `<div role="alert" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">${message}</div>`;
+    const rawMessage = scenario === "visible alert already shown" ? message.replace(" temporarily", "\n temporarily") : message;
+    const alert = `<div role="alert" ${scenario === "visible alert already shown" ? "hidden" : ""} style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">${rawMessage}</div>`;
     const copy = `<p>Sign-in is temporarily <span>unavailable.</span>
       Please wait before trying again.</p>`;
-    const answer = `${alert}${scenario === "hidden only" ? "" : copy}`;
+    const marked = `<div role="alert">${message}</div>`;
+    const answer = `${alert}${scenario === "hidden only" ? "" : scenario === "visible alert already shown" ? marked : `<main style="display:${scenario === "boxless visible copy" ? "contents" : "block"}">${copy}</main>`}`;
     const login = `<form action="/session" method="post"><label>Username<input id="username" name="username"></label><button id="continue">Continue</button></form>`;
     const submitted: string[] = [];
     await page.route(`${site}/**`, async (route) => {
@@ -119,7 +121,7 @@ for (const scenario of ["visible copy", "hidden only", "already shown"] as const
       if (posted) submitted.push(route.request().url());
       await route.fulfill({
         contentType: "text/html",
-        body: `${login}${posted || scenario === "already shown" ? answer : ""}`,
+        body: `${login}${posted || scenario === "already shown" ? answer : scenario === "visible alert already shown" ? marked : ""}`,
       });
     });
     await page.goto(`${site}/login`);
@@ -150,8 +152,8 @@ for (const scenario of ["visible copy", "hidden only", "already shown"] as const
     expect(submitted).toHaveLength(1);
     expect(report.outcome).toBe("filled");
     if (report.outcome !== "filled") return;
-    expect(report.controls?.alerts).toEqual(scenario === "hidden only" ? [] : [message]);
-    expect(report.controls?.newAlerts).toBe(scenario === "visible copy" ? 1 : 0);
+    expect(report.controls?.alerts).toEqual(scenario === "hidden only" ? [] : [rawMessage]);
+    expect(report.controls?.newAlerts).toBe(scenario === "visible copy" || scenario === "boxless visible copy" ? 1 : 0);
   });
 
 // Only a host that reads the count pays for the read before the click: a run's replay, and any

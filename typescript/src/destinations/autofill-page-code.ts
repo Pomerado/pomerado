@@ -1592,6 +1592,8 @@ const refusedSubmission = async () => {
   return null;
 };
 ${pageControlsCode}
+const words = (text) => text.replace(/\\s+/g, " ").trim();
+const hasAlert = (alerts, text) => alerts.some((alert) => words(alert) === words(text));
 // The alert text the page shows before the click, so the host counts only what the submit brought:
 // read only for a host that counts, and never past a short bound, so no frame holds the click back.
 const alertsBefore = ${
@@ -1640,7 +1642,7 @@ const watchAlerts = async () => {
     const found = await pageControls(true).catch(() => null);
     if (!settling) return;
     for (const text of found?.alerts ?? [])
-      if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
+      if (!hasAlert(alertsBefore, text) && !hasAlert(shownMeanwhile, text)) shownMeanwhile.push(text);
     if (shownMeanwhile.length > ${shownMeanwhileLimit}) shownMeanwhile.splice(0, shownMeanwhile.length - ${shownMeanwhileLimit});
     await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
   }
@@ -1834,17 +1836,16 @@ const settledTitle = await primary.title().catch(() => undefined);
 // What the page shows once the submit settled, never a value, for the minter's next step.
 const controls = await pageControls().catch(() => null);
 const newAlerts =
-  controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
+  controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !hasAlert(alertsBefore, text)).length;
 // The messages that showed and went again while the main frame kept the document it had at the
 // click: a new one there, at any time before the controls were read, names none. A sign-in form in
 // an iframe may load a new document with the main frame's unchanged, so a message of the frame's
 // earlier document may still be named. A full list may leave out one that still shows, so none is named
 // beside it.
-const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
+const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !hasAlert(controls.alerts, text));
 const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
 // Kept in each document itself, so one that left names none, and neither does any beside a new main
 // document. A frame that answers late names none either, and words an alert still shows aren't gone.
-const words = (text) => text.replace(/\\s+/g, " ").trim();
 const unmarked = (await endPassing()).filter((text) => controls !== null && !controls.alerts.some((alert) => words(alert).includes(words(text))));
 const passedUnmarked = unmarked.length > 0 && (await documentStart()) === clickedIn ? unmarked.slice(-${passedUnmarkedLimit}) : [];
 return {
