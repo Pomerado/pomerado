@@ -632,6 +632,22 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       expect(policy).toContain(sentence);
   });
 
+  // A read asked to stay signed out and to stop when access is denied was refused the click that
+  // closes a sign-in prompt over a public page, though the same click was allowed elsewhere.
+  it("lets a signed-out read close any dismissible overlay, and keeps access walls", () => {
+    for (const policy of [
+      guardianExecutionPolicy(otherHost),
+      guardianExecutionPolicy(nativeExecutionEnvironment),
+    ]) {
+      expect(policy).toContain(
+        "On a signed-out read, clicking the visible close or dismiss control of any overlay the site opens over a public page is navigation too, whatever the overlay is for, such as a sign-in prompt, a promotion, a newsletter or app offer or a privacy notice; a cookie banner follows the cookie banner rule above. That click neither signs in nor gets past an access control: a request to stay signed out or to stop when access is denied does not forbid it, while one that says not to close overlays does.",
+      );
+      expect(policy).toContain(
+        "It covers only that click. A redirect to a login page, a sign-in prompt or paywall with no such control, and a page that still withholds its content once the overlay closes are still access walls: deny removing or hiding an overlay with script or styles to get past one.",
+      );
+    }
+  });
+
   // A purchase tool stopped on a box the site served ticked, such as a consent it never asked for.
   // The cart skill has it untick such a box, and Guardian lets it without the caller's input.
   it("lets a purchase untick a free box the page served ticked without the caller's input", () => {

@@ -77,6 +77,7 @@ import {
   noConsentQuestionLabels,
   questionNotNeededLabels,
   type QuestionFinding,
+  type SkippedQuestion,
 } from "../guardian/question.js";
 import { ownerNamedOrigins } from "../guardian/owner-named-origins.js";
 import type { ReviewedLiveTestBatch } from "../guardian/review.js";
@@ -846,7 +847,8 @@ const restoredHostRefusals = (kept: unknown) => {
  * sign-in never confirmed may be its consequence, such as a recipe nothing verified, as may a
  * refused refill or a sign-in code the host refused to ask for, and a refusal an older checkpoint
  * kept without its source is unknown: none of them keeps the reason. Nor does a challenge the host recorded
- * (`challenge`), which may be what stopped the sign-in: the build ends as sign-in unavailable.
+ * (`challenge`) or an unavailable or lost browser recovery (`browser_recovery`), which may be what
+ * stopped the sign-in: the build ends as sign-in unavailable.
  */
 const hostRefusalApartFromSignIn = (refusal: HostRefusalBasis, beforeSignIn: boolean) =>
   refusal.source === "sign_in_destination" ||
@@ -1570,6 +1572,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       const answeredQuestions = new Map<string, AnsweredQuestion>(
         (recovered?.answeredQuestions ?? []).map(({ id, answer }) => [id, answer]),
       );
+      const skippedQuestions = new Map<string, SkippedQuestion>(
+        (recovered?.skippedQuestions ?? []).map((question) => [question.id, question]),
+      );
       /**
        * The review each confirm question the minter marked with `confirmsReview` named, by the
        * question's id, once asked: an id names one review, so an answer under it binds to that one.
@@ -1929,7 +1934,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * update the host refused, a step a host source rule refused before it ran, until a later
        * live step passes it, a step its preflight refused and marked `hostRefusal`, until a later
        * step of the same purpose and target passes preflight, a repair's act step held at a commit
-       * step, or a download over its file caps, until a later example or act
+       * step, a browser recovery request the host could not grant (`no_proxy_left`,
+       * `egress_pinned`) or lost part way (`lost`), until a later recovery replaces the browser,
+       * or a download over its file caps, until a later example or act
        * step settles without one. A `host_refused` block stands on it. A later finish_build that
        * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
@@ -1960,9 +1967,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * Drops the standing refusals `drops` picks: download cap refusals once a later example or
        * act step settled without one, source rule refusals once a later live step the rule checks
-       * ran, and preflight refusals once a later step of the same purpose and target passed
-       * preflight. Any other stands, the ledger keeps them all, and with none left no host
-       * refusal stands.
+       * ran, preflight refusals once a later step of the same purpose and target passed
+       * preflight, and browser recovery refusals once a later recovery replaces the browser. Any
+       * other stands, the ledger keeps them all, and with none left no host refusal stands.
        */
       const dropHostRefusals = (drops: (refusal: HostRefusalSource) => boolean) => {
         const kept = standingHostRefusals.filter(
@@ -2651,6 +2658,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const visibleAnswers = yield* answersForModel(answers, dependencies.answeredFile);
           const askAgain = yield* recordInputAnswer(submitted, answers);
           yield* keepAnswers(submitted, answers, marks);
+          const skipped = submitted.questions.filter(
+            (question) => isOptional(question) && !Object.hasOwn(answers, question.id),
+          );
+          const rememberSkips = request.mode === "mint" && skipped.length > 0;
+          const onlySkipped = rememberSkips && skipped.length === submitted.questions.length;
+          if (rememberSkips)
+            for (const { id, prompt } of skipped)
+              skippedQuestions.set(id, {
+                id,
+                question: yield* screenMintText(dependencies, prompt),
+              });
           const markedAnswers = (mark: ConfirmMark) =>
             submitted.questions.flatMap((question) =>
               marks.get(question.id) === mark ? [answers[question.id]] : [],
@@ -2664,11 +2682,13 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             : stopAnswers.length === 0 && allNo(markedAnswers("narrowsRequest"))
               ? "narrowsRequest"
               : undefined;
-          acceptedAnswers.push({
-            questions: submitted.questions.map((question) => question.prompt),
-            answers: visibleAnswers,
-          });
-          yield* reviewer.taskUpdated("The caller answered a question.");
+          if (!onlySkipped) {
+            acceptedAnswers.push({
+              questions: submitted.questions.map((question) => question.prompt),
+              answers: visibleAnswers,
+            });
+            yield* reviewer.taskUpdated("The caller answered a question.");
+          }
           const cardQuestion = (id: string) =>
             submitted.questions.some(
               (question) =>
@@ -2681,23 +2701,28 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           // A card answer never goes into source, so the source handle rule is only for the rest.
           const handles = secretIds.some((id) => !cardQuestion(id));
           const file = Object.values(answers).some((answer) => answer.type === "file");
-          // Optional questions the caller left out (`isOptional`), which the agent goes on without.
-          const skipped = submitted.questions.flatMap(({ id }) =>
-            Object.hasOwn(answers, id) ? [] : [id],
-          );
           const answered = {
-            status: "answered",
+            status: onlySkipped ? "skipped" : "answered",
             answers: visibleAnswers,
-            ...(skipped.length === 0 ? {} : { skipped }),
+            ...(skipped.length === 0 ? {} : { skipped: skipped.map(({ id }) => id) }),
           };
           const withdrawn = reported
-            ? "The caller answered the question you reported unanswered, so the build has not ended. "
+            ? onlySkipped
+              ? "The build has not ended. "
+              : "The caller answered the question you reported unanswered, so the build has not ended. "
             : "";
           if (askAgain !== undefined)
             return JSON.stringify({ ...answered, instruction: `${withdrawn}${askAgain}` });
+          const skipInstruction =
+            "The caller skipped the listed optional questions. Continue without those details and do not ask for them again in this build.";
+          if (onlySkipped)
+            return JSON.stringify({
+              ...answered,
+              instruction: `${withdrawn}${skipInstruction} Verify the current page before any further write.`,
+            });
           return JSON.stringify({
             ...answered,
-            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
+            instruction: `${withdrawn}The caller answered. Continue in this attempt with these answers; verify the current page before acting on them, and before any further write.${rememberSkips ? ` ${skipInstruction}` : ""}${handles ? " A secret answer is a handle such as {{secret.s1}}, never the value, which you never see. Write the handle exactly as given, as the whole string literal passed as the value to fill, type or pressSequentially, or as a field of a request to this site, in the Playwright code of a kernel.browsers.playwright.execute call in explore, test or act source; the host fills in the value when it runs that source live, and masks it in what comes back. It refuses a handle anywhere else, such as in a variable, a concatenation, a transform, a return value or a navigation. Offline targets get the handle text unchanged. An example and published source never hold a handle: a value the finished tool needs at run time is a declared secret question it asks with ask." : ""}${card ? " A card answer (card_number, card_expiry, card_cvc, billing_postal_code) is never written in source: run an execution with purpose card_fill, target liveBrowser, entrypoint operation/card-fill-step.json and cardFillStep naming each card field's own selector, on the page or inside the payment provider's frame, with the card handle for it; the host types the values and clicks nothing." : ""}${file ? " A file answer is a handle such as {{file.f1}} with the file's name, media_type and size, never its contents. Put the handle in the example input with mint_update, naming this question in confirmedBy, type that field as FileInput, and pass the input's value to files.place." : ""}`,
           });
         });
       /**
@@ -9418,6 +9443,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   code: "Unavailable",
                   reason: "executor_unavailable",
                 });
+              const repeated = submitted.questions.filter(
+                (question) => isOptional(question) && skippedQuestions.has(question.id),
+              );
+              if (repeated.length > 0) {
+                const allRepeated = repeated.length === submitted.questions.length;
+                if (allRepeated && ownerAskSent()) ownerAskTurnedAway = "final";
+                return JSON.stringify({
+                  status: "question_rejected",
+                  ...(allRepeated ? { questionNeeded: false } : {}),
+                  userInputRequired: false,
+                  instruction: `The caller skipped these optional questions: ${repeated.map(({ id }) => id).join(", ")}. Do not ask for those details again in this build. Continue without them, asking only any remaining questions.`,
+                });
+              }
               // The capability question is the host's own, so it cannot collect private data. Every
               // request the agent writes, the effect question included, is reviewed before the
               // caller sees it: the caller may answer any of its choices in their own words.
@@ -9443,6 +9481,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   ...(finding === undefined ? {} : { finding }),
                   ...(hostConfirmation === undefined ? {} : { hostConfirmation }),
                   ...(hostRequested ? { hostRequested: true as const } : {}),
+                  ...(skippedQuestions.size === 0
+                    ? {}
+                    : { skippedQuestions: [...skippedQuestions.values()] }),
                 });
                 yield* reviewCompleted;
                 if (review.outcome === "allow_business") {
@@ -10357,12 +10398,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     );
                     const result = yield* request(rationale);
                     // A new browser the host could not give, or lost part way, is its own answer.
-                    if (result.outcome === "unavailable" || result.outcome === "lost")
-                      yield* recordHostRefusal(
-                        "request_browser_recovery",
-                        result.outcome === "unavailable" ? result.reason : result.outcome,
-                        result.notice,
-                      );
+                    if (result.outcome === "unavailable" || result.outcome === "lost") {
+                      const reason =
+                        result.outcome === "unavailable" ? result.reason : result.outcome;
+                      yield* recordHostRefusal("request_browser_recovery", reason, result.notice);
+                      if (
+                        reason === "no_proxy_left" ||
+                        reason === "egress_pinned" ||
+                        reason === "lost"
+                      )
+                        refuseByHost({ source: "browser_recovery", reason });
+                    } else if (result.outcome === "replaced") {
+                      dropHostRefusals(({ source }) => source === "browser_recovery");
+                    }
                     return JSON.stringify({ kind: "host_browser_recovery", ...result });
                   }),
                 ),
@@ -10829,6 +10877,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           : {
               answeredQuestions: [...answeredQuestions].map(([id, answer]) => ({ id, answer })),
             }),
+        ...(skippedQuestions.size === 0 ? {} : { skippedQuestions: [...skippedQuestions.values()] }),
         ...(signInUnavailable === undefined ? {} : { signInUnavailable }),
         ...(publicationDenial === undefined ? {} : { publicationDenial }),
         ...(inputFeedbackReview === undefined ? {} : { inputFeedbackReview }),
