@@ -337,6 +337,26 @@ const response = await kernel.browsers.playwright.execute(sessionId, {
   - `readEmbeddedJson`, `embeddedJson` and `parseHtml` parse a page's embedded JSON (state blocks, JSON attributes and state a script assigns) and markup, on `htmlparser2` and `css-select`. A node's `text()` reads it as a browser shows the page: it leaves out the text of any script, style, template or noscript element inside it, and reads a space at a `<br>`, at each edge of a block element and between table cells. `rawText()` does neither. When a curl answer to a safe read lacks the embedded block, `readEmbeddedJson` reads it once more over the page's fetch where the transport offers `page-environment`, never from an offline replay.
   - `SiteHttp` checks each request before sending it. A refusal fails `invalid_request`, or `unsupported_capability` for a capability the transport lacks, with dispatch `not_sent` and a `refusal` naming the rule it broke, such as `body_on_get_or_head` or `header_name_invalid`. `maxResponseBytes` alone sets a response limit, at most 8 MiB.
 
+### Match labels from a site's filter
+
+Import `matchEquivalentOptions` from `pomerado/runtime` for a filter that lists one value under
+several labels. It returns all complete matches, as written and in the site's order. For example,
+`River Stone`, `River-Stone` and `RiverStone` all match `River Stone`, without treating a shorter
+or longer name as equivalent. It folds punctuation as `foldChoiceText` does and ignores spacing
+except between digits; meaningful symbols such as `+` still count.
+
+Pass `aliases: [["River Stone", "River"]]` only if the site shows those full spellings mean the
+same value. Pass `descriptorWords: ["matte"]` only if the site shows that this can be an extra
+describing word: `River Stone Matte` can then match `River Stone`, but a request for
+`River Stone Matte` still needs `Matte`. Don't invent aliases or discard other modifiers.
+
+Select all returned options only if the site's multi-select combines them as alternatives.
+Select each distinct enabled option by its own site value and confirm the applied state.
+For a single choice, use `matchOption(value, labels, options)` when you want only complete
+matches. It returns `matched` for one label, `ambiguous` with the complete candidates for
+several, or `missing` with the original labels for none. Don't turn ambiguity into a first pick.
+Omitting `options` keeps the existing single-choice matcher and its usual ranking.
+
 ## Jobs
 
 - A tool call that starts work creates a job in the server's memory and returns its ID.

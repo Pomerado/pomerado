@@ -1,5 +1,18 @@
 import { expect, it } from "vitest";
-import { matchOption } from "../../src/browser/index.js";
+import { matchEquivalentOptions, matchOption } from "../../src/browser/index.js";
+
+it("keeps all complete filter labels without guessing an alias or dropping a requested descriptor", () => {
+  const labels = ["River Stone", "River-Stone", "RiverStone", "River", "RiverStone Matte", "River-Stone Dark Matte"];
+  const options = { aliases: [["River Stone", "River"]], descriptorWords: ["matte"] };
+  expect(matchOption("River Stone", labels, options)).toEqual({ status: "ambiguous", candidates: labels.slice(0, 5) });
+  expect(matchEquivalentOptions("River Stone", labels)).toEqual(labels.slice(0, 3));
+  expect(matchEquivalentOptions("River Stone", labels, options)).toEqual(labels.slice(0, 5));
+  expect(matchOption("River Stone Matte", labels, options)).toEqual({ status: "matched", label: "RiverStone Matte" });
+  expect(matchOption("River Stone Matte", ["River Stone", "River Stone Matte Dark"], options)).toEqual({
+    status: "missing",
+    candidates: ["River Stone", "River Stone Matte Dark"],
+  });
+});
 
 it("takes a label equal to the value, even when longer labels hold it", () => {
   expect(matchOption("6 Feet", ["6 Feet", "6 Feet (Pack of 2)"])).toEqual({ status: "matched", label: "6 Feet" });
