@@ -173,9 +173,10 @@ export const pageControlsCode = `const pageControls = async (alertsOnly = false)
     const words = (text) => text.replace(/\\s+/g, " ").trim();
     const visibleTextOf = (element) => {
       if (element.tagName === "BR") return "\\n";
-      if ((getComputedStyle(element).display !== "contents" && !seen(element)) || element.matches("input, select, textarea")) return "";
+      const style = getComputedStyle(element);
+      if ((style.display !== "contents" && !seen(element)) || element.matches("input, select, textarea")) return "";
       return Array.from(element.childNodes, (node) => {
-        if (!(node instanceof Element)) return node.nodeType === Node.TEXT_NODE ? node.textContent : "";
+        if (!(node instanceof Element)) return style.visibility === "visible" && style.opacity !== "0" && node.nodeType === Node.TEXT_NODE ? node.textContent : "";
         const display = getComputedStyle(node).display;
         const space = display.startsWith("inline") || display === "contents" ? "" : "\\n";
         return space + visibleTextOf(node) + space;
