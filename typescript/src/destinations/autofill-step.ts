@@ -246,7 +246,10 @@ const Target = Schema.Struct({
   ownerUrl: Schema.NullOr(Schema.String),
   /** The origin of each frame between the control's own frame and the top document, nearest first. */
   ancestors: Schema.optional(Schema.Array(Schema.String)),
-  /** Its own frame is the tab's top document: a refusal's evidence alone, which no check judges. */
+  /**
+   * Its own frame is the tab's top document: a refusal's evidence, which no check judges, and what a
+   * replay of states needs to press again after a page moved.
+   */
   topFrame: Schema.optional(Schema.Literal(true)),
   /** Its form's `method` attribute, or a control's `formmethod` attribute, says GET. */
   explicitGet: Schema.optional(Schema.Boolean),

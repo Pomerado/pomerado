@@ -327,6 +327,8 @@ for (const [what, type, changes] of [
 
 const pageMoved = [{ stage: "key_skipped", key: "submit", reason: "page_moved" }];
 const other = "someone-else@site.example.test";
+// A frame's sends count as the page's, and its `/forgot` comes filled.
+const framed = `if (parent !== window) window.sends = parent.sends; if (location.pathname === "/forgot") box.value = "${other}";`;
 for (const [what, changes] of [
   ["whose form goes for good", { filled: "form.hidden = true;" }],
   ["whose form comes back empty", { filled: 'blink(() => { box.value = ""; });' }],
@@ -342,6 +344,16 @@ for (const [what, changes] of [
   ["that loads again at the same address, filled", {
     loads: `if (sessionStorage.getItem("left") !== null) box.value = "${other}";`,
     filled: 'form.hidden = true; later(() => { sessionStorage.setItem("left", "yes"); location.reload(); });',
+  }],
+  ["whose form's frame goes on to another page with the same controls, filled", {
+    loads: `${framed} if (location.pathname === "/sign-in") main.innerHTML = '<iframe src="/form"></iframe>';`,
+    filled: `const frame = document.querySelector("iframe");
+  frame.hidden = true;
+  later(() => { frame.onload = () => { frame.hidden = false; }; frame.src = "/forgot"; });`,
+  }],
+  ["whose form gives way to a frame with the same controls, filled", {
+    loads: framed,
+    filled: `form.remove(); later(() => { main.innerHTML = '<iframe src="/forgot"></iframe>'; });`,
   }],
 ] as const)
   test(`a page ${what} once its identifier is typed gets no press and no second typing`, async ({ page }) => {

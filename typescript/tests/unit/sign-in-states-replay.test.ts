@@ -6218,7 +6218,13 @@ const redraws = (
     Effect.map(scripted.hooks.inspect(step), (found) =>
       "outcome" in found
         ? found
-        : { ...found, targets: { ...found.targets, fields: found.targets.fields.map((field) => ({ ...field, empty: field.empty === true })) } },
+        : {
+            ...found,
+            targets: {
+              fields: found.targets.fields.map((field) => ({ ...field, topFrame: true as const, empty: field.empty === true })),
+              submit: found.targets.submit && { ...found.targets.submit, topFrame: true as const },
+            },
+          },
     );
   const observe = Effect.suspend(() => {
     const submit = scripted.site.screen !== "start" || now().submit !== false;
@@ -6309,7 +6315,7 @@ it("presses nothing and types nothing again on a page whose box or button did no
   }
 });
 
-it("presses nothing on the same controls at another address, in another document or in a frame that went on", async () => {
+it("presses nothing on the same controls at another address, in another document or in a frame", async () => {
   for (const moved of ["url", "document", "frame"] as const) {
     const { site, library } = redraws(blinks);
     const inspect: typeof site.hooks.inspect = (step) =>
@@ -6317,11 +6323,36 @@ it("presses nothing on the same controls at another address, in another document
         if ("outcome" in found || !site.site.typed.has("#email")) return found;
         if (moved === "url") return { ...found, url: `${found.url}?step=reset` };
         if (moved === "document") return { ...found, document: 2 };
-        const fields = found.targets.fields.map((field) => ({ ...field, ownerUrl: `${origin}/reset` }));
+        const fields = found.targets.fields.map((field) => ({ ...field, topFrame: undefined }));
         return { ...found, targets: { ...found.targets, fields } };
       });
     const events: Readonly<Record<string, unknown>>[] = [];
     const ended = await replay({ ...site, hooks: { ...site.hooks, inspect } }, library, { ...slow, events });
+    expect(ended).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
+    expect(site.clicks).toEqual([]);
+    expect(skips(events)).toEqual(["page_moved"]);
+  }
+});
+
+it("presses nothing after a page moved and waits no longer where the box or the button sat in a frame", async () => {
+  // Far past the test's own time, so a wait for the page to hold still fails it.
+  const never = { quietMs: 600_000, capMs: 600_000 };
+  for (const framed of ["fields", "submit"] as const) {
+    const { site, library } = redraws(() => ({ submit: false }));
+    const inspect: typeof site.hooks.inspect = (step) =>
+      Effect.map(site.hooks.inspect(step), (found) => {
+        if ("outcome" in found) return found;
+        const { fields, submit } = found.targets;
+        return {
+          ...found,
+          targets:
+            framed === "fields"
+              ? { submit, fields: fields.map((field) => ({ ...field, topFrame: undefined })) }
+              : { fields, submit: submit && { ...submit, topFrame: undefined } },
+        };
+      });
+    const events: Readonly<Record<string, unknown>>[] = [];
+    const ended = await replay({ ...site, hooks: { ...site.hooks, inspect } }, library, { ...never, events });
     expect(ended).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
     expect(site.clicks).toEqual([]);
     expect(skips(events)).toEqual(["page_moved"]);

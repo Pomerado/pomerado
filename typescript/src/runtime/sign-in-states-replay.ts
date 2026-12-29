@@ -2727,13 +2727,18 @@ const holdStill = <E extends YieldableError, V extends string, L extends Autofil
     }
   });
 
+/** Whether every control of a press, its submit too, sits in the page's top frame. */
+const inTopFrame = ({ targets }: AutofillInspection) =>
+  [...targets.fields, targets.submit].every((target) => target?.topFrame === true);
+
 /**
  * Once the page moved after a state's identifiers were typed alone (`lookAgain`), as one that redraws
  * its form or its submit then: the controls of the state's press (`step`), where the page came back
  * as it was `before` the typing. It is judged once, as soon as the page held still `quietMs`, at most
  * `capMs`: the very boxes it showed when read as `reached`, each taking what it took, none empty and
- * with no dialog over them, and the press's controls showing in the same document, at the same
- * address. Else none, at once where another known state shows, which the walk takes.
+ * with no dialog over them, and the press's controls showing in the top frame (`inTopFrame`) of the
+ * same document, at the same address. Else none, at once where another known state shows, which the
+ * walk takes.
  */
 const cameBack = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -2745,8 +2750,7 @@ const cameBack = <E extends YieldableError, V extends string, L extends Autofill
   Effect.gen(function* () {
     const boxesOf = (read: ObservedState) =>
       JSON.stringify(read.boxes.map(({ frame, kind, count, takes }) => [frame, kind, count, takes]));
-    const placeOf = ({ url, page, document, targets }: AutofillInspection) =>
-      JSON.stringify([url, page, document, targets.fields.map((field) => field.ownerUrl)]);
+    const placeOf = ({ url, page, document }: AutofillInspection) => JSON.stringify([url, page, document]);
     const start = yield* now;
     let held: { readonly text: string; readonly since: number } | undefined;
     for (;;) {
@@ -2766,7 +2770,7 @@ const cameBack = <E extends YieldableError, V extends string, L extends Autofill
           if (instruction !== undefined || ways !== undefined) return undefined;
           if (read.boxes.some((box) => box.empty) || boxesOf(read) !== boxesOf(reached)) return undefined;
           const here = yield* shownOn(run, state, step);
-          return typeof here === "object" && placeOf(here) === placeOf(before) ? here : undefined;
+          return typeof here === "object" && inTopFrame(here) && placeOf(here) === placeOf(before) ? here : undefined;
         }
       }
       if (at - start >= run.quiet.capMs) return undefined;
@@ -3168,11 +3172,13 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
             recoveryCodes: field.slot === "recovery_code" ? values.recoveryCodes : [],
           });
       }
-      // Whether the state's own submit may still go once a page that moved comes back (`cameBack`).
+      // Whether the state's own submit may still go once a page that moved comes back (`cameBack`):
+      // never in a frame, whose address the inspection doesn't tell.
       const mayComeBack = () =>
         !latePress &&
         !sendsItself &&
         state === shown.state &&
+        inTopFrame(inspection) &&
         full.submit !== undefined &&
         step.methods === undefined &&
         step.choice === undefined &&
