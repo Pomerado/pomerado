@@ -14,7 +14,7 @@ import type {
 } from "../destinations/autofill-step.js";
 import { handOffPrompt } from "../destinations/autofill-contracts.js";
 import { settledMarkerCheck } from "../destinations/marker-settle.js";
-import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
+import { refusalEvidence, refusedCheckOf } from "../destinations/autofill-refusal-evidence.js";
 import { isIdentifier, screenSubmit, submittedLoginProof } from "./autofill-state.js";
 import type { AutofillLogin } from "./autofill-values.js";
 import {
@@ -75,6 +75,7 @@ const refusedScreen = <E extends YieldableError, V extends string, L extends Aut
       reason: refusal.reason,
       ...refusalEvidence(refusal),
       ...replay.firstCause.evidence(refusal),
+      failedCheck: refusedCheckOf(refusal),
     })
     .pipe(Effect.as(replay.outcome(refusal.reason)));
 

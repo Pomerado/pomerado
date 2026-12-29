@@ -12,6 +12,7 @@ import {
   BoxTakes,
   fingerprintOf,
   heldOpener,
+  observedScreenKind,
   type ObservedState,
   type SignInStates,
   type StateBox,
@@ -360,7 +361,7 @@ const scanFrame = `({ deep, dismissed }) => {
         found.push({ kind: "code", role: "checkbox", labels: [labelOf(grid.at)], grid: grid.at, form: formOf(grid.at), submit: submitIn(formOf(grid.at)),
           empty: !grid.read.choices.some((each) => each.checked === true || each.getAttribute("aria-checked") === "true") });
     }
-  const result = { boxes: found.map(({ form, grid, ...box }) => box), texts: texts.map((text) => text.slice(0, 2000)),
+  const result = { boxes: found.map(({ form, grid, ...box }) => box), loading: document.readyState === "loading", texts: texts.map((text) => text.slice(0, 2000)),
     shownTexts: shownTexts.map((text) => text.slice(0, 2000)) };
   const controlText = (element) => (element.getAttribute("aria-label") || element.innerText || element.value || "").slice(0, 500);
   const pressed = 'button, [role="button" i], input[type="submit" i], input[type="button" i]';
@@ -485,6 +486,7 @@ const frameShows = async (frame) => {
   return true;
 };
 const frames = [];
+let loading;
 for (const frame of shown.frames()) {
   if (frames.length >= 20) break;
   try {
@@ -501,7 +503,9 @@ for (const frame of shown.frames()) {
       }
     }
     try {
-      frames.push({ ...(await frame.evaluate(${scanFrame}, { deep: ${deep}, dismissed })), origin });
+      const { loading: drawing, ...read } = await frame.evaluate(${scanFrame}, { deep: ${deep}, dismissed });
+      if (frame.parentFrame() === null) loading = drawing;
+      frames.push({ ...read, origin });
     } finally {
       for (const handle of dismissed) await handle.dispose().catch(() => undefined);
     }
@@ -510,7 +514,7 @@ for (const frame of shown.frames()) {
     continue;
   }
 }
-return { url: shown.url(), frames, popup: shown !== primary };`;
+return { url: shown.url(), frames, popup: shown !== primary, loading };`;
 
 const ScannedBox = Schema.Struct({
   kind: BoxKind,
@@ -524,6 +528,7 @@ const ScannedBox = Schema.Struct({
 const Scan = Schema.Struct({
   url: Schema.String,
   popup: Schema.Boolean,
+  loading: Schema.optional(Schema.Boolean),
   frames: Schema.Array(
     Schema.Struct({
       origin: Schema.String,
@@ -687,7 +692,20 @@ const readingOf = (
     [...new Set(texts.slice(0, 40).map((text) => normalized(text, 200, logins)))]
       .filter((text) => text.length >= 2)
       .slice(0, 40);
-  return {
+  const pageHeading = (dialog ? told?.dialog?.message : told?.message) ?? "";
+  const pageButtons = (dialog ? told?.dialog?.buttons : told?.buttons) ?? [];
+  const noBoxKind =
+    boxes.length !== 0
+      ? undefined
+      : /\b(?:choose|select|pick) (?:an? |your |another )?(?:account|sign.in (?:method|option))\b/iu.test(pageHeading)
+        ? "no_box_chooser"
+        : /\b(?:consent|permission|terms|access)\b/iu.test(pageHeading) &&
+            pageButtons.some((button) => /^(?:allow|agree|accept|authorize|grant access)\b/iu.test(button.trim()))
+          ? "no_box_consent"
+          : undefined;
+  const observed = {
+    loading: scan.loading,
+    noBoxKind,
     fingerprint: fingerprintOf({
       top: named(top),
       ...(scan.popup ? { popup: true } : {}),
@@ -712,5 +730,6 @@ const readingOf = (
     boxes: boxes.map((box) => ({ ...written(box), empty: box.empty, submit: box.submit })),
     texts: textsOf(frames.flatMap((frame) => frame.texts)),
     shownTexts: textsOf(frames.flatMap((frame) => frame.shownTexts)),
-  };
+  } satisfies ObservedState;
+  return { ...observed, screenKind: observedScreenKind(observed) };
 };

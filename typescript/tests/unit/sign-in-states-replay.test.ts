@@ -863,12 +863,9 @@ it("never takes a page with no box at another address for a state, though its co
     expect(await replay({ ...site, observe }, viaStorefront, { events, stepWaitMs })).toMatchObject({ outcome: "unsent", reason: "unknown_state" });
     expect(site.clicks).toEqual([]);
     const unmatched = events.find((event) => event["stage"] === "states_unmatched");
-    expect(unmatched).toEqual({
-      stage: "states_unmatched",
-      unread: expect.any(Number),
-      checks: viaStorefront.states.map((state, at) => ({ state: state.key, check: at === 0 ? "address" : "look" })),
-    });
-    expect(unmatched?.["unread"]).toBeGreaterThan(0);
+    expect(unmatched).toMatchObject(stepWaitMs === 300
+      ? { screenKind: "no_box_action", failedChecks: expect.arrayContaining(["route", "shape"]) }
+      : { screenKind: "unreadable", failedChecks: ["unreadable"] });
   }
   // A page with a state's look whose control is gone.
   const gone = libraryOf([{ fingerprint: arrival(elsewhere), step: stepAt("/deals", [], "#gone") }, typedEmail, typedPassword]);
@@ -876,7 +873,7 @@ it("never takes a page with no box at another address for a state, though its co
   const there = scriptedSite({ start: elsewhere, ...toSignIn }, (_at, clicked) => storefrontNext[clicked]);
   expect(await replay(there, gone, { events: looked })).toMatchObject({ reason: "not_found" });
   expect(looked).toContainEqual(
-    expect.objectContaining({ stage: "states_unmatched", unread: 0, checks: expect.arrayContaining([{ state: gone.states[0]?.key, check: "not_found" }]) }),
+    expect.objectContaining({ stage: "states_unmatched", failedChecks: ["shape", "submit"] }),
   );
 });
 
@@ -2733,6 +2730,43 @@ it("clears at the step wait's end a challenge revealed after the early look on a
     { stage: "challenge_look", look: "early", outcome: "none" },
     { stage: "challenge_look", look: "deadline", outcome: "cleared" },
   ]);
+});
+
+it("distinguishes an absent submit, an unfamiliar code screen, and an unrecorded chooser", async () => {
+  const entry = {
+    ...emailScreen,
+    boxes: [{ selector: "#email", kind: "identifier" as const, takes: "email" as const }],
+  };
+  const chooser = {
+    path: "/choose",
+    boxes: [],
+    texts: ["Choose an account"],
+    labels: ["Use another account"],
+  };
+  for (const [start, next, screenKind, failedChecks] of [
+    [{ ...entry, buttons: [] }, undefined, "email", ["submit"]],
+    [passwordScreen, codeScreen, "code", ["shape"]],
+    [chooser, undefined, "no_box_chooser", ["shape"]],
+  ] as const) {
+    const events: Readonly<Record<string, unknown>>[] = [];
+    const script = scriptedSite(
+      next === undefined ? { start } : { start, next },
+      () => (next === undefined ? undefined : "next"),
+    );
+    const library = next === undefined
+      ? libraryOf([{ fingerprint: arrival(entry), step: stepAt("/sign-in", [email], "#continue") }])
+      : libraryOf([{ fingerprint: arrival(passwordScreen), step: stepAt("/password", [password], "#go") }]);
+    const loading = screenKind === "email";
+    const observe = Effect.map(script.observe, (read) => ({
+      ...read,
+      loading,
+      ...(screenKind === "no_box_chooser" ? { noBoxKind: screenKind } : {}),
+    }));
+    await replay({ ...script, observe }, library, { events, codeRowByPlace: false });
+    expect(events.filter(({ stage }) => stage === "states_unmatched")).toEqual([
+      { stage: "states_unmatched", screenKind, failedChecks, loading },
+    ]);
+  }
 });
 
 it("looks early at a page whose known state's controls have not shown", async () => {
@@ -5108,7 +5142,7 @@ it("moves no pop-up state to the main tab in a value-free replay off the state's
   const ended = await replay(site, library, { valueFree: true, events });
   expect(ended).toMatchObject({ outcome: "unsent", reason: "unknown_state", visited: [] });
   expect(events).toContainEqual(
-    expect.objectContaining({ stage: "states_unmatched", checks: expect.arrayContaining([{ state: library.states[0]?.key, check: "popup_missing" }]) }),
+    expect.objectContaining({ stage: "states_unmatched", failedChecks: expect.arrayContaining(["route"]) }),
   );
   expect(fills).toEqual([]);
 });
