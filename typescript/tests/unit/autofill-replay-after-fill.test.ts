@@ -50,7 +50,7 @@ const replay = async (
   hooks: AutofillHooks<TestFailure>,
   hostCode?: string,
 ) => {
-  const events: unknown[] = [];
+  const events: Readonly<Record<string, unknown>>[] = [];
   const outcome = await Effect.runPromise(
     Effect.gen(function* () {
       const running = yield* Effect.fork(
@@ -490,7 +490,7 @@ it("refuses a step that still matches two buttons at its deadline after a submit
   // The screen's wait is 5 s from the submit here; its last look runs at the first poll past it.
   expect(looks.at(-1)).toBe(5_000);
   expect(events).toContainEqual(refusedAmbiguous);
-  expect(events.filter(({ stage }) => stage === "recipe_stopped")).toEqual([
+  expect(events.filter((event) => event["stage"] === "recipe_stopped")).toEqual([
     { stage: "recipe_stopped", failedCheck: "submit" },
   ]);
 });
