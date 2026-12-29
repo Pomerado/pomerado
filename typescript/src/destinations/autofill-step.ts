@@ -485,8 +485,10 @@ const Located = Schema.Union(
     submit: Schema.NullOr(Schema.Struct({ target: Target, described: Described })),
     located: Schema.optional(FoundAt),
     buttons: Schema.Array(Schema.String),
-    /** A step's submit key: how many submit controls its last field's form shows. */
-    keySubmit: Schema.optional(Schema.Struct({ submitControls: Schema.Number })),
+    /** A step's submit key: how many submit controls its last field's form shows (`submitKey`). */
+    keySubmit: Schema.optional(
+      Schema.Struct({ submitControls: Schema.Number, otherFilled: Schema.Boolean, otherPassword: Schema.Boolean }),
+    ),
     popupTargetId: Schema.optional(Schema.String),
     /** The other boxes of the row the step's one code field begins (`codeBoxRow`). */
     codeBoxRow: Schema.optional(Schema.Array(Schema.String)),
@@ -633,13 +635,20 @@ export interface AutofillInspection {
     /**
      * A step's submit key: the key, the replay's code key in its place (`codeKey`), the field it is
      * pressed in (the last), and how many visible submit controls that field's form has, which
-     * Guardian reads to judge the key as the submit.
+     * Guardian reads to judge the key as the submit; and whether another field of the page than
+     * the step's own holds a value, shown or not, as one the browser filled (`otherFilled`), never
+     * which or what: a box that takes typing, an editable element with text, or a select not on the
+     * page's own default, in the documents and open shadow roots the field's page can read; and
+     * whether one of those is a password box (`otherPassword`). Absent, the host's inspection
+     * doesn't say.
      */
     readonly submitKey?:
       | {
           readonly key: SubmitKey | "Tab";
           readonly field: number;
           readonly submitControls: number;
+          readonly otherFilled?: boolean | undefined;
+          readonly otherPassword?: boolean | undefined;
         }
       | undefined;
     /** Visible native and ARIA actions, links included, for a step that names no submit. */
@@ -1294,6 +1303,8 @@ export const inspectAutofillStep = (input: {
                 key: step.codeKey ?? step.submitKey,
                 field: step.fields.length - 1,
                 submitControls: found.keySubmit.submitControls,
+                otherFilled: found.keySubmit.otherFilled,
+                otherPassword: found.keySubmit.otherPassword,
               },
             }),
         buttons: found.buttons,
