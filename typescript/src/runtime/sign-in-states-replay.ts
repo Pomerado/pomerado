@@ -986,6 +986,7 @@ const pageSent = <E extends YieldableError, V extends string, L extends Autofill
       if (!sent.right) continue;
       settleCarried(replay);
       run.unsent = undefined;
+      yield* run.input.emit({ stage: "page_sent_confirmed" });
       return true;
     }
     return false;

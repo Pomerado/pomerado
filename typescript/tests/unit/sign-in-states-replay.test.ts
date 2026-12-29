@@ -5913,6 +5913,9 @@ it("presses no Enter after an identifier the page sent in the background, nor on
   expect(asked).toEqual(["owner@example.test"]);
   expect(heard.site.clicks).toEqual([]);
   expect(skips(events)).toEqual(["page_sent"]);
+  expect(events.filter(({ stage }) => stage === "page_sent_confirmed")).toEqual([
+    { stage: "page_sent_confirmed" },
+  ]);
   const failing = drawsButton({ button: "#renamed", sent: () => Effect.fail(new Error("unread")) });
   const none = drawsButton({ button: "#renamed" });
   const { codeSent: _sent, checksCodeSent: _checks, ...deaf } = none.site.hooks;
@@ -5924,6 +5927,7 @@ it("presses no Enter after an identifier the page sent in the background, nor on
     expect(await replay(site, library, { events: said })).toMatchObject({ outcome: "unclear", reason: "identifier_not_submitted" });
     expect(site.clicks).toEqual([]);
     expect(skips(said)).toEqual(["no_code_sent_check"]);
+    expect(said.some(({ stage }) => stage === "page_sent_confirmed")).toBe(false);
   }
 });
 

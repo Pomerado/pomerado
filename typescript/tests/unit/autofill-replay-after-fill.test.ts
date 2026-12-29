@@ -458,7 +458,6 @@ const refusedAmbiguous = {
   stage: "step",
   outcome: "refused",
   reason: "ambiguous_match",
-  failedCheck: "submit",
   ...refusalEvidence(ambiguous),
 };
 
@@ -491,6 +490,9 @@ it("refuses a step that still matches two buttons at its deadline after a submit
   // The screen's wait is 5 s from the submit here; its last look runs at the first poll past it.
   expect(looks.at(-1)).toBe(5_000);
   expect(events).toContainEqual(refusedAmbiguous);
+  expect(events.filter(({ stage }) => stage === "recipe_stopped")).toEqual([
+    { stage: "recipe_stopped", failedCheck: "submit" },
+  ]);
 });
 
 it("refuses a step that matches two buttons before any screen ran at once, as before", async () => {

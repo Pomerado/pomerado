@@ -75,9 +75,11 @@ const refusedScreen = <E extends YieldableError, V extends string, L extends Aut
       reason: refusal.reason,
       ...refusalEvidence(refusal),
       ...replay.firstCause.evidence(refusal),
-      failedCheck: refusedCheckOf(refusal),
     })
-    .pipe(Effect.as(replay.outcome(refusal.reason)));
+    .pipe(
+      Effect.zipRight(input.emit({ stage: "recipe_stopped", failedCheck: refusedCheckOf(refusal) })),
+      Effect.as(replay.outcome(refusal.reason)),
+    );
 
 /**
  * A shown screen whose `choice` the run's caller did not allow: its step event says which choice,
