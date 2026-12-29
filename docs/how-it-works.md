@@ -342,8 +342,9 @@ const response = await kernel.browsers.playwright.execute(sessionId, {
 Import `matchEquivalentOptions` from `pomerado/runtime` for a filter that lists one value under
 several labels. It returns all complete matches, as written and in the site's order. For example,
 `River Stone`, `River-Stone` and `RiverStone` all match `River Stone`, without treating a shorter
-or longer name as equivalent. It folds punctuation as `foldChoiceText` does and ignores spacing
-except between digits; meaningful symbols such as `+` still count.
+or longer name as equivalent. It folds punctuation as `foldChoiceText` does and also joins
+`R-100` with `R100`. Numeric signs, ranges and decimal points still count, as do spaces between
+digits and symbols such as `+`.
 
 Pass `aliases: [["River Stone", "River"]]` only if the site shows those full spellings mean the
 same value. Pass `descriptorWords: ["matte"]` only if the site shows that this can be an extra

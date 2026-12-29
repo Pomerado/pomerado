@@ -84,17 +84,19 @@ export const matchEquivalentOptions = (
   labels: readonly string[],
   options: OptionMatchOptions = {},
 ): readonly string[] => {
-  const keyOf = (text: string) => unspaceOptionText(foldOptionText(text));
+  const fold = (text: string) =>
+    foldOptionText(text).replace(/(?<=\p{L})[-\u2010-\u2015](?=\p{N})|(?<=\p{N})[-\u2010-\u2015](?=\p{L})/gu, "");
+  const keyOf = (text: string) => unspaceOptionText(fold(text));
   const wanted = keyOf(value);
   if (wanted === "") return [];
-  const descriptors = new Set(options.descriptorWords?.map(foldOptionText));
-  const required = foldOptionText(value).split(" ").filter((word) => descriptors.has(word));
+  const descriptors = new Set(options.descriptorWords?.map(fold));
+  const required = fold(value).split(" ").filter((word) => descriptors.has(word));
   const keys = new Set([wanted]);
   for (const group of options.aliases ?? []) {
     if (!group.some((name) => keyOf(name) === wanted)) continue;
     for (const name of group) {
       let kept = 0;
-      for (const word of foldOptionText(name).split(" ")) {
+      for (const word of fold(name).split(" ")) {
         if (word === required[kept]) kept++;
       }
       const key = keyOf(name);
@@ -116,7 +118,7 @@ export const matchEquivalentOptions = (
     return offsets.has(key.length);
   };
   return labels.filter((label) => {
-    const folded = foldOptionText(label);
+    const folded = fold(label);
     if (keys.has(unspaceOptionText(folded))) return true;
     if (descriptors.size === 0) return false;
     const words = folded.split(" ");

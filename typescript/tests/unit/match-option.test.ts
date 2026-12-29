@@ -12,6 +12,8 @@ it("keeps all complete filter labels without guessing an alias or dropping a req
     status: "missing",
     candidates: ["River Stone", "River Stone Matte Dark"],
   });
+  const codes = ["R1020X", "R-1020-X", "R 1020 X", "R -1020X", "R10-20X", "R10.20X"];
+  expect(matchEquivalentOptions("R1020X", codes)).toEqual(codes.slice(0, 3));
 });
 
 it("takes a label equal to the value, even when longer labels hold it", () => {
