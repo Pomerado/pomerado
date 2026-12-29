@@ -198,3 +198,46 @@ for (const [what, more] of [
     expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
     expect(sends).toEqual(["email"]);
   });
+
+test("a real identifier submission before the saved Continue appears does not submit twice", async ({ page }) => {
+  const submissions: { readonly by: string; readonly email: string }[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname !== "/api/session") return;
+    submissions.push(request.postDataJSON() as { by: string; email: string });
+  });
+  const html = `<main><form method="post" action="/api/session">
+<input id="email" name="email" type="email" aria-label="Email"></form></main>
+<script>
+window.sends = [];
+const form = document.querySelector("form");
+const box = document.getElementById("email");
+const submit = (by) => {
+  window.sends.push(by);
+  fetch("/api/session", { method: "POST", body: JSON.stringify({ email: box.value, by }) })
+    .then(() => setTimeout(() => {
+      document.querySelector("main").innerHTML = '<p id="account">Signed in</p>';
+    }, 2500));
+};
+let queued;
+box.addEventListener("input", () => {
+  clearTimeout(queued);
+  queued = setTimeout(() => {
+    if (window.sends.length > 0 || box.value !== ${JSON.stringify(login.username)}) return;
+    submit("page");
+    setTimeout(() => {
+      form.insertAdjacentHTML("beforeend", '<button id="continue">Continue</button>');
+      window.continueDrawn = true;
+    }, 500);
+  }, 100);
+});
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  submit(event.submitter?.id || "enter");
+});
+</script>`;
+  const { sends } = await run(page, html);
+  await expect(page.locator("#account")).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "continueDrawn"))).toBe(true);
+  expect(sends).toEqual(["page"]);
+  expect(submissions).toEqual([{ by: "page", email: login.username }]);
+});
