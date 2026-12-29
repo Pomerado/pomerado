@@ -10,7 +10,8 @@ import { makeSignInBrowser } from "../../src/standalone/authentication.js";
 import { hostKeyboard, hostPage } from "./autofill-host-page.js";
 
 // A sign-in page that shows an identifier box alone and draws its Continue button only once
-// something is typed, so a recording may hold the box with no submit.
+// something is typed, so a recording may hold the box with no submit; and one whose saved Continue
+// the page changes, or takes away for a moment, once something is typed.
 
 const site = "https://site.example.test";
 const login = { username: "owner@site.example.test", password: "synthetic-password" };
@@ -60,9 +61,10 @@ class TestFailure extends Data.TaggedError("TestFailure")<{ readonly code: strin
 
 /**
  * Replays the box recorded with no submit and, after it, the same box with `#continue`; `submits`
- * for a page whose form shows a submit all along, recorded so.
+ * for a page whose form shows a submit all along, recorded so. With `contained`, it replays the box
+ * recorded with `#continue` instead, and the same box beside a password box, which holds it.
  */
-const run = async (page: Page, html: string, submits = false) => {
+const run = async (page: Page, html: string, submits = false, contained = false) => {
   await page.route(`${site}/**`, (route) => route.fulfill({ contentType: "text/html", body: html }));
   const browser = await hostPage(page);
   const { keyboard } = await hostKeyboard(page);
@@ -74,7 +76,13 @@ const run = async (page: Page, html: string, submits = false) => {
   };
   const step = { page: `${site}/sign-in`, fields: [{ selector: "#email", accepts: ["email" as const] }] };
   const recorded = appendSignInStates(signInStatesOf({}, []), {
-    states: [
+    states: contained ? [
+      { fingerprint: alone, step: { ...step, submit: "#continue" } },
+      {
+        fingerprint: { ...alone, submit: true, boxes: [...alone.boxes, { frame: site, kind: "password" as const }] },
+        step: { ...step, fields: [...step.fields, { selector: "#password", slot: "password" as const }], submit: "#continue" },
+      },
+    ] : [
       { fingerprint: alone, step },
       ...(submits ? [] : [{ fingerprint: { ...alone, submit: true }, step: { ...step, submit: "#continue" } }]),
     ],
@@ -241,3 +249,76 @@ form.addEventListener("submit", (event) => {
   expect(submissions).toEqual([{ by: "page", email: login.username }]);
   expect(await page.evaluate(() => Reflect.get(window, "sessionRequests"))).toBe(1);
 });
+
+/**
+ * A page whose identifier box is recorded with its Continue, a control of `type`: `typed` runs once
+ * the box takes its first input, and `filled` once the fill is done. Each send goes to `sends`: a
+ * press of Continue, a submit by anything else, and a post of the page's own (`post`).
+ */
+const savedPage = (type: "submit" | "button", { typed = "", filled = "" }: { typed?: string; filled?: string }) =>
+  `<main><form id="form" method="post" action="/session">
+<input id="email" name="email" type="email" aria-label="Email"><button id="continue" type="${type}">Continue</button></form></main>
+<script>
+window.sends = [];
+const form = document.getElementById("form");
+const box = document.getElementById("email");
+const button = document.getElementById("continue");
+const post = () => {
+  window.sends.push("page");
+  fetch("/api/look-up", { method: "POST", body: JSON.stringify({ email: box.value }) });
+};
+const send = (by) => {
+  window.sends.push(by);
+  document.querySelector("main").innerHTML = '<p id="account">Signed in</p>';
+};
+button.addEventListener("click", (event) => {
+  event.preventDefault();
+  send("continue");
+});
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  send("other");
+});
+box.addEventListener("input", () => { ${typed} }, { once: true });
+window.filled = () => { ${filled} };
+</script>`;
+
+for (const [what, type, changes] of [
+  ["stays as it was", "submit", {}],
+  ["turns from a plain button into a submit", "button", { typed: 'button.type = "submit";' }],
+  ["turns from a submit into a plain button", "submit", { typed: 'button.type = "button";' }],
+  ["gets another submit beside it", "button", { typed: 'form.insertAdjacentHTML("beforeend", "<button>Other</button>");' }],
+  ["goes with its form for a moment", "submit", { filled: "form.hidden = true; setTimeout(() => { form.hidden = false; }, 500);" }],
+  ["goes alone for a moment", "submit", { filled: "button.remove(); setTimeout(() => form.append(button), 500);" }],
+] as const)
+  test(`a saved Continue that ${what} once the identifier is typed is pressed once`, async ({ page }) => {
+    const { ended, sends, events } = await run(page, savedPage(type, changes), type === "submit", true);
+    expect(ended).toMatchObject({ outcome: "signed_in", alreadySignedIn: false });
+    expect(sends).toEqual(["continue"]);
+    expect(events.filter(({ stage }) => stage === "step")).toHaveLength(2);
+    expect(events.filter(({ stage }) => stage === "key_skipped")).toEqual([]);
+  });
+
+for (const [what, filled, reason] of [
+  ["goes for good", "form.hidden = true;", "state_not_shown"],
+  ["comes back with its box empty", 'form.hidden = true; setTimeout(() => { box.value = ""; form.hidden = false; }, 500);', "identifier_not_submitted"],
+  ["comes back with a box of another kind", 'form.hidden = true; setTimeout(() => { box.type = "password"; box.value = ""; form.hidden = false; }, 500);', "unknown_state"],
+] as const)
+  test(`a form that ${what} once its identifier is typed gets no press and no second typing`, async ({ page }) => {
+    const { ended, sends, events } = await run(page, savedPage("submit", { filled }), true, true);
+    expect(ended).toMatchObject({ reason });
+    expect(sends).toEqual([]);
+    expect(events.filter(({ stage }) => stage === "step")).toHaveLength(1);
+    expect(events.filter(({ stage }) => stage === "key_skipped")).toEqual([{ stage: "key_skipped", key: "submit", reason: "page_moved" }]);
+  });
+
+for (const [when, filled] of [
+  ["as its form goes", "post(); form.hidden = true; setTimeout(() => { form.hidden = false; }, 500);"],
+  ["as its form comes back", "form.hidden = true; setTimeout(() => { form.hidden = false; post(); }, 500);"],
+] as const)
+  test(`a page that posts the identifier itself ${when} gets no press after it`, async ({ page }) => {
+    const { ended, sends, events } = await run(page, savedPage("submit", { filled }), true, true);
+    expect(ended).toMatchObject({ outcome: "unclear", reason: "credential_screen_returned" });
+    expect(sends).toEqual(["page"]);
+    expect(events.filter(({ stage }) => stage === "key_skipped")).toEqual([{ stage: "key_skipped", key: "submit", reason: "page_sent" }]);
+  });
