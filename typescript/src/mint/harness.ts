@@ -847,7 +847,8 @@ const restoredHostRefusals = (kept: unknown) => {
  * sign-in never confirmed may be its consequence, such as a recipe nothing verified, as may a
  * refused refill or a sign-in code the host refused to ask for, and a refusal an older checkpoint
  * kept without its source is unknown: none of them keeps the reason. Nor does a challenge the host recorded
- * (`challenge`), which may be what stopped the sign-in: the build ends as sign-in unavailable.
+ * (`challenge`) or an unavailable or lost browser recovery (`browser_recovery`), which may be what
+ * stopped the sign-in: the build ends as sign-in unavailable.
  */
 const hostRefusalApartFromSignIn = (refusal: HostRefusalBasis, beforeSignIn: boolean) =>
   refusal.source === "sign_in_destination" ||
@@ -1933,7 +1934,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * update the host refused, a step a host source rule refused before it ran, until a later
        * live step passes it, a step its preflight refused and marked `hostRefusal`, until a later
        * step of the same purpose and target passes preflight, a repair's act step held at a commit
-       * step, or a download over its file caps, until a later example or act
+       * step, a browser recovery request the host could not grant (`no_proxy_left`,
+       * `egress_pinned`) or lost part way (`lost`), until a later recovery replaces the browser,
+       * or a download over its file caps, until a later example or act
        * step settles without one. A `host_refused` block stands on it. A later finish_build that
        * gets past the host's checks to Guardian's review clears it, setting `hostRefusalPassed`.
        */
@@ -1964,9 +1967,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /**
        * Drops the standing refusals `drops` picks: download cap refusals once a later example or
        * act step settled without one, source rule refusals once a later live step the rule checks
-       * ran, and preflight refusals once a later step of the same purpose and target passed
-       * preflight. Any other stands, the ledger keeps them all, and with none left no host
-       * refusal stands.
+       * ran, preflight refusals once a later step of the same purpose and target passed
+       * preflight, and browser recovery refusals once a later recovery replaces the browser. Any
+       * other stands, the ledger keeps them all, and with none left no host refusal stands.
        */
       const dropHostRefusals = (drops: (refusal: HostRefusalSource) => boolean) => {
         const kept = standingHostRefusals.filter(
@@ -10395,12 +10398,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                     );
                     const result = yield* request(rationale);
                     // A new browser the host could not give, or lost part way, is its own answer.
-                    if (result.outcome === "unavailable" || result.outcome === "lost")
-                      yield* recordHostRefusal(
-                        "request_browser_recovery",
-                        result.outcome === "unavailable" ? result.reason : result.outcome,
-                        result.notice,
-                      );
+                    if (result.outcome === "unavailable" || result.outcome === "lost") {
+                      const reason =
+                        result.outcome === "unavailable" ? result.reason : result.outcome;
+                      yield* recordHostRefusal("request_browser_recovery", reason, result.notice);
+                      if (
+                        reason === "no_proxy_left" ||
+                        reason === "egress_pinned" ||
+                        reason === "lost"
+                      )
+                        refuseByHost({ source: "browser_recovery", reason });
+                    } else if (result.outcome === "replaced") {
+                      dropHostRefusals(({ source }) => source === "browser_recovery");
+                    }
                     return JSON.stringify({ kind: "host_browser_recovery", ...result });
                   }),
                 ),

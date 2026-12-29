@@ -220,7 +220,9 @@ const CommitMarkName = Schema.String.pipe(
  * - `preflight`: the host's preflight refused an execution before it ran and marked the refusal
  *   `hostRefusal`, as one no change to the request gets past, with the step's purpose and target;
  * - `commit_hold`: in a repair that runs no outcome review, the host held an act step at a commit
- *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark.
+ *   step an earlier act step entered (`ExecutionEvidence.heldCommit`), with its mark;
+ * - `browser_recovery`: a browser recovery request the host could not grant (`no_proxy_left` or
+ *   `egress_pinned`) or lost part way (`lost`), until a later recovery replaces the browser.
  */
 export const HostRefusalSource = Schema.Union(
   Schema.Struct({
@@ -267,6 +269,10 @@ export const HostRefusalSource = Schema.Union(
     ),
   }),
   Schema.Struct({ source: Schema.Literal("commit_hold"), mark: CommitMarkName }),
+  Schema.Struct({
+    source: Schema.Literal("browser_recovery"),
+    reason: Schema.Literal("no_proxy_left", "egress_pinned", "lost"),
+  }),
 );
 export type HostRefusalSource = typeof HostRefusalSource.Type;
 
