@@ -32,7 +32,7 @@ if (import.meta.url.endsWith(".ts"))
         : nextLoad(url, context),
   });
 const { makeCredentialKeyboard } = await import("../destinations/credential-keyboard.js");
-const { observeCdp } = await import("./playwright-cdp-phases.js");
+const { observeCdp, oldestCdpCommand } = await import("./playwright-cdp-phases.js");
 const {
   NativeWorkerAttach,
   NativeWorkerOptions,
@@ -348,18 +348,10 @@ const script = (
   });
 
 /** Runs `then` once the browser answers a command of its own, which a hung page doesn't hold up. */
-const browserAnswers = (browser: Browser, then: () => void, observe?: RunObserved) =>
-  promise(() =>
-    observe === undefined
-      ? browser.newBrowserCDPSession()
-      : observe(() => browser.newBrowserCDPSession()),
-  ).pipe(
+const browserAnswers = (browser: Browser, then: () => void) =>
+  promise(() => browser.newBrowserCDPSession()).pipe(
     Effect.flatMap((session) =>
-      promise(() =>
-        observe === undefined
-          ? session.send("Browser.getVersion")
-          : observe(() => session.send("Browser.getVersion")),
-      ).pipe(
+      promise(() => session.send("Browser.getVersion")).pipe(
         Effect.tap(() => Effect.sync(then)),
         Effect.ensuring(promise(() => session.detach()).pipe(Effect.ignore)),
       ),
@@ -570,12 +562,16 @@ await Effect.runPromise(
                 fields?: Pick<typeof NativeWorkerPhase.Type, "method" | "result">,
               ) => {
                 try {
+                  const monotonicMs = Math.round(performance.now());
                   port.postMessage({
                     kind: "phase",
                     id: request.id,
                     phase,
-                    monotonicMs: Math.round(performance.now()),
+                    monotonicMs,
                     ...fields,
+                    ...(fields?.result === "timeout"
+                      ? oldestCdpCommand(new BigInt64Array(snapshot), monotonicMs)
+                      : {}),
                   } satisfies typeof NativeWorkerPhase.Encoded);
                 } catch {}
               };
@@ -603,10 +599,8 @@ await Effect.runPromise(
           const timer =
             request.kind === "execute" && request.timeoutSec !== undefined
               ? setTimeout(() => {
-                  void browserAnswers(
-                    browser,
-                    () => answer({ kind: "timeout", id: request.id }, "timeout"),
-                    trace?.run,
+                  void browserAnswers(browser, () =>
+                    answer({ kind: "timeout", id: request.id }, "timeout"),
                   );
                 }, request.timeoutSec * 1_000)
               : undefined;

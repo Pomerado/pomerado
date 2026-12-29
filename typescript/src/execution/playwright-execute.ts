@@ -378,12 +378,13 @@ const bindNativeWorker = (owner: NativeOwnership, worker: Worker, startupTimeout
       } else if (reply.kind === "loaded") {
         // A warm worker's library load, which a spare's own listener tracks.
       } else if (reply.kind === "phase") {
-        const { phase, monotonicMs, method, result } = reply;
+        const { phase, monotonicMs, method, result, outstandingMs } = reply;
         owner.pending.get(reply.id)?.report?.({
           phase,
           monotonicMs,
           ...(method === undefined ? {} : { method }),
           ...(result === undefined ? {} : { result }),
+          ...(outstandingMs === undefined ? {} : { outstandingMs }),
         });
       } else {
         if (owner.stopped) return;

@@ -25,6 +25,7 @@ export const NativeWorkerPhase = Schema.Struct({
     "worker_replied",
   ),
   monotonicMs: Schema.Number,
+  outstandingMs: Schema.optional(Schema.Number),
   method: Schema.optional(CdpMethod),
   result: Schema.optional(Schema.Literal("ok", "error", "timeout")),
 });

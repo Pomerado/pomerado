@@ -637,6 +637,37 @@ test("an unanswered CDP command is visible at the executor deadline", async () =
   }
 });
 
+test("a timeout with grace distinguishes an unanswered command from a script-only wait", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const run = async (code: string) => {
+      const phases: NativeCallPhase[] = [];
+      const response = await native(
+        (executor) =>
+          Effect.runPromise(executor.executeResponse(code, 1, 1, (phase) => phases.push(phase))),
+        { cdp: { url: browser.url }, library: "patchright" },
+      );
+      expect(response.timedOut).toBe(true);
+      const timeout = phases.find(
+        (phase) => phase.phase === "worker_replied" && phase.result === "timeout",
+      );
+      expect(timeout).toBeDefined();
+      return { phases, timeout };
+    };
+    const blocked = await run(
+      "await page.title(); await page.evaluate(() => new Promise(() => {}));",
+    );
+    expect(blocked.timeout?.method).toMatch(/^Runtime\.(evaluate|callFunctionOn)$/u);
+    expect(blocked.timeout?.outstandingMs).toBeGreaterThan(0);
+    const idle = await run("await new Promise(() => {});");
+    expect(idle.timeout?.method).toBeUndefined();
+    expect(idle.timeout?.outstandingMs).toBeUndefined();
+    expect(idle.phases.some((phase) => phase.phase === "first_cdp_sent")).toBe(false);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a host whose files live on the browser's own machine sets a file input in a cross-site frame's shadow root by that path, past Playwright's 50 MB transfer cap", async () => {
   const site = await startFileSite();
   const outer = await startFileSite({ frame: `${site.url}shadow-drop` });
