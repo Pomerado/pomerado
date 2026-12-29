@@ -3,6 +3,7 @@ import type { DecisionLedger, PublicationDecision } from "../mint/contracts.js";
 import {
   type InputOption,
   type InputRequest,
+  isOptional,
   isProtectedQuestion,
   publicOptionLabel,
   type Question,
@@ -166,6 +167,7 @@ interface ReviewedQuestion {
   readonly id: string;
   readonly type: Question["type"];
   readonly prompt: string;
+  readonly optional?: true;
   readonly options?: readonly ReviewedOption[];
   /** A multiple choice's fewest picks; 0 lets the user pick none. */
   readonly minSelections?: number;
@@ -182,12 +184,16 @@ interface ReviewedQuestion {
   readonly show_inputs?: readonly string[];
 }
 
+export const SkippedQuestion = Schema.Struct({ id: Schema.String, question: Schema.String });
+export type SkippedQuestion = typeof SkippedQuestion.Type;
+
 /** One proposed input request, reviewed as a whole. Its questions are shown together. */
 export interface PendingQuestion {
   readonly questions: readonly ReviewedQuestion[];
   readonly notice?: string;
   /** Host fact only. No credential values or authentication result are exposed. */
   readonly credentialsAvailable: boolean;
+  readonly skippedQuestions?: readonly SkippedQuestion[];
   /**
    * Host fact: not a question but the agent's report that the task is impossible as asked, which
    * the caller reads as the build's outcome (`report_blocked`); its one prompt is the report.
@@ -267,6 +273,7 @@ export const questionForReview = <E>(
   request: Pick<InputRequest, "notice" | "questions">,
   facts: {
     readonly credentialsAvailable: boolean;
+    readonly skippedQuestions?: readonly SkippedQuestion[];
     readonly blockedOutcome?: true;
     readonly publicationDecisions?: readonly PublicationDecision[];
     readonly decisionLedger?: DecisionLedger;
@@ -283,7 +290,14 @@ export const questionForReview = <E>(
     const questions = yield* Effect.forEach(request.questions, (question) =>
       Effect.gen(function* () {
         const prompt = yield* screen(question.prompt);
-        const base = { id: question.id, type: question.type, prompt };
+        const base = {
+          id: question.id,
+          type: question.type,
+          prompt,
+          ...(facts.skippedQuestions !== undefined && isOptional(question)
+            ? { optional: true as const }
+            : {}),
+        };
         switch (question.type) {
           case "choice":
             return {
@@ -341,6 +355,7 @@ export const questionForReview = <E>(
       questions,
       ...(notice === undefined ? {} : { notice }),
       credentialsAvailable: facts.credentialsAvailable,
+      ...(facts.skippedQuestions === undefined ? {} : { skippedQuestions: facts.skippedQuestions }),
       ...(facts.blockedOutcome === true ? { blockedOutcome: true as const } : {}),
       // Written by the harness, which screened each instruction: nothing to screen.
       ...(facts.publicationDecisions === undefined || facts.publicationDecisions.length === 0

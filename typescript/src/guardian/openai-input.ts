@@ -118,6 +118,9 @@ export const guardianReviewInput = (
                 : { notice: turn.pending.questionCandidate.notice }),
             },
             credentialsAvailable: turn.pending.questionCandidate.credentialsAvailable,
+            ...(turn.pending.questionCandidate.skippedQuestions === undefined
+              ? {}
+              : { skippedQuestions: turn.pending.questionCandidate.skippedQuestions }),
             ...(turn.pending.questionCandidate.blockedOutcome === true
               ? { blockedOutcome: true }
               : {}),
