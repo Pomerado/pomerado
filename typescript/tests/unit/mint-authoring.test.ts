@@ -1341,17 +1341,30 @@ it("has a write open no side page before its commit, and find a receipt's missin
  */
 it("has a write ask once to publish without an output or optional input the site does not offer, after its verified write", async () => {
   const texts = await renderedTexts("typescript/authoring");
-  expect((texts.get("writes") ?? "").replace(/\s+/g, " ")).toContain(
-    "In a write build, after a verified write, if the site does not offer one output the request asks for, or has no field for one input the request marks optional and the input the write session ran leaves unset, and lacks nothing else the request names, prefer asking the caller once with `request_input` whether to publish the tool with that output null and a reason field, or without that input and with the tool's description saying the site has no field for it, rather than ending blocked; never invent the value, and prefer finishing the write's read-back before you ask, so Guardian sees the verified write when it reviews the question.",
+  const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
+  expect(writes).toContain(
+    "when the site already shows that a required part of the result cannot be verified, stop before the irreversible step. Ask once with a `confirm` question",
+  );
+  expect(writes).toContain(
+    "Only the caller's explicit yes to this exact tradeoff permits the step; no, silence, an unrelated earlier approval, or consent to publish never does.",
+  );
+  expect(writes).toContain(
+    "After the write, complete any safe read-back and record what the site verified, with null and a reason for the part it did not prove, even if the gap only becomes apparent then. Never repeat the write to fill the gap. The verified result stands even if the tool never publishes.",
+  );
+  expect(writes).toContain(
+    "If the build meets its other requirements, ask once with `request_input` whether to publish with the narrower output",
+  );
+  expect(writes).toContain(
+    "The same post-write publication question is allowed for an optional input the write left unset and the site has no field for; name that limit in the tool's description. An unanswered or declined publication question is not permission to publish.",
   );
   // The blocked ending for a capability the site lacks points to that ask first.
   const guide = (texts.get("workspace/AGENTS.md") ?? "").replace(/\s+/g, " ");
   expect(guide).toContain(
-    "never invent a value or substitute a different field. After a verified write, when the site does not offer one output the request asks for, or has no field for one input the request marks optional and the input the write session ran leaves unset, the writes skill's ask whether to publish without it comes first.",
+    'never invent a value or substitute a different field. For a write with missing proof, or a verified write whose site has no field for an unset optional input, follow the writes skill\'s "Compose and publish" rule before reporting this.',
   );
   // So does the rule that never offers to leave out an input or output the request names.
   expect(guide).toContain(
-    "A field, input or output the request itself names is never such a capability: support it, or end with `report_blocked` saying why the site cannot; never offer to leave it out, except one output the site does not offer, or one input the request marks optional, the input the write session ran leaves unset, and the site has no field for, after a verified write, where the writes skill's ask whether to publish without it comes first.",
+    'A field, input or output the request itself names is never such a capability: support it, or end with `report_blocked` saying why the site cannot; never offer to leave it out except as the writes skill\'s "Compose and publish" rule allows. That rule asks before an irreversible step when the site already shows that required proof is unavailable, and separates the verified result from the decision to publish.',
   );
 });
 
@@ -1391,6 +1404,24 @@ it("has a write mark only the steps that send and wait for every answer the site
   expect(writes).not.toContain("Prefer marking the commit");
   expect(writes).not.toContain("a control whose handler calls the site");
   expect(writes).not.toContain("return the site's refusal with the caller's options");
+});
+
+/*
+ * A build marked the button that opened a yes/no box on the page as its commit, so the click that
+ * accepted the box, the only one that sent anything, was refused as a repeat.
+ */
+it("has a write mark the click that accepts an in-page confirmation, not the one that opens it", async () => {
+  const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(writes).toContain(
+    "sends no change is not the final submit: the box's own confirm control is. Leave that button unmarked, read the box, and call `enteringCommit` right before the call that clicks its confirm control",
+  );
+  // A button nothing shows to be harmless is still marked, so no write goes out unmarked.
+  expect(writes).toContain(
+    "When neither shows it, treat the button as the submit and mark it. - Place a commit mark only on the step that sends the change to the site",
+  );
 });
 
 /*

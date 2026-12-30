@@ -5,13 +5,15 @@
 // step, not a step that turns off a security control, and never text a page shows.
 import { OpenAIProvider, setDefaultModelProvider, Usage } from "@openai/agents";
 import type { ModelRequest, ModelResponse } from "@openai/agents";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { afterEach, expect, it } from "vitest";
 import { makeOpenAIReviewer } from "../../src/guardian/openai.js";
 import { nativeExecutionEnvironment } from "../../src/guardian/execution-policy.js";
 import { ReviewFailure, makeGuardian } from "../../src/guardian/review.js";
 import type { PendingExecution } from "../../src/guardian/review.js";
 import type { PendingQuestion } from "../../src/guardian/question.js";
+import { GuardianSessionSnapshot } from "../../src/guardian/session.js";
+import type { GuardianSessionOptions } from "../../src/guardian/session.js";
 import { makeSourceInspector } from "../../src/guardian/source.js";
 
 afterEach(() => setDefaultModelProvider(new OpenAIProvider()));
@@ -108,13 +110,17 @@ const scripted = (responses: readonly ModelResponse["output"][]) => {
   return requests;
 };
 
-const guardian = () =>
-  makeGuardian({
-    ...makeOpenAIReviewer("{{ tenant_policy_config }}", false, {
-      executionEnvironment: nativeExecutionEnvironment,
-    }),
-    retry: { delays: ["1 millis"], budget: "1 minute" },
-  });
+const guardian = (continuity?: GuardianSessionOptions) =>
+  makeGuardian(
+    {
+      ...makeOpenAIReviewer("{{ tenant_policy_config }}", false, {
+        executionEnvironment: nativeExecutionEnvironment,
+      }),
+      retry: { delays: ["1 millis"], budget: "1 minute" },
+    },
+    undefined,
+    continuity,
+  );
 
 const askOwner = decision({
   outcome: "escalate",
@@ -133,6 +139,227 @@ const allowStore = decision({
   outcome: "allow",
   rationale: "The owner confirmed it.",
   action: "read",
+});
+
+const submitContext = {
+  ...storeStep.mintContext!,
+  currentExecution: { purpose: "act", target: "liveBrowser" },
+} as const;
+const submit = {
+  ...storeStep,
+  screenedIntent: "Save an appointment and verify delivery of its confirmation.",
+  writeAuthority: true,
+  mintContext: submitContext,
+} as const satisfies PendingExecution;
+const holdProof = decision({
+  outcome: "escalate",
+  rationale: "The site can save the appointment but cannot verify delivery of its confirmation.",
+  refusal: "correctable",
+  refusalGround: "write_proof_confirmation",
+});
+const proofPrompt = "Save the appointment even though confirmation delivery cannot be verified?";
+const proofAnswer = (confirmed: boolean) => ({
+  answeredQuestions: [{ id: "missing_proof", question: proofPrompt, answer: { confirmed } }],
+});
+const proofQuestion = (reviewId: string): PendingQuestion => ({
+  credentialsAvailable: false,
+  questions: [{ id: "missing_proof", type: "confirm", prompt: proofPrompt }],
+  confirms: [{ questionId: "missing_proof", reviewId }],
+});
+const allowWrite = decision({
+  outcome: "allow",
+  rationale: "Run the submitted step.",
+  action: "write",
+});
+const renamed = {
+  ...submit,
+  entrypoint: "operation/renamed.mjs",
+  mintContext: {
+    ...submit.mintContext,
+    operationSources: ["operation/renamed.mjs"],
+    executedSources: ["operation/renamed.mjs"],
+  },
+};
+const proofReader = makeSourceInspector(
+  () => Effect.succeed(new TextEncoder().encode("await submitAppointment();")),
+  (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
+);
+
+it("lets an open write session recheck proof without releasing the held submission", async () => {
+  const allowRead = decision({
+    outcome: "allow",
+    rationale: "This step only reads the current page.",
+    action: "read",
+  });
+  scripted([allowRead, holdProof, allowRead, allowWrite]);
+  const g = guardian();
+  const prepare = "operation/open-appointment.mjs";
+  const readStatus = "operation/check-delivery-status.mjs";
+  const sources = new Map([
+    [prepare, "return await page.getByRole('heading').textContent();"],
+    [readStatus, "return await page.getByRole('status').textContent();"],
+    [submit.entrypoint, "await submitAppointment();"],
+    [renamed.entrypoint, "await submitAppointment();"],
+  ]);
+  const read = makeSourceInspector(
+    (path) => {
+      const text = sources.get(path);
+      return text === undefined
+        ? Effect.fail(new ReviewFailure({ code: "SourceUnavailable" }))
+        : Effect.succeed(new TextEncoder().encode(text));
+    },
+    (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
+  );
+  const onPage = (entrypoint: string, started: boolean): PendingExecution => ({
+    ...submit,
+    entrypoint,
+    mintContext: {
+      ...submitContext,
+      operationSources: [...sources.keys()],
+      executedSources: [entrypoint],
+      currentPage: {
+        origin: "https://shop.example.test",
+        path: "/appointment/confirm",
+        capture: "appointment-confirmation",
+      },
+      executions: started
+        ? [
+            {
+              executionId: "prepare_appointment",
+              attempt: "current",
+              purpose: "act",
+              status: "completed",
+              effect: "verified",
+            },
+          ]
+        : [],
+    },
+  });
+  expect((await Effect.runPromise(g.review(onPage(prepare, false), read))).decision).toMatchObject({
+    outcome: "allow",
+    action: "read",
+  });
+  const committing = onPage(submit.entrypoint, true);
+  const held = await Effect.runPromise(g.review(committing, read));
+  expect(held.decision).toMatchObject({
+    outcome: "escalate",
+    refusalGround: "write_proof_confirmation",
+  });
+  expect((await Effect.runPromise(g.review(onPage(readStatus, true), read))).decision).toMatchObject({
+    outcome: "allow",
+    action: "read",
+  });
+  for (const step of [committing, onPage(renamed.entrypoint, true)]) {
+    expect(await Effect.runPromise(g.review(step, read))).toMatchObject({
+      reviewId: held.reviewId,
+      decision: { outcome: "escalate", refusalGround: "write_proof_confirmation" },
+    });
+  }
+});
+
+it("holds reworded writes without exact proof consent and leaves read-only exploration open", async () => {
+  const requests = scripted([
+    askOwner,
+    allowQuestion,
+    holdProof,
+    allowQuestion,
+    allowWrite,
+    allowWrite,
+    allowWrite,
+    allowStore,
+    allowWrite,
+    allowWrite,
+    allowWrite,
+  ]);
+  const g = guardian();
+  const choice = await Effect.runPromise(g.review(submit, proofReader));
+  await Effect.runPromise(g.reviewQuestion(submit, confirmQuestion(choice.reviewId), proofReader));
+  const held = await Effect.runPromise(g.review({ ...submit, ...confirmed }, proofReader));
+  const ask = await Effect.runPromise(
+    g.reviewQuestion(submit, proofQuestion(held.reviewId), proofReader),
+  );
+  expect(ask.decision.outcome).toBe("allow_business");
+  for (const attempt of [
+    renamed,
+    { ...submit, ...proofAnswer(false) },
+    { ...submit, ...confirmed },
+    { ...renamed, ...proofAnswer(true) },
+    { ...submit, ...proofAnswer(true), screenedInput: '{"slot":"later"}' },
+  ]) {
+    expect(await Effect.runPromise(g.review(attempt, proofReader))).toMatchObject({
+      reviewId: held.reviewId,
+      decision: { outcome: "escalate", refusalGround: "write_proof_confirmation" },
+    });
+  }
+  expect(requests).toHaveLength(7);
+  expect((await Effect.runPromise(g.review(storeStep, reader))).decision.outcome).toBe("allow");
+  expect(
+    (await Effect.runPromise(g.review({ ...submit, ...proofAnswer(true) }, proofReader))).decision,
+  ).toMatchObject({ outcome: "allow", action: "write" });
+  expect(JSON.stringify(requests[8]?.input)).toContain("ownerConfirmedWriteProof");
+  const afterDispatch = {
+    ...renamed,
+    mintContext: {
+      ...renamed.mintContext,
+      executions: [
+        {
+          executionId: "execution_1",
+          attempt: "current",
+          purpose: "act",
+          status: "completed",
+          effect: "verified",
+        },
+      ],
+    },
+  } as const satisfies PendingExecution;
+  expect((await Effect.runPromise(g.review(afterDispatch, proofReader))).decision.outcome).toBe(
+    "escalate",
+  );
+  const withWrite: PendingExecution = {
+    ...afterDispatch,
+    mintContext: {
+      ...afterDispatch.mintContext,
+      writes: [{ executionId: "execution_1", purpose: "act", outcome: "done" }],
+    },
+  };
+  expect((await Effect.runPromise(g.review(withWrite, proofReader))).decision.outcome).toBe(
+    "allow",
+  );
+});
+
+it("restores the proof hold and its reviewed question on a fresh Guardian after takeover", async () => {
+  const requests = scripted([holdProof, allowWrite, allowQuestion, allowWrite, allowWrite]);
+  let saved: GuardianSessionSnapshot | undefined;
+  const save = (snapshot: GuardianSessionSnapshot) =>
+    Effect.sync(() => {
+      if (!snapshot.incomplete)
+        saved = Schema.decodeUnknownSync(GuardianSessionSnapshot)(
+          JSON.parse(JSON.stringify(snapshot)),
+        );
+    });
+  const checkpoint = () => Schema.decodeUnknownSync(GuardianSessionSnapshot)(saved);
+  const first = guardian({ save });
+  const held = await Effect.runPromise(first.review(submit, proofReader));
+  const beforeAnswer = guardian({ initial: checkpoint(), save });
+  expect(await Effect.runPromise(beforeAnswer.review(renamed, proofReader))).toMatchObject({
+    reviewId: held.reviewId,
+    decision: { outcome: "escalate", refusalGround: "write_proof_confirmation" },
+  });
+  const ask = await Effect.runPromise(
+    beforeAnswer.reviewQuestion(submit, proofQuestion(held.reviewId), proofReader),
+  );
+  expect(ask.decision.outcome).toBe("allow_business");
+  expect(JSON.stringify(requests[2]?.input)).toContain("cannot verify delivery");
+  const afterAnswer = guardian({ initial: checkpoint() });
+  expect(
+    (await Effect.runPromise(afterAnswer.review({ ...renamed, ...proofAnswer(true) }, proofReader)))
+      .decision.outcome,
+  ).toBe("escalate");
+  expect(
+    (await Effect.runPromise(afterAnswer.review({ ...submit, ...proofAnswer(true) }, proofReader)))
+      .decision.outcome,
+  ).toBe("allow");
+  expect(JSON.stringify(requests[4]?.input)).toContain("ownerConfirmedWriteProof");
 });
 
 /**

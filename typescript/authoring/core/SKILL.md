@@ -1005,10 +1005,11 @@ a value that exists only after client-side rendering, or that the page computes 
 it, such as a total.
 Large page data can be hundreds of megabytes, more than the script runner can hold. Paste
 `pageDataCode` from `pomerado/runtime`; `readPageData` reads a script's JSON or page global
-in-page, returning only selected fields and at most `limit` items. Never pull the whole data
-into the call with `textContent`, `innerText`, `page.content()` or `evaluate`. Parse large
-response text with its `selectJson`, not `response.json()`. Never parse in a wait's `check`
-(it polls) or keep large data on `globalThis` between calls; return needed IDs and cursors.
+in-page, returning only selected fields. Set its `limit` no higher than the number of items
+the call returns. Never pull the whole data into the call with `textContent`, `innerText`,
+`page.content()` or `evaluate`. Parse large response text with its `selectJson`, not
+`response.json()`. Never parse page data in a wait's `check` (it polls) or keep large data on
+`globalThis` between calls; return needed IDs and cursors.
 While building, find values with a selection's `outline`, then read a few matches, not all.
 Budgets: 30 s for navigation to commit, 5 s for click, fill or other actions on elements a wait
 has shown ready. After navigation commits or an action returns, allow 8 s without progress
