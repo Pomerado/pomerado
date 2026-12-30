@@ -515,13 +515,13 @@ test("a check made beside an action closes a screen once", async ({ page }) => {
   ).toEqual({ closes: 1, closed: 1 });
 });
 
-test("an overlay no declared screen and no consent platform names is never clicked while it offers a choice", async ({ page }) => {
-  // A dialog the set does not declare, offering more than an acknowledgement, and a notice with a
-  // consent platform's class but outside that platform's own banner, each over the button.
+test("an overlay no declared screen and no consent platform names is never clicked", async ({ page }) => {
+  // A dialog the set does not declare, and a notice with a consent platform's class but outside that
+  // platform's own banner, each over the button.
   await page.setContent(`
     <button type="button" id="next">Next</button>
     <div role="dialog" aria-label="Store hours" style="position: fixed; inset: 0 50% 0 0; background: white">
-      <button type="button" id="hours">Close</button><button type="button" id="all">See all hours</button></div>
+      <button type="button" id="hours">Close</button></div>
     <div class="cookie-notice" style="position: fixed; inset: 0 0 0 50%; background: white">
       <button type="button" class="cn-decline">Decline</button></div>
     <script>
@@ -531,20 +531,16 @@ test("an overlay no declared screen and no consent platform names is never click
   expect(
     await result(page, `
       ${surveySet}
-      const next = await page.locator("#next").click({ timeout: 1000 }).then(() => "clicked", () => "held");
+      const next = await page.locator("#next").click({ timeout: 500 }).then(() => "clicked", () => "held");
       return { next, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
-  ).toEqual({
-    next: "held",
-    clicked: [],
-    records: [{ outcome: "refused", reason: "choice", screen: "unnamed overlay", where: "before an action" }],
-  });
+  ).toEqual({ next: "held", clicked: [], records: [] });
 });
 
 // A site's tip over a composer, which shows its audience control only once the tip is acknowledged.
 // No screen the call declares names it.
-const tip = (controls: string) => `
+const tip = (inside: string, text = "Preview your video on your phone") => `
   <div id="tip" role="alertdialog" style="position: fixed; inset: 0; background: white">
-    <p>Preview your video on your phone</p>${controls}</div>
+    <p>${text}</p>${inside}</div>
   <button type="button" id="audience" hidden>Everyone</button>
   <script>
     window.clicked = [];
@@ -554,13 +550,15 @@ const tip = (controls: string) => `
       document.getElementById("audience").hidden = false;
     };
   </script>`;
-const waitBehindTip = `
+const declaredOther = `
   await optionalScreens([{ name: "automatic checks", screen: page.getByRole("dialog", { name: "Turn on automatic checks?" }),
-    close: page.getByRole("button", { name: "Cancel", exact: true }) }]);
-  const audience = await page.locator("#audience").waitFor({ timeout: 1500 }).then(() => "shown", () => "timed out");
+    close: page.getByRole("button", { name: "Cancel", exact: true }) }]);`;
+const waitBehindTip = `
+  ${declaredOther}
+  const audience = await page.locator("#audience").waitFor({ timeout: 4500 }).then(() => "shown", () => "timed out");
   return { audience, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`;
 
-test("a dialog the look before an action keeps meeting is closed once through its lone acknowledgement", async ({ page }) => {
+test("a dialog that keeps a wait from ending is closed once through its lone acknowledgement", async ({ page }) => {
   await page.setContent(tip(`<button type="button" id="got-it">Got it</button>`));
   expect(await result(page, waitBehindTip)).toEqual({
     audience: "shown",
@@ -569,13 +567,36 @@ test("a dialog the look before an action keeps meeting is closed once through it
   });
 });
 
-test("a dialog the look keeps meeting that offers a choice is never clicked", async ({ page }) => {
-  await page.setContent(tip(`<button type="button" id="accept">Accept</button><button type="button" id="decline">Decline</button>`));
-  expect(await result(page, waitBehindTip)).toEqual({
-    audience: "timed out",
-    clicked: [],
-    records: [{ outcome: "refused", reason: "choice", screen: "unnamed overlay", where: "before an action" }],
+test("a tip the tool acknowledges itself is left to the tool", async ({ page }) => {
+  await page.setContent(tip(`<button type="button" id="got-it">Got it</button>`));
+  expect(await result(page, `
+    ${declaredOther}
+    await page.locator("#next-missing").waitFor({ timeout: 700 }).catch(() => undefined);
+    await page.getByRole("alertdialog").waitFor();
+    await page.getByRole("button", { name: "Got it" }).click({ timeout: 2000 });
+    return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`)).toEqual({ clicked: ["got-it"], records: [] });
+});
+
+const neverPressed: readonly (readonly [string, string, string, string?])[] = [
+  ["a choice", `<button type="button" id="accept">Accept</button><button type="button" id="decline">Decline</button>`, "choice"],
+  ["a lone decline", `<button type="button" id="decline">Decline</button>`, "choice"],
+  ["an acknowledgement that acts", `<button type="button" id="ok">OK, publish</button>`, "choice"],
+  ["a choice of options", `<div role="radio" aria-checked="true">Standard</div><div role="radio">Express</div><button type="button" id="ok">OK</button>`, "form"],
+  ["a terms notice", `<button type="button" id="ok">OK</button>`, "consent", "By continuing you agree to our updated Terms of Service"],
+];
+for (const [what, inside, reason, text] of neverPressed)
+  test(`a dialog that keeps a wait from ending is never clicked when it offers ${what}`, async ({ page }) => {
+    await page.setContent(tip(inside, text));
+    expect(await result(page, waitBehindTip)).toEqual({
+      audience: "timed out",
+      clicked: [],
+      records: [{ outcome: "refused", reason, screen: "unnamed overlay", where: "before an action" }],
+    });
   });
+
+test("a busy dialog is never clicked, however long it stands", async ({ page }) => {
+  await page.setContent(tip(`<div role="progressbar"></div><button type="button" id="close">Close</button>`, "Processing your transfer"));
+  expect(await result(page, waitBehindTip)).toEqual({ audience: "timed out", clicked: [], records: [] });
 });
 
 test("a screen whose only control accepts, or submits a form, is left open", async ({ page }) => {
