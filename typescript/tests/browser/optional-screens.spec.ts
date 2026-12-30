@@ -515,13 +515,13 @@ test("a check made beside an action closes a screen once", async ({ page }) => {
   ).toEqual({ closes: 1, closed: 1 });
 });
 
-test("an overlay no declared screen and no consent platform names is never clicked", async ({ page }) => {
-  // A dialog the set does not declare, and a notice with a consent platform's class but outside that
-  // platform's own banner, each over the button.
+test("an overlay no declared screen and no consent platform names is never clicked while it offers a choice", async ({ page }) => {
+  // A dialog the set does not declare, offering more than an acknowledgement, and a notice with a
+  // consent platform's class but outside that platform's own banner, each over the button.
   await page.setContent(`
     <button type="button" id="next">Next</button>
     <div role="dialog" aria-label="Store hours" style="position: fixed; inset: 0 50% 0 0; background: white">
-      <button type="button" id="hours">Close</button></div>
+      <button type="button" id="hours">Close</button><button type="button" id="all">See all hours</button></div>
     <div class="cookie-notice" style="position: fixed; inset: 0 0 0 50%; background: white">
       <button type="button" class="cn-decline">Decline</button></div>
     <script>
@@ -531,9 +531,51 @@ test("an overlay no declared screen and no consent platform names is never click
   expect(
     await result(page, `
       ${surveySet}
-      const next = await page.locator("#next").click({ timeout: 500 }).then(() => "clicked", () => "held");
+      const next = await page.locator("#next").click({ timeout: 1000 }).then(() => "clicked", () => "held");
       return { next, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`),
-  ).toEqual({ next: "held", clicked: [], records: [] });
+  ).toEqual({
+    next: "held",
+    clicked: [],
+    records: [{ outcome: "refused", reason: "choice", screen: "unnamed overlay", where: "before an action" }],
+  });
+});
+
+// A site's tip over a composer, which shows its audience control only once the tip is acknowledged.
+// No screen the call declares names it.
+const tip = (controls: string) => `
+  <div id="tip" role="alertdialog" style="position: fixed; inset: 0; background: white">
+    <p>Preview your video on your phone</p>${controls}</div>
+  <button type="button" id="audience" hidden>Everyone</button>
+  <script>
+    window.clicked = [];
+    for (const each of document.querySelectorAll("#tip button")) each.onclick = () => {
+      window.clicked.push(each.id);
+      document.getElementById("tip").hidden = true;
+      document.getElementById("audience").hidden = false;
+    };
+  </script>`;
+const waitBehindTip = `
+  await optionalScreens([{ name: "automatic checks", screen: page.getByRole("dialog", { name: "Turn on automatic checks?" }),
+    close: page.getByRole("button", { name: "Cancel", exact: true }) }]);
+  const audience = await page.locator("#audience").waitFor({ timeout: 1500 }).then(() => "shown", () => "timed out");
+  return { audience, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`;
+
+test("a dialog the look before an action keeps meeting is closed once through its lone acknowledgement", async ({ page }) => {
+  await page.setContent(tip(`<button type="button" id="got-it">Got it</button>`));
+  expect(await result(page, waitBehindTip)).toEqual({
+    audience: "shown",
+    clicked: ["got-it"],
+    records: [{ outcome: "closed", screen: "unnamed overlay", where: "before an action" }],
+  });
+});
+
+test("a dialog the look keeps meeting that offers a choice is never clicked", async ({ page }) => {
+  await page.setContent(tip(`<button type="button" id="accept">Accept</button><button type="button" id="decline">Decline</button>`));
+  expect(await result(page, waitBehindTip)).toEqual({
+    audience: "timed out",
+    clicked: [],
+    records: [{ outcome: "refused", reason: "choice", screen: "unnamed overlay", where: "before an action" }],
+  });
 });
 
 test("a screen whose only control accepts, or submits a form, is left open", async ({ page }) => {
