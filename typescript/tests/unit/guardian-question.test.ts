@@ -461,8 +461,12 @@ it("allows asking, after a confirmed write, whether to publish without an output
       unreadable,
     ),
   );
-  expect(reviewPolicyOf(requests[0])).toContain(
-    "\n- outside maintenance, after a confirmed write (an act execution in trusted_execution_context.executions whose effect is verified), a question asking whether to publish without one requested output the site does not offer, or without one input the request marks optional, that neither submitted_call.input, trusted intent nor an earlier answer gives a value for, and the site has no field for, is the caller's decision, when the evidence shows the site does not offer it and its prompt names that output and says it would be null with a reason, or names that input; prefer allow.\n- question_review.blockedOutcome is true:",
+  const policy = reviewPolicyOf(requests[0]);
+  expect(policy).toContain(
+    "\n- in a new write build, before an irreversible step, evidence already shows that a required part of the resulting outcome cannot be verified. Allow a confirm question only when it names the real action, the missing proof, and what would be reported as unverified, and asks whether to perform the action anyway. An earlier answer about another choice does not settle this. Do not require proof before the write when the site normally provides it only after the write;",
+  );
+  expect(policy).toContain(
+    "\n- outside maintenance, after a confirmed write (an act execution in trusted_execution_context.executions whose effect is verified), prefer allowing a question asking whether to publish when the evidence shows a required output is not verifiable and the prompt names that output and says it would be null with a reason. This decides publication only, never whether the write already happened or whether to repeat it. Prefer allowing the same publication question for an optional input that neither submitted_call.input, trusted intent nor an earlier answer supplies and the site has no field for, when the prompt names that input.\n- question_review.blockedOutcome is true:",
   );
 });
 

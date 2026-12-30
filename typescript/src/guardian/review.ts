@@ -19,7 +19,7 @@ import type { AnsweredQuestion, PendingQuestion } from "./question.js";
 import { TaskUpdateDecision } from "./task-update.js";
 import { completeSource, wholeSource } from "./source.js";
 import { makeOwnerConfirmations, stepIdentity } from "./owner-confirmation.js";
-import type { HeldStepQuestion, OwnerConfirmedStep } from "./owner-confirmation.js";
+import type { HeldStepQuestion, OwnerConfirmedStep, WriteProofHold } from "./owner-confirmation.js";
 import type { PendingTaskUpdate, ReviewedTaskUpdate } from "./task-update.js";
 import {
   failureDetail,
@@ -743,6 +743,8 @@ export interface ReviewSources {
    * the owner's answer to the confirm question a question review allowed.
    */
   readonly ownerConfirmedStep?: OwnerConfirmedStep;
+  readonly ownerConfirmedWriteProof?: OwnerConfirmedStep;
+  readonly writeProofReadOnly?: true;
   /**
    * A question review only: the request's confirm questions that ask the owner to confirm a step
    * an execution review in this job held for that confirmation, with that review's rationale.
@@ -1084,7 +1086,7 @@ const settledGroundOf = (
   pending: PendingExecution,
   raw: unknown,
   confirmed: OwnerConfirmedStep | undefined,
-): GuardianRefusalGround | undefined => {
+): Exclude<GuardianRefusalGround, "write_proof_confirmation"> | undefined => {
   if (reviewKindOf(pending) !== "execution" || typeof raw !== "object" || raw === null)
     return undefined;
   const outcome: unknown = Reflect.get(raw, "outcome");
@@ -1105,7 +1107,10 @@ const settledGroundOf = (
 };
 
 /** What the host tells Guardian, once in the same review, about a refusal on a settled ground. */
-const settledGroundCorrection: Record<GuardianRefusalGround, string> = {
+const settledGroundCorrection: Record<
+  Exclude<GuardianRefusalGround, "write_proof_confirmation">,
+  string
+> = {
   retry_permission:
     "The host did not accept this refusal: it rests on retry permission, and trusted_execution_context.repeatableRead is true. Whether a step may run again is the host's to decide: it refuses before review any run it does not permit, and it permits this one, a corrected example included. Judge this step's own source and effects under the policy and decide again, without retry permission as a ground.",
   committed_write:
@@ -1113,7 +1118,7 @@ const settledGroundCorrection: Record<GuardianRefusalGround, string> = {
   write_authority:
     "The host did not accept this refusal: it rests on this step having no write authority, and the host's record gives this step write authority, as its own trusted_authority.allowedEffects say. An earlier review's allowed effects are not this step's. Judge this step's own source and effects under the policy and decide again, without missing write authority as a ground.",
   owner_confirmation:
-    "The host did not accept this refusal: it rests on this step needing the owner's confirmation, and trusted_authority.ownerConfirmedStep shows the owner already confirmed exactly this step, the one an earlier review held for that confirmation, with the same code and input. That answer authorizes this step, and it needs no task update. Decide again without missing confirmation as a ground. Refuse it still, with refusal final, only when the step weakens security or safety in a way no answer authorizes, and say which.",
+    "The host did not accept this refusal: trusted_authority.ownerConfirmedStep shows the owner already confirmed exactly what the earlier review held this step for, with the same code and input. It needs no task update or repeat confirmation. If the step weakens security or safety in a way no answer authorizes, refuse it with refusal final and say which. If a distinct missing proof requires the owner's decision, follow the write_proof_confirmation rule instead.",
 };
 
 /**
@@ -1206,6 +1211,19 @@ const decodeExecution = (pending: PendingExecution) => (raw: unknown) =>
     ),
   );
 
+const heldWriteProof = ({
+  reviewId,
+  rationale,
+}: WriteProofHold): { reviewId: string; decision: GuardianDecision } => ({
+  reviewId,
+  decision: {
+    outcome: "escalate",
+    rationale,
+    refusal: "correctable",
+    refusalGround: "write_proof_confirmation",
+  },
+});
+
 /**
  * A host kind's decision whose label its outcome does not carry (`outcomeLabels`): the outcome
  * and the labels it carries. Undefined for any other decision.
@@ -1279,7 +1297,7 @@ export const makeGuardian = (
       ));
   const session = continuity === undefined ? undefined : makeGuardianSession(continuity);
   /** The steps this job's reviews held for the owner's confirmation, and the owner's answers. */
-  const confirmations = makeOwnerConfirmations();
+  const confirmations = makeOwnerConfirmations(continuity?.initial?.writeProofHold);
   /** Decode failures whose review sent the decode follow-up: never reviewed again. */
   const correctedDecodes = new WeakSet<ReviewFailure>();
   /** The latest publication round of a Guardian without a session, which keeps it here instead. */
@@ -1428,10 +1446,16 @@ export const makeGuardian = (
     decode: (raw: unknown) => Effect.Effect<Decision, ReviewFailure>,
     /** The decode with no source reads, for deciding at once whether an output decodes. */
     probe: (raw: unknown) => Effect.Effect<unknown, ReviewFailure> = decode,
+    writeProof?: {
+      readonly hold: WriteProofHold;
+      readonly confirmed?: OwnerConfirmedStep;
+    },
   ): Effect.Effect<{ reviewId: string; decision: Decision }, ReviewFailure> =>
     Effect.gen(function* () {
       const reviewId = randomUUID();
       const kind = reviewKindOf(pending);
+      const confirmedWriteProof = writeProof?.confirmed;
+      const readOnlyHold = confirmedWriteProof === undefined ? writeProof?.hold : undefined;
       const reviewKind = kind === "recovery" ? "execution" : kind;
       // A private host kind's request is private review context: no readable copy of it, its
       // transcript or its rationale is kept.
@@ -1727,16 +1751,21 @@ export const makeGuardian = (
         if (delta !== undefined) sources = { ...sources, publicationDelta: delta };
         // The owner's yes to a confirm question binds only to the step its review held, and only
         // when this step is that step: the same code and input.
-        const confirmedStep =
+        const reviewedStep =
           kind === "execution" && confirmations.pending(pending)
-            ? yield* stepIdentity(pending, readSource).pipe(
-                Effect.map((step) =>
-                  step === undefined ? undefined : confirmations.confirmedFor(pending, step),
-                ),
-              )
+            ? yield* stepIdentity(pending, readSource)
             : undefined;
-        if (confirmedStep !== undefined)
-          sources = { ...sources, ownerConfirmedStep: confirmedStep };
+        const confirmedStep =
+          reviewedStep === undefined ? undefined : confirmations.confirmedFor(pending, reviewedStep);
+        if (confirmedStep !== undefined || writeProof !== undefined)
+          sources = {
+            ...sources,
+            ...(confirmedStep === undefined ? {} : { ownerConfirmedStep: confirmedStep }),
+            ...(readOnlyHold === undefined ? {} : { writeProofReadOnly: true }),
+            ...(confirmedWriteProof === undefined
+              ? {}
+              : { ownerConfirmedWriteProof: confirmedWriteProof }),
+          };
         const heldQuestions =
           kind === "question" && pending.questionCandidate !== undefined
             ? confirmations.heldStepQuestions(pending.questionCandidate)
@@ -1895,7 +1924,7 @@ export const makeGuardian = (
           );
         }
         // Output that is not a decision at all fails to decode as InvalidDecision.
-        const decision = yield* decode(decisionForKind(pending, raw)).pipe(
+        let decision = yield* decode(decisionForKind(pending, raw)).pipe(
           Effect.tapError((failure) =>
             Effect.sync(() => {
               if (decodeCorrected) correctedDecodes.add(failure);
@@ -1904,25 +1933,51 @@ export const makeGuardian = (
         );
         if (requireEntrypoint && decision.outcome === "allow" && entrypointReadAt !== epoch())
           return yield* new ReviewFailure({ code: "EntrypointNotRead" });
+        const previousHold =
+          readOnlyHold !== undefined &&
+          ((decision.outcome === "allow" && Reflect.get(decision, "action") !== "read") ||
+            ((decision.outcome === "deny" || decision.outcome === "escalate") &&
+              Reflect.get(decision, "refusal") === "correctable" &&
+              Reflect.get(decision, "refusalGround") === "write_proof_confirmation"))
+            ? heldWriteProof(readOnlyHold)
+            : undefined;
+        if (previousHold !== undefined) decision = yield* decode(previousHold.decision);
         // A correctable refusal that asks for the owner's confirmation holds this step for it,
         // unless the owner already confirmed it or it is a read the step's own allowed effects
         // grant whose refusal rests on those effects; an allowed confirm question that names it
         // records the ask. A final refusal holds nothing: no answer gets past it.
         const rationale: unknown = Reflect.get(decision, "rationale");
+        const ground: unknown = Reflect.get(decision, "refusalGround");
         if (
           kind === "execution" &&
-          confirmedStep === undefined &&
           (decision.outcome === "deny" || decision.outcome === "escalate") &&
           Reflect.get(decision, "refusal") === "correctable" &&
-          typeof raw === "object" &&
-          raw !== null &&
-          Reflect.get(raw, "refusalGround") === "owner_confirmation" &&
-          settledGroundOf(pending, raw, confirmedStep) === undefined &&
           typeof rationale === "string"
         ) {
-          const step = yield* stepIdentity(pending, readSource);
-          if (step !== undefined) confirmations.hold(reviewId, step, rationale);
+          if (
+            previousHold === undefined &&
+            ground === "write_proof_confirmation" &&
+            pending.writeAuthority === true &&
+            pending.mintContext?.currentExecution?.purpose === "act" &&
+            pending.mintContext.currentExecution.target === "liveBrowser"
+          ) {
+            const step = yield* stepIdentity(pending, readSource, true);
+            confirmations.holdWriteProof(reviewId, step, rationale);
+          } else if (
+            ground === "owner_confirmation" &&
+            confirmedStep === undefined &&
+            settledGroundOf(pending, raw, confirmedStep) === undefined
+          ) {
+            const step = reviewedStep ?? (yield* stepIdentity(pending, readSource));
+            if (step !== undefined) confirmations.hold(reviewId, step, rationale);
+          }
         }
+        if (
+          confirmedWriteProof !== undefined &&
+          decision.outcome === "allow" &&
+          Reflect.get(decision, "action") === "write"
+        )
+          confirmations.approveWriteProof(pending);
         if (
           decision.outcome === "allow_business" &&
           pending.questionCandidate !== undefined &&
@@ -1937,6 +1992,7 @@ export const makeGuardian = (
               ? { ...decision, timing: endTiming() }
               : { mode: "publication", ...decision, timing: endTiming() },
         );
+        session?.setWriteProofHold(confirmations.writeProofHold());
         yield* completeSession(session);
         // Only a completed round is what the next one is reviewed against. Saving it is best
         // effort: an unsaved round leaves a takeover to review the next round as a first one.
@@ -1946,7 +2002,7 @@ export const makeGuardian = (
             : publicationRound(roundFiles, roundContext, decision, readWhole(), priorRound);
         if (round !== undefined)
           yield* bestEffort(keepPublicationRound(round), "guardian.publication_round");
-        return { reviewId, decision };
+        return { reviewId: previousHold?.reviewId ?? reviewId, decision };
       }).pipe(
         Effect.onExit((exit) =>
           exit._tag === "Failure"
@@ -1975,7 +2031,31 @@ export const makeGuardian = (
         const scope = pending.publication;
         if (scope === undefined)
           return withOutageRetry("execution", (run) =>
-            review(run, pending, readSource, decodeExecution(pending)),
+            Effect.gen(function* () {
+              confirmations.settleWriteProof(pending);
+              const hold = confirmations.writeProofHold();
+              const purpose = pending.mintContext?.currentExecution?.purpose;
+              if (
+                hold !== undefined &&
+                (pending.writeAuthority === true ||
+                  purpose === "act" ||
+                  purpose === "residual" ||
+                  siteRequiredStep(pending))
+              ) {
+                const step =
+                  hold.step === undefined
+                    ? undefined
+                    : yield* stepIdentity(pending, readSource, true);
+                const confirmed = confirmations.confirmedWriteProof(pending, step);
+                if (confirmed === undefined && step !== undefined && step === hold.step)
+                  return heldWriteProof(hold);
+                return yield* review(run, pending, readSource, decodeExecution(pending), undefined, {
+                  hold,
+                  ...(confirmed === undefined ? {} : { confirmed }),
+                });
+              }
+              return yield* review(run, pending, readSource, decodeExecution(pending));
+            }),
           );
         // Only answers to a finding of the prior round reach the review, and each needs a ruling.
         const answered = answeredFindings(priorPublicationRound(), pending.findingResponses);
