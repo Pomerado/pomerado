@@ -7,9 +7,24 @@ import { consentBanners } from "./consent-banners.js";
  * close or decline control (`close`). Wherever one shows, before an action, before a plain check
  * such as a locator's count() outside a wait, or while a wait is held back, the runtime closes it,
  * in whatever order the screens come, through its own control only.
- * Nothing else is clicked on its own: besides the screens a call declares, the runtime closes only
- * the banners of consent platforms it knows by their platforms' own ids and selectors
- * (`consentBanners`). Any other overlay stays, however it looks, until a call declares it.
+ * Little else is clicked on its own: besides the screens a call declares, the runtime closes the
+ * banners of consent platforms it knows by their platforms' own ids and selectors
+ * (`consentBanners`), and gives one try to a dialog the look before an action keeps meeting (below).
+ * Any other overlay stays, however it looks, until a call declares it.
+ * A dialog, alert dialog, modal or `<dialog>` that keeps a step from ending, such as a site's tip
+ * with only a "Got it" over what a wait waits for, gets one try: Playwright's look before each
+ * action and each retry of a wait has met the same element, at most 1.5 s apart, for at least 10 s,
+ * its text unchanged and nothing in it busy (aria-busy, a progress bar, a status or live region, a
+ * spinner or loader), while that look closes nothing and no screen of the set is in it or holds it.
+ * A tool that presses its own tip within 10 s of meeting it so keeps that press; one that waits on
+ * something else longer while its tip stands finds the tip closed, and a step whose own timeout is
+ * shorter than 10 s ends before the try. Its control is then clicked, once, when every visible
+ * control in it is a close glyph or a whole name that only acknowledges or closes (got it, ok,
+ * understood, close, dismiss, skip and the like), nothing the step reads or acts on is in it, and
+ * the control would submit no form. A dialog that holds a form field or a widget to choose with (a radio, a checkbox,
+ * an option, a tab and the like), a link away, a text that reads as a consent, privacy or terms
+ * notice, or any other control is left, and its record says it is an overlay the runtime can't
+ * close. Either way it gets no other try on that page, and a call tries at most two such dialogs.
  *
  * What the runtime checks before it clicks, which is all it guarantees:
  * - the recognizer matches exactly one visible element, and the control is inside it;
@@ -63,6 +78,14 @@ export const optionalScreenRegExps = {
     /^\s*(?:continue without|continuar sin|seguir sin|continuer sans|weiter ohne|fortfahren ohne|continua senza|continuar sem|doorgaan zonder|ga verder zonder)(?![\p{L}\p{N}])(?:\s+[\p{L}\p{N}'’-]+)?/iu,
   // A word anywhere in a name that does more than close or decline.
   acts: /(?<![\p{L}\p{N}])(?:accept|agree|allow|buy|purchase|pay|place|order|checkout|check out|submit|save|confirm|subscribe|sign up|add|remove|delete|cancel|book|reserve|discard|log ?out|sign out|leave|unsubscribe|opt out|empty|clear|reset|deactivate|akzeptieren|zustimmen|erlauben|kaufen|bezahlen|zahlen|bestellen|bestätigen|absenden|speichern|abonnieren|hinzufügen|entfernen|löschen|abbrechen|stornieren|kündigen|buchen|abmelden|verlassen|aceptar|permitir|comprar|pagar|pedir|confirmar|enviar|guardar|suscribirse|añadir|agregar|eliminar|borrar|cancelar|reservar|salir|accepter|autoriser|acheter|payer|commander|confirmer|envoyer|enregistrer|abonner|ajouter|supprimer|annuler|réserver|quitter|accetta|accetto|consenti|acquista|compra|paga|ordina|conferma|invia|salva|iscriviti|aggiungi|rimuovi|elimina|annulla|prenota|esci|aceitar|salvar|assinar|adicionar|remover|excluir|sair|accepteren|toestaan|kopen|betalen|bevestigen|verzenden|opslaan|abonneren|toevoegen|verwijderen|annuleren|boeken|reserveren|afmelden|verlaten)(?![\p{L}\p{N}])/iu,
+  // A whole name that only acknowledges or closes a notice, such as "Got it", "OK, thanks" or "Close
+  // tip", which a dialog no screen names may be closed through once it keeps a step from ending.
+  acknowledges:
+    /^\s*(?:got it|ok|okay|understood|i understand|thanks|thank you|entendido|entendi|compris|j'ai compris|verstanden|capito|ho capito|begrepen|(?:close|dismiss|skip|hide|cerrar|omitir|fermer|passer|schlie(?:ß|ss)en|überspringen|chiudi|salta|fechar|pular|sluiten|overslaan)(?:\s+(?:this|the))?(?:\s+(?:dialog|modal|pop-?up|window|tip|tour|banner|message|notification|notice|overlay))?)(?:[\s,.!:;–—-]+(?:got it|ok|okay|understood|thanks|thank you))*[\s.!]*$/iu,
+  // Words in an overlay's text that make it a consent, privacy or terms notice, which no
+  // acknowledgement closes.
+  consent:
+    /(?<![\p{L}\p{N}])(?:cookies?|consent|gdpr|privacy|tracking|terms|conditions|agree|agreement|partners|personal data|data protection|personali[sz]e|personali[sz]ed|advertising|datenschutz|einwilligung|nutzungsbedingungen|agb|privacidad|consentimiento|términos|condiciones|confidentialité|consentement|conditions générales|riservatezza|consenso|termini|privacidade|consentimento|termos|toestemming|voorwaarden)(?![\p{L}\p{N}])/iu,
   // A name of a consent platform's control that accepts.
   accepts:
     /(?<![\p{L}\p{N}])(?:accept|agree|allow|ok|okay|got it|save|akzeptieren|zustimmen|erlauben|einverstanden|aceptar|permitir|de acuerdo|accepter|autoriser|d'accord|accetta|accetto|consenti|aceitar|concordo|accepteren|toestaan|akkoord)(?![\p{L}\p{N}])/iu,
@@ -105,6 +128,8 @@ const optionalScreenSet = {
   entries: [],
   budget: 20,
   used: 0,
+  // Dialogs no screen names that the call tried to close (optionalScreenStuck).
+  unnamed: 0,
   closing: false,
   focus: [],
   handlers: new Map(),
@@ -130,7 +155,9 @@ const optionalScreenPatterns = {
   acts: ${regExpSource(optionalScreenRegExps.acts)},
   accepts: ${regExpSource(optionalScreenRegExps.accepts)},
   decides: ${regExpSource(optionalScreenRegExps.decides)},
+  acknowledges: ${regExpSource(optionalScreenRegExps.acknowledges)},
 };
+const optionalScreenConsent = { source: ${JSON.stringify(optionalScreenRegExps.consent.source)}, flags: ${JSON.stringify(optionalScreenRegExps.consent.flags)} };
 const optionalScreenDecides = { source: ${JSON.stringify(optionalScreenRegExps.decides.source)}, flags: ${JSON.stringify(optionalScreenRegExps.decides.flags)} };
 const optionalScreenLive = (set = optionalScreenSet) => !set.expired && Date.now() <= set.ends;
 const optionalScreenIsLocator = (value) =>
@@ -420,6 +447,11 @@ const optionalScreenWhy = {
   not_a_decline: (role) => "its close control's (" + role + ") name does not read as closing or declining",
   acts: (role) => "its close control's (" + role + ") name does more than close or decline",
   accepts: (role) => "its reject control's (" + role + ") name reads as accepting",
+  form: () => "it holds a form field",
+  consent: () => "it reads as a consent, privacy or terms notice",
+  choice: () => "it offers more than an acknowledgement or a close",
+  covered: () => "its acknowledgement does not show uncovered",
+  tries: () => "the call already tried two such overlays",
 };
 // Closes entry's screen when it shows on page p, through its own close control, unless a check above
 // refuses it. A screen that shows again once its limit or the call's budget is spent throws
@@ -590,10 +622,91 @@ const optionalScreensHeld = async (click) => {
     optionalScreenSet.closing = before;
   }
 };
+// The handler's look at the dialog it met (matched), kept in the page for its document: since when
+// the same dialog has stood through looks at most gap ms apart, its text unchanged and nothing in it
+// busy, how many looks met it, and the dialogs already tried. Once it has stood for looks looks and
+// stand ms and was not tried, it answers "try", or why one acknowledgement can't close it: it holds
+// a form field or a widget to choose with, a link away, or a text that reads as a consent, privacy
+// or terms notice. Any other look answers null. Given no looks, it answers whether matched is the
+// dialog the last look met.
+const optionalScreenStuckInPage = (matched, { looks, stand, gap, consent }) => {
+  const key = Symbol.for("pomerado.optionalScreens.stuck");
+  const state = (globalThis[key] ??= { last: null, tried: new WeakSet() });
+  if (looks === undefined) return state.last === matched;
+  const now = Date.now();
+  const text = matched.innerText ?? "";
+  const busy = matched.matches('[aria-busy="true"]') || matched.querySelector(
+    '[aria-busy="true"], [role="progressbar"], [role="status"], [aria-live="polite"], [aria-live="assertive"], [class*="spinner" i], [class*="loader" i], [class*="loading" i]') !== null;
+  if (state.last !== matched || state.text !== text || busy || now - state.at > gap)
+    Object.assign(state, { last: matched, text, since: now, looks: 0 });
+  state.at = now;
+  state.looks += 1;
+  if (busy || state.looks < looks || now - state.since < stand || state.tried.has(matched)) return null;
+  if (!["dialog", "alertdialog"].includes(matched.getAttribute("role")) && matched.getAttribute("aria-modal") !== "true" &&
+    matched.localName !== "dialog") return null;
+  state.tried.add(matched);
+  const shown = (element) => element.getClientRects().length > 0;
+  const fields = 'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]), ' +
+    'select, textarea, [contenteditable]:not([contenteditable="false"]), [role="radio"], [role="checkbox"], [role="option"], [role="switch"], ' +
+    '[role="combobox"], [role="listbox"], [role="textbox"], [role="searchbox"], [role="spinbutton"], [role="slider"], [role="tab"], [role^="menuitem"]';
+  if ([...matched.querySelectorAll(fields)].some(shown)) return "form";
+  if ([...matched.querySelectorAll("a[href]")].some((link) => shown(link) && !/^\s*(?:#|javascript:)/i.test(link.getAttribute("href")))) return "choice";
+  if (new RegExp(consent.source, consent.flags).test(text)) return "consent";
+  return "try";
+};
+// A dialog the handler before an action keeps meeting on page p while closing nothing (any, its
+// first visible match), and that no screen of the set is in or holds: its one try, as the comment
+// at the top of this file says, with one record either way. A look that tries nothing costs one
+// read of the page.
+const optionalScreenStuck = async (p, any) => {
+  const verdict = await any.evaluate(optionalScreenStuckInPage, { looks: 3, stand: 10000, gap: 1500, consent: optionalScreenConsent }, { timeout: 1000 })
+    .catch(() => null);
+  if (verdict === null) return;
+  const unnamed = { name: "unnamed overlay", noted: new Set() };
+  const cannot = (reason, role) =>
+    optionalScreenNote(unnamed, "refused", "before an action", reason, "an overlay the runtime can't close: " + optionalScreenWhy[reason](role));
+  const overlay = await any.elementHandle({ timeout: 1000 }).catch(() => null);
+  if (overlay === null) return;
+  const handles = [overlay];
+  try {
+    // The dialog checked is the one tried: the page may have swapped its first match meanwhile.
+    if (!(await overlay.evaluate(optionalScreenStuckInPage, {}).catch(() => false))) return;
+    // A screen of the set, a consent platform's banner among them, keeps what its own checks decided,
+    // and so does a dialog that holds what the step reads or acts on.
+    const near = (elements, dialog) => elements.some((element) => element.contains(dialog) || dialog.contains(element));
+    const kept = [...optionalScreenSet.entries.map((entry) => optionalScreenOn(entry.screen, p)), ...optionalScreenSet.focus]
+      .filter((each) => each !== undefined && each.page() === p);
+    const holds = await Promise.all(kept.map((each) => each.filter({ visible: true }).evaluateAll(near, overlay).catch(() => true)));
+    if (holds.some(Boolean)) return;
+    if (verdict !== "try") return cannot(verdict);
+    const controls = [];
+    for (const each of await overlay.$$('button, a[href], input[type="submit"], input[type="button"], [role="button"], [role="link"]')) {
+      handles.push(each);
+      if (await each.isVisible().catch(() => false)) controls.push(each);
+    }
+    const reads = controls.length === 0 ? [] : await overlay.evaluate(optionalScreenInPage, { controls, decides: optionalScreenDecides });
+    const lone = (name) => optionalScreenPatterns.glyph.test(name) || optionalScreenPatterns.acknowledges.test(name);
+    if (reads.length === 0 || !reads.every((each) => each.names.length > 0 && each.names.every(lone))) return cannot("choice");
+    const index = reads.findIndex((each) => each.inside && each.reached && !each.submits);
+    const submitting = reads.find((each) => each.submits);
+    if (index < 0) return cannot(submitting === undefined ? "covered" : "submits", submitting?.role);
+    if (optionalScreenSet.unnamed >= 2) return cannot("tries");
+    optionalScreenSet.unnamed += 1;
+    await controls[index].click({ timeout: waitLimits.action }).catch(() => undefined);
+    const gone = await overlay.waitForElementState("hidden", { timeout: 1000 }).then(() => true, () => false);
+    const name = reads[index].names[0];
+    const said = optionalScreenPatterns.glyph.test(name) ? "×" : name.trim().toLowerCase();
+    optionalScreenNote(unnamed, gone ? "closed" : "tried", "before an action", undefined,
+      "through its acknowledgement or close control (" + reads[index].role + ' "' + said + '")');
+  } finally {
+    await Promise.all(handles.map((each) => each.dispose().catch(() => undefined)));
+  }
+};
 // Before each action on page p, such as a click, a fill or a press, Playwright looks once for any
 // declared screen there and runs the handler when one shows, which closes it as a wait would. The
 // last waitForReady's control is what the action acts on. A later optionalScreens of the same call
-// installs the handler again with the grown set.
+// installs the handler again with the grown set. A dialog it keeps meeting while closing nothing gets
+// one try (optionalScreenStuck).
 const optionalScreenWatch = async (p) => {
   if (typeof p.addLocatorHandler !== "function") return;
   const before = optionalScreenSet.handlers.get(p);
@@ -603,8 +716,10 @@ const optionalScreenWatch = async (p) => {
   const any = optionalScreenTrigger(p).filter({ visible: true }).first();
   await p.addLocatorHandler(any, async () => {
     // A best effort: the action goes on whatever happens here, such as the page closing midway.
-    await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before an action", false)
+    const closed = await optionalScreensClear(p, optionalScreenSet.focus, Date.now() + waitLimits.action, "before an action", false)
       .catch(() => undefined);
+    if (closed === 0 && !optionalScreenSet.closing && optionalScreenLive())
+      await optionalScreensHeld(() => optionalScreenStuck(p, any)).catch(() => undefined);
   }, { noWaitAfter: true });
   optionalScreenSet.handlers.set(p, any);
 };

@@ -8,7 +8,9 @@ import { optionalScreenRegExps } from "../browser/optional-screens.js";
 // saw, and only appends, each entry keyed by a hash of its own content, so two writers never collide
 // and no entry is ever changed; an entry is removed only to keep a library within its cap
 // (`appendScreenRecognizers`). A run closes, or fails on, only the screens its library recognizes;
-// a screen it doesn't recognize is never clicked (`screensCode`, `unknown_screen`).
+// a screen it doesn't recognize is never clicked by that check (`screensCode`, `unknown_screen`),
+// short of the one try `optionalScreens` gives a dialog with only an acknowledgement that keeps a
+// step from ending.
 //
 // A recognizer is the site's, never a person's: whoever records one stores only what every visit
 // shows, never a name, an address, an account or order number, an email or any other personal or

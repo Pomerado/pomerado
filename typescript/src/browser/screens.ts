@@ -20,9 +20,11 @@ import { consentBanners } from "./consent-banners.js";
  *   its flow, shown and before it, that the page made inert or unclickable. Never one that is loading (aria-busy on it or what holds it), nor an
  *   app shell fixed over the whole page with only its own content under it, nor a screen over a
  *   page with nothing under it, such as a full-page interstitial on an empty page. `unknown` false
- *   skips that. An unknown screen is never clicked: its failure holds a value-free fingerprint (its
- *   role, whether modal, how much of the page it covers and how many controls it shows), which a
- *   host gives a repair to add a recognizer.
+ *   skips that. This check never clicks an unknown screen: its failure holds a value-free
+ *   fingerprint (its role, whether modal, how much of the page it covers and how many controls it
+ *   shows), which a host gives a repair to add a recognizer. The set's look before an action may
+ *   still give a dialog that keeps a step from ending its one try through a lone acknowledgement,
+ *   as `optionalScreens` does.
  *
  * Every automatic action and failure has a record in `waitReport()` (`wait: "optionalScreens"`):
  * `closed`, `tried`, `kept` and `refused` as `optionalScreens` writes them, and `failed` or
