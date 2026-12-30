@@ -312,9 +312,9 @@ whose answers come back to you while this attempt continues, when:
    the first `act` step when you can. A review that offers refusal as an alternative fix is not
    the owner's choice. A field, input or output the request itself names is never such a
    capability: support it, or end with `report_blocked` saying why the site cannot; never offer
-   to leave it out, except one output the site does not offer, or one input the request marks
-   optional, the input the write session ran leaves unset, and the site has no field for, after
-   a verified write, where the writes skill's ask whether to publish without it comes first.
+   to leave it out except as the writes skill's "Compose and publish" rule allows. That rule
+   asks before an irreversible step when the site already shows that required proof is
+   unavailable, and separates the verified result from the decision to publish.
 
 When the owner decides only whether to go on as asked or stop, prefer a `confirm` question whose
 no stops the build over a stop option in a `choice` question, so you can end it as
@@ -699,10 +699,10 @@ never with final text, which the host treats as unfinished work:
   compare the headings, the values around it and the task. When they settle that it is the
   requested field, use it; when they do not, ask the user one focused question with
   `request_input`. Report absence only when the evidence shows the site lacks it, and never
-  invent a value or substitute a different field. After a verified write, when the site does
-  not offer one output the request asks for, or has no field for one input the request marks
-  optional and the input the write session ran leaves unset, the writes skill's ask whether to
-  publish without it comes first. When the site offers a clear alternative for the same goal,
+  invent a value or substitute a different field. For a write with missing proof, or a verified
+  write whose site has no field for an unset optional input, follow the writes skill's
+  "Compose and publish" rule before reporting this. When the site offers a clear alternative for
+  the same goal,
   such as ordering for later instead of now or delivery instead of pickup, ask the user with
   `request_input` whether to use it before you report this or teach the tool to refuse it. An
   app-download or location prompt in the way is no such evidence (core skill, "Cookie banners").

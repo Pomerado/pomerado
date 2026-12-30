@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Effect, Option } from "effect";
+import { Effect, Option, Schema } from "effect";
 import type { PendingExecution, ReviewTurn } from "./review.js";
 import type { ConfirmedStepQuestion } from "./question.js";
 import { completeSource } from "./source.js";
@@ -19,7 +19,22 @@ export interface OwnerConfirmedStep {
 export interface HeldStepQuestion extends ConfirmedStepQuestion {
   /** The holding review's rationale: why it asked for the owner's confirmation. */
   readonly rationale: string;
+  readonly writeProof?: true;
 }
+
+export const WriteProofHold = Schema.Struct({
+  reviewId: Schema.String,
+  rationale: Schema.String,
+  step: Schema.optionalWith(Schema.String, { exact: true }),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      prompt: Schema.NullOr(Schema.String),
+    }),
+  ),
+  approvedAfter: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
+});
+type WriteProofHold = typeof WriteProofHold.Type;
 
 /**
  * What one step is, for telling whether the owner confirmed it: its entrypoint, purpose and
@@ -30,6 +45,7 @@ export interface HeldStepQuestion extends ConfirmedStepQuestion {
 export const stepIdentity = (
   pending: PendingExecution,
   readSource: ReviewTurn["readSource"],
+  writeProof = false,
 ): Effect.Effect<string | undefined> => {
   const page = pending.mintContext?.currentPage;
   const paths = [
@@ -50,6 +66,16 @@ export const stepIdentity = (
                 input: pending.screenedInput,
                 page: page === undefined ? null : [page.origin, page.path],
                 files: paths.map((path, index) => [path, texts[index]]),
+                ...(writeProof
+                  ? {
+                      account: pending.accountScope,
+                      allowedOrigins: pending.allowedOrigins,
+                      example: pending.mintContext?.currentExecution?.example,
+                      intent: pending.requestedIntent ?? pending.screenedIntent,
+                      taskRevision: pending.taskUpdates?.at(-1)?.revision,
+                      writePath: pending.writePath,
+                    }
+                  : {}),
               }),
               "utf8",
             )
@@ -69,9 +95,10 @@ export const stepIdentity = (
  * Only the owner's yes, through the host's own answers to an allowed question, binds: never text a
  * page, a step result or the agent wrote.
  */
-export const makeOwnerConfirmations = () => {
+export const makeOwnerConfirmations = (initialProofHold?: WriteProofHold) => {
   /** Each held step's identity and the holding review's rationale, by that review's id. */
   const held = new Map<string, { readonly step: string; readonly rationale: string }>();
+  let writeProof = initialProofHold;
   /**
    * Each allowed confirm question's prompt and the review whose step it confirms, by its id. An id
    * asked again for another review or prompt, or first asked after an answer under that id, is
@@ -85,16 +112,67 @@ export const makeOwnerConfirmations = () => {
     hold: (reviewId: string, step: string, rationale: string) => {
       held.set(reviewId, { step, rationale });
     },
+    holdWriteProof: (reviewId: string, step: string | undefined, rationale: string) => {
+      writeProof = { reviewId, rationale, ...(step === undefined ? {} : { step }), questions: [] };
+    },
+    writeProofHold: () => writeProof,
+    approveWriteProof: (pending: PendingExecution) => {
+      if (writeProof !== undefined)
+        writeProof = {
+          ...writeProof,
+          approvedAfter: (pending.mintContext?.writes ?? []).map(({ executionId }) => executionId),
+        };
+    },
+    settleWriteProof: (pending: PendingExecution) => {
+      const earlier = writeProof?.approvedAfter;
+      const context = pending.mintContext;
+      if (earlier === undefined || context === undefined) return;
+      if (
+        context.writes?.some(
+          ({ executionId, purpose, outcome, sent }) =>
+            purpose === "act" &&
+            !earlier.includes(executionId) &&
+            (outcome === "done" ||
+              (sent?.length ?? 0) > 0 ||
+              (outcome !== "not_done" &&
+                context.executions.some(
+                  (execution) =>
+                    execution.executionId === executionId && execution.effect === "verified",
+                ))),
+        )
+      )
+        writeProof = undefined;
+    },
+    confirmedWriteProof: (
+      pending: PendingExecution,
+      step: string | undefined,
+    ): OwnerConfirmedStep | undefined => {
+      if (writeProof === undefined || step === undefined || step !== writeProof.step)
+        return undefined;
+      for (const { id, question, answer } of pending.answeredQuestions ?? []) {
+        if (
+          id !== undefined &&
+          writeProof.questions.some((asked) => asked.id === id && asked.prompt === question) &&
+          typeof answer === "object" &&
+          !Array.isArray(answer) &&
+          "confirmed" in answer &&
+          answer.confirmed === true
+        )
+          return { questionId: id, reviewId: writeProof.reviewId };
+      }
+      return undefined;
+    },
     /** The marked confirm questions of a proposed request that name a step a review held. */
     heldStepQuestions: (
       candidate: NonNullable<PendingExecution["questionCandidate"]>,
     ): readonly HeldStepQuestion[] =>
       (candidate.confirms ?? []).flatMap(({ questionId, reviewId }) => {
-        const step = held.get(reviewId);
         const question = candidate.questions.find((asked) => asked.id === questionId);
-        return step === undefined || question?.type !== "confirm"
-          ? []
-          : [{ questionId, reviewId, rationale: step.rationale }];
+        if (question?.type !== "confirm") return [];
+        if (writeProof?.reviewId === reviewId)
+          return [{ questionId, reviewId, rationale: writeProof.rationale, writeProof: true }];
+        const step = held.get(reviewId);
+        return step === undefined ? [] : [{ questionId, reviewId, rationale: step.rationale }];
       }),
     /**
      * Records the confirm questions a question review allowed, each bound to one review for good.
@@ -108,6 +186,22 @@ export const makeOwnerConfirmations = () => {
       for (const { questionId, reviewId } of bound) {
         const question = candidate.questions.find((asked) => asked.id === questionId);
         if (question === undefined) continue;
+        if (writeProof?.reviewId === reviewId) {
+          const earlier = writeProof.questions.find(({ id }) => id === questionId);
+          const spent =
+            questions.has(questionId) ||
+            (earlier === undefined
+              ? answered.some(({ id }) => id === questionId)
+              : earlier.prompt !== question.prompt);
+          writeProof = {
+            ...writeProof,
+            questions: [
+              ...writeProof.questions.filter(({ id }) => id !== questionId),
+              { id: questionId, prompt: spent ? null : question.prompt },
+            ],
+          };
+          continue;
+        }
         const earlier = questions.get(questionId);
         if (earlier === undefined)
           questions.set(

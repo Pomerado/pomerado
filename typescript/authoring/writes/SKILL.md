@@ -871,13 +871,23 @@ Filling a form or an offline example
 is not the write. An unreadable step output never justifies a run either: the write
 publishes with its output recorded as unavailable.
 
-In a write build, after a verified write, if the site does not offer one output the request
-asks for, or has no field for one input the request marks optional and the input the write
-session ran leaves unset, and lacks nothing else the request names, prefer asking the caller
-once with `request_input` whether to publish the tool with that output null and a reason field,
-or without that input and with the tool's description saying the site has no field for it,
-rather than ending blocked; never invent the value, and prefer finishing the write's read-back
-before you ask, so Guardian sees the verified write when it reviews the question.
+In a write build, when the site already shows that a required part of the result cannot be
+verified, stop before the irreversible step. Ask once with a `confirm` question: name the
+action that would really happen, what the site can prove, and what would be reported as
+unverified. If Guardian held the step for consent, bind the question to that review with
+`confirmsReview`. Only the caller's explicit yes to this exact tradeoff permits the step; no,
+silence, an unrelated earlier approval, or consent to publish never does. No question is needed
+if the caller already explicitly accepted the same limitation. Do not assume proof is
+unavailable merely because it is normally shown only after submitting.
+
+After the write, complete any safe read-back and record what the site verified, with null and a
+reason for the part it did not prove, even if the gap only becomes apparent then. Never repeat
+the write to fill the gap. The verified result stands even if the tool never publishes.
+If the build meets its other requirements, ask once with `request_input` whether to publish
+with the narrower output, unless the caller already accepted that output for the tool. The same
+post-write publication question is allowed for an optional input the write left unset and the
+site has no field for; name that limit in the tool's description. An unanswered or declined
+publication question is not permission to publish.
 
 After a `not_published`, live `act` steps are open again while the write session is still
 open (a commit that recorded its confirmation stays done), on the same browser, still signed

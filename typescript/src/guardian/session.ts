@@ -8,6 +8,7 @@ import type {
 import { protocol, Usage } from "@openai/agents";
 import { compaction, StaticCompactionPolicy } from "@openai/agents/sandbox";
 import { Effect, Schema } from "effect";
+import { WriteProofHold } from "./owner-confirmation.js";
 import { decodePublicationRound, PublicationRound } from "./publication-delta.js";
 import {
   configurationUpdate,
@@ -39,6 +40,7 @@ export const GuardianSessionSnapshot = Schema.Struct({
    * a finding category a later release added, is dropped rather than failing the restore.
    */
   publicationRound: Schema.optional(Schema.Unknown),
+  writeProofHold: Schema.optionalWith(WriteProofHold, { exact: true }),
   /**
    * The conversation's latest response, which the next request compares its prompt cache with,
    * also after a takeover.
@@ -693,6 +695,10 @@ export const makeGuardianSession = (options: GuardianSessionOptions) => {
         current = { ...current, publicationRound: Schema.encodeSync(PublicationRound)(round) };
         return options.save?.(current) ?? Effect.void;
       }),
+    setWriteProofHold: (hold: GuardianSessionSnapshot["writeProofHold"]) => {
+      const { writeProofHold: _previous, ...rest } = current;
+      current = hold === undefined ? rest : { ...rest, writeProofHold: hold };
+    },
     /** Changes whenever a compaction replaces the context, including in the middle of a review. */
     compactions: () => compactions,
     exclusive: <A, E, R>(work: Effect.Effect<A, E, R>) => permit.withPermits(1)(work),
