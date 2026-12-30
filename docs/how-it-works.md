@@ -342,9 +342,10 @@ const response = await kernel.browsers.playwright.execute(sessionId, {
 Import `matchEquivalentOptions` from `pomerado/runtime` for a filter that lists one value under
 several labels. It returns all complete matches, as written and in the site's order. For example,
 `River Stone`, `River-Stone` and `RiverStone` all match `River Stone`, without treating a shorter
-or longer name as equivalent. It folds punctuation as `foldChoiceText` does: dashes next to
-digits stay significant so `Zone 10°C` does not match `Zone-10°C`. Decimal points, spaces between
-digits, and symbols such as `+` also stay significant. If the site treats differently dashed
+or longer name as equivalent. Like `foldChoiceText`, it keeps dashes next to digits, so
+`Zone 10°C` does not match `Zone-10°C`. The minus sign also stays
+significant in decimals without a leading zero, such as `-.5`. Decimal points, spaces between
+digits, and symbols such as `+` stay significant too. If the site treats differently dashed
 codes such as `R-100` and `R100` as equivalent, include both spellings in an alias group.
 
 Pass `aliases: [["River Stone", "River"]]` only if the site shows those full spellings mean the

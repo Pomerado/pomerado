@@ -19,6 +19,24 @@ export const normalizeText = (text: string, options: { readonly lines?: boolean 
     .filter((line) => line !== "")
     .join(options.lines === true ? "\n" : " ");
 
+const foldChoice = (text: unknown, keepLeadingDecimalSigns = false): string => {
+  const folded = String(text ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/gu, "")
+    .normalize("NFC")
+    .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
+    .replace(
+      keepLeadingDecimalSigns === true
+        ? /(?<!\p{N})(?:[.,](?!\p{N})|[-\u2010-\u2014](?![.,]?\p{N}))/gu
+        : /(?<!\p{N})[.,\-\u2010-\u2014](?!\p{N})/gu,
+      " ",
+    )
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+  return folded === "" ? String(text ?? "").trim() : folded;
+};
+
 /**
  * A choice's name folded for matching: case, accents and runs of spaces ignored, apostrophes
  * dropped and the punctuation `.`, `,`, hyphens and dashes read as a space, except next to a
@@ -28,18 +46,7 @@ export const normalizeText = (text: string, options: { readonly lines?: boolean 
  * It is pure and self-contained: the page code of `formControlsCode` and `pickerCode` embeds this
  * same function, so every option match folds names alike.
  */
-export const foldChoiceText = (text: unknown): string => {
-  const folded = String(text ?? "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/gu, "")
-    .normalize("NFC")
-    .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
-    .replace(/(?<!\p{N})[.,\-\u2010\u2011\u2012\u2013\u2014](?!\p{N})/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .toLowerCase();
-  return folded === "" ? String(text ?? "").trim() : folded;
-};
+export const foldChoiceText: (text: unknown) => string = foldChoice;
 
 /**
  * A text that is a number followed only by its unit, written one way: the number as written, a
@@ -64,7 +71,8 @@ export const unitAmount = (text: unknown): string | undefined => {
   return number === undefined || known === undefined ? undefined : `${number} ${known}`;
 };
 
-const foldOptionText = (text: string) => foldChoiceText(text.replace(/″|′′|''|’’/gu, '"'));
+const foldOptionText = (text: string, keepLeadingDecimalSigns = false) =>
+  foldChoice(text.replace(/″|′′|''|’’/gu, '"'), keepLeadingDecimalSigns);
 const unspaceOptionText = (folded: string) => folded.replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
 
 type OptionMatchOptions = {
@@ -84,17 +92,18 @@ export const matchEquivalentOptions = (
   labels: readonly string[],
   options: OptionMatchOptions = {},
 ): readonly string[] => {
-  const keyOf = (text: string) => unspaceOptionText(foldOptionText(text));
+  const fold = (text: string) => foldOptionText(text, true);
+  const keyOf = (text: string) => unspaceOptionText(fold(text));
   const wanted = keyOf(value);
   if (wanted === "") return [];
-  const descriptors = new Set(options.descriptorWords?.map(foldOptionText));
-  const required = foldOptionText(value).split(" ").filter((word) => descriptors.has(word));
+  const descriptors = new Set(options.descriptorWords?.map(fold));
+  const required = fold(value).split(" ").filter((word) => descriptors.has(word));
   const keys = new Set([wanted]);
   for (const group of options.aliases ?? []) {
     if (!group.some((name) => keyOf(name) === wanted)) continue;
     for (const name of group) {
       let kept = 0;
-      for (const word of foldOptionText(name).split(" ")) {
+      for (const word of fold(name).split(" ")) {
         if (word === required[kept]) kept++;
       }
       const key = keyOf(name);
@@ -116,7 +125,7 @@ export const matchEquivalentOptions = (
     return offsets.has(key.length);
   };
   return labels.filter((label) => {
-    const folded = foldOptionText(label);
+    const folded = fold(label);
     if (keys.has(unspaceOptionText(folded))) return true;
     if (descriptors.size === 0) return false;
     const words = folded.split(" ");

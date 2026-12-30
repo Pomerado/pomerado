@@ -20,6 +20,9 @@ it("keeps all complete filter labels without guessing an alias or dropping a req
 it.each([
   ["Zone 10°C", "Zone10°C", ["Zone-10°C", "Zone -10°C", "Zone−10°C", "Zone+10°C"]],
   ["Depth 2.5 m", "Depth2.5m", ["Depth-2.5m", "Depth -2.5 m", "Depth-25m"]],
+  ["Depth .5 m", "Depth.5m", ["Depth-.5m", "Depth -.5 m", "Depth–.5m", "Depth−.5m", "Depth+.5m"]],
+  ["Depth-.5 m", "Depth -.5m", ["Depth.5m", "Depth+.5m"]],
+  ["Depth ,5 m", "Depth,5m", ["Depth-,5m", "Depth -,5 m", "Depth+,5m"]],
 ])("keeps the sign in alternatives to %s", (value, matching, distinct) => {
   const labels = [matching, ...distinct];
   expect(matchEquivalentOptions(value, labels)).toEqual([matching]);
