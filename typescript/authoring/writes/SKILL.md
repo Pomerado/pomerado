@@ -403,6 +403,12 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   order in the session and the composed script, as the core skill's `references/native-dialog.ts` does: one call
   clicks and holds the popup, `decideDialog` decides, `enteringCommit` comes only on a yes, and the
   next call accepts. A no then ends the run before the commit step, with nothing sent.
+- A button that only opens a confirmation box drawn on the page, such as a yes/no modal, and sends
+  no change is not the final submit: the box's own confirm control is. Leave that button unmarked,
+  read the box, and call `enteringCommit` right before the call that clicks its confirm control, in
+  the session and the composed script. Tell which kind the button is before clicking it, from its
+  handler or the page's script, or from an earlier click that opened the box with no state-changing
+  request. When neither shows it, treat the button as the submit and mark it.
 - Place a commit mark only on the step that sends the change to the site, such as a
   submit, save or confirm control, or a control whose handler sends the caller's change to
   the site. Opening a form and typing into its fields change only the page's own state, so

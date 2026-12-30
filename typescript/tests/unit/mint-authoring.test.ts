@@ -1394,6 +1394,24 @@ it("has a write mark only the steps that send and wait for every answer the site
 });
 
 /*
+ * A build marked the button that opened a yes/no box on the page as its commit, so the click that
+ * accepted the box, the only one that sent anything, was refused as a repeat.
+ */
+it("has a write mark the click that accepts an in-page confirmation, not the one that opens it", async () => {
+  const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(writes).toContain(
+    "sends no change is not the final submit: the box's own confirm control is. Leave that button unmarked, read the box, and call `enteringCommit` right before the call that clicks its confirm control",
+  );
+  // A button nothing shows to be harmless is still marked, so no write goes out unmarked.
+  expect(writes).toContain(
+    "When neither shows it, treat the button as the submit and mark it. - Place a commit mark only on the step that sends the change to the site",
+  );
+});
+
+/*
  * A write saved over several pages refused the site's own code for an option on a later page,
  * which showed only labels, after earlier pages had saved, so a value problem became an outcome
  * the caller could not know. The site's option values and labels could be read before the first
