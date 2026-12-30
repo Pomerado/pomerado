@@ -2093,12 +2093,13 @@ const waitForChange = async (fields, options = {}) => {
  * looks, and closed only through its reject control, never one that submits a form or
  * whose name accepts, acts or decides.
  * A dialog, alert dialog, modal or `<dialog>` no screen names gets one try once the look before an
- * action keeps meeting it while it closes nothing (the same element for at least 3 s, its text
+ * action keeps meeting it while it closes nothing (the same element for at least 10 s, its text
  * unchanged and nothing in it busy): its control is clicked once when every visible control in it is
  * a close glyph or a whole name that only acknowledges or closes (got it, ok, close, dismiss and the
  * like), it holds no form field, widget to choose with or link away, and its text reads as no
  * consent, privacy or terms notice. A call tries at most two; any other is left, with a `refused`
- * record as an overlay the runtime can't close.
+ * record as an overlay the runtime can't close. A tool that presses its own tip within 10 s keeps
+ * that press; one that waits longer on something else while its tip stands finds the tip closed.
  * `waitReport()` has a record (`wait: "optionalScreens"`, with `outcome`, `reason`, `screen` and
  * `where`) for each close, and for the first time a screen was kept, refused or ended the wait. It
  * returns `{ release, closed }`: `release()` removes the handlers and empties the set, and `closed()`

@@ -7,10 +7,11 @@ import { makeLocalKernel } from "../../src/testing/local-kernel.js";
 // it (`page` in scope) on local pages. Chromium must render them: what covers a control and what
 // shows are what the runtime reads. No pop-up opens on a clock: each opens when the flow reaches a
 // point, so every order and point is covered without waiting, and each test ends in under 3 s. Only
-// the survey that keeps opening again comes back a moment after each close.
-const call = async (page: Page, body: string, before = "") => {
+// the survey that keeps opening again comes back a moment after each close, and a dialog no screen
+// names must stand 10 s before its one try.
+const call = async (page: Page, body: string, before = "", seconds = 10) => {
   const answer = await makeLocalKernel(page).browsers.playwright.execute("session-1", {
-    timeout_sec: 10,
+    timeout_sec: seconds,
     code: `${before}\n${waitCode}\n${recordsCode}\n${body}`,
   });
   return answer.success ? { result: answer.result } : { error: String(answer.error) };
@@ -28,8 +29,8 @@ interface ScreenRecord {
   readonly where: string;
 }
 
-const result = async <T,>(page: Page, body: string, before = "") => {
-  const answer = await call(page, body, before);
+const result = async <T,>(page: Page, body: string, before = "", seconds = 10) => {
+  const answer = await call(page, body, before, seconds);
   if (answer.error !== undefined) throw new Error(answer.error);
   return answer.result as T;
 };
@@ -555,24 +556,24 @@ const declaredOther = `
     close: page.getByRole("button", { name: "Cancel", exact: true }) }]);`;
 const waitBehindTip = `
   ${declaredOther}
-  const audience = await page.locator("#audience").waitFor({ timeout: 4500 }).then(() => "shown", () => "timed out");
+  const audience = await page.locator("#audience").waitFor({ timeout: 11_500 }).then(() => "shown", () => "timed out");
   return { audience, clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`;
 
 test("a dialog that keeps a wait from ending is closed once through its lone acknowledgement", async ({ page }) => {
   await page.setContent(tip(`<button type="button" id="got-it">Got it</button>`));
-  expect(await result(page, waitBehindTip)).toEqual({
+  expect(await result(page, waitBehindTip, "", 20)).toEqual({
     audience: "shown",
     clicked: ["got-it"],
     records: [{ outcome: "closed", screen: "unnamed overlay", where: "before an action" }],
   });
 });
 
-test("a tip the tool acknowledges itself is left to the tool", async ({ page }) => {
+test("a tip the tool presses itself after waiting on something else is left to the tool", async ({ page }) => {
   await page.setContent(tip(`<button type="button" id="got-it">Got it</button>`));
   expect(await result(page, `
     ${declaredOther}
-    await page.locator("#next-missing").waitFor({ timeout: 700 }).catch(() => undefined);
-    await page.getByRole("alertdialog").waitFor();
+    await page.locator("#upload-done").waitFor({ timeout: 6000 }).catch(() => undefined);
+    await page.getByRole("alertdialog").waitFor({ timeout: 2000 });
     await page.getByRole("button", { name: "Got it" }).click({ timeout: 2000 });
     return { clicked: await page.evaluate(() => window.clicked), records: screenRecords() };`)).toEqual({ clicked: ["got-it"], records: [] });
 });
@@ -587,7 +588,7 @@ const neverPressed: readonly (readonly [string, string, string, string?])[] = [
 for (const [what, inside, reason, text] of neverPressed)
   test(`a dialog that keeps a wait from ending is never clicked when it offers ${what}`, async ({ page }) => {
     await page.setContent(tip(inside, text));
-    expect(await result(page, waitBehindTip)).toEqual({
+    expect(await result(page, waitBehindTip, "", 20)).toEqual({
       audience: "timed out",
       clicked: [],
       records: [{ outcome: "refused", reason, screen: "unnamed overlay", where: "before an action" }],
@@ -596,7 +597,7 @@ for (const [what, inside, reason, text] of neverPressed)
 
 test("a busy dialog is never clicked, however long it stands", async ({ page }) => {
   await page.setContent(tip(`<div role="progressbar"></div><button type="button" id="close">Close</button>`, "Processing your transfer"));
-  expect(await result(page, waitBehindTip)).toEqual({ audience: "timed out", clicked: [], records: [] });
+  expect(await result(page, waitBehindTip, "", 20)).toEqual({ audience: "timed out", clicked: [], records: [] });
 });
 
 test("a screen whose only control accepts, or submits a form, is left open", async ({ page }) => {

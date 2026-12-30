@@ -13,13 +13,15 @@ import { consentBanners } from "./consent-banners.js";
  * Any other overlay stays, however it looks, until a call declares it.
  * A dialog, alert dialog, modal or `<dialog>` that keeps a step from ending, such as a site's tip
  * with only a "Got it" over what a wait waits for, gets one try: Playwright's look before each
- * action and each retry of a wait has met the same element at least three times, at most 1.5 s
- * apart, for at least 3 s, its text unchanged and nothing in it busy (aria-busy, a progress bar, a
- * status or live region, a spinner or loader), while that look closes nothing and no screen of the
- * set is in it or holds it. Its control is then clicked, once, when every visible control in it is a
- * close glyph or a whole name that only acknowledges or closes (got it, ok, understood, close,
- * dismiss, skip and the like), nothing the step reads or acts on is in it, and the control would
- * submit no form. A dialog that holds a form field or a widget to choose with (a radio, a checkbox,
+ * action and each retry of a wait has met the same element, at most 1.5 s apart, for at least 10 s,
+ * its text unchanged and nothing in it busy (aria-busy, a progress bar, a status or live region, a
+ * spinner or loader), while that look closes nothing and no screen of the set is in it or holds it.
+ * A tool that presses its own tip within 10 s of meeting it so keeps that press; one that waits on
+ * something else longer while its tip stands finds the tip closed, and a step whose own timeout is
+ * shorter than 10 s ends before the try. Its control is then clicked, once, when every visible
+ * control in it is a close glyph or a whole name that only acknowledges or closes (got it, ok,
+ * understood, close, dismiss, skip and the like), nothing the step reads or acts on is in it, and
+ * the control would submit no form. A dialog that holds a form field or a widget to choose with (a radio, a checkbox,
  * an option, a tab and the like), a link away, a text that reads as a consent, privacy or terms
  * notice, or any other control is left, and its record says it is an overlay the runtime can't
  * close. Either way it gets no other try on that page, and a call tries at most two such dialogs.
@@ -657,7 +659,7 @@ const optionalScreenStuckInPage = (matched, { looks, stand, gap, consent }) => {
 // at the top of this file says, with one record either way. A look that tries nothing costs one
 // read of the page.
 const optionalScreenStuck = async (p, any) => {
-  const verdict = await any.evaluate(optionalScreenStuckInPage, { looks: 3, stand: 3000, gap: 1500, consent: optionalScreenConsent }, { timeout: 1000 })
+  const verdict = await any.evaluate(optionalScreenStuckInPage, { looks: 3, stand: 10000, gap: 1500, consent: optionalScreenConsent }, { timeout: 1000 })
     .catch(() => null);
   if (verdict === null) return;
   const unnamed = { name: "unnamed overlay", noted: new Set() };
