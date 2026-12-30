@@ -185,13 +185,89 @@ const proofReader = makeSourceInspector(
   (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
 );
 
+it("lets an open write session recheck proof without releasing the held submission", async () => {
+  const allowRead = decision({
+    outcome: "allow",
+    rationale: "This step only reads the current page.",
+    action: "read",
+  });
+  scripted([allowRead, holdProof, allowRead, allowWrite]);
+  const g = guardian();
+  const prepare = "operation/open-appointment.mjs";
+  const readStatus = "operation/check-delivery-status.mjs";
+  const sources = new Map([
+    [prepare, "return await page.getByRole('heading').textContent();"],
+    [readStatus, "return await page.getByRole('status').textContent();"],
+    [submit.entrypoint, "await submitAppointment();"],
+    [renamed.entrypoint, "await submitAppointment();"],
+  ]);
+  const read = makeSourceInspector(
+    (path) => {
+      const text = sources.get(path);
+      return text === undefined
+        ? Effect.fail(new ReviewFailure({ code: "SourceUnavailable" }))
+        : Effect.succeed(new TextEncoder().encode(text));
+    },
+    (_path, bytes) => Effect.succeed(new TextDecoder().decode(bytes)),
+  );
+  const onPage = (entrypoint: string, started: boolean): PendingExecution => ({
+    ...submit,
+    entrypoint,
+    mintContext: {
+      ...submitContext,
+      operationSources: [...sources.keys()],
+      executedSources: [entrypoint],
+      currentPage: {
+        origin: "https://shop.example.test",
+        path: "/appointment/confirm",
+        capture: "appointment-confirmation",
+      },
+      executions: started
+        ? [
+            {
+              executionId: "prepare_appointment",
+              attempt: "current",
+              purpose: "act",
+              status: "completed",
+              effect: "verified",
+            },
+          ]
+        : [],
+    },
+  });
+  expect((await Effect.runPromise(g.review(onPage(prepare, false), read))).decision).toMatchObject({
+    outcome: "allow",
+    action: "read",
+  });
+  const committing = onPage(submit.entrypoint, true);
+  const held = await Effect.runPromise(g.review(committing, read));
+  expect(held.decision).toMatchObject({
+    outcome: "escalate",
+    refusalGround: "write_proof_confirmation",
+  });
+  expect((await Effect.runPromise(g.review(onPage(readStatus, true), read))).decision).toMatchObject({
+    outcome: "allow",
+    action: "read",
+  });
+  for (const step of [committing, onPage(renamed.entrypoint, true)]) {
+    expect(await Effect.runPromise(g.review(step, read))).toMatchObject({
+      reviewId: held.reviewId,
+      decision: { outcome: "escalate", refusalGround: "write_proof_confirmation" },
+    });
+  }
+});
+
 it("holds reworded writes without exact proof consent and leaves read-only exploration open", async () => {
   const requests = scripted([
     askOwner,
     allowQuestion,
     holdProof,
     allowQuestion,
+    allowWrite,
+    allowWrite,
+    allowWrite,
     allowStore,
+    allowWrite,
     allowWrite,
     allowWrite,
   ]);
@@ -215,12 +291,12 @@ it("holds reworded writes without exact proof consent and leaves read-only explo
       decision: { outcome: "escalate", refusalGround: "write_proof_confirmation" },
     });
   }
-  expect(requests).toHaveLength(4);
+  expect(requests).toHaveLength(7);
   expect((await Effect.runPromise(g.review(storeStep, reader))).decision.outcome).toBe("allow");
   expect(
     (await Effect.runPromise(g.review({ ...submit, ...proofAnswer(true) }, proofReader))).decision,
   ).toMatchObject({ outcome: "allow", action: "write" });
-  expect(JSON.stringify(requests[5]?.input)).toContain("ownerConfirmedWriteProof");
+  expect(JSON.stringify(requests[8]?.input)).toContain("ownerConfirmedWriteProof");
   const afterDispatch = {
     ...renamed,
     mintContext: {
@@ -252,7 +328,7 @@ it("holds reworded writes without exact proof consent and leaves read-only explo
 });
 
 it("restores the proof hold and its reviewed question on a fresh Guardian after takeover", async () => {
-  const requests = scripted([holdProof, allowQuestion, allowWrite]);
+  const requests = scripted([holdProof, allowWrite, allowQuestion, allowWrite, allowWrite]);
   let saved: GuardianSessionSnapshot | undefined;
   const save = (snapshot: GuardianSessionSnapshot) =>
     Effect.sync(() => {
@@ -273,7 +349,7 @@ it("restores the proof hold and its reviewed question on a fresh Guardian after 
     beforeAnswer.reviewQuestion(submit, proofQuestion(held.reviewId), proofReader),
   );
   expect(ask.decision.outcome).toBe("allow_business");
-  expect(JSON.stringify(requests[1]?.input)).toContain("cannot verify delivery");
+  expect(JSON.stringify(requests[2]?.input)).toContain("cannot verify delivery");
   const afterAnswer = guardian({ initial: checkpoint() });
   expect(
     (await Effect.runPromise(afterAnswer.review({ ...renamed, ...proofAnswer(true) }, proofReader)))
@@ -283,7 +359,7 @@ it("restores the proof hold and its reviewed question on a fresh Guardian after 
     (await Effect.runPromise(afterAnswer.review({ ...submit, ...proofAnswer(true) }, proofReader)))
       .decision.outcome,
   ).toBe("allow");
-  expect(JSON.stringify(requests[2]?.input)).toContain("ownerConfirmedWriteProof");
+  expect(JSON.stringify(requests[4]?.input)).toContain("ownerConfirmedWriteProof");
 });
 
 /**

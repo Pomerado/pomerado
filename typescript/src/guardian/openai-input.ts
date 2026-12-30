@@ -89,6 +89,7 @@ export const guardianReviewInput = (
       ...(turn.sources?.ownerConfirmedWriteProof === undefined
         ? {}
         : { ownerConfirmedWriteProof: turn.sources.ownerConfirmedWriteProof }),
+      ...(turn.sources?.writeProofReadOnly === true ? { writeProofReadOnly: true } : {}),
       // The exact frame origins a host card-fill step may type a card answer into.
       ...(reviewKindOf(turn.pending) === "execution" ? { paymentFrameOrigins } : {}),
       // The exact checkout origins off the site the owner approved for a card-fill step.

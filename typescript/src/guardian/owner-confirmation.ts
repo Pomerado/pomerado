@@ -34,7 +34,7 @@ export const WriteProofHold = Schema.Struct({
   ),
   approvedAfter: Schema.optionalWith(Schema.Array(Schema.String), { exact: true }),
 });
-type WriteProofHold = typeof WriteProofHold.Type;
+export type WriteProofHold = typeof WriteProofHold.Type;
 
 /**
  * What one step is, for telling whether the owner confirmed it: its entrypoint, purpose and
