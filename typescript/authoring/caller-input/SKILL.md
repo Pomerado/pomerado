@@ -38,6 +38,10 @@ separately are both applied as given, even when they're far apart.
    - inputs that exclude each other, such as a store and a ZIP code where the site takes one;
    - at least one of a set the tool needs one of, such as a record's number or its name.
 
+   Prefer going on over refusing when an optional input the site doesn't take disagrees with
+   another input, unless it sets a limit or a match the caller wants held, such as a maximum total
+   or the expected recipient.
+
    When the refusal is obvious, start the message with "Caller input error:" so the caller gets
    it. It is obvious when the input alone breaks a rule of the task, as above, checked
    before any site action. It is also obvious when the page itself refuses the value in its own
