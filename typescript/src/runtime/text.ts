@@ -19,6 +19,24 @@ export const normalizeText = (text: string, options: { readonly lines?: boolean 
     .filter((line) => line !== "")
     .join(options.lines === true ? "\n" : " ");
 
+const foldChoice = (text: unknown, keepLeadingDecimalSigns = false): string => {
+  const folded = String(text ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/gu, "")
+    .normalize("NFC")
+    .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
+    .replace(
+      keepLeadingDecimalSigns === true
+        ? /(?<!\p{N})(?:[.,](?!\p{N})|[-\u2010-\u2014](?![.,]?\p{N}))/gu
+        : /(?<!\p{N})[.,\-\u2010-\u2014](?!\p{N})/gu,
+      " ",
+    )
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
+  return folded === "" ? String(text ?? "").trim() : folded;
+};
+
 /**
  * A choice's name folded for matching: case, accents and runs of spaces ignored, apostrophes
  * dropped and the punctuation `.`, `,`, hyphens and dashes read as a space, except next to a
@@ -28,18 +46,7 @@ export const normalizeText = (text: string, options: { readonly lines?: boolean 
  * It is pure and self-contained: the page code of `formControlsCode` and `pickerCode` embeds this
  * same function, so every option match folds names alike.
  */
-export const foldChoiceText = (text: unknown): string => {
-  const folded = String(text ?? "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/gu, "")
-    .normalize("NFC")
-    .replace(/(?<!\p{N})['\u2018\u2019\u02bc](?!\p{N})/gu, "")
-    .replace(/(?<!\p{N})[.,\-\u2010\u2011\u2012\u2013\u2014](?!\p{N})/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .toLowerCase();
-  return folded === "" ? String(text ?? "").trim() : folded;
-};
+export const foldChoiceText: (text: unknown) => string = foldChoice;
 
 /**
  * A text that is a number followed only by its unit, written one way: the number as written, a
@@ -63,6 +70,77 @@ export const unitAmount = (text: unknown): string | undefined => {
   const known = short(unit) ?? (unit.length > 2 && unit.endsWith("s") ? short(unit.slice(0, -1)) : undefined);
   return number === undefined || known === undefined ? undefined : `${number} ${known}`;
 };
+
+const foldOptionText = (text: string, keepLeadingDecimalSigns = false) =>
+  foldChoice(text.replace(/″|′′|''|’’/gu, '"'), keepLeadingDecimalSigns);
+const unspaceOptionText = (folded: string) => folded.replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
+
+type OptionMatchOptions = {
+  readonly aliases?: readonly (readonly string[])[];
+  readonly descriptorWords?: readonly string[];
+};
+
+/**
+ * Every complete match for a value, keeping the site's original labels and order. Unlike
+ * `matchOption` without options, this keeps spacing variants alongside an exact spelling and
+ * never returns a near match. `aliases` groups complete spellings the site uses for the same
+ * value. `descriptorWords` may account for extra words in a label, but cannot drop a word the
+ * caller supplied. Select multiple matches together only in a filter where the site supports it.
+ */
+export const matchEquivalentOptions = (
+  value: string,
+  labels: readonly string[],
+  options: OptionMatchOptions = {},
+): readonly string[] => {
+  const fold = (text: string) => foldOptionText(text, true);
+  const keyOf = (text: string) => unspaceOptionText(fold(text));
+  const wanted = keyOf(value);
+  if (wanted === "") return [];
+  const descriptors = new Set(options.descriptorWords?.map(fold));
+  const required = fold(value).split(" ").filter((word) => descriptors.has(word));
+  const keys = new Set([wanted]);
+  for (const group of options.aliases ?? []) {
+    if (!group.some((name) => keyOf(name) === wanted)) continue;
+    for (const name of group) {
+      let kept = 0;
+      for (const word of fold(name).split(" ")) {
+        if (word === required[kept]) kept++;
+      }
+      const key = keyOf(name);
+      if (kept === required.length && key !== "") keys.add(key);
+    }
+  }
+
+  const complete = (key: string, words: readonly string[]) => {
+    let offsets = new Set([0]);
+    for (const word of words) {
+      const next = descriptors.has(word) ? new Set(offsets) : new Set<number>();
+      for (const offset of offsets) {
+        const part = /^\p{N}/u.test(word) && /\p{N}$/u.test(key.slice(0, offset)) ? ` ${word}` : word;
+        if (key.startsWith(part, offset)) next.add(offset + part.length);
+      }
+      if (next.size === 0) return false;
+      offsets = next;
+    }
+    return offsets.has(key.length);
+  };
+  return labels.filter((label) => {
+    const folded = fold(label);
+    if (keys.has(unspaceOptionText(folded))) return true;
+    if (descriptors.size === 0) return false;
+    const words = folded.split(" ");
+    return [...keys].some((key) => complete(key, words));
+  });
+};
+
+type OptionMatch =
+  | { readonly status: "matched"; readonly label: string }
+  | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] };
+
+const optionMatchResult = (found: readonly string[], labels: readonly string[]): OptionMatch =>
+  found.length === 1 && found[0] !== undefined
+    ? { status: "matched", label: found[0] }
+    : { status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels };
 
 /**
  * The one option among `labels`, such as an item's sizes, variants or packs, that the caller's
@@ -96,23 +174,23 @@ export const unitAmount = (text: unknown): string | undefined => {
  * its amount such as +$0.50 or (+$0.75), dropped, so cheese names Cheese +$0.50 over Extra Cheese
  * +$0.75, and the labels as given come back. One match is `matched`, with
  * its label; several are `ambiguous`, with them as `candidates`, and none is `missing`, with every
- * label.
+ * label. Passing `options` instead uses only the complete matches from `matchEquivalentOptions`,
+ * with the same result shape.
  */
 export const matchOption = (
   value: string,
   labels: readonly string[],
-):
-  | { readonly status: "matched"; readonly label: string }
-  | { readonly status: "ambiguous" | "missing"; readonly candidates: readonly string[] } => {
+  settings?: OptionMatchOptions,
+): OptionMatch => {
+  if (settings !== undefined) return optionMatchResult(matchEquivalentOptions(value, labels, settings), labels);
+
   const unit = (word = "") => (/^(?:pack|pk)s?$/u.test(word) ? "pk" : unitAmount(`1 ${word}`)?.slice(2));
   const isNumber = (token: string) => /^[-+]?\.?\p{N}/u.test(token);
   const count = (list: readonly string[], item: string) => list.filter((entry) => entry === item).length;
   const length = /^(?:mm|cm|m|km|in|ft|yd|mi)$/u;
-  // An inch mark folds to one foot mark, so it reads as a double quote first.
-  const fold = (text: string) => foldChoiceText(text.replace(/″|′′|''|’’/gu, '"'));
   const read = (text: string) => {
     // "pack of 2" reads as "2 pk", so the 2 binds to the pack and not to a number before it.
-    const folded = fold(text)
+    const folded = foldOptionText(text)
       .replace(/\b(?:pack|pk)s? of (\p{N}+(?:[.,]\p{N}+)*)/gu, "$1 pk")
       .replace(/(?<!\p{L})fl(?:uid)? (?:oz|ounces?)(?!\p{L})/gu, "fl oz");
     const tokens =
@@ -154,7 +232,7 @@ export const matchOption = (
   // Whether `outer` holds each of the words and amounts in `inner`, at least as often.
   const within = (inner: readonly string[], outer: readonly string[]) =>
     inner.length > 0 && inner.every((term) => count(outer, term) >= count(inner, term));
-  const unspaced = (text: string) => fold(text).replace(/(?<!\p{N})\s|\s(?!\p{N})/gu, "");
+  const unspaced = (text: string) => unspaceOptionText(foldOptionText(text));
   const plain = (text: string) => text.replace(/&/gu, " and ").replace(/\p{So}/gu, " ");
   const spelled = (text: string) =>
     text
@@ -178,14 +256,11 @@ export const matchOption = (
     const worded = anded.length > 0 ? anded : rewritten(spelled);
     // With no one match and no price in the value, the labels that match with each price they show dropped.
     const priced = worded.length === 1 || unpriced(value) !== value ? [] : rewritten(unpriced);
-    const found = priced.length > 0 ? priced : worded;
-    return found.length === 1 && found[0] !== undefined
-      ? ({ status: "matched", label: found[0] } as const)
-      : ({ status: found.length > 1 ? "ambiguous" : "missing", candidates: found.length > 1 ? found : labels } as const);
+    return optionMatchResult(priced.length > 0 ? priced : worded, labels);
   };
   const wanted = read(value);
   const options = labels.map(read);
-  const same = labels.filter((label) => fold(label) === fold(value));
+  const same = labels.filter((label) => foldOptionText(label) === foldOptionText(value));
   if (same.length > 0 || wanted.tokens.length === 0) return result(same);
   // The one unit the labels write for a number wherever they hold it, if it is always the same.
   const unitOf = (key: string, field: "unit" | "carried") => {

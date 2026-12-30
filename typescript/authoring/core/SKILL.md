@@ -875,6 +875,15 @@ that depends on them:
      the search skill says. Read the applied value back and return the bound the results meet,
      such as `applied_max_price`, beside them. The rule above for a value the page does not offer
      covers choice lists only.
+   - When a multi-select filter combines choices as alternatives and lists one value under
+     several labels, use `matchEquivalentOptions(value, labels)` from `pomerado/runtime`. It
+     returns all complete labels, even spacing and punctuation variants beside an exact label.
+     Numeric signs (even in decimals without a leading zero) and range dashes stay significant.
+     Add `aliases` (groups of spellings) or `descriptorWords` (extra describing words) only
+     when the site's own evidence supports them. A describing word the caller supplied still
+     counts. Apply all distinct selectable matches by their site values and confirm them.
+     For one choice, use `matchOption(value, labels, options)` for complete-only matching
+     and handle several matches as ambiguity, never by picking the first.
 3. Confirm. After a step that changed a choice, read it back from the page's selected state and
    wait for the values that depend on it with `waitForChange`, passing that step as `action`:
    changed, or confirmed unchanged once the page's loading sign came and went; a value read
