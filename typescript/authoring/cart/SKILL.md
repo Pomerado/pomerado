@@ -20,8 +20,8 @@ browser session the tool declares. When the request and the rules below leave th
 
 A cart a later call must find, such as a standalone add-to-cart, view-cart, change-cart or
 checkout tool's, runs on the caller's account or, on a host that keeps browser sessions, in a
-browser session the tool's write declares (below), because a signed-out cart otherwise lives in
-one browser session. On the account, sign in before reading or changing it (for a write, before
+browser session the tool declares (below), because a signed-out cart otherwise lives in one
+browser session. On the account, sign in before reading or changing it (for a write, before
 the first `act` step; the auth skill) and judge the account's cart only from the account. Prefer
 the account's cart when the build holds a login or the request names the caller's account, and a
 browser session's guest cart when the build holds no login and the site lets a guest use its cart
@@ -30,7 +30,8 @@ and check out.
 On a browser session, a guest add-to-cart declares `write.browserSession: "creates"`, which starts
 a session or adds to the one its caller passes, and reads the cart before and after the add as
 below. A write on that cart, such as a change-cart or checkout tool, declares `"requires"`, starts
-from the cart the session holds and never adds its items again. A checkout there checks out an
+from the cart the session holds and never adds its items again, and a view-cart read declares
+`read.browserSession: "requires"` and reads the cart the session holds. A checkout there checks out an
 existing cart (Read the cart before and after) through the site's guest checkout (below), and
 keeps the step that places the order after the purchase's final confirm, refusing on the caller's
 no (Minimums and refusals), so a build or run that stops before submitting never reaches that step.
