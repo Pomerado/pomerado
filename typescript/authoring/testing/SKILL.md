@@ -161,23 +161,23 @@ little time. Root some cases in the inputs and some in your own code, as below. 
   `invalid_input`;
 - each of the caller's `otherExampleInputs`, expecting what the site gives it, or
   `invalid_input` for one the site refuses. A signed-in read's distinct inputs take them first;
-- one query or filter with no results (`empty`, never a throw). Run it once and see what the
-  site shows before you write its expectation: some sites answer it with a fallback grid or a
-  "no exact matches" view rather than an empty list. When the tool takes a free-text input, one
-  the caller types rather than picks, use a made-up value the site has no match for here, so
-  this case also shows that value ends as the caller-input skill says: `empty` for a search
-  query (`result` with `query_corrected` true when the site corrects it, search skill),
-  `invalid_input` naming the field, or a labeled `result` for a location the site won't
-  apply, never another throw. Skip it for an input that takes a person's or account's name,
-  number or code. For one that takes a record's own key, such as an order or ticket number, use
-  one made-up key in the site's own format, with a serial past any the site lists, and expect
-  `empty` when the tool returns a list, naming it as `resultsList`, else `result` with `noMatch: true`,
-  naming in its `purpose` the capture of the site's not-found answer for it (caller-input skill).
-  For a read with no results list whose answer is a count or total, the
-  no-results case expects `result`, sets `noMatch: true` and returns the count or total as 0:
-  prefer an input the site matches nothing for, and name in its `purpose` the capture where the
-  site applied that input and showed zero. Without a no-results answer, move on: it needs no
-  `notTested` entry and no question.
+- When a read takes a lookup input that can match nothing, put one no-match case in the first
+  plan. Use an input the schema accepts and the site does not match (a made-up record key in the
+  site's own format is fine). Skip a person's or account's name, number or code. Check what the
+  site actually does: expect `empty` for an empty result list, including when the site reports
+  zero, or `invalid_input` when the tool refuses with the field named. For a read without a
+  primary result list, use `expect: result` with `noMatch: true` if the answer is a count or
+  total of 0 or the not-found marker declared in the output schema. Name the ready capture of
+  that answer in the case's `purpose`.
+  If a list read's site returns other items and gives no no-match signal, use `expect: result`
+  with `noMatch: true` and a nonmatching lookup distinct from the example and every matching
+  case (changing only paging does not count). This records that the site showed no no-match
+  state, not that it proved absence. For this case a pass on one relevant version and no
+  failures suffice. Keep a corrected query labeled `query_corrected` and an unapplied location
+  labeled as unapplied; neither proves the requested search had no matches.
+  Run actual no-match proof on the applicable current versions within the existing case budget
+  and session rules. When no lookup applies or the host cannot run the case, do not invent a
+  case, a new session or proof.
 
 Then cover each item below, in its own case or merged into one above where they fit together, or
 say under `notTested` why it does not apply to this tool:
