@@ -354,11 +354,17 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
     "- Published files are all of `src/`, the named entrypoints and any `explore/`, `test/` or `scratch/` module they import",
   ],
   ["publication", "## Never put these in published files"],
-  // A list whose site rarely shows an empty state still publishes: a no-results case is preferred
-  // when the build finds one, and neither skill names it as a gap.
   [
     "testing",
-    "Without a no-results answer, move on: it needs no `notTested` entry and no question.",
+    "Set `noMatch: true` for that fallback only if the host's publication rules explicitly accept it.",
+  ],
+  [
+    "testing",
+    "Observe the site's settled answer to that exact input or its own refusal at the field before choosing an expectation.",
+  ],
+  [
+    "testing",
+    "When no lookup applies or the host cannot run the case, do not invent a case, a new session or proof.",
   ],
   ["publication", "and untested (such as a later page or another layout, live)."],
   // A part of the output that only some inputs show, such as a date a record has only in one
