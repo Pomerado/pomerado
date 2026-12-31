@@ -76,6 +76,20 @@ export interface WriteDeclaration {
 }
 
 /**
+ * A read operation's declaration, which a read may leave out.
+ *
+ * `browserSession` declares a read that works on a signed-out browser session a host keeps for one
+ * site, which a write declaring `WriteDeclaration.browserSession` started, so it reads what that
+ * session holds: `"requires"` runs only on such a session, and `"accepts"` runs on one when its
+ * caller names one. A read never starts a session, and runs on one without saving it back. A read
+ * that requires a session signs in to nothing. A host or tool from before it runs every read on
+ * its usual browser.
+ */
+export interface ReadDeclaration {
+  readonly browserSession?: "requires" | "accepts";
+}
+
+/**
  * A commit mark's name: a short identifier, a letter then letters, digits, hyphens or underscores,
  * such as `place-order`, `place_order` or `placeOrder`, never a runtime value.
  */
@@ -105,6 +119,8 @@ export interface Operation<Input, EncodedInput, Output, EncodedOutput, Error, Se
   readonly run: (input: Input) => Effect.Effect<Output, Error, Services>;
   /** Present on every write operation. */
   readonly write?: WriteDeclaration;
+  /** Only on a read operation, never beside `write`. */
+  readonly read?: ReadDeclaration;
   /** The questions `ScriptInput.ask` may put to the caller during a run, by id. */
   readonly questions?: ScriptQuestionDeclarations;
 }
@@ -129,6 +145,8 @@ export function defineOperation<
     readonly questions?: Questions;
     /** Present on every write script: how it confirms, recorded with `verified`. */
     readonly write?: WriteDeclaration;
+    /** Only on a read script, never beside `write`. */
+    readonly read?: ReadDeclaration;
   },
   run: (context: KernelOperationContext<Input, Questions>) => Promise<Output>,
 ): KernelOperation<Input, EncodedInput, Output, EncodedOutput>;
@@ -144,6 +162,7 @@ export function defineOperation<Input, EncodedInput, Output, EncodedOutput, Erro
         readonly output: Schema.Schema<Output, EncodedOutput>;
         readonly questions?: ScriptQuestionDeclarations;
         readonly write?: WriteDeclaration;
+        readonly read?: ReadDeclaration;
       },
   run?: (context: KernelOperationContext<Input>) => Promise<Output>,
 ):
@@ -162,6 +181,7 @@ export function defineOperation<Input, EncodedInput, Output, EncodedOutput, Erro
     output: operation.output,
     ...(operation.questions === undefined ? {} : { questions: operation.questions }),
     ...(operation.write === undefined ? {} : { write: operation.write }),
+    ...(operation.read === undefined ? {} : { read: operation.read }),
     run,
   };
 }

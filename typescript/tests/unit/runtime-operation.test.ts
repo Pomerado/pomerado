@@ -288,6 +288,14 @@ describe("operation host", () => {
   });
 });
 
+it("keeps a read script's declaration, as it keeps a write script's", () => {
+  const read = defineOperation(
+    { input: Schema.Struct({}), output: Schema.String, read: { browserSession: "requires" } },
+    async () => "read",
+  );
+  expect(read.read).toEqual({ browserSession: "requires" });
+});
+
 describe("an input refusal thrown outside an Effect", () => {
   // An Effect operation that calls a runtime helper, such as `startList`, inside `Effect.gen` sees
   // the helper's throw as a defect. The runner fails the run with the caller's input refusal and
