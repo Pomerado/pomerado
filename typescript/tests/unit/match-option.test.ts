@@ -1,5 +1,33 @@
 import { expect, it } from "vitest";
-import { matchOption } from "../../src/browser/index.js";
+import { matchEquivalentOptions, matchOption } from "../../src/browser/index.js";
+
+it("keeps all complete filter labels without guessing an alias or dropping a requested descriptor", () => {
+  const labels = ["River Stone", "River-Stone", "RiverStone", "River", "RiverStone Matte", "River-Stone Dark Matte"];
+  const options = { aliases: [["River Stone", "River"]], descriptorWords: ["matte"] };
+  expect(matchOption("River Stone", labels, options)).toEqual({ status: "ambiguous", candidates: labels.slice(0, 5) });
+  expect(matchEquivalentOptions("River Stone", labels)).toEqual(labels.slice(0, 3));
+  expect(matchEquivalentOptions("River Stone", labels, options)).toEqual(labels.slice(0, 5));
+  expect(matchOption("River Stone Matte", labels, options)).toEqual({ status: "matched", label: "RiverStone Matte" });
+  expect(matchOption("River Stone Matte", ["River Stone", "River Stone Matte Dark"], options)).toEqual({
+    status: "missing",
+    candidates: ["River Stone", "River Stone Matte Dark"],
+  });
+  const codes = ["R1020X", "R-1020-X", "R 1020 X", "R -1020X", "R10-20X", "R10.20X"];
+  expect(matchEquivalentOptions("R1020X", codes)).toEqual(["R1020X", "R 1020 X"]);
+  expect(matchEquivalentOptions("R1020X", codes, { aliases: [["R1020X", "R-1020-X"]] })).toEqual(codes.slice(0, 3));
+});
+
+it.each([
+  ["Zone 10°C", "Zone10°C", ["Zone-10°C", "Zone -10°C", "Zone−10°C", "Zone+10°C"]],
+  ["Depth 2.5 m", "Depth2.5m", ["Depth-2.5m", "Depth -2.5 m", "Depth-25m"]],
+  ["Depth .5 m", "Depth.5m", ["Depth-.5m", "Depth -.5 m", "Depth–.5m", "Depth−.5m", "Depth+.5m"]],
+  ["Depth-.5 m", "Depth -.5m", ["Depth.5m", "Depth+.5m"]],
+  ["Depth ,5 m", "Depth,5m", ["Depth-,5m", "Depth -,5 m", "Depth+,5m"]],
+])("keeps the sign in alternatives to %s", (value, matching, distinct) => {
+  const labels = [matching, ...distinct];
+  expect(matchEquivalentOptions(value, labels)).toEqual([matching]);
+  expect(matchOption(value, labels, {})).toEqual({ status: "matched", label: matching });
+});
 
 it("takes a label equal to the value, even when longer labels hold it", () => {
   expect(matchOption("6 Feet", ["6 Feet", "6 Feet (Pack of 2)"])).toEqual({ status: "matched", label: "6 Feet" });

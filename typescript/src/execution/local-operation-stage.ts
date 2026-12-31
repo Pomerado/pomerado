@@ -94,7 +94,11 @@ export const stageSources = (options: LocalOperationOptions) =>
       if (seen.has(path))
         return yield* Effect.fail(new Error(`Duplicate reviewed source: ${path}`));
       seen.add(path);
-      if (reserved.has(path.split("/")[0] ?? path))
+      const parts = path.split("/");
+      if (
+        reserved.has(parts[0] ?? path) ||
+        /(?:^|\/)node_modules\/pomerado(?:\/|$)/iu.test(path)
+      )
         return yield* Effect.fail(new Error(`Reviewed source cannot replace trusted SDK: ${path}`));
       total += Buffer.byteLength(text);
       if (Buffer.byteLength(text) > localSourceFileLimit || total > localSourceBundleLimit)

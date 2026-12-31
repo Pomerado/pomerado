@@ -95,3 +95,92 @@ it("hands the agent's reason to the host and returns what the host did", async (
   expect(result).toContain("host_browser_recovery");
   expect(result).toContain("replaced");
 });
+
+it("accepts a host_refused report only after a browser recovery refusal stands", async () => {
+  const workspace = await portableJobSession({ "src/tool.ts": "export {};" });
+  cleanups.push(async () => {
+    await workspace.close();
+  });
+  const explanation = "The host kept this signed-in browser on its egress and could not replace it.";
+  const requests: ModelRequest[] = [];
+  let recoveries = 0;
+  const blocked = (callId: string) =>
+    call(
+      "report_blocked",
+      { reason: "host_refused", explanation, intent: "End after browser recovery was unavailable." },
+      callId,
+    );
+  const dependencies: MintDependencies = {
+    workspace,
+    projection: portableMintProjection(),
+    instructions: "Synthetic instructions.",
+    skills: [{ name: "core", description: "Synthetic", content: "Synthetic contract." }],
+    deadline: Deadline.after(60_000),
+    model: makeOpenAIMinter({
+      getModel: () => ({
+        getResponse: async (request) => {
+          requests.push(request);
+          return (
+            [
+              call("request_browser_recovery", { intent: "Try a new browser first." }, "rec_1"),
+              blocked("blocked_1"),
+              call("request_browser_recovery", { intent: "Still blocked on this browser." }, "rec_2"),
+              blocked("blocked_2"),
+            ][requests.length - 1] ?? reportBlocked
+          );
+        },
+        getStreamedResponse: () => {
+          throw new Error("Unused stream");
+        },
+      }),
+    }),
+    preflight: () => Effect.succeed({ supported: true }),
+    reviewQuestion: () =>
+      Effect.succeed({ outcome: "allow_business" as const, rationale: "Synthetic review." }),
+    claimExample: Effect.die("A recovery request must not claim the example"),
+    authorizeResidual: Effect.fail(new MintFailure({ code: "ReconciliationRequired" })),
+    reviewAndExecute: () => Effect.die("A recovery request must not execute"),
+    publish: () => Effect.die("A recovery request must not publish"),
+    requestBrowserRecovery: () =>
+      Effect.succeed(
+        recoveries++ === 0
+          ? {
+              outcome: "unavailable" as const,
+              reason: "retained" as const,
+              notice: "The host kept this browser.",
+            }
+          : {
+              outcome: "unavailable" as const,
+              reason: "egress_pinned" as const,
+              notice: "The host keeps this signed-in browser on its egress.",
+            },
+      ),
+  };
+  const outcome = await Effect.runPromise(
+    runMint({
+      mode: "mint",
+      intent: "Read public data",
+      businessInput: {},
+      observations: [],
+    }).pipe(Effect.provideService(MintServices, dependencies)),
+  );
+  expect(toolResult(requests[2], "blocked_1")).toContain("host_not_refused");
+  expect(outcome).toMatchObject({
+    build: "incomplete",
+    blocked: { reason: "host_refused", explanation },
+    stopReason: "host_refused",
+  });
+  expect(
+    outcome.diagnostics
+      .flatMap((entry) => {
+        try {
+          return [JSON.parse(entry) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      })
+      .find((entry) => entry["phase"] === "blocked" && entry["reason"] === "host_refused"),
+  ).toMatchObject({
+    hostRefusals: [{ source: "browser_recovery", reason: "egress_pinned" }],
+  });
+});

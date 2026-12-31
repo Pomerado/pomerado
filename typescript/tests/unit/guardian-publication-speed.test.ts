@@ -178,6 +178,131 @@ describe("a publication finding Guardian anchors by quote", () => {
       findings: [{ path: toolPath, byteStart: 0, byteEnd: Buffer.byteLength(toolSource) }],
     });
   });
+
+  it("anchors a non-verbatim definition.json quote to its unique field and falls back when ambiguous or unmatched", async () => {
+    const definitionPath = "publication/definition.json";
+    const schemaDefinition = JSON.stringify(
+      {
+        name: "search_catalog",
+        description: "Search Café listings",
+        inputSchema: {
+          type: "object",
+          properties: {
+            location: { type: "string", description: "Optional city filter" },
+            status: { type: "string", description: "Listing state" },
+            type: { type: "string", description: "Listing kind" },
+          },
+          examples: [{ location: "Northville" }],
+        },
+        outputSchema: {
+          type: "object",
+          properties: {
+            status: { type: ["string", "null"] },
+            orders: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  items: { type: "array", items: { type: "string" } },
+                  price: { type: ["string", "null"] },
+                },
+              },
+            },
+          },
+        },
+      },
+      null,
+      2,
+    );
+    const localFiles = new Map([
+      [toolPath, toolSource],
+      [definitionPath, schemaDefinition],
+    ]);
+    const localPending: PendingExecution = {
+      ...pending,
+      publication: {
+        files: [...localFiles].map(([path, source]) => ({
+          path,
+          byteLength: Buffer.byteLength(source),
+          published: true,
+          current: true,
+          owner: path === toolPath ? ("minter" as const) : ("host" as const),
+        })),
+      },
+    };
+    const whole = { byteStart: 0, byteEnd: Buffer.byteLength(schemaDefinition) };
+    const finding = (path: string, quote: string, explanation: string) => ({
+      path,
+      quote,
+      category: "schema_mismatch",
+      explanation,
+      route: null,
+    });
+    recorded([
+      {
+        output: [
+          message({
+            outcome: "deny",
+            reason: "source_correction",
+            rationale: "Schema fields need fixes.",
+            findings: [
+              finding(definitionPath, '"location": { "type": "string", ... }', "Location is untested."),
+              finding(definitionPath, '"description":"Optional city filter"', "Check inputSchema.properties.location."),
+              finding(definitionPath, '"description": "City name filter..."', "Check inputSchema.properties.location."),
+              finding(definitionPath, '"orders": { "type": "array", "items": { "type": "object", ... } }', "Orders are underspecified."),
+              finding(definitionPath, '"type":["string","null"]', "Field outputSchema.properties.orders.items.properties.price admits null."),
+              finding(`${definitionPath}#/outputSchema/properties/status`, "status: nullable string", "Status admits null."),
+              finding(definitionPath, '"status": { "type": "string", ... }', "Status is underspecified."),
+              finding(definitionPath, "List recent orders: returns order details", "Claim is unsupported."),
+              finding(definitionPath, "text the definition does not hold", "Claim is unsupported."),
+            ],
+            label: null,
+            action: null,
+          }),
+        ],
+      },
+    ]);
+    const { decision } = await Effect.runPromise(
+      makeGuardian(reviewer()).review(localPending, inspector(localFiles)),
+    );
+    const locationRange = byteRange(
+      schemaDefinition,
+      '"location": {\n        "type": "string",\n        "description": "Optional city filter"\n      }',
+    );
+    const ordersSlice = schemaDefinition.slice(
+      schemaDefinition.indexOf('"orders": {'),
+      schemaDefinition.indexOf("\n    }\n  }\n}"),
+    );
+    expect(decision).toMatchObject({
+      outcome: "deny",
+      findings: [
+        { path: definitionPath, ...locationRange },
+        {
+          path: definitionPath,
+          ...byteRange(schemaDefinition, '"description": "Optional city filter"'),
+        },
+        { path: definitionPath, ...locationRange },
+        { path: definitionPath, ...byteRange(schemaDefinition, ordersSlice) },
+        {
+          path: definitionPath,
+          ...byteRange(
+            schemaDefinition,
+            '"price": {\n              "type": [\n                "string",\n                "null"\n              ]\n            }',
+          ),
+        },
+        {
+          path: definitionPath,
+          ...byteRange(
+            schemaDefinition,
+            '"status": {\n        "type": [\n          "string",\n          "null"\n        ]\n      }',
+          ),
+        },
+        { path: definitionPath, ...whole },
+        { path: definitionPath, ...whole },
+        { path: definitionPath, ...whole },
+      ],
+    });
+  });
 });
 
 describe("a publication finding whose path is not exactly an indexed one", () => {

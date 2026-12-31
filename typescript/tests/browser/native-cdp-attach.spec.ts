@@ -15,6 +15,7 @@ import {
   prewarmPlaywrightSpare,
 } from "../../src/execution/playwright-execute.js";
 import type {
+  NativeCallPhase,
   PlaywrightExecutor,
   PlaywrightLibrary,
   PlaywrightOptions,
@@ -605,6 +606,63 @@ test("CDP attach runs on Patchright when asked", async () => {
     expect(await native(title, { cdp: { url: browser.url }, library: "patchright" })).toBe(
       "Existing page",
     );
+  } finally {
+    await browser.close();
+  }
+});
+
+test("an unanswered CDP command is visible at the executor deadline", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const phases: NativeCallPhase[] = [];
+    await expect(
+      native(
+        (executor) =>
+          Effect.runPromise(
+            executor.executeResponse(
+              "await page.evaluate(() => new Promise(() => {}));",
+              1,
+              undefined,
+              (phase) => phases.push(phase),
+            ),
+          ),
+        { cdp: { url: browser.url }, library: "patchright" },
+      ),
+    ).rejects.toThrow("Native browser execution timed out");
+    const timeout = phases.find((phase) => phase.phase === "timed_out");
+    expect(timeout?.method).toMatch(/^Runtime\.(evaluate|callFunctionOn)$/u);
+    expect(timeout?.outstandingMs).toBeGreaterThan(0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a timeout with grace distinguishes an unanswered command from a script-only wait", async () => {
+  const browser = await devtoolsBrowser();
+  try {
+    const run = async (code: string) => {
+      const phases: NativeCallPhase[] = [];
+      const response = await native(
+        (executor) =>
+          Effect.runPromise(executor.executeResponse(code, 1, 1, (phase) => phases.push(phase))),
+        { cdp: { url: browser.url }, library: "patchright" },
+      );
+      expect(response.timedOut).toBe(true);
+      const timeout = phases.find(
+        (phase) => phase.phase === "worker_replied" && phase.result === "timeout",
+      );
+      expect(timeout).toBeDefined();
+      return { phases, timeout };
+    };
+    const blocked = await run(
+      "await page.title(); await page.evaluate(() => new Promise(() => {}));",
+    );
+    expect(blocked.timeout?.method).toMatch(/^Runtime\.(evaluate|callFunctionOn)$/u);
+    expect(blocked.timeout?.outstandingMs).toBeGreaterThan(0);
+    const idle = await run("await new Promise(() => {});");
+    expect(idle.timeout?.method).toBeUndefined();
+    expect(idle.timeout?.outstandingMs).toBeUndefined();
+    expect(idle.phases.some((phase) => phase.phase === "first_cdp_sent")).toBe(false);
   } finally {
     await browser.close();
   }

@@ -246,7 +246,11 @@ const Target = Schema.Struct({
   ownerUrl: Schema.NullOr(Schema.String),
   /** The origin of each frame between the control's own frame and the top document, nearest first. */
   ancestors: Schema.optional(Schema.Array(Schema.String)),
-  /** Its own frame is the tab's top document: a refusal's evidence alone, which no check judges. */
+  /**
+   * Its own frame is the tab's top document, an inline frame (`about:blank`, `about:srcdoc`) counting
+   * as part of the page that holds it: a refusal's evidence, which no check judges, and what a replay
+   * of states needs to press again after a page moved.
+   */
   topFrame: Schema.optional(Schema.Literal(true)),
   /** Its form's `method` attribute, or a control's `formmethod` attribute, says GET. */
   explicitGet: Schema.optional(Schema.Boolean),
@@ -485,8 +489,10 @@ const Located = Schema.Union(
     submit: Schema.NullOr(Schema.Struct({ target: Target, described: Described })),
     located: Schema.optional(FoundAt),
     buttons: Schema.Array(Schema.String),
-    /** A step's submit key: how many submit controls its last field's form shows. */
-    keySubmit: Schema.optional(Schema.Struct({ submitControls: Schema.Number })),
+    /** A step's submit key: how many submit controls its last field's form shows (`submitKey`). */
+    keySubmit: Schema.optional(
+      Schema.Struct({ submitControls: Schema.Number, otherFilled: Schema.Boolean, otherPassword: Schema.Boolean }),
+    ),
     popupTargetId: Schema.optional(Schema.String),
     /** The other boxes of the row the step's one code field begins (`codeBoxRow`). */
     codeBoxRow: Schema.optional(Schema.Array(Schema.String)),
@@ -555,6 +561,8 @@ export interface AutofillInspection {
   readonly url?: string;
   /** Replay has admitted the page and frame origins; a fill must not admit replacements. */
   readonly lockOrigins?: true;
+  /** When the primary page's document began loading, which tells one document from the next. */
+  readonly document?: number | undefined;
   /** The page the step's controls are on, origin and path only. */
   readonly page: string;
   readonly targets: typeof Targets.Type;
@@ -636,13 +644,20 @@ export interface AutofillInspection {
     /**
      * A step's submit key: the key, the replay's code key in its place (`codeKey`), the field it is
      * pressed in (the last), and how many visible submit controls that field's form has, which
-     * Guardian reads to judge the key as the submit.
+     * Guardian reads to judge the key as the submit; and whether another field of the page than
+     * the step's own holds a value, shown or not, as one the browser filled (`otherFilled`), never
+     * which or what: a box that takes typing, an editable element with text, or a select not on the
+     * page's own default, in the documents and open shadow roots the field's page can read; and
+     * whether one of those is a password box (`otherPassword`). Absent, the host's inspection
+     * doesn't say.
      */
     readonly submitKey?:
       | {
           readonly key: SubmitKey | "Tab";
           readonly field: number;
           readonly submitControls: number;
+          readonly otherFilled?: boolean | undefined;
+          readonly otherPassword?: boolean | undefined;
         }
       | undefined;
     /** Visible native and ARIA actions, links included, for a step that names no submit. */
@@ -1258,6 +1273,7 @@ export const inspectAutofillStep = (input: {
     const frame = (found.submit ?? found.fields[0])?.target.ownerUrl;
     return {
       url: found.url,
+      ...(found.document === undefined ? {} : { document: found.document }),
       page: at === null ? "" : `${at.origin}${at.pathname}`,
       ...(found.popupTargetId === undefined ? {} : { popupTargetId: found.popupTargetId }),
       judgment,
@@ -1300,6 +1316,8 @@ export const inspectAutofillStep = (input: {
                 key: step.codeKey ?? step.submitKey,
                 field: step.fields.length - 1,
                 submitControls: found.keySubmit.submitControls,
+                otherFilled: found.keySubmit.otherFilled,
+                otherPassword: found.keySubmit.otherPassword,
               },
             }),
         buttons: found.buttons,

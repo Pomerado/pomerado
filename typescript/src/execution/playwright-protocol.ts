@@ -1,5 +1,35 @@
 import { Effect, Schema } from "effect";
 
+export const cdpMethods = [
+  "other",
+  "Page.navigate",
+  "Runtime.evaluate",
+  "Runtime.callFunctionOn",
+  "Runtime.getProperties",
+  "DOM.describeNode",
+  "DOM.resolveNode",
+  "Target.attachToBrowserTarget",
+  "Browser.getVersion",
+] as const;
+const CdpMethod = Schema.Literal(...cdpMethods);
+
+export const NativeWorkerPhase = Schema.Struct({
+  kind: Schema.Literal("phase"),
+  id: Schema.String,
+  phase: Schema.Literal(
+    "worker_received",
+    "worker_started",
+    "cdp_unavailable",
+    "first_cdp_sent",
+    "first_cdp_reply",
+    "worker_replied",
+  ),
+  monotonicMs: Schema.Number,
+  outstandingMs: Schema.optional(Schema.Number),
+  method: Schema.optional(CdpMethod),
+  result: Schema.optional(Schema.Literal("ok", "error", "timeout")),
+});
+
 /** A field's one-use binding, as the keyboard's `CredentialTarget` names it. */
 const CredentialTarget = Schema.Struct({
   targetId: Schema.optional(Schema.String),
@@ -23,6 +53,7 @@ export const NativeWorkerRequest = Schema.Union(
      * timed out (`timeout`) while the browser still answers. Absent, only the code's end answers.
      */
     timeoutSec: Schema.optional(Schema.Number),
+    cdpSnapshot: Schema.optional(Schema.instanceOf(SharedArrayBuffer)),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -54,6 +85,7 @@ export const NativeWorkerReply = Schema.Union(
   /** The worker's own connection to a CDP-attached browser closed. */
   Schema.Struct({ kind: Schema.Literal("disconnected") }),
   NativeWorkerLoaded,
+  NativeWorkerPhase,
   Schema.Struct({ kind: Schema.Literal("response"), id: Schema.String, value: Schema.Unknown }),
   Schema.Struct({ kind: Schema.Literal("failure"), id: Schema.String, error: Schema.String }),
   /** The call's code was still running at its `timeoutSec`. */

@@ -197,6 +197,8 @@ const makeReplaySession = <E extends YieldableError, V extends string, L extends
      * failure alone doesn't tell of a click the guard refused as it fired.
      */
     ranMaySend: false,
+    /** Whether this replay pressed Enter in a box, whatever the host reported of that press. */
+    entered: false,
     /**
      * The password or code a retry, or a recorded screen's planned refill, filled a second time,
      * which is never filled again.

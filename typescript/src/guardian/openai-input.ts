@@ -86,6 +86,10 @@ export const guardianReviewInput = (
       ...(turn.sources?.ownerConfirmedStep === undefined
         ? {}
         : { ownerConfirmedStep: turn.sources.ownerConfirmedStep }),
+      ...(turn.sources?.ownerConfirmedWriteProof === undefined
+        ? {}
+        : { ownerConfirmedWriteProof: turn.sources.ownerConfirmedWriteProof }),
+      ...(turn.sources?.writeProofReadOnly === true ? { writeProofReadOnly: true } : {}),
       // The exact frame origins a host card-fill step may type a card answer into.
       ...(reviewKindOf(turn.pending) === "execution" ? { paymentFrameOrigins } : {}),
       // The exact checkout origins off the site the owner approved for a card-fill step.
@@ -118,6 +122,9 @@ export const guardianReviewInput = (
                 : { notice: turn.pending.questionCandidate.notice }),
             },
             credentialsAvailable: turn.pending.questionCandidate.credentialsAvailable,
+            ...(turn.pending.questionCandidate.skippedQuestions === undefined
+              ? {}
+              : { skippedQuestions: turn.pending.questionCandidate.skippedQuestions }),
             ...(turn.pending.questionCandidate.blockedOutcome === true
               ? { blockedOutcome: true }
               : {}),

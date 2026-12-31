@@ -85,9 +85,10 @@ export const styledAsNotice = (element: Element) =>
  * and links as `PageControl`s, and its visible alert and error text (`alerts`), or null when the
  * page cannot be read; `pageControls(true)` reads only the alerts. Values never leave the page: an
  * alert is an element's rendered text, which holds no field's value, and an element that holds a
- * field is never one. An alert is text a person sees: never one a pixel wide or tall, as a
- * screen reader's is, transparent, hidden or wholly off the page, and never one styled as a
- * success or a notice.
+ * field is never one. An alert is text a person sees, either in the marked element or as the
+ * same words, with whitespace collapsed, elsewhere in that document. Text only in an element
+ * a pixel wide or tall, transparent, hidden or wholly off the page is never one, nor is an
+ * element styled as a success or a notice.
  * A name is the control's accessible name as `accessibleNames` reads it, the name a `role=`
  * selector matches, so words the page hides from assistive technology, such as a required mark,
  * are not in it.
@@ -169,6 +170,19 @@ export const pageControlsCode = `const pageControls = async (alertsOnly = false)
     const seen = ${String(seenByPerson)};
     // Styled as a success or a notice, as "alert-success" or "toast-info" are: never an error.
     const notice = ${String(styledAsNotice)};
+    const words = (text) => text.replace(/\\s+/g, " ").trim();
+    const visibleTextOf = (element) => {
+      if (element.tagName === "BR") return "\\n";
+      const style = getComputedStyle(element);
+      if ((style.display !== "contents" && !seen(element)) || element.matches("input, select, textarea")) return "";
+      return Array.from(element.childNodes, (node) => {
+        if (!(node instanceof Element)) return style.visibility === "visible" && style.opacity !== "0" && node.nodeType === Node.TEXT_NODE ? node.textContent : "";
+        const display = getComputedStyle(node).display;
+        const space = display.startsWith("inline") || display === "contents" ? "" : "\\n";
+        return space + visibleTextOf(node) + space;
+      }).join("");
+    };
+    let visibleText;
     const candidates = [...new Set([...document.querySelectorAll(alertSelector), ...named])].sort((one, other) =>
       one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
     );
@@ -183,11 +197,14 @@ export const pageControlsCode = `const pageControls = async (alertsOnly = false)
         taken.push(element);
         continue;
       }
-      if (!seen(element)) continue;
       const text = capped(raw(element.innerText));
       if (text === null) continue;
+      if (!seen(element)) {
+        visibleText ??= words(visibleTextOf(document.body));
+        if (!visibleText.includes(words(text))) continue;
+      }
       taken.push(element);
-      if (!alerts.includes(text)) alerts.push(text);
+      if (!alerts.some((alert) => words(alert) === words(text))) alerts.push(text);
     }
     return { controls, total: found.length, alerts };
   };

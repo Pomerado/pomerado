@@ -431,7 +431,7 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // Every field is read from the page on every run and typed as the page states it.
   [
     "core",
-    "Then, for every field: - Prefer parsing what the page shows into typed fields over returning a result row, card or itinerary as one text blob or summary, and keep every result row of the main list the page shows, up to the call's `limit` (pagination skill). - A new tool's build sees only some of a list's rows, so type each row field other than the row's identity as `Schema.NullOr(...)` and pass it to `waitForRows` as `optional`; a row that lacks one stays in the list with that field null (List items, above). - Read every output from the page or response on every run, so every returned field has observable support: never a literal, a default you invented, or a constant `null`, `[]`, `false`, `0` or fixed label where the page can show the value. A flag or count whose read failed or was skipped is null, never `false` or `0`. A price the site doesn't show is null, never `0`, even when its data holds a `0` for it; a price the site shows as 0 or free is `0`. - Return `null` for a field that is not a needed value only when this record's page lacks it or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a placeholder, a label or another record's value in its place. - One field per fact, as the page states it, and variants as the dimensions and values the page lists. - Prefer numbers for amounts and counts, ISO 8601 for dates and times and minutes for durations; type a date-only value as the runtime's `CalendarDate` (forms skill) and name its zone in its description. A value that does not parse cleanly may be the site's own text; return each time it holds as a timestamp too. Compare a site's date or time with today or now only in the site's or the place's zone, never UTC's: `todayIn` and `zonedTime` from `pomerado/runtime` give both. - Give each time its zone when you can: with a clock time alone, such as \"7:45 PM\" or \"12:38-12:59 AM\", a caller cannot tell which moment it is. Return it as a timestamp with its offset, with `zonedClock` from `pomerado/runtime` for a clock time the page shows, and name the IANA zone the site's text is in,",
+    "Then, for every field: - Prefer parsing what the page shows into typed fields over returning a result row, card or itinerary as one text blob or summary, and keep every result row of the main list the page shows, up to the call's `limit` (pagination skill). - A new tool's build sees only some of a list's rows, so type each row field other than the row's identity as `Schema.NullOr(...)` and pass it to `waitForRows` as `optional`; a row that lacks one stays in the list with that field null (List items, above). - Read every output from the page or response on every run, so every returned field has observable support: never a literal, a default you invented, or a constant `null`, `[]`, `false`, `0` or fixed label where the page can show the value. A flag or count whose read failed or was skipped is null, never `false` or `0`. A value the site doesn't show is null, never 0, even when its data holds a 0 for it; a value the site shows as 0 or free is 0. - Return `null` for a field that is not a needed value only when this record's page lacks it or, in a list's item, it can't be read, and an empty list only when the page shows none; never throw for either. When the code cannot read a value the request needs outside a list's items, throw `OperationFailure` naming it; never return a placeholder, a label or another record's value in its place. - One field per fact, as the page states it, and variants as the dimensions and values the page lists. - Prefer numbers for amounts and counts, ISO 8601 for dates and times and minutes for durations; type a date-only value as the runtime's `CalendarDate` (forms skill) and name its zone in its description. A value that does not parse cleanly may be the site's own text; return each time it holds as a timestamp too. Compare a site's date or time with today or now only in the site's or the place's zone, never UTC's: `todayIn` and `zonedTime` from `pomerado/runtime` give both. - Give each time its zone when you can: with a clock time alone, such as \"7:45 PM\" or \"12:38-12:59 AM\", a caller cannot tell which moment it is. Return it as a timestamp with its offset, with `zonedClock` from `pomerado/runtime` for a clock time the page shows, and name the IANA zone the site's text is in,",
   ],
   // Output a caller can filter and compare on is parsed into typed fields.
   [
@@ -1341,17 +1341,30 @@ it("has a write open no side page before its commit, and find a receipt's missin
  */
 it("has a write ask once to publish without an output or optional input the site does not offer, after its verified write", async () => {
   const texts = await renderedTexts("typescript/authoring");
-  expect((texts.get("writes") ?? "").replace(/\s+/g, " ")).toContain(
-    "In a write build, after a verified write, if the site does not offer one output the request asks for, or has no field for one input the request marks optional and the input the write session ran leaves unset, and lacks nothing else the request names, prefer asking the caller once with `request_input` whether to publish the tool with that output null and a reason field, or without that input and with the tool's description saying the site has no field for it, rather than ending blocked; never invent the value, and prefer finishing the write's read-back before you ask, so Guardian sees the verified write when it reviews the question.",
+  const writes = (texts.get("writes") ?? "").replace(/\s+/g, " ");
+  expect(writes).toContain(
+    "when the site already shows that a required part of the result cannot be verified, stop before the irreversible step. Ask once with a `confirm` question",
+  );
+  expect(writes).toContain(
+    "Only the caller's explicit yes to this exact tradeoff permits the step; no, silence, an unrelated earlier approval, or consent to publish never does.",
+  );
+  expect(writes).toContain(
+    "After the write, complete any safe read-back and record what the site verified, with null and a reason for the part it did not prove, even if the gap only becomes apparent then. Never repeat the write to fill the gap. The verified result stands even if the tool never publishes.",
+  );
+  expect(writes).toContain(
+    "If the build meets its other requirements, ask once with `request_input` whether to publish with the narrower output",
+  );
+  expect(writes).toContain(
+    "The same post-write publication question is allowed for an optional input the write left unset and the site has no field for; name that limit in the tool's description. An unanswered or declined publication question is not permission to publish.",
   );
   // The blocked ending for a capability the site lacks points to that ask first.
   const guide = (texts.get("workspace/AGENTS.md") ?? "").replace(/\s+/g, " ");
   expect(guide).toContain(
-    "never invent a value or substitute a different field. After a verified write, when the site does not offer one output the request asks for, or has no field for one input the request marks optional and the input the write session ran leaves unset, the writes skill's ask whether to publish without it comes first.",
+    'never invent a value or substitute a different field. For a write with missing proof, or a verified write whose site has no field for an unset optional input, follow the writes skill\'s "Compose and publish" rule before reporting this.',
   );
   // So does the rule that never offers to leave out an input or output the request names.
   expect(guide).toContain(
-    "A field, input or output the request itself names is never such a capability: support it, or end with `report_blocked` saying why the site cannot; never offer to leave it out, except one output the site does not offer, or one input the request marks optional, the input the write session ran leaves unset, and the site has no field for, after a verified write, where the writes skill's ask whether to publish without it comes first.",
+    'A field, input or output the request itself names is never such a capability: support it, or end with `report_blocked` saying why the site cannot; never offer to leave it out except as the writes skill\'s "Compose and publish" rule allows. That rule asks before an irreversible step when the site already shows that required proof is unavailable, and separates the verified result from the decision to publish.',
   );
 });
 
@@ -1391,6 +1404,24 @@ it("has a write mark only the steps that send and wait for every answer the site
   expect(writes).not.toContain("Prefer marking the commit");
   expect(writes).not.toContain("a control whose handler calls the site");
   expect(writes).not.toContain("return the site's refusal with the caller's options");
+});
+
+/*
+ * A build marked the button that opened a yes/no box on the page as its commit, so the click that
+ * accepted the box, the only one that sent anything, was refused as a repeat.
+ */
+it("has a write mark the click that accepts an in-page confirmation, not the one that opens it", async () => {
+  const writes = ((await renderedTexts("typescript/authoring")).get("writes") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(writes).toContain(
+    "sends no change is not the final submit: the box's own confirm control is. Leave that button unmarked, read the box, and call `enteringCommit` right before the call that clicks its confirm control",
+  );
+  // A button nothing shows to be harmless is still marked, so no write goes out unmarked.
+  expect(writes).toContain(
+    "When neither shows it, treat the button as the submit and mark it. - Place a commit mark only on the step that sends the change to the site",
+  );
 });
 
 /*

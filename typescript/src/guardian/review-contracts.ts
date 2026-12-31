@@ -69,9 +69,10 @@ export type GuardianRefusal = typeof GuardianRefusal.Type;
  * `retry_permission`, that the step may not run again; `committed_write`, that the step would
  * commit a listed write again; `write_authority`, that the step's own authority grants no write;
  * `owner_confirmation`, that the step needs the owner's confirmation, which the agent asks for
- * with a confirm question that names this review. A refusal whose ground the host's record
- * contradicts, retry permission when trusted_execution_context.repeatableRead is true, a
- * committed write for a step the review labels a read, missing write authority for a step the
+ * with a confirm question that names this review; `write_proof_confirmation`, that the owner
+ * needs to accept the exact missing proof before an irreversible write. A refusal whose ground
+ * the host's record contradicts, retry permission when trusted_execution_context.repeatableRead
+ * is true, a committed write for a step the review labels a read, missing write authority for a step the
  * host gives write authority, or missing confirmation for the very step the owner confirmed
  * (`trusted_authority.ownerConfirmedStep`), is sent back once in the same review and is never
  * final. An older reviewer never names `write_authority` or `owner_confirmation`, so its refusals
@@ -82,6 +83,7 @@ export const guardianRefusalGrounds = [
   "committed_write",
   "write_authority",
   "owner_confirmation",
+  "write_proof_confirmation",
 ] as const;
 export const GuardianRefusalGround = Schema.Literal(...guardianRefusalGrounds);
 export type GuardianRefusalGround = typeof GuardianRefusalGround.Type;

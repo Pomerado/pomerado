@@ -407,7 +407,7 @@ ${phoneFieldsCode(phoneReads)}return {
   submit: submit === null ? null : { target: submit.target, described: submit.described },
   located,
   buttons,
-  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls } }),
+  ...(submitKey === null || submit === null ? {} : { keySubmit: { submitControls: submit.submitControls, ...othersFilled(submit) } }),
   ...(popupTargetId === undefined ? {} : { popupTargetId }),
   ...(codeBoxRow === undefined ? {} : { codeBoxRow }),
   ...(keptCodeBoxes === undefined ? {} : { keptCodeBoxes }),
@@ -1645,6 +1645,8 @@ const refusedSubmission = async () => {
   return null;
 };
 ${pageControlsCode}
+const words = (text) => text.replace(/\\s+/g, " ").trim();
+const hasAlert = (alerts, text) => alerts.some((alert) => words(alert) === words(text));
 // The alert text the page shows before the click, so the host counts only what the submit brought:
 // read only for a host that counts, and never past a short bound, so no frame holds the click back.
 const alertsBefore = ${
@@ -1693,7 +1695,7 @@ const watchAlerts = async () => {
     const found = await pageControls(true).catch(() => null);
     if (!settling) return;
     for (const text of found?.alerts ?? [])
-      if (!alertsBefore.includes(text) && !shownMeanwhile.includes(text)) shownMeanwhile.push(text);
+      if (!hasAlert(alertsBefore, text) && !hasAlert(shownMeanwhile, text)) shownMeanwhile.push(text);
     if (shownMeanwhile.length > ${shownMeanwhileLimit}) shownMeanwhile.splice(0, shownMeanwhile.length - ${shownMeanwhileLimit});
     await new Promise((resolve) => setTimeout(resolve, ${alertsEveryMs}));
   }
@@ -1887,17 +1889,16 @@ const settledTitle = await primary.title().catch(() => undefined);
 // What the page shows once the submit settled, never a value, for the minter's next step.
 const controls = await pageControls().catch(() => null);
 const newAlerts =
-  controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !alertsBefore.includes(text)).length;
+  controls === null || alertsBefore === null ? null : controls.alerts.filter((text) => !hasAlert(alertsBefore, text)).length;
 // The messages that showed and went again while the main frame kept the document it had at the
 // click: a new one there, at any time before the controls were read, names none. A sign-in form in
 // an iframe may load a new document with the main frame's unchanged, so a message of the frame's
 // earlier document may still be named. A full list may leave out one that still shows, so none is named
 // beside it.
-const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !controls.alerts.includes(text));
+const passed = controls === null || controls.alerts.length >= ${pageAlertsLimit} ? [] : shownMeanwhile.filter((text) => !hasAlert(controls.alerts, text));
 const passedAlerts = passed.length > 0 && (await documentStart()) === clickedIn ? passed.slice(-${passedAlertsLimit}) : [];
 // Kept in each document itself, so one that left names none, and neither does any beside a new main
 // document. A frame that answers late names none either, and words an alert still shows aren't gone.
-const words = (text) => text.replace(/\\s+/g, " ").trim();
 const unmarked = (await endPassing()).filter((text) => controls !== null && !controls.alerts.some((alert) => words(alert).includes(words(text))));
 const passedUnmarked = unmarked.length > 0 && (await documentStart()) === clickedIn ? unmarked.slice(-${passedUnmarkedLimit}) : [];
 return {
@@ -1928,15 +1929,59 @@ return {
  * Page code: `keySubmit` stands a step's last field in as its submit when the step submits with a
  * key: the field's own place and destinations (its form's action and method, every form action and
  * method its controls could submit with), described for Guardian as that form, by its own name,
- * id and label and its method, never a value; and how many submit controls the form shows. A
- * field in no form submits nothing (`submitMethod` null), which the host refuses but for a
- * replay's key in a code box (`codeKey`).
+ * id and label and its method, never a value; how many submit controls the form shows; and how
+ * many fields hold a value, shown or not (`filled`), in the outermost document its page can read
+ * and each frame and open shadow root in it: a box that takes typing, an editable element with text,
+ * or a select whose choice is not the page's own default; and how many of those are password boxes
+ * (`passwords`). A field in no form submits nothing (`submitMethod` null), which the host refuses
+ * but for a replay's key in a code box (`codeKey`).
  */
-const keySubmitCode = `const keySubmit = async (field) => {
-  const form = await field.locator.evaluate((element) => {
+const keySubmitCode = `const othersFilled = ({ filled, passwords, target: { documentOrigin } }) => {
+  const own = fields.filter(({ target }) => target.empty === false && target.documentOrigin === documentOrigin);
+  return {
+    otherFilled: filled > own.length,
+    otherPassword: passwords > own.filter(({ described }) => described.type === "password").length,
+  };
+};
+const keySubmit = async (field) => {
+  const { filled, passwords, form } = await field.locator.evaluate((element) => {
+    let outer = element.ownerDocument.defaultView;
+    while (outer.parent !== outer) {
+      try { if (!outer.parent.document) break; } catch { break; }
+      outer = outer.parent;
+    }
+    const untyped = ["hidden", "submit", "button", "checkbox", "radio", "file", "image", "reset", "range", "color"];
+    const changed = (select) => {
+      const options = [...select.options];
+      const marked = options.filter((option) => option.defaultSelected);
+      const first = options.find((option) => !option.disabled && option.parentElement?.disabled !== true);
+      const usual = select.multiple ? marked : marked.length > 0 ? marked.slice(-1) : select.size > 1 || !first ? [] : [first];
+      const chosen = options.filter((option) => option.selected);
+      return chosen.some((option) => !usual.includes(option));
+    };
+    const holds = (box) => {
+      if (box.localName === "select") return changed(box);
+      if (box.localName === "input" || box.localName === "textarea")
+        return !untyped.includes(box.type) && (box.value !== "" || box.matches(":autofill"));
+      const edited = box.hasAttribute("contenteditable") ||
+        (box.localName === "body" && box.ownerDocument.designMode === "on");
+      return edited && box.isContentEditable && box.textContent.trim() !== "";
+    };
+    let filled = 0;
+    let passwords = 0;
+    const roots = [outer.document];
+    for (const root of roots)
+      for (const box of root.querySelectorAll("*")) {
+        if (holds(box)) {
+          filled += 1;
+          if (box.localName === "input" && box.type === "password") passwords += 1;
+        }
+        if (box.shadowRoot) roots.push(box.shadowRoot);
+        if ((box.localName === "iframe" || box.localName === "frame") && box.contentDocument) roots.push(box.contentDocument);
+      }
     const associated =
       "form" in element && element.form instanceof HTMLFormElement ? element.form : element.closest("form");
-    if (associated === null) return null;
+    if (associated === null) return { filled, passwords, form: null };
     const controls = Array.from(
       Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, "elements").get.call(associated),
     );
@@ -1947,16 +1992,18 @@ const keySubmitCode = `const keySubmit = async (field) => {
       const box = control.getBoundingClientRect();
       return box.width > 0 && box.height > 0 && control.checkVisibility({ visibilityProperty: true, opacityProperty: true });
     };
-    return {
+    return { filled, passwords, form: {
       name: associated.getAttribute("name"),
       id: associated.getAttribute("id"),
       ariaLabel: associated.getAttribute("aria-label"),
       submitControls: controls.filter((control) => submitter(control) && shows(control)).length,
-    };
+    } };
   }, undefined, { timeout: ${elementReadMs} });
   return {
     ...field,
     submitControls: form?.submitControls ?? 0,
+    filled,
+    passwords,
     described: {
       tag: "form",
       role: null,

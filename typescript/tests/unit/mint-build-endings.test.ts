@@ -1164,6 +1164,58 @@ it.each([
   },
 );
 
+// A host-requested question reworded for host jargon, or as already authorized or optional, keeps
+// owner_not_asked active for one reword; a second reword turns it away so the build can stop.
+it("allows one retryable reword on host-requested questions before taking report_blocked", async () => {
+  const reviewed: (true | undefined)[] = [];
+  const calls = [
+    siteDeclined("first"),
+    call("request_input", goAhead, "first_ask"),
+    siteDeclined("after_first_reword"),
+    call("request_input", goAhead, "second_ask"),
+    siteDeclined("final"),
+  ];
+  const f = await fixture(
+    (_request, index) => calls[index] ?? prose("Stopping."),
+    {
+      reviewQuestion: (_question, facts) =>
+        Effect.sync(() => {
+          if (facts?.blockedOutcome === true)
+            return { outcome: "allow_business" as const, rationale: "Plain." };
+          reviewed.push(facts?.hostRequested);
+          return reviewed.length === 1
+            ? {
+                outcome: "reword" as const,
+                label: "host_internal" as const,
+                rationale: "No host jargon.",
+              }
+            : {
+                outcome: "reword" as const,
+                label: "already_authorized" as const,
+                rationale: "Not needed.",
+              };
+        }),
+    },
+    booking,
+  );
+  expect(await f.run()).toMatchObject({ build: "incomplete", blocked: { reason: "site_declined" } });
+  expect(f.requests).toHaveLength(calls.length);
+  expect(lastResult(f.requests[1])).toContain("owner_not_asked");
+  const firstAsk = resultOf(f.requests[2], "first_ask") as Record<string, unknown>;
+  expect(firstAsk).toMatchObject({
+    status: "question_rejected",
+    instruction: expect.stringContaining("Call request_input again"),
+  });
+  expect(firstAsk).not.toHaveProperty("questionNeeded");
+  expect(String(firstAsk["instruction"])).not.toContain("do not ask it again");
+  expect(lastResult(f.requests[3])).toContain("owner_not_asked");
+  expect(resultOf(f.requests[4], "second_ask")).toMatchObject({
+    status: "question_rejected",
+    questionNeeded: false,
+  });
+  expect(reviewed).toEqual([true, true]);
+});
+
 // A no to the question a report went back to ask ends the build; one to a later question about
 // another step doesn't, so its first report still goes back to finish without that step.
 it("keeps building after a no to a later question than the one a report went back to ask", async () => {

@@ -108,7 +108,16 @@ test("a box whose label asks for a verification code reads as a code box, though
     [site]: `<form><input id="emailVerificationCode" name="emailVerificationCode" type="text" placeholder="Enter verification code"
       aria-label="Enter verification code" autocomplete="off" inputmode="numeric"><button>Continue</button></form>`,
   });
-  expect((await scan()).fingerprint.boxes).toEqual([{ frame: site, kind: "code", role: "textbox", label: "~ verification code" }]);
+  const read = await scan();
+  expect(read.fingerprint.boxes).toEqual([{ frame: site, kind: "code", role: "textbox", label: "~ verification code" }]);
+  expect(read).toMatchObject({ screenKind: "code", loading: false });
+});
+
+test("the scan distinguishes chooser and consent screens with no inputs", async ({ page }) => {
+  const scan = await open(page, { [site]: "<h1>Choose an account</h1><button>Continue</button>" });
+  expect((await scan()).screenKind).toBe("no_box_chooser");
+  await page.setContent("<h1>Grant access to your profile</h1><button>Allow</button><button>Cancel</button>");
+  expect((await scan()).screenKind).toBe("no_box_consent");
 });
 
 test("a login box whose name holds a code's word inside a word with a login's word after it reads as an identifier, and boxes named for a one-time code still read as code boxes", async ({

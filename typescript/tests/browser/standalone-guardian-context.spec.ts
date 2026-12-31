@@ -67,6 +67,58 @@ const toWrite = (confirmedBy: readonly string[]) => ({
   confirmedBy,
   recommend: "update",
 });
+
+test("an optional build question stays skipped when asked again in other words", async () => {
+  const site = await startSite((_request, response) =>
+    html(response, "<title>Fixture</title><h1>Public fixture</h1>"),
+  );
+  const question = {
+    id: "export_label",
+    type: "text",
+    prompt: "What label should the export use, if any?",
+    optional: true,
+  };
+  const ask = (candidate: typeof question, id: string) =>
+    call("request_input", { intent: "Ask for an optional export label", questions: [candidate] }, id);
+  const guardian = recordingGuardian({
+    decideQuestion: ({ input }) =>
+      objects(input["question_review"]).some(
+        (value) => value["id"] === "label" && value["optional"] === true,
+      ) &&
+      objects(input["question_review"]).some(
+        (value) => value["id"] === question.id && value["question"] === question.prompt,
+      )
+        ? { outcome: "reword", label: "repeat", rationale: "The caller skipped the export label." }
+        : undefined,
+  });
+  try {
+    const { asked, last } = await mint({
+      effect: "read",
+      url: site.url,
+      guardian,
+      turns: [
+        () => [ask(question, "first")],
+        () => [ask(question, "same")],
+        () => [ask({ ...question, id: "label", prompt: "Name the export, if desired." }, "reworded")],
+      ],
+    });
+    expect(asked.map(({ questions }) => questions[0]?.id)).toEqual(["export_label"]);
+    expect(toolResult(last, "first")).toMatchObject({
+      status: "skipped",
+      skipped: ["export_label"],
+      answers: {},
+    });
+    for (const id of ["same", "reworded"])
+      expect(toolResult(last, id)).toMatchObject({
+        status: "question_rejected",
+        questionNeeded: false,
+        userInputRequired: false,
+      });
+  } finally {
+    await site.close();
+  }
+});
+
 test("a read build's reviews carry each step's own context", async () => {
   test.setTimeout(90_000);
   const site = await startSite((_request, response) =>
