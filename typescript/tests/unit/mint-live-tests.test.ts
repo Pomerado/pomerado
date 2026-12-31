@@ -2266,11 +2266,26 @@ it("passes an HTTP version's BrowserNeeded only on a case the Playwright version
       ? { "sort-price": { status: "failed", errorClass: "TimeoutError", message: "Timed out" } }
       : { "repeat-1": handedOver, "sort-price": handedOver },
   );
+  const hostVerdicts = new Map<string, string | undefined>();
   const f = await fixture(
     (_request, index) =>
       [call("live_tests", runAll, "run_playwright"), call("live_tests", runHttp, "run_http")][index] ??
       prose(),
-    { liveTests: host, deadline: Deadline.after(30 * 60_000) },
+    {
+      liveTests: {
+        ...host,
+        run: (batch) =>
+          host.run(batch).pipe(
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                if (batch.entrypoint === "src/tool-http.mjs" && result.status === "ran")
+                  for (const run of result.cases) hostVerdicts.set(run.id, batch.verdictOf?.(run));
+              }),
+            ),
+          ),
+      },
+      deadline: Deadline.after(30 * 60_000),
+    },
     read,
   );
   const root = (f.workspace as unknown as { root: string }).root;
@@ -2281,6 +2296,10 @@ it("passes an HTTP version's BrowserNeeded only on a case the Playwright version
   });
   await f.run();
   expect(statuses(resultOf(f.requests[2], "run_http"))).toMatchObject({
+    "repeat-1": "pass",
+    "sort-price": "fail",
+  });
+  expect(Object.fromEntries(hostVerdicts)).toMatchObject({
     "repeat-1": "pass",
     "sort-price": "fail",
   });

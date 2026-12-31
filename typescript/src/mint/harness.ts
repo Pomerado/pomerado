@@ -188,6 +188,7 @@ import {
   uncountedTestInputs,
   withWrittenInput,
   type LiveTestCase,
+  type LiveTestCaseRun,
   type LiveTestCasesFile,
   type LiveTestRecord,
   type LiveTestVersion,
@@ -7106,10 +7107,33 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const workers = signedInBatch
             ? 1
             : Math.max(1, Math.min(request.maxWorkers ?? host.maxWorkers, host.maxWorkers));
+          const judgeRun = (run: LiveTestCaseRun) => {
+            const testCase = selected.find((entry) => entry.id === run.id);
+            if (testCase === undefined) return undefined;
+            const played =
+              liveTestVersion(request.entrypoint) === "http"
+                ? liveTestRecords.playwright.get(run.id)
+                : undefined;
+            const list = "list" in shape ? shape.list : undefined;
+            const judged = judgeSkippedItems(
+              testCase,
+              run,
+              judgeCase(
+                testCase,
+                run,
+                list,
+                played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
+                "inputSchema" in shape ? shape.inputSchema : undefined,
+              ),
+              list,
+            );
+            return { testCase, judged };
+          };
           const result = yield* host.run({
             ...(signedInBatch ? { signedIn: true as const } : {}),
             entrypoint: request.entrypoint,
             sourceDigest: digest,
+            verdictOf: (run) => judgeRun(run)?.judged.verdict,
             cases: selected.map((testCase) => ({
               id: testCase.id,
               input: runInput(testCase),
@@ -7188,25 +7212,9 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const sourceDigest = after === digest ? digest : "changed_while_running";
           const verdicts: Record<string, number> = {};
           const judgedRuns = result.cases.flatMap((run) => {
-            const testCase = selected.find((entry) => entry.id === run.id);
-            if (testCase === undefined) return [];
-            const played =
-              liveTestVersion(request.entrypoint) === "http"
-                ? liveTestRecords.playwright.get(run.id)
-                : undefined;
-            const list = "list" in shape ? shape.list : undefined;
-            const judged = judgeSkippedItems(
-              testCase,
-              run,
-              judgeCase(
-                testCase,
-                run,
-                list,
-                played?.verdict === "pass" && played.caseDigest === caseDigest(testCase),
-                "inputSchema" in shape ? shape.inputSchema : undefined,
-              ),
-              list,
-            );
+            const matching = judgeRun(run);
+            if (matching === undefined) return [];
+            const { testCase, judged } = matching;
             const previous = recordsFor(request.entrypoint).get(run.id);
             // An inconclusive rerun tested nothing about the tool, so a failure it follows on the
             // same source and case keeps counting, with the output it returned, unless the site
@@ -8279,7 +8287,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           result.cause.error.runnerFailure === undefined));
                     const ran = crossedDispatchBoundary && !hostNotSent;
                     const lost: ExecutionEvidence = {
-                      executionId: `unresolved_${randomUUID()}`,
+                      executionId:
+                        (ran && allowed?.action === "write" && Cause.isFailType(result.cause)
+                          ? result.cause.error.journaledExecutionId
+                          : undefined) ?? `unresolved_${randomUUID()}`,
                       status: "failed",
                       effect:
                         submitted.purpose === "example" || submitted.purpose === "act"

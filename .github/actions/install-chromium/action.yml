@@ -1,0 +1,19 @@
+name: Install CI Chromium
+description: Install Chromium for browser tests, with one bounded retry
+runs:
+  using: composite
+  steps:
+    - name: Install Chromium system dependencies
+      shell: bash
+      env:
+        RUNNER_KIND: ${{ runner.environment }}
+      run: bash tools/install-ci-chromium.sh deps "$RUNNER_KIND"
+    - name: Download Chromium
+      id: chromium
+      shell: bash
+      continue-on-error: true
+      run: bash tools/install-ci-chromium.sh download
+    - name: Download Chromium, second try
+      if: steps.chromium.outcome != 'success'
+      shell: bash
+      run: bash tools/install-ci-chromium.sh retry
