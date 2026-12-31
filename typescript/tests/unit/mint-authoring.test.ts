@@ -1165,7 +1165,7 @@ it("checks the checkout summary against requested items or the existing cart lin
     "When the tool fills the cart, take it as empty if the page shows no cart control and no empty-cart label, and expect only the requested items at their requested options and quantities.",
   );
   expect(cart).toContain(
-    "For checkout of an existing cart, take the lines to buy as an optional input when the site lets the caller choose, and select only the caller's chosen lines with the site's controls, never removing lines and putting them back; when the site checks out only the whole cart, buy the whole cart as read, and in either case list every line being bought in the final confirm.",
+    "For checkout of an existing cart, take the lines to buy as an optional input when the site lets the caller choose, and select only the caller's chosen lines with the site's controls, never removing lines and putting them back; when the caller chooses none, or the site checks out only the whole cart, buy the whole cart as read. Either way, list every line being bought in the final confirm.",
   );
   expect(cart).toContain(
     "Read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it matches the items, options and quantities the tool is to buy.",

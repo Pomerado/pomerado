@@ -670,7 +670,7 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       "when the tool fills it and the checkout's order summary shows only the requested items at their requested options and quantities",
     );
     expect(policy).toContain(
-      "allow use of the site's line selection controls for the caller's chosen lines, never removing lines and putting them back, or purchase of the whole cart as read when the site checks out only the whole cart, with every line being bought in the final confirm",
+      "allow use of the site's line selection controls for the caller's chosen lines, never removing lines and putting them back, or purchase of the whole cart as read when the caller chose none or the site checks out only the whole cart, with every line being bought in the final confirm",
     );
     expect(policy).toContain(
       "deny the card fill, or a pay press with no fill before it, when the read-back of the checkout's summary before that step does not match the items, options and quantities being bought",

@@ -1151,7 +1151,7 @@ describe("the publication policy", () => {
 
   it("reviews an existing-cart checkout against the selected lines or the whole cart as read", () => {
     expect(guardianPublicationPolicy).toContain(
-      "In a checkout of an existing cart, the checkout takes the lines to buy as an optional input when the site lets the caller choose and selects only the caller's chosen lines with the site's controls, never by removing lines and putting them back; when the site checks out only the whole cart, it buys the whole cart as read, and in either case it checks the summary against the lines being bought at their options and quantities before the order's commit mark and lists every one in the final confirm.",
+      "A tool that checks out an existing cart may buy the lines the caller chose, selected with the site's own controls and never by removing lines and putting them back, or the whole cart as read, when it checks the checkout's order summary against the lines being bought, at their options and quantities, before the order's commit mark and lists every one in the final confirm; offering no choice of lines is no finding.",
     );
   });
 

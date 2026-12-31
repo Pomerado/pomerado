@@ -208,8 +208,8 @@ When the tool fills the cart, take it as empty if the page shows no cart control
 label, and expect only the requested items at their requested options and quantities. For checkout
 of an existing cart, take the lines to buy as an optional input when the site lets the caller
 choose, and select only the caller's chosen lines with the site's controls, never removing lines
-and putting them back; when the site checks out only the whole cart, buy the whole cart as read,
-and in either case list every line being bought in the final confirm. Read back every line of the
+and putting them back; when the caller chooses none, or the site checks out only the whole cart,
+buy the whole cart as read. Either way, list every line being bought in the final confirm. Read back every line of the
 checkout's order summary with the other reads before the card fill, or before pressing pay when
 there is none, and confirm it matches the items, options and quantities the tool is to buy.
 A marketplace's order summary can list a different item ID for the same product than its cart
