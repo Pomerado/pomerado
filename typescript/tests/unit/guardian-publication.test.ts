@@ -1148,7 +1148,7 @@ describe("the publication policy", () => {
     // Every publication review hears the cart rule once, and its finding has its own category.
     expect(guardianPublicationPolicy.split(publicationCartPolicy)).toHaveLength(2);
     expect(publicationCartPolicy).toContain(
-      "or its write declares `browserSession` and its description says it uses the guest cart of that browser session",
+      'or its write declares `browserSession` `"creates"` or `"requires"` and its description says it uses that browser session\'s guest cart',
     );
     expect(publicationFindingCategories).toContain("cart_sign_in");
   });

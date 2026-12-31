@@ -20,21 +20,20 @@ browser session the tool declares. When the request and the rules below leave th
 
 A cart a later call must find, such as a standalone add-to-cart, view-cart, change-cart or
 checkout tool's, runs on the caller's account or, on a host that keeps browser sessions, in a
-browser session the tool declares, because a signed-out cart otherwise lives in one browser
-session. On the account, sign in before reading or changing it (for a write, before the first
-`act` step; the auth skill) and judge the account's cart only from the account. Prefer the
-account's cart when the build holds a login or the request names the caller's account, and a
-browser session's guest cart when the build holds no login and the site lets a guest use its cart.
+browser session the tool's write declares (below), because a signed-out cart otherwise lives in
+one browser session. On the account, sign in before reading or changing it (for a write, before
+the first `act` step; the auth skill) and judge the account's cart only from the account. Prefer
+the account's cart when the build holds a login or the request names the caller's account, and a
+browser session's guest cart when the build holds no login and the site lets a guest use its cart
+and check out.
 
 On a browser session, a guest add-to-cart declares `write.browserSession: "creates"`, which starts
-a session or adds to the one its caller passes, and reads the cart back after the add as below. A
-write on that cart, such as a change-cart or checkout tool, declares `"requires"`, starts from the
-cart the session holds and never adds its items again. A checkout there checks out an existing
-cart (Read the cart before and after) as a guest checkout (below): it takes the guest's contact
-and shipping details as inputs, which a host that fills inputs from the payer's profile fills as
-payer inputs, fills the card only through the host's card fill (caller-input skill), and keeps the
-step that places the order last, behind its purchase confirm (writes skill), so a build or run
-that stops before submitting ends before it.
+a session or adds to the one its caller passes, and reads the cart before and after the add as
+below. A write on that cart, such as a change-cart or checkout tool, declares `"requires"`, starts
+from the cart the session holds and never adds its items again. A checkout there checks out an
+existing cart (Read the cart before and after) through the site's guest checkout (below), and
+keeps the step that places the order after the purchase's final confirm, refusing on the caller's
+no (Minimums and refusals), so a build or run that stops before submitting never reaches that step.
 
 A tool that fills a cart and returns its quote in one run, such as the items, totals, shipping,
 tax, fees and any quote or cart number the site shows, and stops before checkout, may use the
@@ -51,15 +50,17 @@ address or preference, and needs no sign-in: that step is part of the read, and 
 cart tool. Keep it as a step of the read, and say in the description that it opens an empty cart
 and adds nothing. Reserving a pickup or delivery time slot is a hold, a write.
 
-A tool that fills the cart and places the order in the same run may use the site's guest
-checkout when the site offers one and the build holds no login. Prefer either to creating an
+A tool that fills the cart and places the order in the same run, or checks out a browser
+session's guest cart (above), may use the site's guest checkout when the site offers one and the
+build holds no login. Prefer either to creating an
 account. Before acting on a notice, find its container in the page's structure (its form or
 group), not its place in the accessibility snapshot, which can hide dividers. A notice applies
 only to the controls in its own container. On an Olo checkout, the contact form with
 Continue to Payment is the guest checkout, and the notice that continuing creates an Olo Account
 belongs to the Continue with Apple button. Decide before you sign in, since a build that sent a
-login keeps it. Take the guest's contact details as inputs, and fill the card as the caller-input
-skill says.
+login keeps it. Take the guest's contact details, and the shipping details where the order ships,
+as inputs, which a host that fills inputs from the payer's profile fills as payer inputs, and fill
+the card as the caller-input skill says.
 
 ## Take the product as the site's tools do
 
