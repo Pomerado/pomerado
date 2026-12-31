@@ -494,10 +494,12 @@ too. Run each step with `execute` purpose `act`, target `liveBrowser`.
   record, as null, with a short reason where the output declares a field for it. After
   `verified()`, throw `OperationFailure` naming a value the request needs that the tool couldn't
   read, or can't tie to the written record (core skill), so the run fails as applied.
-- For write receipts, require proof of confirmation and the site's stable identifier
-  (such as an order number, booking ID or confirmation ID). Make secondary receipt fields
-  such as delivery labels, ETA text, breakdowns or cosmetic summaries optional or nullable
-  in the output schema so a missing detail doesn't invalidate a confirmed receipt.
+- For write receipts, require proof of confirmation and return the site's stable identifier
+  (such as an order number, booking ID or confirmation ID) when you can verify it. As in "Check
+  the read-back" below, let the output schema accept a null identifier with a reason when a
+  confirmed write can't be tied to a unique ID. Make secondary details the request doesn't need,
+  such as delivery labels, ETA text or breakdowns, optional or nullable so a missing detail
+  doesn't invalidate a confirmed receipt.
 - Prefer confirming the write from its commit request. Keep the click on the final commit
   control, such as Save, Send, Submit, Book or Pay, in its own step, except a pay press after
   the host's card fill, which goes in the fill's step (caller-input skill). Make that click only
