@@ -5184,8 +5184,7 @@ it("sends a one-browser host only the stale cases that can start before the reru
   expect(batches.slice(1).map((batch) => batch.cases.map(({ id }) => id))).toEqual([
     ["case-1", "case-2"],
   ]);
-  // The reruns end by their own deadline, which keeps the review's reserve, never later.
-  expect(batches[1]?.latestDeadlineAt).toBeUndefined();
+  expect(batches[1]?.latestDeadlineAt).toBe(batches[0]?.latestDeadlineAt);
   const record = published.seen[0]?.liveTests as {
     cases: { id: string; results: { playwright: { status: string } } }[];
   };
