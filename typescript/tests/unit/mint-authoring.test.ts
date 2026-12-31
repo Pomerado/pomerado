@@ -356,7 +356,11 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   ["publication", "## Never put these in published files"],
   [
     "testing",
-    "This records that the site showed no no-match state, not that it proved absence.",
+    "Set `noMatch: true` for that fallback only if the host's publication rules explicitly accept it.",
+  ],
+  [
+    "testing",
+    "Observe the site's settled answer to that exact input or its own refusal at the field before choosing an expectation.",
   ],
   [
     "testing",

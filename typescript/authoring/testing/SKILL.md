@@ -163,21 +163,25 @@ little time. Root some cases in the inputs and some in your own code, as below. 
   `invalid_input` for one the site refuses. A signed-in read's distinct inputs take them first;
 - When a read takes a lookup input that can match nothing, put one no-match case in the first
   plan. Use an input the schema accepts and the site does not match (a made-up record key in the
-  site's own format is fine). Skip a person's or account's name, number or code. Check what the
-  site actually does: expect `empty` for an empty result list, including when the site reports
-  zero, or `invalid_input` when the tool refuses with the field named. For a read without a
-  primary result list, use `expect: result` with `noMatch: true` if the answer is a count or
-  total of 0 or the not-found marker declared in the output schema. Name the ready capture of
-  that answer in the case's `purpose`.
-  If a list read's site returns other items and gives no no-match signal, use `expect: result`
-  with `noMatch: true` and a nonmatching lookup distinct from the example and every matching
-  case (changing only paging does not count). This records that the site showed no no-match
-  state, not that it proved absence. For this case a pass on one relevant version and no
-  failures suffice. Keep a corrected query labeled `query_corrected` and an unapplied location
-  labeled as unapplied; neither proves the requested search had no matches.
-  Run actual no-match proof on the applicable current versions within the existing case budget
-  and session rules. When no lookup applies or the host cannot run the case, do not invent a
-  case, a new session or proof.
+  site's own format is fine). Skip a person's or account's name, number or code. Observe the
+  site's settled answer to that exact input or its own refusal at the field before choosing an
+  expectation. An unchanged default view, an unfinished load or a block proves nothing.
+  Name the supporting capture in the case's `purpose` when the host retains one. If evidence
+  the review requires is unavailable, disclose the gap rather than claiming proof.
+  Expect `empty` for an empty result list, including when the site reports zero, or
+  `invalid_input` when the tool refuses with the field named. For a read without a primary
+  result list, use `expect: result` with `noMatch: true` if the answer is a count or total
+  of 0 or the not-found marker declared in the output schema.
+  If the site returns other items for that list lookup without a no-match signal, test the
+  observed fallback as `result` and disclose that the site showed no no-match state, not that
+  it proved absence. Set `noMatch: true` for that fallback only if the host's publication
+  rules explicitly accept it. Use a lookup distinct from the example and every matching
+  case (changing only paging does not count). Keep a corrected query labeled `query_corrected`
+  and an unapplied location labeled as unapplied; neither proves the requested search had no
+  matches.
+  Follow the host's per-version test requirements on current source, within the existing case
+  budget and session rules. When no lookup applies or the host cannot run the case, do not
+  invent a case, a new session or proof.
 
 Then cover each item below, in its own case or merged into one above where they fit together, or
 say under `notTested` why it does not apply to this tool:
