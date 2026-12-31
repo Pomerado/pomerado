@@ -209,7 +209,7 @@ label, and expect only the requested items at their requested options and quanti
 of an existing cart, take the lines to buy as an optional input when the site lets the caller
 choose, and select only the caller's chosen lines with the site's controls, never removing lines
 and putting them back. When the site can't buy only those lines, or the caller's list is empty,
-refuse with `InvalidInput` before the card fill; when the caller leaves the input unset, buy the
+refuse with `InvalidInput` before the card fill or pay press; when the caller leaves the input unset, buy the
 whole cart as read. Either way, list every line being bought in the final confirm. Read back every
 line of the checkout's order summary with the other reads before the card fill, or before pressing
 pay when there is none, and confirm it matches the items, options and quantities the tool is to
