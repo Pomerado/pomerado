@@ -2,6 +2,8 @@
 members = [
     "crates/input-answer-contract",
     "crates/input-answer-wasm",
+    "crates/output-result-contract",
+    "crates/output-result-wasm",
     "crates/source-diff",
     "crates/source-diff-wasm",
 ]
