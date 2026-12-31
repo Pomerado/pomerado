@@ -16,6 +16,7 @@ import {
   LiveTestRecord,
   type LiveTestBatchCase,
   type LiveTestCaseRun,
+  type LiveTestVerdict,
 } from "./live-tests.js";
 import type { AuthorityCheckReason, AuthorityCheckStage } from "../auth/authority-metadata.js";
 import type {
@@ -1338,6 +1339,8 @@ export interface LiveTestBatch {
   readonly entrypoint: string;
   readonly sourceDigest: string;
   readonly cases: readonly LiveTestBatchCase[];
+  /** The harness verdict for a run from this batch, or undefined for cases the host adds. */
+  readonly verdictOf?: (run: LiveTestCaseRun) => LiveTestVerdict | undefined;
   /**
    * How many cases the harness asks to run at once, each on its own browser; 1 to the host's
    * `maxWorkers`. A host may run cases on up to its own `maxWorkers` browsers at once, whatever
