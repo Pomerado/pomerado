@@ -14,19 +14,32 @@ over their handling of the page states this tool shares with them.
 ## Sign in, or use a guest cart or checkout
 
 Before the first live add, settle which cart below the tool uses, because publication accepts only
-a signed-in cart or a guest cart that no person or later call must find. When the request and the
-rules below leave that open, ask with `request_input` and add nothing until it is answered.
+a signed-in cart, a guest cart that no person or later call must find, or the guest cart of a
+browser session the tool declares. When the request and the rules below leave that open, ask with
+`request_input` and add nothing until it is answered.
 
 A cart a later call must find, such as a standalone add-to-cart, view-cart, change-cart or
-checkout tool's, runs on the caller's account, because a signed-out cart lives in one browser
-session. Sign in before reading or changing it (for a write, before the first `act` step; the
-auth skill), even when the site lets a guest add to a cart, and judge the account's cart only
-from the account.
+checkout tool's, runs on the caller's account or, on a host that keeps browser sessions, in a
+browser session the tool declares (below), because a signed-out cart otherwise lives in one
+browser session. On the account, sign in before reading or changing it (for a write, before
+the first `act` step; the auth skill) and judge the account's cart only from the account. Prefer
+the account's cart when the build holds a login or the request names the caller's account, and a
+browser session's guest cart when the build holds no login and the site lets a guest use its cart
+and check out.
+
+On a browser session, a guest add-to-cart declares `write.browserSession: "creates"`, which starts
+a session or adds to the one its caller passes, and reads the cart before and after the add as
+below. A write on that cart, such as a change-cart or checkout tool, declares `"requires"`, starts
+from the cart the session holds and never adds its items again, and a view-cart read declares
+`read.browserSession: "requires"` and reads the cart the session holds. A checkout there checks out an
+existing cart (Read the cart before and after) through the site's guest checkout (below), and
+keeps the step that places the order after the purchase's final confirm, refusing on the caller's
+no (Minimums and refusals), so a build or run that stops before submitting never reaches that step.
 
 A tool that fills a cart and returns its quote in one run, such as the items, totals, shipping,
 tax, fees and any quote or cart number the site shows, and stops before checkout, may use the
 site's guest cart when the build holds no login. No later call must find that cart, so the tool
-needs no sign-in, and the rule above is no reason to ask the caller for one. On a guest cart that places
+needs no sign-in, and no cart rule is a reason to ask the caller for one. On a guest cart that places
 no hold, such a tool is a read, and filling that cart is part of the read. A tool whose cart the
 caller means to view, change or check out in a later call is not such a tool, even when it returns
 the cart's lines and totals.
@@ -38,15 +51,17 @@ address or preference, and needs no sign-in: that step is part of the read, and 
 cart tool. Keep it as a step of the read, and say in the description that it opens an empty cart
 and adds nothing. Reserving a pickup or delivery time slot is a hold, a write.
 
-A tool that fills the cart and places the order in the same run may use the site's guest
-checkout when the site offers one and the build holds no login. Prefer either to creating an
+A tool that fills the cart and places the order in the same run, or checks out a browser
+session's guest cart (above), may use the site's guest checkout when the site offers one and the
+build holds no login. Prefer either to creating an
 account. Before acting on a notice, find its container in the page's structure (its form or
 group), not its place in the accessibility snapshot, which can hide dividers. A notice applies
 only to the controls in its own container. On an Olo checkout, the contact form with
 Continue to Payment is the guest checkout, and the notice that continuing creates an Olo Account
 belongs to the Continue with Apple button. Decide before you sign in, since a build that sent a
-login keeps it. Take the guest's contact details as inputs, and fill the card as the caller-input
-skill says.
+login keeps it. Take the guest's contact details, and the shipping details where the order ships,
+as inputs, which a host that fills inputs from the payer's profile fills as payer inputs, and fill
+the card as the caller-input skill says.
 
 ## Take the product as the site's tools do
 
@@ -475,7 +490,8 @@ Prefer avoiding these, which fit the tool to the build's one order:
 ## Description
 
 The description states the decisions a caller needs to use the tool right (the publication
-skill): that it acts on the signed-in account's cart, checks out as a guest or starts its own
-guest cart that lives only inside one run, which no later call or person must find (such as a
+skill): that it acts on the signed-in account's cart or on the guest cart of the browser session
+it declares, which its caller passes to the site's later tools, checks out as a guest or starts its
+own guest cart that lives only inside one run, which no later call or person must find (such as a
 tool that fills a cart and returns its quote), whether
 quantity adds or sets, what it returns, and what it leaves out, such as placing the order.

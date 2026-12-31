@@ -1138,14 +1138,18 @@ describe("the publication policy", () => {
 
   // A cart tool whose own guest cart lives only inside one run, such as one that fills a cart and
   // returns its quote, may publish signed out, as the cart skill lets it build: no later call needs
-  // that cart. A cart a later call must find still needs
-  // a verified sign-in, and the same-run guest checkout keeps its own clause. Hosts with their own
+  // that cart. A cart a later call must find needs a verified sign-in, or the guest cart of the
+  // browser session it declares, which that call passes on a host that keeps one; the
+  // same-run guest checkout keeps its own clause. Hosts with their own
   // publication policy get it with publicationCartPolicy. A site notice in another container than
   // the tool's controls never makes that finding, even when the accessibility snapshot hides the
   // divider between them.
   it("lets a cart tool whose own guest cart lives only inside one run publish signed out", () => {
     // Every publication review hears the cart rule once, and its finding has its own category.
     expect(guardianPublicationPolicy.split(publicationCartPolicy)).toHaveLength(2);
+    expect(publicationCartPolicy).toContain(
+      'or its write declares `browserSession` `"creates"` or `"requires"`, or it is a read whose `read.browserSession` is `"requires"`, and its description says it uses that browser session\'s guest cart',
+    );
     expect(publicationFindingCategories).toContain("cart_sign_in");
   });
 
