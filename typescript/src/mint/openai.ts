@@ -200,9 +200,12 @@ const unreadableArguments = (text: string) => {
 
 const continuationInstruction = `The host has neither published this build nor recorded a blocking outcome. Your final text did not complete the task. Continue from this same history and workspace. If the latest execute receipt is review_unavailable with retryable:true and reviewDispatch not_sent, resubmit the same execution for fresh review without changing source. If the latest finish_build, request_input or mint_update response is review_unavailable with retryable:true, submit that same call again. Otherwise diagnose actionable source or semantic errors, repair current source, and use finish_build only against a retained execution receipt that supports the requested outcome. Ask with request_input only as the instructions' try-hard-then-ask rule allows. Preserve all prior effects and claims. Another purposeful bounded example read requires explicit host repeatableRead:true and fresh Guardian review within the same input/account after confirmed prior executor stop. Otherwise never rerun a claimed example. Never replay a possibly committed write; a write session's next act step continues its claim and is not a replay. A failed authenticate is retried with authenticate once its cause is fixed, as its result says. If the task is impossible as asked, because the site does not offer it, Guardian or the owner refused it in this attempt with no way past, or the caller's own request stops it, end with report_blocked instead of final text. A publication denial that names a correction or missing evidence is feedback to fix, never a refusal. Final text with no tool call ${finalsWithoutToolLimit} times in a row ends this attempt without publication. This message grants no new authority.`;
 
+const repairHandoffGuidance =
+  "If an eligible read on the original input can still finish within this attempt, prefer it. If you cannot return a checked answer in the remaining time, use handoff_repair to leave the case and any reviewed finding to the host. This grants no new authority.";
+
 /** The continuation prompt, with how close the repeated-final cap is. */
-const continuationMessage = (finalsWithoutTool: number) =>
-  `${continuationInstruction} This was final text without a tool call ${finalsWithoutTool} of ${finalsWithoutToolLimit} times in a row.`;
+const continuationMessage = (finalsWithoutTool: number, canHandoffRepair: boolean) =>
+  `${canHandoffRepair ? repairHandoffGuidance : continuationInstruction} This was final text without a tool call ${finalsWithoutTool} of ${finalsWithoutToolLimit} times in a row.`;
 
 /**
  * Told once the attempt's model calls are within one segment of the capacity, which an attempt
@@ -570,6 +573,7 @@ const hostToolNames = [
   "finish_build",
   "report_blocked",
   "report_finding",
+  "handoff_repair",
   "request_input",
   "mint_update",
   "captcha_state",
@@ -1336,6 +1340,16 @@ const openAIMinter = (
               ),
               parameters: parameters(withIntent(FindingReport)),
             });
+            const handoffRepair = turn.actions.handoffRepair;
+            const repairHandoff = tool({
+              ...hostTool(
+                "handoff_repair",
+                `Hand an unfinished repair back to the host without delivering a result or publishing. ${repairHandoffGuidance}`,
+                "The host did not accept the handoff. No result was delivered and nothing was published by this call.",
+                () => handoffRepair?.() ?? notOfferedAction(),
+              ),
+              parameters: parameters(withIntent(Schema.Struct({}))),
+            });
             const requestInput = tool({
               ...hostTool(
                 "request_input",
@@ -1430,6 +1444,7 @@ const openAIMinter = (
               ...(turn.actions.retainCapture === undefined ? [] : ["retain_capture"]),
               ...(turn.actions.reportBlocked === undefined ? [] : ["report_blocked"]),
               ...(turn.actions.reportFinding === undefined ? [] : ["report_finding"]),
+              ...(handoffRepair === undefined ? [] : ["handoff_repair"]),
               ...(turn.actions.updateTask === undefined ? [] : ["mint_update"]),
               ...(turn.actions.captchaState === undefined ? [] : ["captcha_state"]),
               ...(turn.actions.requestBrowserRecovery === undefined
@@ -1482,6 +1497,7 @@ const openAIMinter = (
               finish,
               blocked,
               finding,
+              repairHandoff,
               requestInput,
               mintUpdate,
               captchaState,
@@ -2133,14 +2149,15 @@ const openAIMinter = (
                   }) ?? Effect.void,
                 );
                 await archiveBeforeSegment(result.state);
+                const continuation = continuationMessage(
+                  finalsWithoutTool,
+                  handoffRepair !== undefined,
+                );
                 input = [
                   ...withWrapUpNotice(await withResumeMessage(result.history)),
                   {
                     role: "user",
-                    content:
-                      guidance === undefined
-                        ? continuationMessage(finalsWithoutTool)
-                        : `${guidance}\n\n${continuationMessage(finalsWithoutTool)}`,
+                    content: guidance === undefined ? continuation : `${guidance}\n\n${continuation}`,
                   },
                 ];
               }

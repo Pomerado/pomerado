@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Repair hosts can offer `handoff_repair` to end an unfinished attempt without delivering a result or publishing changes.
+
 ### Breaking changes
 
 - The `states_unmatched` sign-in replay diagnostic now emits `screenKind`, `failedChecks` and, when known, `loading`, instead of state keys and an ambiguous `look` fallback. Other replay stops can emit `states_stopped`. A recipe's `recipe_stopped` reports `failedCheck` separately from its existing refusal evidence, and `page_sent_confirmed` marks a request the host confirmed carried the identifier without a replay submit. Hosts consuming the new diagnostics do not need a page address, a selector, or a recorded state key. Sign-in matching and actions are unchanged.

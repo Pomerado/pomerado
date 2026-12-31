@@ -2610,6 +2610,28 @@ it("takes no host_refused on a receipt refusal while Guardian's denial of a publ
   expect(outcome).not.toHaveProperty("blocked");
 });
 
+it("offers a host-checked repair handoff instead of asking a short repair to publish", async () => {
+  let requests = 0;
+  const f = await fixture(
+    (_request, index) =>
+      index === 0
+        ? prose("I could not finish this read.")
+        : index === 1
+          ? call("handoff_repair", { intent: "No eligible read can finish now." }, "handoff")
+          : prose("Stopping."),
+    {
+      handoffRepair: Effect.sync(() => requests++).pipe(
+        Effect.zipRight(Effect.fail(new MintFailure({ code: "ScopeDenied" }))),
+      ),
+    },
+    { mode: "maintenance" },
+  );
+  await f.run();
+  expect(JSON.stringify(f.requests[1]?.input)).toContain("use handoff_repair");
+  expect(requests).toBe(1);
+  expect(resultOf(f.requests[2], "handoff")).toMatchObject({ code: "ScopeDenied" });
+});
+
 // A host's refusal core has no text for names no step unless it carries a rationale: the report
 // is taken at once, as before.
 it.each([{ refusal: "no_match_case_untested" }])("takes host_refused at once after $refusal with no rationale", async ({ refusal }) => {
