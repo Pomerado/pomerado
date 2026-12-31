@@ -546,6 +546,10 @@ The package has these entry points.
 - `package.json` declares `"pomerado": { "hostProtocol": N }`, the version of the interface hosts compose, the `./core/*` exports. A release that removes a `./core/*` export hosts use, or changes one incompatibly, raises N by one. A host reads it as data from the package it installs, without running the package. A package without the field is protocol 1. `pnpm test` checks a removed `./core/*` export against the versions on npm, as [RELEASING.md](RELEASING.md) describes.
 - Contributors can test a host against a locally built package before a version is published.
 
+The Rust `input-answer-contract` crate compares a whole answer with the host's decoded `InputRequest`. Pass the loaded core version explicitly: an unrecognized version returns an unsupported-version error, not the latest decision. The crate returns the normalized answers or the existing `InvalidAnswer` fields and message. It does not admit requests, persist answers, or decide what a host may ask. The thin `input-answer-wasm` adapter is for parity checks; TypeScript still decides answers in the host, and the adapter is not in the npm tarball.
+
+Run [`rust/check-input-answer.mjs`](../rust/check-input-answer.mjs) after building the TypeScript package and the adapter with the locked Rust workspace and the pinned Node bindings tool. Run Cargo from `rust/` so its target configuration caps the module's linear memory at 16 MiB. Pass the generated CommonJS binding, then any separately installed published core's `VERSION=/absolute/path/to/runtime/input-request.js`. The check compares complete answers and refusals against the matching TypeScript contract in both native Rust and WebAssembly. The checked adapter rejects serialized input over 512 Ki UTF-16 code units or 16,384 lines before loading WebAssembly or converting the string. The JSON adapter also rejects lone surrogates rather than replacing them. TypeScript remains responsible for decisions the adapter cannot make. Before using Rust in a host, run this comparison against every core version the host still runs in each environment.
+
 ## Source layout
 
 | Path | Responsibility |
