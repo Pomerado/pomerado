@@ -1165,10 +1165,30 @@ it("checks the checkout summary against requested items or the existing cart lin
     "When the tool fills the cart, take it as empty if the page shows no cart control and no empty-cart label, and expect only the requested items at their requested options and quantities.",
   );
   expect(cart).toContain(
-    "For checkout of an existing cart, take the lines to buy as an optional input when the site lets the caller choose, and select only the caller's chosen lines with the site's controls, never removing lines and putting them back. When the site can't buy only those lines, or the caller's list is empty, refuse with `InvalidInput` before the card fill or pay press; when the caller leaves the input unset, buy the whole cart as read. Either way, list every line being bought in the final confirm.",
+    "For checkout of an existing cart, take what to buy as one optional input: the lines where the site lets the caller choose, or the whole cart, which the caller must say outright.",
+  );
+  expect(cart).toContain(
+    "When the caller leaves the input unset, ask what to buy before the final confirm, naming every line in the cart, and buy nothing until they answer. Either way, list every line being bought in the final confirm.",
   );
   expect(cart).toContain(
     "Read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it matches the items, options and quantities the tool is to buy.",
+  );
+});
+
+it("loads the cart order summary from the site after the final confirm, before filling or committing", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const cart = (texts.get("cart") ?? "").replace(/\s+/g, " ");
+  expect(cart).toContain(
+    "After the yes to the final confirm, load the order summary from the site again before the card fill, or before the order's commit mark when there is no fill.",
+  );
+  expect(cart).toContain(
+    "The page left open can miss changes while the caller answers, so compare every line, its options and quantity, the total, the address and the payment method with what the caller confirmed. If anything differs, order nothing and say what changed.",
+  );
+  expect(cart).toContain(
+    "When loading it again would lose what the run entered, open the cart or summary in another tab of the same session and compare that instead.",
+  );
+  expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
+    "or to load the order summary again as the cart skill says",
   );
 });
 
