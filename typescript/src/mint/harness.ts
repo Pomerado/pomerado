@@ -1878,6 +1878,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       /** A repair's finding as its minter last sent it, once the host recorded it for its caller. */
       let reportedFinding: string | undefined;
       const findingReported = dependencies.findingReported;
+      const handoffRepair = dependencies.handoffRepair;
       /**
        * Guardian denied a read step (explore, test or example) in this attempt, so that step never
        * ran, and a later step it allowed may not be the one denied: a site-fault report may rest on
@@ -10193,6 +10194,12 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                   }),
                 ),
             }),
+        ...(!questionOnly && request.mode === "maintenance" && handoffRepair !== undefined
+          ? {
+              handoffRepair: () =>
+                serial.withPermits(1)(active("publication").pipe(Effect.zipRight(handoffRepair))),
+            }
+          : {}),
         // The minter's change to the task's settings, once the caller confirmed it. It runs
         // nothing on the site and holds the permit only to order it with the rest.
         ...(questionOnly ||

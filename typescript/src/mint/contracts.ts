@@ -2358,6 +2358,7 @@ export interface MintActions {
    * no `reviewQuestion`.
    */
   readonly reportFinding?: (input: unknown) => Effect.Effect<string, MintFailure>;
+  readonly handoffRepair?: () => Effect.Effect<never, MintFailure>;
   /**
    * Changes the task's settings (`TaskUpdateRequest`), with a `TaskUpdateStatus` result; absent on
    * a question-only turn and where the host has no task update hooks.
@@ -3399,6 +3400,8 @@ export interface MintDependencies {
    * `maintenance`) is. A host leaves it off for an owner's requested change, where no run failed.
    */
   readonly findingReported?: (explanation: string) => Effect.Effect<void, MintFailure>;
+  /** Gives an unfinished repair back to its host. An accepted handoff ends the attempt on the host. */
+  readonly handoffRepair?: Effect.Effect<never, MintFailure>;
   /**
    * Removes host-private values, such as the build's account reference, from text the agent
    * writes for its caller: each request's notice, prompts and option labels, and its blocked

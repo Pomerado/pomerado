@@ -236,6 +236,10 @@ an expected ID at another quantity or a match that isn't unique included, return
 skill's refusal for a site's no, naming the site's state and listing each summary line as read, by
 its item ID, quantity and name, before the order's commit mark.
 
+An order summary can give each item its own row, or group several items under one shipment with
+an item's link or ID beside its row rather than inside it. Match each item to its own quantity in
+either layout, not to a count for the whole shipment.
+
 ## Several carts on one account
 
 Some sites keep a separate cart for each store or seller in one account, such as food delivery,
