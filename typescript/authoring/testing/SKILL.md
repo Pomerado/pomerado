@@ -216,6 +216,13 @@ finds nothing, an optional dialog or banner it closes, a field it reads only on 
 retry. A script that reads a sale price when a sale badge shows, and the regular price otherwise,
 needs one case with each. Name the branch in the case's `purpose`.
 
+For read outputs with non-essential identity or metadata fields, choose a source record where
+one is absent or blank, including whitespace-only text, and include it in the existing cases.
+Follow the core skill's Output fields rule: keep that field nullable and check that absence or
+a blank returns null beside the other results, rather than a failure or an invented value.
+If no such record is found within the testing limits, disclose the gap as untested; a failed
+read or loading page is not evidence of absence.
+
 A blank or over-long value of a free-text input needs no live case: the input schema refuses it
 before the site is touched, so bound every free-text input there, non-empty and with a
 `maxLength` no longer than the site's own field takes (core skill; an input whose one value fills
