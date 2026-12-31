@@ -14,14 +14,26 @@ over their handling of the page states this tool shares with them.
 ## Sign in, or use a guest cart or checkout
 
 Before the first live add, settle which cart below the tool uses, because publication accepts only
-a signed-in cart or a guest cart that no person or later call must find. When the request and the
-rules below leave that open, ask with `request_input` and add nothing until it is answered.
+a signed-in cart, a guest cart that no person or later call must find, or the guest cart of a
+browser session the tool declares. When the request and the rules below leave that open, ask with
+`request_input` and add nothing until it is answered.
 
 A cart a later call must find, such as a standalone add-to-cart, view-cart, change-cart or
-checkout tool's, runs on the caller's account, because a signed-out cart lives in one browser
-session. Sign in before reading or changing it (for a write, before the first `act` step; the
-auth skill), even when the site lets a guest add to a cart, and judge the account's cart only
-from the account.
+checkout tool's, runs on the caller's account or, on a host that keeps browser sessions, in a
+browser session the tool declares, because a signed-out cart otherwise lives in one browser
+session. On the account, sign in before reading or changing it (for a write, before the first
+`act` step; the auth skill) and judge the account's cart only from the account. Prefer the
+account's cart when the build holds a login or the request names the caller's account, and a
+browser session's guest cart when the build holds no login and the site lets a guest use its cart.
+
+On a browser session, a guest add-to-cart declares `write.browserSession: "creates"`, which starts
+a session or adds to the one its caller passes, and reads the cart back after the add as below. A
+write on that cart, such as a change-cart or checkout tool, declares `"requires"`, starts from the
+cart the session holds and never adds its items again. A checkout there is a guest checkout
+(below): it takes the guest's contact and shipping details as inputs, which a host that fills
+inputs from the payer's profile fills as payer inputs, fills the card only through the host's card
+fill (caller-input skill), and keeps the step that places the order last, behind its purchase
+confirm (writes skill), so a build or run that stops before submitting ends before it.
 
 A tool that fills a cart and returns its quote in one run, such as the items, totals, shipping,
 tax, fees and any quote or cart number the site shows, and stops before checkout, may use the
@@ -455,7 +467,8 @@ Prefer avoiding these, which fit the tool to the build's one order:
 ## Description
 
 The description states the decisions a caller needs to use the tool right (the publication
-skill): that it acts on the signed-in account's cart, checks out as a guest or starts its own
-guest cart that lives only inside one run, which no later call or person must find (such as a
+skill): that it acts on the signed-in account's cart or on the guest cart of the browser session
+it declares, which its caller passes to the site's later tools, checks out as a guest or starts its
+own guest cart that lives only inside one run, which no later call or person must find (such as a
 tool that fills a cart and returns its quote), whether
 quantity adds or sets, what it returns, and what it leaves out, such as placing the order.
