@@ -670,7 +670,10 @@ describe("OpenAI reviewer policy and trusted authority", () => {
       "when the tool fills it and the checkout's order summary shows only the requested items at their requested options and quantities",
     );
     expect(policy).toContain(
-      "allow purchase of the whole cart as read only when the caller asks for the whole cart in the input or in answer to a question that named every line, never just because the input is unset",
+      "Allow the whole cart as read only when the caller asks for it in the input or explicitly approves it in answer to a question, never because the input is unset.",
+    );
+    expect(policy).toContain(
+      "When the input is unset, the question names every line and comes before the final confirm if the site lets the caller choose lines; if the site only sells the whole cart, the final confirm may ask outright whether to buy the whole cart and name every line in its order.",
     );
     expect(policy).toContain(
       "deny the card fill, or a pay press with no fill before it, when the read-back of the checkout's summary before that step does not match the items, options and quantities being bought",
