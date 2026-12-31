@@ -2727,6 +2727,60 @@ const holdStill = <E extends YieldableError, V extends string, L extends Autofil
     }
   });
 
+/**
+ * Whether every control of a press, its submit too, sits in the page's top frame, as the inspection
+ * reads it: an inline frame (`about:blank`, `about:srcdoc`) counts as part of the page that holds it.
+ */
+const inTopFrame = ({ targets }: AutofillInspection) =>
+  [...targets.fields, targets.submit].every((target) => target?.topFrame === true);
+
+/**
+ * Once the page moved after a state's identifiers were typed alone (`lookAgain`), as one that redraws
+ * its form or its submit then: the controls of the state's press (`step`), where the page came back
+ * as it was `before` the typing. It is judged once, as soon as the page held still `quietMs`, at most
+ * `capMs`: the very boxes it showed when read as `reached`, each taking what it took, none empty and
+ * with no dialog over them, and the press's controls showing in the top frame (`inTopFrame`) of the
+ * same document, at the same address. Else none, at once where another known state shows, which the
+ * walk takes.
+ */
+const cameBack = <E extends YieldableError, V extends string, L extends AutofillLogin>(
+  run: Run<E, V, L>,
+  state: StateEntry,
+  reached: ObservedState,
+  before: AutofillInspection,
+  step: AutofillStep,
+) =>
+  Effect.gen(function* () {
+    const boxesOf = (read: ObservedState) =>
+      JSON.stringify(read.boxes.map(({ frame, kind, count, takes }) => [frame, kind, count, takes]));
+    const placeOf = ({ url, page, document }: AutofillInspection) => JSON.stringify([url, page, document]);
+    const start = yield* now;
+    let held: { readonly text: string; readonly since: number } | undefined;
+    for (;;) {
+      const read = yield* run.input.observe;
+      const at = yield* now;
+      if (read === undefined) held = undefined;
+      else {
+        const look = stateAfter(reached, read);
+        const shows = (known: StateEntry) => sameFingerprint(known, look);
+        if (!shows(state) && run.input.library.states.some(shows)) return undefined;
+        const text = JSON.stringify([read.fingerprint, read.boxes]);
+        if (held?.text !== text) held = { text, since: at };
+        if (at - held.since >= run.quiet.quietMs) {
+          // A page whose every box is filled reads as one with no box, which holds the page behind a
+          // dialog as its instruction and ways.
+          const { instruction, ways } = read.fingerprint;
+          if (instruction !== undefined || ways !== undefined) return undefined;
+          if (read.boxes.some((box) => box.empty) || boxesOf(read) !== boxesOf(reached)) return undefined;
+          const here = yield* shownOn(run, state, step);
+          return typeof here === "object" && inTopFrame(here) && placeOf(here) === placeOf(before) ? here : undefined;
+        }
+      }
+      if (at - start >= run.quiet.capMs) return undefined;
+      yield* pause(run);
+    }
+  });
+
 /** A state's code boxes go in as one action; every other box alone. */
 const actions = (fields: AutofillStep["fields"]) =>
   fields.reduce<AutofillStep["fields"][]>((groups, field) => {
@@ -3020,14 +3074,18 @@ const submitGone = <E extends YieldableError, V extends string, L extends Autofi
  * the submit; never in a state another known state holds, nor one with methods or whose page sends
  * itself, nor where the page doesn't show that submit with the box at once. A press so refused
  * before its click ran, with its controls gone from the page, as one the page took away once the
- * box was typed, goes as after the box alone. A press alone after boxes the state typed goes with
- * them, by the host's click again, which types nothing (`clickAgain`), so its guards on those boxes
- * hold too. No fill that presses after boxes typed before it, no press alone and no Enter in its
- * place goes where its reading, with each box typed before it read again, finds such a box's form
- * now submitting by GET, naming GET or going to other origins than the reading before the box was
- * typed found, or its submit now going by GET where it went otherwise before the state's first box
- * was typed (`submitsChanged`); and Enter in place of the press follows only a press that never
- * went and whose submit the page took away (`submitGone`).
+ * box was typed, goes as after the box alone. Where the page moved once a state's identifiers were
+ * all typed alone, with nothing that may have been sent, the state's own submit still goes, by the
+ * host's click again and with no Enter in its place, once the page came back as it was (`cameBack`)
+ * and the host finds, right before it, that the page sent none of them (`pageSent`): never on a
+ * host that can't tell. A press alone after boxes the state typed goes with them, by the host's
+ * click again, which types nothing (`clickAgain`), so its guards on those boxes hold too. No fill
+ * that presses after boxes typed before it, no press alone and no Enter in its place goes where its
+ * reading, with each box typed before it read again, finds such a box's form now submitting by GET,
+ * naming GET or going to other origins than the reading before the box was typed found, or its
+ * submit now going by GET where it went otherwise before the state's first box was typed
+ * (`submitsChanged`); and Enter in place of the press follows only a press that never went and
+ * whose submit the page took away (`submitGone`).
  */
 const actIn = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   run: Run<E, V, L>,
@@ -3041,6 +3099,8 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
     let reached = arrival;
     const typed = new Set<AutofillSlot>(shown.typed?.slots);
     let latePress = shown.typed !== undefined;
+    // The press's controls on a page that moved once the state's identifiers were typed (`cameBack`).
+    let back: AutofillInspection | undefined;
     // The code this state typed, held unsent, for the host's look right before the press alone
     // after it; or true once the fill that typed it may have sent it, as a page that sends the code
     // on its last digit does (`clickAgain`).
@@ -3115,6 +3175,20 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
             recoveryCodes: field.slot === "recovery_code" ? values.recoveryCodes : [],
           });
       }
+      // Whether the state's own submit may still go once a page that moved comes back (`cameBack`):
+      // never in a frame with its own address, which the inspection doesn't tell.
+      const mayComeBack = () =>
+        !latePress &&
+        !sendsItself &&
+        state === shown.state &&
+        inTopFrame(inspection) &&
+        full.submit !== undefined &&
+        step.methods === undefined &&
+        step.choice === undefined &&
+        input.hooks.resubmit !== undefined &&
+        input.hooks.codeSent !== undefined &&
+        input.hooks.checksCodeSent === true &&
+        typedUnsent(run, state);
       let movedAfterTyping = false;
       for (const [index, fields] of groups.entries()) {
         const keyed = index === groups.length - 1 && full.submitKey !== undefined && !sendsItself;
@@ -3194,8 +3268,11 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         }
         const look = yield* lookAgain(run, state, reached);
         if (look.kind === "moved") {
-          if (!(look.boxesStand && !hostSubmits(full) && typedUnsent(run, state))) {
-            if (!look.boxesStand) noteLeft(run);
+          if (!look.boxesStand) noteLeft(run);
+          const waits = hostSubmits(full)
+            ? index === groups.length - 1 && mayComeBack()
+            : look.boxesStand && typedUnsent(run, state);
+          if (!waits) {
             yield* unpressedFor(full, "page_moved");
             return acted();
           }
@@ -3207,16 +3284,29 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         }
       }
       if (fuller === undefined && hostSubmits(full) && !sendsItself) {
-        if (input.library.states.some((other) => forLogin(run, other) && containsFingerprint(state, other))) {
+        let moved = movedAfterTyping;
+        if (
+          !moved &&
+          input.library.states.some((other) => forLogin(run, other) && containsFingerprint(state, other))
+        ) {
           const look = yield* holdStill(run, state, reached);
           if (look.kind === "moved") {
-            if (typed.size > 0) {
-              if (!look.boxesStand) noteLeft(run);
-              yield* unpressedFor(full, "page_moved");
+            if (typed.size > 0 && !look.boxesStand) noteLeft(run);
+            if (!mayComeBack()) {
+              if (typed.size > 0) yield* unpressedFor(full, "page_moved");
+              return acted();
             }
-            return acted();
+            moved = true;
           }
           if (look.kind === "fuller") fuller = look;
+        }
+        if (moved) {
+          back = yield* cameBack(run, state, reached, inspection, { fields: full.fields, ...screenSubmit(full) });
+          if (back === undefined) {
+            yield* unpressedFor(full, "page_moved");
+            return acted();
+          }
+          latePress = true;
         }
       }
       if (fuller === undefined && (!hostSubmits(full) || sendsItself)) {
@@ -3257,15 +3347,22 @@ const actIn = <E extends YieldableError, V extends string, L extends AutofillLog
         full.fields.length > 0 &&
         full.fields.every((field) => field.slot === "email" || field.slot === "username");
       const until = (yield* now) + replay.timing.stepWaitMs;
-      let here = enterInstead || latePress
+      let here = back ?? (enterInstead || latePress
         ? yield* shownOn(run, state, press)
-        : yield* shownWithin(run, state, press, until);
+        : yield* shownWithin(run, state, press, until));
       if (typeof here === "object" && "ended" in here) return here;
       if (typeof here === "object" && (yield* submitsChanged(run, state, readBefore, press, here)))
         return stopped(run, "credential_target_refused");
-      if (latePress && typeof here === "object" && (yield* pageSent(run)) === true) {
-        yield* unpressedFor(full, "page_sent");
-        return actedNow();
+      if (latePress && typeof here === "object") {
+        const sent = yield* pageSent(run);
+        if (sent === true) {
+          yield* unpressedFor(full, "page_sent");
+          return actedNow();
+        }
+        if (back !== undefined && sent === undefined) {
+          yield* unpressedFor(full, "page_moved");
+          return acted();
+        }
       }
       // A press without the code's boxes, as a fuller state's after a box of its own, still goes
       // once the page sent the code.
