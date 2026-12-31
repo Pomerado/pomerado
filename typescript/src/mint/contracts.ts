@@ -325,6 +325,8 @@ export const maximumOutputIssues = 20;
 export const maximumOutputIssueText = 200;
 
 export class MintFailure extends Data.TaggedError("MintFailure")<{
+  /** The host's durable execution ID for a journaled write whose result was lost. */
+  readonly journaledExecutionId?: string;
   readonly rejectedCredential?: typeof CredentialRejectedField.Type;
   /** Sub-cause, operation, underlying error, stack and context; see ERROR-LOGGING-STANDARD.md. */
   readonly failureDetail?: FailureDetail;

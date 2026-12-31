@@ -164,7 +164,7 @@ const allowedStep =
 
 // Fails before the reviewer, when the lost write's result leaves no outcome review and a second
 // run of the same step goes to the website again.
-it("keeps a write whose result was lost unknown and never runs it again", async () => {
+it("keeps a lost write under its host journal ID, unknown and never repeated", async () => {
   const reviewer = scriptedReviewer((request, index) =>
     index === 0
       ? respond(
@@ -189,8 +189,9 @@ it("keeps a write whose result was lost unknown and never runs it again", async 
       reviewAndExecute: allowedStep(() =>
         Effect.suspend(() => {
           dispatched++;
-          // The booking went out, and its response never came back.
-          return Effect.fail(new MintFailure({ code: "Unavailable" }));
+          return Effect.fail(
+            new MintFailure({ code: "Unavailable", journaledExecutionId: "booking_attempt" }),
+          );
         }),
       ),
       outcomeReview: review.host,
@@ -205,12 +206,16 @@ it("keeps a write whose result was lost unknown and never runs it again", async 
   });
   expect(outcome.writes).toEqual([
     {
-      write: expect.objectContaining({ status: "result_lost", entrypoint: "src/book.ts" }),
+      write: expect.objectContaining({
+        executionId: "booking_attempt",
+        status: "result_lost",
+        entrypoint: "src/book.ts",
+      }),
       status: "may_have_applied",
       assessment: expect.objectContaining({ outcome: "unknown", version: 1 }),
     },
   ]);
-  expect(review.recorded).toMatchObject([{ outcome: "unknown" }]);
+  expect(review.recorded).toMatchObject([{ executionId: "booking_attempt", outcome: "unknown" }]);
 });
 
 // A purchase whose reply was lost went first to the account's order history. The reviewer asks
