@@ -1151,7 +1151,7 @@ describe("the publication policy", () => {
 
   it("reviews an existing-cart checkout against the selected lines or the whole cart as read", () => {
     expect(guardianPublicationPolicy).toContain(
-      "A tool that checks out an existing cart may buy the lines the caller chose, selected with the site's own controls and never by removing lines and putting them back, or the whole cart as read, when it checks the checkout's order summary against the lines being bought, at their options and quantities, before the order's commit mark and lists every one in the final confirm; offering no choice of lines is no finding.",
+      "A tool that checks out an existing cart may buy the lines the caller chose, selected with the site's own controls and never by removing lines and putting them back, or, when the caller names none, the whole cart as read, when it refuses named lines the site can't buy alone, checks the checkout's order summary against the lines being bought, at their options and quantities, before the order's commit mark and lists every one in the final confirm; offering no choice of lines is no finding.",
     );
   });
 

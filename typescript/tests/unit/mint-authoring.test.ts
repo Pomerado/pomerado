@@ -1152,7 +1152,7 @@ it("has a checkout take one changed item ID in its order summary and list the li
     " ",
   );
   expect(cart).toContain(
-    "A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one line to buy is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name and quantity match the missing line's and no other cart line the order buys; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, an expected ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
+    "A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one line to buy is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name and quantity, and any options it shows, match the missing line's and those of no other line the cart held, one not being bought included; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, an expected ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
   );
 });
 
@@ -1165,7 +1165,7 @@ it("checks the checkout summary against requested items or the existing cart lin
     "When the tool fills the cart, take it as empty if the page shows no cart control and no empty-cart label, and expect only the requested items at their requested options and quantities.",
   );
   expect(cart).toContain(
-    "For checkout of an existing cart, take the lines to buy as an optional input when the site lets the caller choose, and select only the caller's chosen lines with the site's controls, never removing lines and putting them back; when the caller chooses none, or the site checks out only the whole cart, buy the whole cart as read. Either way, list every line being bought in the final confirm.",
+    "For checkout of an existing cart, take the lines to buy as an optional input when the site lets the caller choose, and select only the caller's chosen lines with the site's controls, never removing lines and putting them back. When the site can't buy only those lines, or the caller's list is empty, refuse with `InvalidInput` before the card fill; when the caller leaves the input unset, buy the whole cart as read. Either way, list every line being bought in the final confirm.",
   );
   expect(cart).toContain(
     "Read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it matches the items, options and quantities the tool is to buy.",
