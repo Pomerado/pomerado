@@ -14,7 +14,7 @@ import type {
 import type { EffectJournal, NotCommittedOptions, WriteConfirmation } from "./context.js";
 import { timeoutDefaults, type Deadline } from "./deadline.js";
 import { CommitAlreadySent, WriteConfirmationRefused, type Dispatch } from "./errors.js";
-import type { WriteDeclaration } from "./operation.js";
+import type { ReadDeclaration, WriteDeclaration } from "./operation.js";
 import { kernelTimeoutSec } from "./kernel-execute-client.js";
 import type { KernelExecuteClient } from "./kernel-execute-client.js";
 import { inspectSignInRejection } from "./sign-in-rejection.js";
@@ -357,6 +357,8 @@ export interface KernelOperation<Input, EncodedInput, Output, EncodedOutput> {
   readonly questions?: ScriptQuestionDeclarations;
   /** Present on every write script. */
   readonly write?: WriteDeclaration;
+  /** Only on a read script, never beside `write`. */
+  readonly read?: ReadDeclaration;
   readonly run: (context: KernelOperationContext<Input>) => Promise<Output>;
 }
 
