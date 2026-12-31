@@ -371,7 +371,10 @@ open, ask again once at most, then go on as when no answer comes.
 
 Never ask for a fact the site shows (a choice it offers is askable when the input leaves it
 open), for host or infrastructure failures, for permission to do what was requested, for
-credentials (the host asks for logins itself) or for CAPTCHAs. Asking which account or code
+credentials (the host asks for logins itself) or for CAPTCHAs. On a read build, that includes
+permission to run the read-only example or test inputs the caller already supplied, except where
+the execution review needs the owner's confirmation first ("Publication blocks on these", above).
+Asking which account or code
 channel to use is a different question and is expected, as the sign-in branch rule above says,
 and so is asking whether to support or leave out a capability the site offers (item 8), which is
 a design question, not a request for permission.
