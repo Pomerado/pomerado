@@ -3,16 +3,17 @@ description: Install Chromium for browser tests, with one bounded retry
 runs:
   using: composite
   steps:
-    - name: Install Chromium
+    - name: Install Chromium system dependencies
+      shell: bash
+      env:
+        RUNNER_KIND: ${{ runner.environment }}
+      run: bash tools/install-ci-chromium.sh deps "$RUNNER_KIND"
+    - name: Download Chromium
       id: chromium
       shell: bash
       continue-on-error: true
-      env:
-        RUNNER_KIND: ${{ runner.environment }}
-      run: timeout --kill-after=5s 170s bash tools/install-ci-chromium.sh first "$RUNNER_KIND"
-    - name: Install Chromium, second try
+      run: bash tools/install-ci-chromium.sh download
+    - name: Download Chromium, second try
       if: steps.chromium.outcome != 'success'
       shell: bash
-      env:
-        RUNNER_KIND: ${{ runner.environment }}
-      run: timeout --kill-after=5s 170s bash tools/install-ci-chromium.sh retry "$RUNNER_KIND"
+      run: bash tools/install-ci-chromium.sh retry

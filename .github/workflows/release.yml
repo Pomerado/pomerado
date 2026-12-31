@@ -424,12 +424,10 @@ jobs:
   # It holds a secret, so it runs on a GitHub-hosted runner, a fresh machine for every job.
   # A job that runs past its time limit ends cancelled, not failed, and can leave the whole run
   # cancelled, which failure() skips. So the alert also runs when a needed job was cancelled.
-  # Release retry handles the first push attempt's alert after deciding whether to retry it.
   alert:
     needs: [version, check, canary, promote]
     if: >-
       always() && github.repository == 'Pomerado/pomerado'
-      && (github.event_name != 'push' || github.run_attempt != '1')
       && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     timeout-minutes: 5

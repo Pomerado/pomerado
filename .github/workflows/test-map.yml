@@ -107,6 +107,7 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
       - uses: ./.github/actions/install-chromium
+        timeout-minutes: 6
       # Each spec file runs in its own Playwright run with one worker per vCPU.
       - run: >-
           node tools/test-map.ts run --suite browser --workers 4

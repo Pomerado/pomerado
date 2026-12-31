@@ -484,7 +484,8 @@ jobs:
       && contains(fromJSON(vars.CI_MAINTAINERS || '[]'), github.triggering_actor)
       && (vars.CI_RUNNER_MAINTAINER || 'ubuntu-latest')
       || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    # Checkout and Node can take 12 minutes, and Chromium setup up to 6.
+    timeout-minutes: 23
     strategy:
       fail-fast: false
       matrix:
@@ -527,6 +528,7 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm build
       - uses: ./.github/actions/install-chromium
+        timeout-minutes: 6
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: browser-shards
@@ -583,7 +585,7 @@ jobs:
     if: needs.browser-plan.outputs.repeat-browser == 'true' || needs.browser-plan.outputs.repeat-unit == 'true'
     # Off the critical path, so a GitHub-hosted runner, with 4 vCPUs, for every author.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 23
     steps:
       - name: Check out
         id: checkout
@@ -628,6 +630,7 @@ jobs:
         run: corepack pnpm build
       - if: needs.browser-plan.outputs.repeat-browser == 'true'
         uses: ./.github/actions/install-chromium
+        timeout-minutes: 6
       - name: Repeat the changed browser tests
         if: needs.browser-plan.outputs.repeat-browser == 'true'
         run: corepack pnpm test:browser --test-list "$RUNNER_TEMP/browser-shards/repeat.txt" --repeat-each 3 --workers=4
