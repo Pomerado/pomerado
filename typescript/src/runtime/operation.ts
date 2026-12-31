@@ -60,10 +60,10 @@ import { withListHost, type ListHost } from "./list-host.js";
  *
  * `browserSession` declares a write that works on a signed-out browser session a host keeps for
  * one site, so a later tool on the same site opens on the same cookies and storage, such as a form
- * filled over several tools: `"creates"` starts a new session when its caller names none,
- * `"requires"` runs only on a session an earlier tool on the same site started, and `"accepts"`
- * runs on one when its caller names one. A write that requires a session signs in to nothing. A
- * host or tool from before it runs every write on a fresh browser.
+ * filled over several tools: `"creates"` starts a new session when its caller names none and runs
+ * on the one it names otherwise, `"requires"` runs only on a session an earlier tool on the same
+ * site started, and `"accepts"` runs on one when its caller names one. A write that requires a
+ * session signs in to nothing. A host or tool from before it runs every write on a fresh browser.
  */
 export interface WriteDeclaration {
   readonly confirmation: "message" | "readback" | "unverifiable";
