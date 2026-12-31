@@ -664,6 +664,25 @@ describe("OpenAI reviewer policy and trusted authority", () => {
     }
   });
 
+  it("tells reviews to allow an existing cart's lines and deny a summary that doesn't match them", () => {
+    const policy = guardianExecutionPolicy(nativeExecutionEnvironment);
+    expect(policy).toContain(
+      "when the tool fills it and the checkout's order summary shows only the requested items at their requested options and quantities",
+    );
+    expect(policy).toContain(
+      "Allow the whole cart as read only when the caller asks for it in the input or explicitly approves it in answer to a question, never because the input is unset.",
+    );
+    expect(policy).toContain(
+      "When the input is unset, the question names every line and comes before the final confirm if the site lets the caller choose lines; if the site only sells the whole cart, the final confirm may ask outright whether to buy the whole cart and name every line in its order.",
+    );
+    expect(policy).toContain(
+      "deny the card fill, or a pay press with no fill before it, when the read-back of the checkout's summary before that step does not match the items, options and quantities being bought",
+    );
+    expect(policy).toContain(
+      "Do not deny a step for loading the checkout again after the final confirm and before the card fill or the pay press, to check the order still matches what the caller confirmed.",
+    );
+  });
+
   // The host asks the owner for a sign-in code or answer only while the step runs, after Guardian
   // allowed it. A build deadlocked when Guardian refused such a step for want of an earlier code.
   it("allows a host sign-in step's code or answer slot before any code is supplied", async () => {
