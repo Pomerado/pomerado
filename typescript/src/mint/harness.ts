@@ -8279,7 +8279,10 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                           result.cause.error.runnerFailure === undefined));
                     const ran = crossedDispatchBoundary && !hostNotSent;
                     const lost: ExecutionEvidence = {
-                      executionId: `unresolved_${randomUUID()}`,
+                      executionId:
+                        (ran && allowed?.action === "write" && Cause.isFailType(result.cause)
+                          ? result.cause.error.journaledExecutionId
+                          : undefined) ?? `unresolved_${randomUUID()}`,
                       status: "failed",
                       effect:
                         submitted.purpose === "example" || submitted.purpose === "act"
