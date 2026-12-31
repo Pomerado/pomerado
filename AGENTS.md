@@ -39,11 +39,10 @@ GITLEAKS=/path/to/gitleaks bash tools/ci-scan.sh secrets
 ## Rules
 
 - Every change goes through a pull request. Never push to `main`.
-- Never run `gh pr merge`. A maintainer merges.
+- Follow [the core merge procedure](docs/RELEASING.md#merging-a-pull-request). Do not use `gh pr merge` to merge or arm a pull request.
 - Bring `main` into your branch with a merge, not a rebase. Never force-push.
 - A pull request merges only after an independent review and green CI.
 - Rulesets on `main` enforce this. They require a pull request and three checks on the current head: a green `CI`, `review/clear` from the independent review, and `Approval`. The approval gate in `.github/workflows/approval.yml` posts `Approval` through its own GitHub App. It passes at once when the author is a maintainer, someone with write access, and the head branch is in this repository. A pull request from a fork, or from an outside contributor, also needs a code owner's approval of its current head commit before `Approval` passes. [docs/RELEASING.md](docs/RELEASING.md#the-approval-gate) describes the gate and its setup. The release workflow runs the full check again on every push to `main`, which validates the merged result.
-- Maintainers merge by hand with a merge commit until a merge queue takes over.
 - A push after a review needs a new independent review.
 - Write the failing test first for a change in behavior.
 - In policy and guidance text, a line that relies on another rule's list, such as its exceptions, names that rule instead of restating the list, so a change to the list reaches every line that relies on it.
