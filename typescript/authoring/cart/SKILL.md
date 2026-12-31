@@ -13,6 +13,10 @@ over their handling of the page states this tool shares with them.
 
 ## Sign in, or use a guest cart or checkout
 
+Before the first live add, settle which cart below the tool uses, because publication accepts only
+a signed-in cart or a guest cart that no person or later call must find. When the request and the
+rules below leave that open, ask with `request_input` and add nothing until it is answered.
+
 A cart a later call must find, such as a standalone add-to-cart, view-cart, change-cart or
 checkout tool's, runs on the caller's account, because a signed-out cart lives in one browser
 session. Sign in before reading or changing it (for a write, before the first `act` step; the
