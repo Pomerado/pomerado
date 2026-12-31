@@ -114,7 +114,9 @@ classes. Read every field from the result's own record on each run: the page's s
 data when it has the same fields, otherwise the card (core skill). Quote a price for the
 listing or selection that offers it. When the request doesn't choose among relevant
 listings that show different prices, return the observed prices with their listing identities
-and currency, not one unqualified price. If the caller needs one price, ask which listing.
+and currency, not one unqualified price. Use a stable listing selection as an input when the
+site supports it (caller-input skill). Ask only if the caller still needs one price and the
+supplied inputs do not settle which listing.
 Lean toward more information (core skill, output fields): return the facts each card shows
 without a click that a caller
 could reasonably use to choose among results, with full displayed values, and a maker or provider
@@ -147,10 +149,12 @@ that applied every input and got the site's authoritative no-results answer for 
 returns an empty list, never an error, unless other evidence contradicts it. For a lookup,
 return `not_found` only after a complete search of what was asked. If the listing searched
 for that lookup is partial, follow the site's in-scope continuation or use its exact lookup
-when available. If the run
-cannot verify the rest within its permissions and limits, report the lookup as unverified,
-not absent. Do not expand a caller-selected scope or fetch more pages just to return a
-requested page or an already verified match. A caller's place or name the site
+when available. If the run cannot verify the rest within its permissions and limits, follow
+the core skill's partial-results rule within the published output contract: keep verified
+results and list unresolved keys under `missing` where supported, otherwise report an
+`OperationFailure` naming what could not be verified, not `not_found`. Do not expand a
+caller-selected scope or fetch more pages just to return a requested page or an already
+verified match. A caller's place or name the site
 didn't recognize is not that: look it up through the site's suggestions as the core skill's input
 schema says, returning the option it used, or refuse with its suggestions as `available`, never
 an empty list that doesn't say why. The site's own error page or error
