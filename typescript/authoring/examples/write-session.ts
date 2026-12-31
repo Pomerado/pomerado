@@ -29,7 +29,7 @@ export const OrderInput = Schema.Struct({
     1,
   ),
   gift_wrap: Schema.Boolean.annotations({ description: "Whether to add gift wrap" }),
-  // Only when the request sets a limit; without one the tool places the order at any total.
+  // A caller's own limit, checked even when the host also holds the run to a spending cap.
   max_total_minor: Schema.optional(
     Schema.Int.pipe(Schema.positive()).annotations({
       description: "Highest order total to accept, in minor units of the site's currency",

@@ -204,19 +204,23 @@ several lines match, it refuses with `InvalidInput` as ambiguous, with each matc
 caller gives isn't in that cart, it refuses with `InvalidInput` as not found, with every line in
 that cart in `available` the same way.
 
-In a tool that places the order, when the page shows no cart control and no empty-cart label,
-take the cart as empty. Then read back every line of the checkout's order summary with the other
-reads before the card fill, or before pressing pay when there is none, and confirm it holds only
-the requested items, each at its requested options and quantity. A marketplace's order summary
-can list a different item ID for the same product than its cart did, so never match the summary
-to the cart by item ID alone. When exactly one requested line is missing from the summary and
-exactly one summary line holds an ID the cart lacks, take that summary line as the missing line
-only when its name and quantity match the missing line's and no other cart line the
-order buys; then ask the caller whether to continue or stop before the final confirm, and name the
-summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else,
-a second changed ID, a requested ID at another quantity or a match that isn't unique included,
-return the writes skill's refusal for a site's no, naming the site's state and listing each
-summary line as read, by its item ID, quantity and name, before the order's commit mark.
+When the tool fills the cart, take it as empty if the page shows no cart control and no empty-cart
+label, and expect only the requested items at their requested options and quantities. For checkout
+of an existing cart, take the lines to buy as an optional input when the site lets the caller
+choose, and select only the caller's chosen lines with the site's controls, never removing lines
+and putting them back; when the site checks out only the whole cart, buy the whole cart as read,
+and in either case list every line being bought in the final confirm. Read back every line of the
+checkout's order summary with the other reads before the card fill, or before pressing pay when
+there is none, and confirm it matches the items, options and quantities the tool is to buy.
+A marketplace's order summary can list a different item ID for the same product than its cart
+did, so never match the summary to the cart by item ID alone. When exactly one line to buy is
+missing from the summary and exactly one summary line holds an ID the cart lacks, take that
+summary line as the missing line only when its name and quantity match the missing line's and no
+other cart line the order buys; then ask the caller whether to continue or stop before the final
+confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary
+holds anything else, a second changed ID, an expected ID at another quantity or a match that isn't
+unique included, return the writes skill's refusal for a site's no, naming the site's state and
+listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.
 
 ## Several carts on one account
 
@@ -263,7 +267,7 @@ Choosing the delivery address and payment method is part of a checkout's job, ev
 account has saved ones the page pre-selects: take each from the input, such as which saved
 address or a new one, or ask before the commit mark which to use (the writes skill). Never use
 the page's selection silently. Offer each saved address and payment method as an
-account-specific option with its masked label (the caller-input skill), and say in the labels
+account-specific option as the caller-input skill says, and say in the labels
 which one the page pre-selects. The cards to choose from are the account's saved cards and,
 where the host fills a card and the site takes a typed one, the host's card; on a site that takes
 only its saved cards, refuse the host's card with that reason before the commit mark. Untick a
@@ -411,7 +415,9 @@ differ, so take and return what this one offers.
 
 Prefer taking as inputs what the site lets a caller choose, such as the items with their options
 and quantities, with the unit for an item sold by weight or measure, pickup or delivery with its
-place and time, a tip, and a limit such as a maximum total, checked as "Minimums and refusals" says.
+place and time, and a tip. A limit input such as a maximum total is not needed when the host holds
+the purchase to the context's `spendingCap`; keep any limit input the tool already takes and
+check each limit that is set as "Minimums and refusals" says.
 Take each as an input without asking the owner whether to, and list a branch the session did not
 run as untested (publication skill).
 

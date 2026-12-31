@@ -1149,6 +1149,12 @@ describe("the publication policy", () => {
     expect(publicationFindingCategories).toContain("cart_sign_in");
   });
 
+  it("reviews an existing-cart checkout against the selected lines or the whole cart as read", () => {
+    expect(guardianPublicationPolicy).toContain(
+      "In a checkout of an existing cart, the checkout takes the lines to buy as an optional input when the site lets the caller choose and selects only the caller's chosen lines with the site's controls, never by removing lines and putting them back; when the site checks out only the whole cart, it buys the whole cart as read, and in either case it checks the summary against the lines being bought at their options and quantities before the order's commit mark and lists every one in the final confirm.",
+    );
+  });
+
   // A purchase tool built before `order` existed asked its final confirm with no items or total,
   // and a repair that fixed something else published it unchanged. The review finds that confirm
   // wherever it is, a repair's unchanged code included, beside the rule on checks before a commit.

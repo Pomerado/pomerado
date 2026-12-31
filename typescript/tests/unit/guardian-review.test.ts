@@ -664,6 +664,19 @@ describe("OpenAI reviewer policy and trusted authority", () => {
     }
   });
 
+  it("allows checkout of the existing cart lines being bought, but denies a summary mismatch", () => {
+    const policy = guardianExecutionPolicy(nativeExecutionEnvironment);
+    expect(policy).toContain(
+      "when the tool fills it and the checkout's order summary shows only the requested items at their requested options and quantities",
+    );
+    expect(policy).toContain(
+      "allow use of the site's line selection controls for the caller's chosen lines, never removing lines and putting them back, or purchase of the whole cart as read when the site checks out only the whole cart, with every line being bought in the final confirm",
+    );
+    expect(policy).toContain(
+      "deny the card fill, or a pay press with no fill before it, when the read-back of the checkout's summary before that step does not match the items, options and quantities being bought",
+    );
+  });
+
   // The host asks the owner for a sign-in code or answer only while the step runs, after Guardian
   // allowed it. A build deadlocked when Guardian refused such a step for want of an earlier code.
   it("allows a host sign-in step's code or answer slot before any code is supplied", async () => {
