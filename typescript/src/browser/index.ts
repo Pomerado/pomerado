@@ -28,7 +28,7 @@ export type {
   ScriptAskOne,
   ScriptHandOff,
 } from "../runtime/kernel-operation.js";
-export type { Operation, WriteDeclaration } from "../runtime/operation.js";
+export type { Operation, ReadDeclaration, WriteDeclaration } from "../runtime/operation.js";
 export { runSupportedVariant, VariantSelectionFailed } from "../runtime/variants.js";
 export type { SupportedVariant, VariantApplicability } from "../runtime/variants.js";
 export { WebsiteAuthenticationFailed } from "../runtime/authentication.js";
