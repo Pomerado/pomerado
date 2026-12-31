@@ -1153,6 +1153,15 @@ describe("the publication policy", () => {
     expect(publicationFindingCategories).toContain("cart_sign_in");
   });
 
+  it("reviews an existing-cart checkout against the selected lines or the whole cart as read", () => {
+    expect(guardianPublicationPolicy).toContain(
+      "When the input is unset, the tool asks what to buy before the final confirm, naming every line in the cart, if the site lets the caller choose lines; if the site only sells the whole cart, the final confirm may ask outright whether to buy the whole cart and name every line in its order.",
+    );
+    expect(guardianPublicationPolicy).toContain(
+      "Offering no choice of lines is no finding, but buying the whole cart when the caller neither asked for it in the input nor approved it in the applicable question is a confirmation finding at the order step.",
+    );
+  });
+
   // A purchase tool built before `order` existed asked its final confirm with no items or total,
   // and a repair that fixed something else published it unchanged. The review finds that confirm
   // wherever it is, a repair's unchanged code included, beside the rule on checks before a commit.

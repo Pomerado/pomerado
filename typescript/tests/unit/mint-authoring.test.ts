@@ -1141,7 +1141,7 @@ it("has a cart tool find an item by its ID among cards that show only names", as
  * A checkout matched its order summary to the cart by item ID alone. A marketplace's summary
  * listed the same product under another ID, so the tool refused a correct cart, and its refusal
  * showed nothing of what the summary held. The cart skill has the tool take the one changed ID as
- * the one requested line the summary lacks, on a unique match of name and quantity, since tax,
+ * the one line to buy that the summary lacks, on a unique match of name and quantity, since tax,
  * fees or shipping can change a price between the cart and the summary,
  * after asking the caller, name that ID in the confirm line's `name`, and list the summary's lines
  * in a refusal.
@@ -1152,7 +1152,46 @@ it("has a checkout take one changed item ID in its order summary and list the li
     " ",
   );
   expect(cart).toContain(
-    "In a tool that places the order, when the page shows no cart control and no empty-cart label, take the cart as empty. Then read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it holds only the requested items, each at its requested options and quantity. A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one requested line is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name and quantity match the missing line's and no other cart line the order buys; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, a requested ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
+    "A marketplace's order summary can list a different item ID for the same product than its cart did, so never match the summary to the cart by item ID alone. When exactly one line to buy is missing from the summary and exactly one summary line holds an ID the cart lacks, take that summary line as the missing line only when its name and quantity, and any options it shows, match the missing line's and those of no other line the cart held, one not being bought included; then ask the caller whether to continue or stop before the final confirm, and name the summary's ID in that line's `name` in the confirm's `order`. When the summary holds anything else, a second changed ID, an expected ID at another quantity or a match that isn't unique included, return the writes skill's refusal for a site's no, naming the site's state and listing each summary line as read, by its item ID, quantity and name, before the order's commit mark.",
+  );
+});
+
+it("checks the checkout summary against requested items or the existing cart lines being bought", async () => {
+  const cart = ((await renderedTexts("typescript/authoring")).get("cart") ?? "").replace(
+    /\s+/g,
+    " ",
+  );
+  expect(cart).toContain(
+    "When the tool fills the cart, take it as empty if the page shows no cart control and no empty-cart label, and expect only the requested items at their requested options and quantities.",
+  );
+  expect(cart).toContain(
+    "For checkout of an existing cart, take what to buy as one optional input: the lines where the site lets the caller choose, or the whole cart, which the caller must say outright.",
+  );
+  expect(cart).toContain(
+    "An unset input never authorizes the whole cart: where the site lets the caller choose lines, ask what to buy before the final confirm, naming every line in the cart; where the site only sells the whole cart, the final confirm may ask outright whether to buy the whole cart, with every line in its `order`.",
+  );
+  expect(cart).toContain(
+    "Buy nothing until the caller answers, and list every line being bought in the final confirm.",
+  );
+  expect(cart).toContain(
+    "Read back every line of the checkout's order summary with the other reads before the card fill, or before pressing pay when there is none, and confirm it matches the items, options and quantities the tool is to buy.",
+  );
+});
+
+it("loads the cart order summary from the site after the final confirm, before filling or committing", async () => {
+  const texts = await renderedTexts("typescript/authoring");
+  const cart = (texts.get("cart") ?? "").replace(/\s+/g, " ");
+  expect(cart).toContain(
+    "After the yes to the final confirm, load the order summary from the site again before the card fill, or before the order's commit mark when there is no fill.",
+  );
+  expect(cart).toContain(
+    "The page left open can miss changes while the caller answers, so compare the fresh summary with the confirm: every line at its options and quantity, and whichever of the total, address and payment method the caller confirmed. If anything differs, order nothing and say what changed.",
+  );
+  expect(cart).toContain(
+    "When loading it again would lose what the run entered, open the cart or summary in another tab of the same session and compare that instead.",
+  );
+  expect((texts.get("caller-input") ?? "").replace(/\s+/g, " ")).toContain(
+    "or to load the order summary again as the cart skill says",
   );
 });
 
