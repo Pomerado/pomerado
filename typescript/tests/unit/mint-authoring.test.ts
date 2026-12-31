@@ -480,7 +480,7 @@ const sharedGuidance: readonly (readonly [string, string])[] = [
   // the failure Guardian expects rather than the empty list it denies.
   [
     "search",
-    "got the site's no-results message returns an empty list, never an error, unless other evidence on the same page contradicts it.",
+    "got the site's authoritative no-results answer for that search returns an empty list, never an error, unless other evidence contradicts it.",
   ],
   [
     "search",

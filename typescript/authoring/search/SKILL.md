@@ -110,9 +110,11 @@ caller names as the core skill's input schema says.
 Wait for the search's answer with `waitForOutcome` (core skill). Prefer naming its error, its
 no-results message and its results over waiting for the results alone, and name results by the
 page's most stable sign, such as the result count or heading for the query, over one layout's
-classes. Read every field of every result you return from that result's own record on every
-run: the page's own structured data for it when that holds the same fields, otherwise its card
-(core skill).
+classes. Read every field from the result's own record on each run: the page's structured
+data when it has the same fields, otherwise the card (core skill). Quote a price for the
+listing or selection that offers it. When the request doesn't choose among relevant
+listings that show different prices, return the observed prices with their listing identities
+and currency, not one unqualified price. If the caller needs one price, ask which listing.
 Lean toward more information (core skill, output fields): return the facts each card shows
 without a click that a caller
 could reasonably use to choose among results, with full displayed values, and a maker or provider
@@ -141,16 +143,23 @@ records and groups" says. Check that the
 page's echo of the query, such as a results heading, matches it with
 `sameText(echo, query, { query: true })` from `pomerado/runtime`, except a query the site
 corrected or rewrote (below). A search
-that applied every input and got the site's no-results message returns an empty list, never an
-error, unless other evidence on the same page contradicts it. A caller's place or name the site
+that applied every input and got the site's authoritative no-results answer for that search
+returns an empty list, never an error, unless other evidence contradicts it. For a lookup,
+return `not_found` only after a complete search of what was asked. If the listing searched
+for that lookup is partial, follow the site's in-scope continuation or use its exact lookup
+when available. If the run
+cannot verify the rest within its permissions and limits, report the lookup as unverified,
+not absent. Do not expand a caller-selected scope or fetch more pages just to return a
+requested page or an already verified match. A caller's place or name the site
 didn't recognize is not that: look it up through the site's suggestions as the core skill's input
 schema says, returning the option it used, or refuse with its suggestions as `available`, never
 an empty list that doesn't say why. The site's own error page or error
 banner, or an error status or error body from any data
 request the page depends on, is a failure: throw `OperationFailure` naming what the site showed,
 never an empty list or a success built from it. When such a reply is itself the site's
-no-results message, or the page answers it with its no-results message, as some store finders do
-for a 404, or with a refusal of the caller's value (caller-input skill), that answer stands. An
+authoritative no-results message for that search, or the page answers it with that message,
+as some store finders do for a 404, or with a refusal of the caller's value (caller-input
+skill), that answer stands. An
 empty answer that other evidence on the same page
 contradicts for the same inputs is a failure too: throw `OperationFailure` naming what that
 evidence shows.
