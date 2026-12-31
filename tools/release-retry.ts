@@ -17,14 +17,22 @@ interface Run {
 }
 
 interface Job {
+  id: number;
   name: string;
   conclusion: string | null;
-  runner_id: number | null;
+}
+
+interface Annotation {
+  path: string;
+  start_line: number;
+  annotation_level: string;
+  message: string;
 }
 
 interface GitHub {
   getRun(id: number): Run;
   getFirstAttemptJobs(id: number): Job[];
+  getJobAnnotations(id: number): Annotation[];
   getMainSha(): string;
   rerunFailedJobs(id: number): void;
 }
@@ -46,14 +54,32 @@ export function handleReleaseCompletion(run: Run, github: GitHub): "ignored" | "
   if (!isFirstCanary(run)) return "ignored";
 
   const jobs = github.getFirstAttemptJobs(run.id);
-  if (jobs.some((job) => job.name === "canary" && job.conclusion === "success")) return "ignored";
-
-  const cutOff = jobs.some(
-    (job) =>
-      job.conclusion === "timed_out" ||
-      (job.conclusion === "cancelled" && (job.runner_id !== null || run.conclusion === "cancelled")),
+  if (jobs.some((job) => ["canary", "alert"].includes(job.name) && job.conclusion === "success"))
+    return "ignored";
+  if (run.conclusion === "cancelled" && jobs.length === 0) return "ignored";
+  const failed = jobs.filter((job) =>
+    ["failure", "cancelled", "timed_out"].includes(job.conclusion ?? ""),
   );
-  if (!cutOff) return run.conclusion === "cancelled" && jobs.length === 0 ? "ignored" : "alert";
+  const reasons = failed.flatMap((job) =>
+    github
+      .getJobAnnotations(job.id)
+      .filter(
+        (note) =>
+          note.path === ".github" && note.start_line === 1 && note.annotation_level === "failure",
+      )
+      .map((note) => note.message),
+  );
+  if (reasons.some((reason) => /^The (?:run|job) was cancell?ed by\b/.test(reason))) return "alert";
+  const cutOff =
+    failed.some((job) => job.conclusion === "timed_out") ||
+    reasons.some(
+      (reason) =>
+        /^The job has exceeded the maximum execution time of \d/.test(reason) ||
+        /^The (?:self-hosted|hosted) runner(?:[: ].*?)? lost communication with the server\b/.test(
+          reason,
+        ),
+    );
+  if (!cutOff) return "alert";
   if (!isFirstCanary(github.getRun(run.id))) return "ignored";
   if (github.getMainSha() !== run.head_sha) return "alert";
 
@@ -68,14 +94,13 @@ function main(): void {
   const { workflow_run: run } = JSON.parse(readFileSync(eventPath, "utf8")) as { workflow_run: Run };
   const api = (path: string, ...args: string[]) =>
     execFileSync("gh", ["api", `repos/${repository}/${path}`, ...args], { encoding: "utf8" });
+  const pages = <T>(path: string) =>
+    JSON.parse(api(`${path}?per_page=100`, "--paginate", "--slurp")) as T[];
   const outcome = handleReleaseCompletion(run, {
     getRun: (id) => JSON.parse(api(`actions/runs/${id}`)) as Run,
-    getFirstAttemptJobs: (id) => {
-      const pages = JSON.parse(
-        api(`actions/runs/${id}/attempts/1/jobs?per_page=100`, "--paginate", "--slurp"),
-      ) as { jobs: Job[] }[];
-      return pages.flatMap((page) => page.jobs);
-    },
+    getFirstAttemptJobs: (id) =>
+      pages<{ jobs: Job[] }>(`actions/runs/${id}/attempts/1/jobs`).flatMap((page) => page.jobs),
+    getJobAnnotations: (id) => pages<Annotation[]>(`check-runs/${id}/annotations`).flat(),
     getMainSha: () => api("git/ref/heads/main", "--jq", ".object.sha").trim(),
     rerunFailedJobs: (id) => {
       api(`actions/runs/${id}/rerun-failed-jobs`, "--method", "POST");

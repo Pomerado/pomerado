@@ -22,9 +22,11 @@ There are two channels:
 
 A newer merge replaces a canary that is still waiting to start, and the newer canary includes its commits. The replaced merge gets no Check run of its own on `main`, but its pull request passed CI on the same tree.
 
-After a push to `main`, the [Release retry workflow](../.github/workflows/release-retry.yml) re-runs failed jobs once if the first attempt didn't publish and a job was cancelled or timed out. It checks that the commit is still at the tip of `main` before requesting the retry. A test failure with no cut-off job, a run that already published, and a promotion to `latest` do not get this retry. A dependent job marked cancelled without getting a runner does not turn a test failure into a cut-off run.
+After a push to `main`, the [Release retry workflow](../.github/workflows/release-retry.yml) re-runs failed jobs once if the first attempt didn't publish and GitHub reports that a job timed out or lost its runner. It checks that the commit is still at the tip of `main` before requesting the retry. A run cancelled by a person is never retried. A cancellation without a known cause, a test failure with no cut-off job, a run that already published, and a promotion to `latest` do not get this retry.
 
 The retry keeps the original run number, and a successful version job's output is reused. The publish job still checks npm before writing, so if a higher version landed in the meantime it refuses to publish the older one.
+
+The browser jobs give Chromium installation just under three minutes and try once more if it fails, so setup can't consume the whole test job. The retry uses fresh browser and download directories, and on runners that install system packages it resumes interrupted package configuration without removing locks. GitHub-hosted runners still skip the unused Microsoft apt source before installing system packages.
 
 ## Promotion to latest
 
