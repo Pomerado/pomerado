@@ -160,6 +160,8 @@ jobs:
     timeout-minutes: 8
     outputs:
       test-platforms: ${{ steps.platforms.outputs.run }}
+      bindings-sha256: ${{ steps.wasm.outputs.bindings-sha256 }}
+      wasm-sha256: ${{ steps.wasm.outputs.wasm-sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -193,6 +195,7 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Rebuild the checked-in WebAssembly and bindings
+        id: wasm
         shell: bash
         run: |
           bindgen="$RUNNER_TEMP/wasm-bindgen"
@@ -202,7 +205,7 @@ jobs:
             -o "$bindgen/tool.tar.gz"
           echo "ce21be002bdbc22ede2a5cf250cb801d2106956fc3c529c75d9452729db3490c  $bindgen/tool.tar.gz" | sha256sum --check
           tar -xzf "$bindgen/tool.tar.gz" --strip-components=1 -C "$bindgen"
-          WASM_BINDGEN="$bindgen/wasm-bindgen" node rust/source-diff-assets.mjs verify
+          WASM_BINDGEN="$bindgen/wasm-bindgen" node rust/source-diff-assets.mjs verify "$GITHUB_OUTPUT"
 
   # Typecheck, build, unit tests and the packed package check. The browser tests run apart, in the
   # browser job's shards, so the two run at once.
@@ -309,13 +312,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pomerado-artifact"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pomerado-artifact"
-          for file in source-diff-wasm.cjs source_diff_wasm_bg.wasm; do
-            tar -xOf "$RUNNER_TEMP/pomerado-artifact/"*.tgz "package/dist/typescript/src/guardian/$file" |
-              cmp "third-party/source-diff/$file" -
-          done
-      - name: Record the tarball's SHA-256
+      - name: Verify the packed WebAssembly and record the tarball's SHA-256
         id: package-digest
         shell: bash
+        env:
+          VERIFIED_BINDINGS_SHA256: ${{ needs.package-source.outputs.bindings-sha256 }}
+          VERIFIED_WASM_SHA256: ${{ needs.package-source.outputs.wasm-sha256 }}
         run: |
           shopt -s nullglob
           tarballs=("$RUNNER_TEMP"/pomerado-artifact/*.tgz)
@@ -323,6 +325,21 @@ jobs:
             echo "::error::Expected one packed tarball. Found ${#tarballs[@]}."
             exit 1
           fi
+          manifest=$(tar -tf "${tarballs[0]}")
+          verify_packed() {
+            local member="package/dist/typescript/src/guardian/$1" expected="$2" actual
+            if [ "$(grep -Fxc -- "$member" <<<"$manifest")" -ne 1 ]; then
+              echo "::error::Expected exactly one packed copy of $1."
+              return 1
+            fi
+            actual=$(tar -xOf "${tarballs[0]}" "$member" | sha256sum | cut -d' ' -f1)
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::$1 does not match the verified source build."
+              return 1
+            fi
+          }
+          verify_packed source-diff-wasm.cjs "$VERIFIED_BINDINGS_SHA256"
+          verify_packed source_diff_wasm_bg.wasm "$VERIFIED_WASM_SHA256"
           echo "sha256=$(sha256sum "${tarballs[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: package
@@ -338,6 +355,7 @@ jobs:
           npm install --ignore-scripts "$RUNNER_TEMP/pomerado-artifact/"*.tgz @types/node@24.13.4 vitest@5.0.2 @vercel/nft@1.11.23
           node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" trace
           node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" parity
+          node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" limits
           node --input-type=module <<'JS'
           import assert from "node:assert/strict";
           import { readFileSync } from "node:fs";

@@ -22,7 +22,7 @@ There are two channels:
 
 A newer merge replaces a canary that is still waiting to start, and the newer canary includes its commits. The replaced merge gets no Check run of its own on `main`, but its pull request passed CI on the same tree.
 
-The package's WebAssembly is checked in with its generated Node bindings. To regenerate both after a Rust edit, install `wasm-bindgen-cli` 0.2.114 and run `node rust/source-diff-assets.mjs regenerate` from the repository root. Check builds them again using `rust/rust-toolchain.toml` and `rust/Cargo.lock`, and fails before packing if either differs. It checks the copy in the tarball before upload, then installs that exact artifact with scripts disabled on GitHub-hosted Linux and macOS, on both x64 and arm64. The platform check runs for releases and for pull requests that change package inputs.
+The package's WebAssembly is checked in with its generated Node bindings. To regenerate both after a Rust edit, install `wasm-bindgen-cli` 0.2.114 and run `node rust/source-diff-assets.mjs regenerate` from the repository root. Check builds them again using `rust/rust-toolchain.toml` and `rust/Cargo.lock`, and fails before packing if either differs. The source job records the rebuilt files' SHA-256 digests. The pack job checks each tarball member against those digests before upload, then the platform jobs install that exact artifact with scripts disabled on GitHub-hosted Linux and macOS, on both x64 and arm64. The platform check runs for releases and for pull requests that change package inputs.
 
 ## Promotion to latest
 

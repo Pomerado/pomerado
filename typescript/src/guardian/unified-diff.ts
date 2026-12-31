@@ -137,6 +137,25 @@ type WasmDiff = (path: Uint16Array, before: Uint16Array, after: Uint16Array) => 
 let wasmDiff: WasmDiff | null | undefined;
 const comparison = channel("pomerado:source-diff");
 const littleEndian = endianness() === "LE";
+const maximumShadowPathUnits = 4096;
+const maximumShadowTextUnits = 512 * 1024;
+const maximumShadowLines = 16 * 1024;
+
+const withinShadowBudget = (path: string, before: string, after: string): boolean => {
+  if (path.length > maximumShadowPathUnits || before.length + after.length > maximumShadowTextUnits) {
+    return false;
+  }
+  let remaining = maximumShadowLines;
+  for (const text of [before, after]) {
+    for (let start = 0; start < text.length;) {
+      if (remaining-- === 0) return false;
+      const next = text.indexOf("\n", start);
+      if (next === -1) break;
+      start = next + 1;
+    }
+  }
+  return true;
+};
 
 const readWasmDiff = (): WasmDiff | null => {
   if (wasmDiff === undefined) {
@@ -180,6 +199,11 @@ export const unifiedDiff = (path: string, before: string, after: string): string
   const tsStart = performance.now();
   const expected = typescriptDiff(path, before, after);
   const typescriptMs = performance.now() - tsStart;
+  const lengths = { count: 1, beforeCodeUnits: before.length, afterCodeUnits: after.length };
+  if (!withinShadowBudget(path, before, after)) {
+    comparison.publish({ ...lengths, typescriptMs, wasmMs: 0, outcome: "skipped" });
+    return expected;
+  }
   const wasmStart = performance.now();
   let outcome: "match" | "mismatch" | "unavailable" | "error";
   try {
@@ -190,7 +214,6 @@ export const unifiedDiff = (path: string, before: string, after: string): string
   } catch {
     outcome = "error";
   }
-  comparison.publish({ count: 1, beforeCodeUnits: before.length, afterCodeUnits: after.length,
-    typescriptMs, wasmMs: performance.now() - wasmStart, outcome });
+  comparison.publish({ ...lengths, typescriptMs, wasmMs: performance.now() - wasmStart, outcome });
   return expected;
 };

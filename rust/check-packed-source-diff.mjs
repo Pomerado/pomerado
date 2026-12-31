@@ -58,6 +58,35 @@ if (mode === "trace") {
     assert.equal(events[0].outcome, expectedOutcome);
     assert.equal(loads, Number(process.argv[4]));
   }
+} else if (mode === "limits") {
+  const events = [];
+  channel("pomerado:source-diff").subscribe((event) => events.push(event));
+  let memory;
+  WebAssembly.Instance = new Proxy(WebAssembly.Instance, { construct(target, args) {
+    const instance = Reflect.construct(target, args);
+    memory = instance.exports.memory;
+    return instance;
+  } });
+  const { unifiedDiff } = await import(pathToFileURL(modulePath));
+  const large = "x".repeat(256 * 1024);
+  const many = "\n".repeat(8192);
+  for (const args of [["x".repeat(4097), "a", "b"], ["x", large, large + "y"], ["x", many + "\n", many]]) {
+    process.env.POMERADO_SOURCE_DIFF_SHADOW = "0";
+    const expected = unifiedDiff(...args);
+    process.env.POMERADO_SOURCE_DIFF_SHADOW = "1";
+    assert.equal(unifiedDiff(...args), expected);
+    assert.equal(events.at(-1)?.outcome, "skipped");
+    assert.equal(events.at(-1)?.wasmMs, 0);
+    assert.equal(memory, undefined);
+  }
+  assert.equal(events.length, 3);
+  unifiedDiff("x", many, `${many.slice(1)}x`);
+  assert.equal(events.at(-1)?.outcome, "match");
+  assert.ok(memory instanceof WebAssembly.Memory);
+  const pages = memory.buffer.byteLength / 65536;
+  assert.equal(memory.grow(256 - pages), pages);
+  assert.equal(memory.buffer.byteLength, 16 * 1024 * 1024);
+  assert.throws(() => memory.grow(1), RangeError);
 } else if (mode === "parity") {
   const { unifiedDiff } = await import(pathToFileURL(modulePath));
   const { diff_source: rustDiff } = require(gluePath);
