@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 const workflows = fileURLToPath(new URL("../../../.github/workflows/", import.meta.url));
 const repository = "Pomerado/pomerado";
 const githubHosted = "ubuntu-latest";
+const packageRunners = [githubHosted, "ubuntu-24.04-arm", "macos-15", "macos-15-intel"] as const;
 // An unset runner variable falls back to a GitHub-hosted runner.
 const fallback = githubHosted;
 const variables = {
@@ -44,10 +45,13 @@ function jobsOf(workflow: string, text: string): Job[] {
   const jobs: Job[] = [];
   const lines = text.split("\n");
   let inJobs = false;
-  let current: { job: string; runsOn?: string; usesEnvironment: boolean } | undefined;
+  let current: { job: string; runsOn?: string; matrixRunners?: string[]; usesEnvironment: boolean } | undefined;
   const flush = () => {
-    if (current?.runsOn !== undefined)
-      jobs.push({ workflow, job: current.job, runsOn: current.runsOn, usesEnvironment: current.usesEnvironment });
+    if (current?.runsOn === undefined) return;
+    const runners = current.runsOn === "${{ matrix.runner }}" ? current.matrixRunners : [current.runsOn];
+    if (runners === undefined) throw new Error(`Missing runner matrix in ${workflow}:${current.job}`);
+    for (const runsOn of runners)
+      jobs.push({ workflow, job: current.job, runsOn, usesEnvironment: current.usesEnvironment });
   };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? "";
@@ -66,6 +70,8 @@ function jobsOf(workflow: string, text: string): Job[] {
     }
     if (current === undefined) continue;
     if (/^ {4}environment:/.test(line)) current.usesEnvironment = true;
+    const matrix = /^ {8}runner: \[(.+)\]$/.exec(line)?.[1];
+    if (matrix !== undefined) current.matrixRunners = matrix.split(",").map((runner) => runner.trim());
     const runsOn = /^ {4}runs-on:\s*(.*)$/.exec(line);
     if (!runsOn) continue;
     const value = (runsOn[1] ?? "").trim();
@@ -146,12 +152,18 @@ describe("CI runner routing", () => {
     ]);
   });
 
+  it("tests the package on GitHub-hosted Linux and macOS runners without an environment", () => {
+    const jobs = allJobs.filter(({ workflow, job }) => workflow === "check.yml" && job === "package-platforms");
+    expect(jobs.map(({ runsOn }) => runsOn).toSorted()).toEqual([...packageRunners].toSorted());
+    expect(jobs.every(({ usesEnvironment }) => !usesEnvironment)).toBe(true);
+  });
+
   it("runs every job of a fork's pull request on a GitHub-hosted runner, whoever opened it", () => {
     for (const association of associations) {
       for (const vars of [variables, {}]) {
         expect(
           runnersFor({ event: "pull_request", headRepository: "someone/pomerado", association, vars }),
-        ).toEqual(new Set([githubHosted]));
+        ).toEqual(new Set(packageRunners));
       }
     }
   });
@@ -160,7 +172,7 @@ describe("CI runner routing", () => {
     // An owner or member who isn't listed included: a self-hosted maintainer runner admits only
     // the accounts its own configuration lists.
     for (const association of associations) {
-      expect(runnersFor({ event: "pull_request", association })).toEqual(new Set([githubHosted]));
+      expect(runnersFor({ event: "pull_request", association })).toEqual(new Set(packageRunners));
     }
   });
 
@@ -172,7 +184,7 @@ describe("CI runner routing", () => {
     ]) {
       expect(
         runnersFor({ event: "pull_request", association: "OWNER", login: "listed-maintainer", ...run }),
-      ).toEqual(new Set([githubHosted]));
+      ).toEqual(new Set(packageRunners));
     }
   });
 
@@ -180,7 +192,7 @@ describe("CI runner routing", () => {
     for (const association of associations) {
       expect(
         runnersFor({ event: "pull_request", headRepository: "listed-maintainer/pomerado", association, login: "listed-maintainer" }),
-      ).toEqual(new Set([githubHosted]));
+      ).toEqual(new Set(packageRunners));
     }
   });
 
@@ -224,13 +236,13 @@ describe("CI runner routing", () => {
   });
 
   it("runs a push to another branch, a merge queue run and any run of another repository on a GitHub-hosted runner", () => {
-    expect(runnersFor({ event: "push", ref: "refs/heads/feature" })).toEqual(new Set([githubHosted]));
+    expect(runnersFor({ event: "push", ref: "refs/heads/feature" })).toEqual(new Set(packageRunners));
     // A merge queue has no route of its own yet, so it gets no self-hosted runner.
-    expect(runnersFor({ event: "merge_group" })).toEqual(new Set([githubHosted]));
+    expect(runnersFor({ event: "merge_group" })).toEqual(new Set(packageRunners));
     for (const event of ["push", "merge_group", "pull_request"]) {
       expect(
         runnersFor({ repository: "someone/pomerado", event, headRepository: "someone/pomerado", association: "OWNER" }),
-      ).toEqual(new Set([githubHosted]));
+      ).toEqual(new Set(packageRunners));
     }
   });
 

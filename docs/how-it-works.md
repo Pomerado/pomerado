@@ -150,6 +150,8 @@ Pomerado has three parts. The minter builds an integration, Guardian reviews the
 
 ## Guardian
 
+Source diffs use TypeScript. A host can set `POMERADO_SOURCE_DIFF_SHADOW=1` to compare changed text with the bundled WebAssembly implementation; the TypeScript result remains authoritative even when the binary is missing or cannot load. The `pomerado:source-diff` Node diagnostics channel receives input sizes, elapsed times and the comparison outcome, never the file path, source or diff. With the setting off, the WebAssembly does not load.
+
 - Guardian is a second model that reviews the minter's work before it takes effect.
 - While minting, it reviews each browser call before it runs, each question before it reaches you, and the finished source before Pomerado saves it.
 - A denied call never reaches the website.
