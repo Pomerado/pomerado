@@ -6901,7 +6901,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
       };
       /**
        * Runs a batch of live tests. `rerun` marks the host's own batch before a publication review
-       * (`rerunUnsettledCases`): it ends by `rerun.deadlineAt` at the latest, and it leaves the
+       * (`rerunUnsettledCases`): its ordinary deadline is `rerun.deadlineAt`, and it leaves the
        * minter's own state as it was, apart from the results it records: a refusal or a denial of
        * it stands for no step of the minter's, a pass of it releases no denial of the minter's,
        * the batch history Guardian reads keeps only the minter's batches, and a batch the host
@@ -7013,11 +7013,11 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           const attemptBound =
             batchDeadline.attemptBound && deadlineAt === batchDeadline.deadlineAt;
           // A host that runs the batch's cases one at a time may end it as late as the attempt's
-          // end, or a host rerun's own (`LiveTestBatch.latestDeadlineAt`).
+          // end, except a failure retry's own (`LiveTestBatch.latestDeadlineAt`).
           const latestDeadlineAt =
-            rerun === undefined
-              ? batchDeadline.attemptEndAt
-              : Math.min(batchDeadline.attemptEndAt, rerun.deadlineAt);
+            rerun?.retry === true
+              ? Math.min(batchDeadline.attemptEndAt, rerun.deadlineAt)
+              : batchDeadline.attemptEndAt;
           // A batch with less time left than one case may take could only end every case
           // inconclusive, so it runs nothing. A host's reserve past its batch cap still runs the
           // cases a failure is pending on, so the review sees them on the source it judges.
@@ -7212,7 +7212,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
             // same source and case keeps counting, with the output it returned, unless the site
             // blocked or challenged that rerun: then the case is inconclusive, as the batch counts
             // it, and counts neither way. A case the host's own rerun stopped at that rerun's
-            // deadline, which always falls before the attempt's, tested nothing either: its
+            // deadline tested nothing either: its
             // earlier result stays, stale or unrun, so a later rerun runs it again.
             const keepsRecord =
               judged.verdict === "inconclusive" &&
@@ -7628,7 +7628,8 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * and no more than can start before the reruns' deadline, a full limit per case on each of
        * the batch's browsers, and stops a group once none can. It keeps
        * `publicationReviewReserveMs` of the attempt for the review and a round of fixes, taking at
-       * most `maximumRerunMs` before each publication review. It leaves out a case Guardian denied
+       * most `maximumRerunMs` before each publication review, except a host's one-at-a-time batch
+       * may use the same latest end as a normal batch. It leaves out a case Guardian denied
        * as written, a next-page case while the tool's schemas name no cursor, and, on a signed-in
        * read, an input its batches have not run yet, which would spend the account's few. A batch Guardian denies
        * is not sent again; one that does not run for any other reason ends the reruns. A group whose

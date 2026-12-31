@@ -5184,8 +5184,7 @@ it("sends a one-browser host only the stale cases that can start before the reru
   expect(batches.slice(1).map((batch) => batch.cases.map(({ id }) => id))).toEqual([
     ["case-1", "case-2"],
   ]);
-  // The reruns end by their own deadline, which keeps the review's reserve, never later.
-  expect(batches[1]?.latestDeadlineAt).toBeUndefined();
+  expect(batches[1]?.latestDeadlineAt).toBe(batches[0]?.latestDeadlineAt);
   const record = published.seen[0]?.liveTests as {
     cases: { id: string; results: { playwright: { status: string } } }[];
   };
@@ -5249,6 +5248,36 @@ const oneAtATimeHost = (
   };
   return { host, batches };
 };
+
+it("lets a host finish a one-at-a-time rerun before publication past the rerun deadline", async () => {
+  const { time, clock } = manualClock();
+  const { host } = oneAtATimeHost(time, 2 * 60_000);
+  const { file } = scoredBatch({ pass: 13, fail: 0 });
+  const published = publications();
+  const f = await fixture(
+    (_request, index) =>
+      [
+        call("execute", example, "example"),
+        call("finish_build", finish, "finish"),
+      ][index] ?? prose(),
+    {
+      liveTests: { ...host, maxWorkers: 6 },
+      deadline: Deadline.after(20 * 60_000, () => time.now),
+      reviewAndExecute: completedExample,
+      publish: published.publish,
+    },
+    read,
+  );
+  const root = (f.workspace as unknown as { root: string }).root;
+  await writeWorkspace(root, { "src/tool.ts": toolSource, "test/cases.json": JSON.stringify(file) });
+  await f.run(undefined, clock);
+  const record = published.seen[0]?.liveTests as {
+    cases: { results: { playwright: { status: string } } }[];
+  };
+  expect(record.cases.map((testCase) => testCase.results.playwright.status)).toEqual(
+    Array.from({ length: 13 }, () => "pass"),
+  );
+});
 
 /** One batch of `count` cases on `oneAtATimeHost` in an attempt with `attemptMs` left. */
 const oneAtATimeBatch = async (
