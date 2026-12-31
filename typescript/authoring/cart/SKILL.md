@@ -154,6 +154,12 @@ whole cart, or the cart was read again, compare every other line it shows with t
 and return the lines as it shows them; when the reply carries only the changed line, return that
 line and compare no other line. Take a field the reply leaves out that names the item, such as
 its name or size, from the read that chose the item, never by matching the caller's words again.
+
+After adding, removing or updating a cart line, verify that any total or subtotal you return
+comes from the site's post-action reply or settled cart view and reflects the updated lines.
+If you can't confirm an amount, report it as unconfirmed alongside the confirmed cart change.
+Never repeat the write just to refresh a total.
+
 Wait for the add's outcome inside the dialog or region the site shows it in, with each sign
 scoped to match one element there, and read a cart count the page shows after the add with
 `waitForChange`, as the core skill's Confirm step says, never at once.
