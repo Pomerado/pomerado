@@ -22,6 +22,10 @@ There are two channels:
 
 A newer merge replaces a canary that is still waiting to start, and the newer canary includes its commits. The replaced merge gets no Check run of its own on `main`, but its pull request passed CI on the same tree.
 
+After a push to `main`, the [Release retry workflow](../.github/workflows/release-retry.yml) re-runs failed jobs once if the first attempt didn't publish and a job was cancelled or timed out. It checks that the commit is still at the tip of `main` before requesting the retry. A test failure with no cut-off job, a run that already published, and a promotion to `latest` do not get this retry. A dependent job marked cancelled without getting a runner does not turn a test failure into a cut-off run.
+
+The retry keeps the original run number, and a successful version job's output is reused. The publish job still checks npm before writing, so if a higher version landed in the meantime it refuses to publish the older one.
+
 ## Promotion to latest
 
 `latest` moves only to a canary that has run in staging and then been promoted to production. That production deploy is the release approval. When it succeeds, the deploy dispatches the Release workflow on `main` with the version and its sha512 integrity. A production rollback dispatches it again with the older version, so `latest` follows production.
@@ -126,7 +130,7 @@ Changes go under `Unreleased`. The pull request that bumps `version` renames `Un
 
 ## Failures
 
-A canary or promotion that fails, or runs past a time limit, posts to the maintainers' alerts channel from the `slack-alerts` environment, with a link to the run. A broken canary gets fixed by the next merge. npm never accepts the same version twice.
+A canary or promotion that fails, or runs past a time limit, posts to the maintainers' alerts channel from the `slack-alerts` environment, with a link to the run. When Release retry queues another attempt it doesn't alert for the first attempt; Release alerts if the retry fails. If the retry request itself fails, Release retry sends the first attempt's alert. A broken canary gets fixed by the next merge. npm never accepts the same version twice.
 
 ## Verifying a release
 
