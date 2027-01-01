@@ -15,18 +15,39 @@ export interface LocalProcess {
   readonly close: Effect.Effect<void, Error>;
 }
 
-const signalGroup = (child: ChildProcess) =>
-  Effect.try({
-    try: () => {
-      if (child.pid === undefined) return;
+const killWindowsTree = (pid: number) =>
+  new Promise<void>((resolve) => {
+    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.once("error", () => {
       try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch (cause) {
-        if (!(cause instanceof Error && "code" in cause && cause.code === "ESRCH")) throw cause;
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Process already exited.
       }
-    },
-    catch: localError,
+      resolve();
+    });
+    killer.once("close", () => resolve());
   });
+
+const signalGroup = (child: ChildProcess) =>
+  process.platform === "win32"
+    ? Effect.promise(() =>
+        child.pid === undefined ? Promise.resolve() : killWindowsTree(child.pid),
+      )
+    : Effect.try({
+        try: () => {
+          if (child.pid === undefined) return;
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch (cause) {
+            if (!(cause instanceof Error && "code" in cause && cause.code === "ESRCH")) throw cause;
+          }
+        },
+        catch: localError,
+      });
 
 /** Each command owns a process group. Local execution is caller compute, not an OS sandbox. */
 export const createLocalProcess = (options: {
@@ -38,15 +59,14 @@ export const createLocalProcess = (options: {
   readonly outputLimit?: number;
 }): Effect.Effect<LocalProcess, Error, Scope.Scope> =>
   Effect.gen(function* () {
-    if (process.platform === "win32")
-      return yield* Effect.fail(new Error("Local process-group execution requires macOS or Linux"));
     const ended = yield* Deferred.make<LocalProcessResult, Error>();
     const child = yield* Effect.try({
       try: () =>
         spawn(options.command, [...options.args], {
           cwd: options.cwd,
           env: { ...options.environment },
-          detached: true,
+          detached: process.platform !== "win32",
+          windowsHide: true,
           serialization: "advanced",
           stdio: options.ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
         }),

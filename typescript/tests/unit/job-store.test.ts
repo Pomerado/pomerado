@@ -5,6 +5,7 @@ import { chmod, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { Effect, Either } from "effect";
 import { afterAll, describe, expect, it } from "vitest";
 import { fingerprint } from "../../src/runtime/fingerprint.js";
@@ -332,7 +333,9 @@ describe("the local file store", () => {
     expect(await readFile(join(folder, saved.name), "utf8")).toBe("{not json");
   });
 
-  it("opens in a folder it can't write, and fails a keyed submission there before storing anything", async () => {
+  (process.platform === "win32" ? it.skip : it)(
+    "opens in a folder it can't write, and fails a keyed submission there before storing anything",
+    async () => {
     const folder = await newFolder();
     await chmod(folder, 0o500);
     try {
@@ -387,7 +390,7 @@ lines.close();
 `;
     const children = [0, 1].map(() => {
       const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
-        cwd: new URL("../../../", import.meta.url).pathname,
+        cwd: fileURLToPath(new URL("../../../", import.meta.url)),
         stdio: ["pipe", "pipe", "inherit"],
       });
       const lines = createInterface({ input: child.stdout });

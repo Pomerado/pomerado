@@ -256,7 +256,9 @@ it("serves a read tool from a folder without keeping its jobs there or naming an
   }
 });
 
-it("serves a write tool from a folder it can't write, and refuses a keyed call there before it acts", async () => {
+(process.platform === "win32" ? it.skip : it)(
+  "serves a write tool from a folder it can't write, and refuses a keyed call there before it acts",
+  async () => {
   const folder = await mkdtemp(join(tmpdir(), "pomerado-read-only-tool-"));
   await chmod(folder, 0o500);
   try {
