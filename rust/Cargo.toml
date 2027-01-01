@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/source-diff", "crates/source-diff-wasm"]
+resolver = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "symbols"

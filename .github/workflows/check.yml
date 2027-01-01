@@ -154,11 +154,65 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           PUSH_AFTER: ${{ github.event.after }}
         run: bash tools/ci-scan.sh content
+  package-source:
+    name: Verify the package's WebAssembly source
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      test-platforms: ${{ steps.platforms.outputs.run }}
+      bindings-sha256: ${{ steps.wasm.outputs.bindings-sha256 }}
+      wasm-sha256: ${{ steps.wasm.outputs.wasm-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Set up Node, second try
+        if: steps.node.outcome != 'success'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Check whether to run the platform matrix
+        id: platforms
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ] && git diff --quiet "$BASE" HEAD -- \
+             rust third-party typescript tools package.json pnpm-lock.yaml 'tsconfig*.json' \
+             LICENSE README.md CHANGELOG.md .github/workflows; then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Rebuild the checked-in WebAssembly and bindings
+        id: wasm
+        shell: bash
+        run: |
+          bindgen="$RUNNER_TEMP/wasm-bindgen"
+          mkdir -p "$bindgen"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --retry 2 \
+            https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.114/wasm-bindgen-0.2.114-x86_64-unknown-linux-musl.tar.gz \
+            -o "$bindgen/tool.tar.gz"
+          echo "ce21be002bdbc22ede2a5cf250cb801d2106956fc3c529c75d9452729db3490c  $bindgen/tool.tar.gz" | sha256sum --check
+          tar -xzf "$bindgen/tool.tar.gz" --strip-components=1 -C "$bindgen"
+          WASM_BINDGEN="$bindgen/wasm-bindgen" node rust/source-diff-assets.mjs verify "$GITHUB_OUTPUT"
+
   # Typecheck, build, unit tests and the packed package check. The browser tests run apart, in the
   # browser job's shards, so the two run at once.
   # On a push to main it builds the tarball the release workflow publishes, so there it runs on a
   # GitHub-hosted runner, a fresh machine, never on CI_RUNNER_TRUSTED.
   check:
+    needs: package-source
     runs-on: >-
       ${{ github.repository == 'Pomerado/pomerado' && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
@@ -258,9 +312,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pomerado-artifact"
           npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pomerado-artifact"
-      - name: Record the tarball's SHA-256
+      - name: Verify the packed WebAssembly and record the tarball's SHA-256
         id: package-digest
         shell: bash
+        env:
+          VERIFIED_BINDINGS_SHA256: ${{ needs.package-source.outputs.bindings-sha256 }}
+          VERIFIED_WASM_SHA256: ${{ needs.package-source.outputs.wasm-sha256 }}
         run: |
           shopt -s nullglob
           tarballs=("$RUNNER_TEMP"/pomerado-artifact/*.tgz)
@@ -268,6 +325,21 @@ jobs:
             echo "::error::Expected one packed tarball. Found ${#tarballs[@]}."
             exit 1
           fi
+          manifest=$(tar -tf "${tarballs[0]}")
+          verify_packed() {
+            local member="package/dist/typescript/src/guardian/$1" expected="$2" actual
+            if [ "$(grep -Fxc -- "$member" <<<"$manifest")" -ne 1 ]; then
+              echo "::error::Expected exactly one packed copy of $1."
+              return 1
+            fi
+            actual=$(tar -xOf "${tarballs[0]}" "$member" | sha256sum | cut -d' ' -f1)
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::$1 does not match the verified source build."
+              return 1
+            fi
+          }
+          verify_packed source-diff-wasm.cjs "$VERIFIED_BINDINGS_SHA256"
+          verify_packed source_diff_wasm_bg.wasm "$VERIFIED_WASM_SHA256"
           echo "sha256=$(sha256sum "${tarballs[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: package
@@ -280,7 +352,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pomerado-consumer"
           cd "$RUNNER_TEMP/pomerado-consumer"
           npm init -y
-          npm install --ignore-scripts "$RUNNER_TEMP/pomerado-artifact/"*.tgz @types/node@24.13.4 vitest@5.0.2
+          npm install --ignore-scripts "$RUNNER_TEMP/pomerado-artifact/"*.tgz @types/node@24.13.4 vitest@5.0.2 @vercel/nft@1.11.23
+          node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" trace
+          node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" parity
+          node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs" limits
           node --input-type=module <<'JS'
           import assert from "node:assert/strict";
           import { readFileSync } from "node:fs";
@@ -324,6 +399,54 @@ jobs:
           path: test-results/unit-results.json
           retention-days: 7
           if-no-files-found: ignore
+  package-platforms:
+    name: Install the packed package (${{ matrix.runner }})
+    needs: [package-source, check]
+    if: needs.package-source.outputs.test-platforms == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        id: node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        continue-on-error: true
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Set up Node, second try
+        if: steps.node.outcome != 'success'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        timeout-minutes: 3
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.check.outputs.package-artifact-id }}
+          path: ${{ runner.temp }}/pomerado-artifact
+      - name: Test the exact artifact with install scripts disabled
+        shell: bash
+        env:
+          DIGEST: ${{ needs.check.outputs.package-sha256 }}
+        run: |
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP/pomerado-artifact/"*.tgz)
+          [ "${#tarballs[@]}" -eq 1 ]
+          printf '%s  %s\n' "$DIGEST" "${tarballs[0]}" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/pomerado-consumer"
+          cd "$RUNNER_TEMP/pomerado-consumer"
+          npm init -y
+          npm install --ignore-scripts --no-audit --no-fund "${tarballs[0]}"
+          node "$GITHUB_WORKSPACE/rust/check-packed-source-diff.mjs"
+
   # Splits the browser tests into shards of about equal duration. tools/browser-shards.ts plans them
   # from each test's duration in the latest successful Release run on main, which the browser job
   # records there, and picks the shard count that keeps each shard near the target. The durations
@@ -749,12 +872,12 @@ jobs:
           retention-days: 30
   # `CI` is one status for the whole run. It fails unless every job it needs succeeded, so a
   # skipped or cancelled job never passes for a green one. Add every new job to `needs`. The
-  # exceptions are repeat-changed, which skips when a run changes no tests, and test selection's
-  # record jobs, which never decide a run.
+  # exceptions are repeat-changed when no tests changed, package-platforms on unrelated pull
+  # requests, and test selection's record jobs, which never decide a run.
   ci:
     name: CI
     if: always()
-    needs: [check, browser-plan, browser, repeat-changed, secret-scan, content-scan]
+    needs: [package-source, package-platforms, check, browser-plan, browser, repeat-changed, secret-scan, content-scan]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -776,13 +899,15 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           NO_BROWSER_TESTS: ${{ needs.browser-plan.result == 'success' && needs.browser-plan.outputs.none == 'true' }}
+          NO_PLATFORM_TESTS: ${{ needs.package-source.result == 'success' && needs.package-source.outputs.test-platforms == 'false' }}
         run: |
           # The browser job counts as passed when skipped only because the plan, which succeeded,
           # held no browser test.
-          failed=$(jq -r --arg none "$NO_BROWSER_TESTS" 'to_entries[]
+          failed=$(jq -r --arg none "$NO_BROWSER_TESTS" --arg noPlatforms "$NO_PLATFORM_TESTS" 'to_entries[]
             | select(.value.result != "success")
             | select(.key != "browser" or .value.result != "skipped" or $none != "true")
             | select(.key != "repeat-changed" or .value.result != "skipped")
+            | select(.key != "package-platforms" or .value.result != "skipped" or $noPlatforms != "true")
             | "\(.key): \(.value.result)"' <<<"$NEEDS")
           if [ -n "$failed" ]; then
             echo "::error::Jobs that didn't succeed: ${failed//$'\n'/, }"

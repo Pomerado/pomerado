@@ -1053,10 +1053,12 @@
     "third-party/placematch/LICENSE-UNICODE",
     "third-party/placematch/NOTICE",
     "third-party/playwright/LICENSE",
-    "third-party/playwright/NOTICE"
+    "third-party/playwright/NOTICE",
+    "third-party/source-diff/LICENSE-*",
+    "third-party/source-diff/NOTICE"
   ],
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && node tools/copy-assets.ts",
+    "build": "rm -rf dist && tsc -p tsconfig.json && node tools/copy-assets.ts && node rust/source-diff-assets.mjs copy",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "start": "node dist/typescript/src/standalone/cli.js",
     "mcp": "node dist/typescript/src/standalone/mcp-cli.js",

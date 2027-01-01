@@ -1,7 +1,6 @@
-/**
- * A line diff in unified format, for a later publication review to read what changed in a file
- * since its earlier round rather than the whole file again.
- */
+import { channel } from "node:diagnostics_channel";
+import { createRequire } from "node:module";
+import { endianness } from "node:os";
 
 /** Lines of context kept around each change, as `diff -u` keeps. */
 const contextLines = 3;
@@ -94,12 +93,7 @@ const shown = (prefix: string, line: Line) =>
 const range = (start: number, count: number) =>
   count === 1 ? `${start}` : `${count === 0 ? start - 1 : start},${count}`;
 
-/**
- * The unified diff from `before` to `after` under `path`, with three lines of context; empty
- * when they are the same text. Undefined when the change needs more edits than the diff searches,
- * which only a change larger than the file's own text would.
- */
-export const unifiedDiff = (path: string, before: string, after: string): string | undefined => {
+const typescriptDiff = (path: string, before: string, after: string): string | undefined => {
   if (before === after) return "";
   const old = linesOf(before);
   const current = linesOf(after);
@@ -137,4 +131,89 @@ export const unifiedDiff = (path: string, before: string, after: string): string
       );
   }
   return `${out.join("\n")}\n`;
+};
+
+type WasmDiff = (path: Uint16Array, before: Uint16Array, after: Uint16Array) => Uint16Array | undefined;
+let wasmDiff: WasmDiff | null | undefined;
+const comparison = channel("pomerado:source-diff");
+const littleEndian = endianness() === "LE";
+const maximumShadowPathUnits = 4096;
+const maximumShadowTextUnits = 512 * 1024;
+const maximumShadowLines = 16 * 1024;
+
+const withinShadowBudget = (path: string, before: string, after: string): boolean => {
+  if (path.length > maximumShadowPathUnits || before.length + after.length > maximumShadowTextUnits) {
+    return false;
+  }
+  let remaining = maximumShadowLines;
+  for (const text of [before, after]) {
+    for (let start = 0; start < text.length;) {
+      if (remaining-- === 0) return false;
+      const next = text.indexOf("\n", start);
+      if (next === -1) break;
+      start = next + 1;
+    }
+  }
+  return true;
+};
+
+const readWasmDiff = (): WasmDiff | null => {
+  if (wasmDiff === undefined) {
+    try {
+      const require = createRequire(import.meta.url);
+      const candidate: unknown = require("./source-diff-wasm.cjs").diff_source;
+      wasmDiff = typeof candidate === "function" ? candidate as WasmDiff : null;
+    } catch {
+      wasmDiff = null;
+    }
+  }
+  return wasmDiff;
+};
+
+const unitsOf = (text: string): Uint16Array => {
+  const bytes = Buffer.from(text, "utf16le");
+  if (!littleEndian) bytes.swap16();
+  return new Uint16Array(bytes.buffer, bytes.byteOffset, text.length);
+};
+
+const textOf = (units: Uint16Array | undefined): string | undefined => {
+  if (units === undefined) return undefined;
+  const bytes = Buffer.from(units.buffer, units.byteOffset, units.byteLength);
+  if (!littleEndian) bytes.swap16();
+  return bytes.toString("utf16le");
+};
+
+/**
+ * A line diff in unified format, for a later publication review to read what changed in a file
+ * since its earlier round rather than the whole file again.
+ */
+/**
+ * The unified diff from `before` to `after` under `path`, with three lines of context; empty
+ * when they are the same text. Undefined when the change needs more edits than the diff searches,
+ * which only a change larger than the file's own text would.
+ */
+export const unifiedDiff = (path: string, before: string, after: string): string | undefined => {
+  if (process.env["POMERADO_SOURCE_DIFF_SHADOW"] !== "1" || before === after) {
+    return typescriptDiff(path, before, after);
+  }
+  const tsStart = performance.now();
+  const expected = typescriptDiff(path, before, after);
+  const typescriptMs = performance.now() - tsStart;
+  const lengths = { count: 1, beforeCodeUnits: before.length, afterCodeUnits: after.length };
+  if (!withinShadowBudget(path, before, after)) {
+    comparison.publish({ ...lengths, typescriptMs, wasmMs: 0, outcome: "skipped" });
+    return expected;
+  }
+  const wasmStart = performance.now();
+  let outcome: "match" | "mismatch" | "unavailable" | "error";
+  try {
+    const diff = readWasmDiff();
+    outcome = diff === null
+      ? "unavailable"
+      : textOf(diff(unitsOf(path), unitsOf(before), unitsOf(after))) === expected ? "match" : "mismatch";
+  } catch {
+    outcome = "error";
+  }
+  comparison.publish({ ...lengths, typescriptMs, wasmMs: performance.now() - wasmStart, outcome });
+  return expected;
 };
