@@ -482,51 +482,69 @@ class ModelCallStalled extends Error {
 /**
  * A model provider that bounds each call: a call with no response after `bound.timeoutMs` is
  * aborted and the same request sent again, up to `bound.retries` times, then fails as
- * ModelCallStalled. Only that call runs again; the review, its earlier calls and its reads stand.
+ * ModelCallStalled. When set, `bound.totalTimeoutMs` caps total wall-clock time across attempts
+ * of one call and `bound.maxReviewRetries` caps retries shared across every call in the review.
  * Wrappers above may rewrap the error, so `stalled` tells the reviewer itself.
  */
 const boundedModelCalls = (
   provider: ModelProvider,
   bound: GuardianModelCallBound,
   observe: { readonly retried: (attempt: number) => void; readonly stalled: () => void },
-): ModelProvider => ({
-  getModel: async (name?: string) => {
-    const model = await provider.getModel(name);
-    return {
-      ...model,
-      getResponse: async (request: ModelRequest): Promise<ModelResponse> => {
-        for (let attempt = 1; ; attempt++) {
-          const call = new AbortController();
-          const parent = request.signal;
-          const abort = () => call.abort(parent?.reason);
-          if (parent?.aborted) abort();
-          else parent?.addEventListener("abort", abort, { once: true });
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const stalled = new Promise<"stalled">((resolve) => {
-            timer = setTimeout(() => resolve("stalled"), bound.timeoutMs);
-          });
-          try {
-            const response = model.getResponse({ ...request, signal: call.signal });
-            // The abandoned call's own failure, once aborted, is not this call's outcome.
-            response.catch(() => undefined);
-            const outcome = await Promise.race([response, stalled]);
-            if (outcome !== "stalled") return outcome;
-            call.abort(new ModelCallStalled(attempt, bound.timeoutMs));
-            if (attempt > bound.retries) {
+): ModelProvider => {
+  let reviewRetriesUsed = 0;
+  return {
+    getModel: async (name?: string) => {
+      const model = await provider.getModel(name);
+      return {
+        ...model,
+        getResponse: async (request: ModelRequest): Promise<ModelResponse> => {
+          const callStartedAt = Date.now();
+          for (let attempt = 1; ; attempt++) {
+            const remainingTotalMs =
+              bound.totalTimeoutMs === undefined
+                ? bound.timeoutMs
+                : bound.totalTimeoutMs - (Date.now() - callStartedAt);
+            if (remainingTotalMs <= 0) {
               observe.stalled();
               throw new ModelCallStalled(attempt, bound.timeoutMs);
             }
-            observe.retried(attempt);
-          } finally {
-            clearTimeout(timer);
-            parent?.removeEventListener("abort", abort);
+            const attemptTimeoutMs = Math.min(bound.timeoutMs, remainingTotalMs);
+            const call = new AbortController();
+            const parent = request.signal;
+            const abort = () => call.abort(parent?.reason);
+            if (parent?.aborted) abort();
+            else parent?.addEventListener("abort", abort, { once: true });
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const stalled = new Promise<"stalled">((resolve) => {
+              timer = setTimeout(() => resolve("stalled"), attemptTimeoutMs);
+            });
+            try {
+              const response = model.getResponse({ ...request, signal: call.signal });
+              // The abandoned call's own failure, once aborted, is not this call's outcome.
+              response.catch(() => undefined);
+              const outcome = await Promise.race([response, stalled]);
+              if (outcome !== "stalled") return outcome;
+              call.abort(new ModelCallStalled(attempt, attemptTimeoutMs));
+              const reviewBudgetExhausted =
+                bound.maxReviewRetries !== undefined &&
+                reviewRetriesUsed >= bound.maxReviewRetries;
+              if (attempt > bound.retries || reviewBudgetExhausted) {
+                observe.stalled();
+                throw new ModelCallStalled(attempt, attemptTimeoutMs);
+              }
+              reviewRetriesUsed += 1;
+              observe.retried(attempt);
+            } finally {
+              clearTimeout(timer);
+              parent?.removeEventListener("abort", abort);
+            }
           }
-        }
-      },
-      getStreamedResponse: (request: ModelRequest) => model.getStreamedResponse(request),
-    };
-  },
-});
+        },
+        getStreamedResponse: (request: ModelRequest) => model.getStreamedResponse(request),
+      };
+    },
+  };
+};
 
 /**
  * The host's message for a review's last turn, after it used its turn limit. That turn offers no

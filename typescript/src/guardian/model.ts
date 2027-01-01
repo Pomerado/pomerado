@@ -16,14 +16,25 @@ export const guardianModel = {
  * How long one Guardian model call may go without a response, and how many times the reviewer
  * sends that same call again when it does. A review has no deadline of its own: its turn limit
  * bounds how much it reads, and this bounds each call. Five minutes leaves room for a call in
- * which the provider compacts a long conversation.
+ * which the provider compacts a long conversation. `totalTimeoutMs` caps wall-clock time across
+ * all attempts of one call, and `maxReviewRetries` caps retries shared across a whole review so
+ * multi-turn stalls cannot multiply latency or repeated compaction spend.
  */
 export interface GuardianModelCallBound {
   readonly timeoutMs: number;
   readonly retries: number;
+  /** Optional wall-clock cap (ms) across all attempts of a single call. */
+  readonly totalTimeoutMs?: number;
+  /** Optional retry budget shared across every model call in one review. */
+  readonly maxReviewRetries?: number;
 }
 
-export const guardianModelCallBound: GuardianModelCallBound = { timeoutMs: 300_000, retries: 2 };
+export const guardianModelCallBound: GuardianModelCallBound = {
+  timeoutMs: 300_000,
+  retries: 2,
+  totalTimeoutMs: 600_000,
+  maxReviewRetries: 4,
+};
 
 /**
  * @deprecated A review no longer has a deadline, and nothing in the package reads this. A review
