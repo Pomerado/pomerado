@@ -368,10 +368,10 @@ export default defineOperation(
       code: `
         ${waitCode}
         await page.goto(${JSON.stringify(`${site.origin}/catalog`)}, { waitUntil: "domcontentloaded", timeout: waitLimits.navigation });
-        // This site's observed verification page says "Verifying your browser". It wins over the
-        // heading when both show.
+        // This site's observed verification page has its own "Verifying your browser" heading.
+        // It wins over the catalog heading when both show.
         const shown = await waitForOutcome({
-          challenge: page.getByText("Verifying your browser"),
+          challenge: page.getByRole("heading", { name: "Verifying your browser" }),
           heading: page.getByRole("heading", { name: "Catalog" }),
         });
         if (shown === "challenge") return { challenge: true };

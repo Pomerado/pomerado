@@ -272,7 +272,7 @@ const decodeEntities = (text: string) =>
     return namedEntities[name.toLowerCase()] ?? whole;
   });
 
-const attributePattern = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gu;
+const attributePattern = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
 
 /**
  * Builds the element tree of a serialized document. Serializer output closes every element that

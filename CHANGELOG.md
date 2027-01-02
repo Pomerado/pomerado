@@ -2072,6 +2072,7 @@
 
 ### Fixes
 
+- Sign-in checks can read pages with very long HTML attribute values.
 - Read-testing guidance includes a record with absent or blank non-essential identity or metadata, checking for null alongside the remaining results. It follows the existing output-field rule and discloses missing coverage when no such record is found within the testing limits.
 
 - A replay of sign-in states presses the saved button of an identifier typed alone after the page changes it or takes it away for a moment, on a host that tells what the page sent. A state whose boxes another known state holds, such as an email box alone beside one with a password box, is typed before its button is pressed. Where typing turned a plain button into a submit or back, drew another submit, or had the form or button go and come back, the replay skipped the press as `page_moved` and ended `identifier_not_submitted` with nothing sent.
