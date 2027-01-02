@@ -2002,7 +2002,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * (`own_rule_refused`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownRuleOffered = false;
-      let signInCheckOffered: typeof signInStopReworded;
+      let signInCheckOffered: (typeof BlockedReport.Type)["reason"] | undefined;
       /**
        * Guardian made a final refusal of a read step (explore, test or example) in this attempt,
        * the read-only rule's out-of-authority denial included: it rests on our own rule, while an
@@ -9919,11 +9919,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                         sessionLoss === undefined &&
                         signInCheckOffered === undefined
                       ) {
-                        signInCheckOffered = {
-                          reported: report.reason,
-                          sessionLoss,
-                          executions: executions.length,
-                        };
+                        signInCheckOffered = report.reason;
                         return JSON.stringify({
                           status: "blocked_refused",
                           reason: "own_rule_refused",
@@ -11208,15 +11204,19 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         terminal = signInUnavailable.outcome;
       // Live execution ended and the model stopped without publishing its retained receipt.
       if (terminal === undefined && executionClosed) terminal = unavailableHostTerminal();
-      // A sign-in stop handed back for an account-page check or to revise its explanation still
-      // ends as sign-in unavailable with its reported reason if the minter never reports again,
-      // ran nothing since, and neither confirmed sign-in, gave it up nor had the owner decline it.
-      // Its last answer may say why, kept as `reviewedStopExplanation` keeps one.
-      const heldStop = signInStopReworded ?? signInCheckOffered;
+      // If the minter never reports again and sign-in remains unresolved, use the report held for
+      // the account-page check even if it ran something later. A later hand-back to revise its
+      // explanation supersedes that report, and only counts when nothing ran after the rewrite
+      // request. Its last answer may say why, kept as `reviewedStopExplanation` keeps one.
+      const heldStopReason =
+        signInStopReworded === undefined
+          ? signInCheckOffered
+          : signInStopReworded.executions === executions.length
+            ? signInStopReworded.reported
+            : undefined;
       if (
         terminal === undefined &&
-        heldStop !== undefined &&
-        heldStop.executions === executions.length &&
+        heldStopReason !== undefined &&
         signInUnconfirmed &&
         loginDeclined === undefined &&
         !signInAbandoned
@@ -11225,14 +11225,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           Exit.isSuccess(modelResult) ? modelResult.value.finalText : undefined,
         );
         terminal = signInStopTerminal(
-          heldStop.reported,
-          heldStop.sessionLoss,
+          heldStopReason,
+          signInStopReworded?.sessionLoss,
           stopExplanation,
         );
         yield* diagnose({
           phase: "blocked",
           reason: "sign_in_unavailable",
-          reported: heldStop.reported,
+          reported: heldStopReason,
           explanationShown: stopExplanation !== undefined,
           ...explanationRevision(stopExplanation),
         });

@@ -1052,7 +1052,9 @@ const declinedAfterUnconfirmedSignIn = async (
         };
         const firstReply = JSON.parse(yield* reportBlocked(report));
         replies.push(firstReply);
-        if (resend && firstReply.status === "blocked_refused" && firstReply.reason === "own_rule_refused")
+        if (!resend)
+          yield* turn.actions.execute({ ...execution, purpose: "explore", target: "liveBrowser" });
+        else if (firstReply.status === "blocked_refused" && firstReply.reason === "own_rule_refused")
           replies.push(JSON.parse(yield* reportBlocked(report)));
       }),
     {
@@ -1091,7 +1093,10 @@ it.each([
     );
     if (replies.length > 1) {
       const { outcome } = await declinedAfterUnconfirmedSignIn(edit, undefined, false);
-      expect(outcome).toMatchObject({ recoveryReason: "sign_in_unavailable" });
+      expect(outcome).toMatchObject({
+        recoveryReason: "sign_in_unavailable",
+        executions: [expect.anything(), expect.objectContaining({ executionId: "execution_one" })],
+      });
     }
   },
 );
