@@ -241,6 +241,10 @@ username or any other login: the host asks for a login itself and signs in. Neve
 for something the page shows, for permission to proceed with the operation the caller
 already asked for, or to solve a CAPTCHA.
 
+Ask only when an answer can change what the run does next. When every answer would end it,
+end it without asking, in the site's own words. When the request says to ask about a notice,
+read the page again after a yes and go on if the notice is gone.
+
 In a write, give each `choice`, `multi_choice` or `text` question that passes no `order`,
 whose answer the caller could know before the run, an optional free-form input too. When the
 caller sends it, use it and don't ask, matching each option it names as step 3 of "Declare,
