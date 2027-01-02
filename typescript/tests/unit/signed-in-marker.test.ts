@@ -43,6 +43,14 @@ describe("matchSignedOutSnapshots", () => {
       expect(matchSignedOutSnapshots({ selector }, signedOut), selector).toBe("matches");
   });
 
+  it("finds a marker after a large attribute value", () => {
+    const snapshot = {
+      url: "https://example.test/",
+      dom: `<html><body><button data-payload="™${"a".repeat(12_000_000)}" class="account">Account</button></body></html>`,
+    };
+    expect(matchSignedOutSnapshots({ selector: "button.account" }, [snapshot])).toBe("matches");
+  });
+
   // Playwright reads a role name's `i` or `s` flag after a space too, and in either case.
   it("reads a role name's case flag written after a space or in capitals", () => {
     for (const selector of [
