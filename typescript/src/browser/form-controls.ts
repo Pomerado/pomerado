@@ -226,7 +226,7 @@ const formControlJoined = (text) =>
     return !/[\p{L}\p{N}]/u.test(before) || !/[\p{L}\p{N}]/u.test(after) || digits || sign ? run : "";
   });
 const formControlFrame = async (control, options) => {
-  const handle = await control.elementHandle(options);
+  const handle = typeof control.ownerFrame === "function" ? control : await control.elementHandle(options);
   const frame = handle === null ? null : await handle.ownerFrame();
   return frame ?? control.page().mainFrame();
 };
@@ -359,7 +359,7 @@ const formControlOptions = (listbox) =>
       disabled: option.getAttribute("aria-disabled") === "true",
     })),
   );
-const formControlChooseCustom = async (control, wanted, timeout, words) => {
+const formControlChooseCustom = async (control, wanted, timeout, words, bindOption) => {
   const until = Date.now() + timeout;
   const frame = await formControlFrame(control, { timeout });
   if ((await control.getAttribute("aria-expanded", { timeout })) !== "true") await control.click({ timeout });
@@ -408,7 +408,8 @@ const formControlChooseCustom = async (control, wanted, timeout, words) => {
     await formControlSleep(50);
   }
   if (picked.failure) throw formControlFailure(picked.failure);
-  const option = listbox.locator("[role=option]").nth(picked.option.index);
+  const located = listbox.locator("[role=option]").nth(picked.option.index);
+  const option = bindOption === undefined ? located : await bindOption(located);
   await option.scrollIntoViewIfNeeded({ timeout });
   await option.evaluate((element, mark) => element.setAttribute(mark, ""), ${JSON.stringify(pickedOptionMark)}, { timeout });
   await option.click({ timeout });
@@ -436,7 +437,7 @@ const formControlChoose = async (control, wanted, options, words) => {
   if (choices.length === 0) throw formControlFailure("option_missing");
   const shape = await formControlShape(control, { timeout });
   if (shape === "select") return formControlChooseNative(control, choices, timeout, words);
-  if (shape === "combobox") return formControlChooseCustom(control, choices, timeout, words);
+  if (shape === "combobox") return formControlChooseCustom(control, choices, timeout, words, options.bindOption);
   throw formControlFailure("control_unsupported");
 };
 const chooseOption = (control, wanted, options = {}) => formControlChoose(control, wanted, options, false);
@@ -525,7 +526,7 @@ const fillDate = async (control, iso, format, options = {}) => {
     return formControlCommitDate(control, shape, { iso, text: iso, locale, whole: false }, options, timeout);
   }
   if (shape === "select" || shape === "combobox") {
-    await formControlChoose(control, formControlDateCandidates(iso, format, locale), { timeout }, true);
+    await formControlChoose(control, formControlDateCandidates(iso, format, locale), { timeout, bindOption: options.bindOption }, true);
     return { shape };
   }
   if (shape !== "text") throw formControlFailure("control_unsupported");

@@ -307,6 +307,41 @@ it("asks for a fresh code, as before, when the site shows it refused the refille
   expect(site.codes()).toEqual(["111111", "222222", "333333"]);
 });
 
+it.each(["page", "field"] as const)("does not ask for another code when the retry's %s origin differs", async (changed) => {
+  const site = scriptedSite({
+    screens: { ...screens, text: ["#text-code", "#code-error"] },
+    fill: (screen) => screen === "sign-in" ? { next: "text" } : { markers: ["#code-error"] },
+  });
+  const marked = {
+    ...textCodeStep,
+    rejectedMarkers: [{ slot: "code" as const, selector: "#code-error" }],
+  };
+  const inspect: AutofillHooks<TestFailure>["inspect"] = (step) =>
+    Effect.map(site.hooks.inspect(step), (read) =>
+      "outcome" in read || !site.state.markers.has("#code-error")
+        ? read
+        : changed === "page"
+          ? { ...read, page: "https://other.example.test/sign-in/verify" }
+          : {
+              ...read,
+              targets: {
+                ...read.targets,
+                fields: read.targets.fields.map((field) => ({
+                  ...field, documentOrigin: "https://other.example.test",
+                })),
+              },
+            },
+    );
+  const { outcome, asked } = await replay(
+    twoCodes(phoneStep, marked),
+    { ...site.hooks, inspect },
+    ["111111", "222222"],
+  );
+  expect(outcome).toEqual(Either.right(expect.objectContaining({ reason: "screen_origin_changed" })));
+  expect(site.codes()).toEqual(["111111"]);
+  expect(asked).toBe(1);
+});
+
 it("refuses a third code screen after the planned code refill went out", async () => {
   const appCodeStep = {
     page: `${origin}/sign-in/verify`,

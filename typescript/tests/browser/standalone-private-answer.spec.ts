@@ -7,7 +7,7 @@ import {
   inspectAutofillStep,
   type AutofillSignedIn,
 } from "../../src/destinations/autofill-step.js";
-import type { CredentialKeyboard } from "../../src/destinations/credential-keyboard.js";
+import type { CredentialKeyboard, CredentialReadBack } from "../../src/destinations/credential-keyboard.js";
 import type { SignInStep } from "../../src/mint/contracts.js";
 import { makeSignInRecorder } from "../../src/mint/sign-in-recorder.js";
 import type { InputAsker } from "../../src/runtime/input-request.js";
@@ -233,7 +233,7 @@ test(`does not fill an answer when its observed question changes during ${change
         if (question) question.textContent = "First school?";
       });
     });
-  const insertions: string[] = [];
+  const insertions: (typeof CredentialReadBack.Type)[] = [];
   const auth = await localSignIn(
     page,
     site,

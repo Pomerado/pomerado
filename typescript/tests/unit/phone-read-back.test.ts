@@ -163,7 +163,7 @@ it("stops a fill at a phone the field changed: nothing more typed, no submit cli
     outcome: "filled",
     fields: [
       { slot: "phone", status: "changed" },
-      { slot: "password", status: "not_attempted" },
+      { slot: "password", status: "not_attempted", reached: false },
     ],
     submit: "not_attempted",
     url: inspection.page,

@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import type { YieldableError } from "effect/Cause";
 import type {
   AutofillField,
@@ -219,10 +219,7 @@ const valuesInOrder =
                 choices,
               ))
             : yield* valueFor(field, login, screen?.[index], passwordShown, usernameTyped);
-        if (found instanceof Unanswered) {
-          yield* giveBack;
-          return found;
-        }
+        if (found instanceof Unanswered) return found;
         if (field.slot === "code") code = found;
         values.push(found.value);
         const { guessed: _guessed, ...sent } = field;
@@ -230,7 +227,9 @@ const valuesInOrder =
         if (found.recoveryCode !== undefined) recoveryCodes.push(found.recoveryCode);
       }
       return { values, step: { ...step, fields }, recoveryCodes };
-    }).pipe(Effect.tapError(() => giveBack));
+    }).pipe(Effect.onExit((exit) =>
+      Exit.isFailure(exit) || exit.value instanceof Unanswered ? giveBack : Effect.void,
+    ));
   };
 
 /**

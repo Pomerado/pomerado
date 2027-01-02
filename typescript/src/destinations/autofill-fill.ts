@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Effect, Either, Schema } from "effect";
 import { failureDetail } from "../runtime/failure-detail.js";
+import { sameSite } from "../runtime/same-site.js";
 import { type AutofillFillCall, autofillPageCode, autofillStepCode } from "./autofill-page-code.js";
 import {
   elementReadMs,
@@ -22,6 +23,7 @@ import {
   namedAfterTyping,
   refused,
   targetEvidence,
+  urlOrigin,
   withCheck,
   withEvidence,
 } from "./autofill-refusal.js";
@@ -55,6 +57,7 @@ import {
   pickOption,
 } from "./billing-options.js";
 import { PageControls } from "./page-controls.js";
+import { isCardSlot } from "./payment-frames.js";
 import { PageNavigation, reportedNavigation } from "./sign-in-redirect.js";
 
 const isDateOfBirthFormat = Schema.is(DateOfBirthFormat);
@@ -86,6 +89,7 @@ const ListedOptions = Schema.NullOr(
 
 /** One fill call's answer: a control that moved, an empty field the host typed, or its own. */
 const FillAnswer = Schema.Union(
+  Schema.Struct({ topDocumentRefused: Schema.Literal(true), url: Schema.String }),
   LocatedError,
   /**
    * A typed field holds nothing, or, before a submit, a code box (`field`) does not hold exactly
@@ -285,6 +289,7 @@ const codeBoxes = (step: AutofillStep<FillSlot>, values: readonly string[]) => {
 /** What the fill has done so far. */
 interface FillProgress {
   readonly statuses: AutofillFieldStatus[];
+  readonly reached: Set<number>;
   /** Whether any value may have reached the page. */
   typed: boolean;
   /**
@@ -319,6 +324,11 @@ interface FillProgress {
 const trustedByHost = (progress: FillProgress) =>
   progress.trusted.size === 0 ? {} : { trustedSignInOrigins: [...progress.trusted].sort() };
 
+const noteReached = (progress: FillProgress, fields: readonly number[]) => {
+  progress.typed = true;
+  for (const field of fields) progress.reached.add(field);
+};
+
 const filledReport = (
   step: AutofillStep<FillSlot>,
   progress: FillProgress,
@@ -328,10 +338,14 @@ const filledReport = (
   clicked?: true,
 ): AutofillStepReport => ({
   outcome: "filled",
-  fields: step.fields.map((field, index) => ({
-    slot: field.slot,
-    status: progress.statuses[index] ?? "not_attempted",
-  })),
+  fields: step.fields.map((field, index) => {
+    const status = progress.statuses[index] ?? "not_attempted";
+    return {
+      slot: field.slot,
+      status,
+      ...(status === "failed" || status === "not_attempted" ? { reached: progress.reached.has(index) } : {}),
+    };
+  }),
   submit,
   ...(clicked === undefined ? {} : { clicked }),
   url,
@@ -585,6 +599,7 @@ const pastedSlots: ReadonlySet<FillSlot | undefined> = new Set<FillSlot>([
  * field still to be typed must take typing: a refusal, or undefined to call again. A form that
  * changed how or where it submits, beyond an action's query or hash, and a page that changed them
  * a third time (`changes`, counted across every call the host makes again for it) are refused.
+ * Replay also holds a control to the page and frame origins it admitted (`lockOrigins`).
  * On a sign-in step that types nothing, on a browser typed into nothing yet (`typesNothing`), only
  * the third change is: inspection's rule judges how and where it now submits, since nothing typed
  * can travel and the next screen is judged before anything is typed there.
@@ -614,11 +629,11 @@ const rejudge = (
     ...input.inspection,
     trustSignInUrl: notingHostTrust(input.inspection.trustSignInUrl, trusted),
   };
+  const carriesValues = !typesNothing(input.step, input.inspection);
   const refusal =
+    (carriesValues && input.inspection.lockOrigins === true ? movedOrigin(judged, changed, named) : undefined) ??
     untrustedTarget(changed, input.step, trust, from, named) ??
-    (typesNothing(input.step, input.inspection)
-      ? undefined
-      : resubmitted(judged, changed, named)) ??
+    (carriesValues ? resubmitted(judged, changed, named) : undefined) ??
     (changes >= 3
       ? withCheck(
           refused("credential_target_refused", target),
@@ -628,6 +643,21 @@ const rejudge = (
       : undefined);
   if (refusal === undefined) for (const origin of trusted) progress.trusted.add(origin);
   return refusal;
+};
+
+const movedOrigin = (
+  before: typeof Targets.Type,
+  after: typeof Targets.Type,
+  named: ReadonlySet<string> | undefined,
+) => {
+  const moved = controls(before, after).find(({ was, now }) =>
+    urlOrigin(was?.ownerUrl ?? "") !== urlOrigin(now?.ownerUrl ?? "") ||
+    was?.documentOrigin !== now?.documentOrigin ||
+    JSON.stringify(was?.ancestors ?? []) !== JSON.stringify(now?.ancestors ?? []),
+  );
+  return moved === undefined
+    ? undefined
+    : withCheck(refused("credential_target_refused", moved.at), "change", targetEvidence(moved.now, named));
 };
 
 /**
@@ -684,6 +714,11 @@ const fillCall =
   (input: CallInput, progress: FillProgress, changes = { count: 0 }) =>
   (call: AutofillFillCall): Effect.Effect<Either.Either<CallAnswer, Error>> =>
     Effect.gen(function* () {
+      const { inspection, step } = input;
+      const inspectedTop = URL.parse(inspection.url ?? inspection.page)?.origin;
+      const cardTop = step.fields.some((field) => isCardSlot(field.slot))
+        ? { siteOrigin: inspection.siteOrigin, checkoutOrigins: inspection.checkoutOrigins ?? [] }
+        : undefined;
       for (;;) {
         const observed = randomUUID();
         const answered = yield* input.page
@@ -694,6 +729,7 @@ const fillCall =
               judged: progress.judgment,
               check: progress.check,
               typedAt: progress.typedAt,
+              cardTop,
             }),
             30,
           )
@@ -703,6 +739,30 @@ const fillCall =
           );
         if (answered._tag === "Left") return Either.left(answered.left);
         const answer = answered.right;
+        const url = answer.url;
+        const answerTop = url === undefined ? null : URL.parse(url);
+        if (
+          "topDocumentRefused" in answer ||
+          (cardTop !== undefined &&
+            !(call.kind === "submit" && ("pageSent" in answer || ("submit" in answer && answer.submit === "clicked"))) &&
+            (answerTop === null ||
+              !(sameSite(cardTop.siteOrigin, answerTop) || cardTop.checkoutOrigins.includes(answerTop.origin))))
+        ) {
+          if (
+            "index" in call &&
+            ("dated" in answer ||
+              "chosen" in answer ||
+              ("option" in answer && ["chosen", "reverted", "failed"].includes(answer.option)))
+          )
+            noteReached(progress, [call.index]);
+          return Either.right<Stop>({
+            refusal: withCheck(refused("credential_target_refused"), "top_document", {
+              part: "top_document",
+              ...foundEvidence(url, undefined, evidenceOrigins(input, progress)),
+            }),
+            url,
+          });
+        }
         if ("error" in answer) {
           const gone =
             call.kind === "submit" ? screenGone(input.step, answer, progress.typedIn) : undefined;
@@ -720,7 +780,10 @@ const fillCall =
         if (!("changed" in answer)) return Either.right(answer);
         const changed = changedProperties(progress.judged, answer.changed);
         changes.count++;
-        const untrusted = rejudge(input, progress, answer.changed, call, changes.count);
+        const untrusted =
+          inspection.lockOrigins === true && !typesNothing(step, inspection) && answerTop?.origin !== inspectedTop
+            ? withCheck(refused("credential_target_refused"), "top_document", { part: "top_document" })
+            : rejudge(input, progress, answer.changed, call, changes.count);
         if (untrusted !== undefined)
           return Either.right<Stop>({
             refusal: withEvidence(untrusted, {
@@ -1066,7 +1129,7 @@ const unchosen = (
   url: string,
   reached: boolean,
 ): AutofillStepReport => {
-  if (reached) progress.typed = true;
+  if (reached) noteReached(progress, [index]);
   progress.statuses.push("failed");
   return {
     ...filledReport(input.step, progress, "not_attempted", url),
@@ -1158,7 +1221,7 @@ const chooseOption = (
           answer.url,
           answer.option === "reverted" || answer.option === "failed",
         );
-      progress.typed = true;
+      noteReached(progress, [index]);
       progress.typedIn = answer.document;
       progress.statuses.push("filled");
       // A dropdown holds no value a later call can read, as a select holds its option's.
@@ -1318,7 +1381,7 @@ const lostTyping = (
     if (Either.isLeft(looked)) return lost;
     const found = looked.right;
     if (!("pageSent" in found) && !("closed" in found)) return lost;
-    progress.typed = true;
+    noteReached(progress, fields);
     for (const _field of fields) progress.statuses.push("filled");
     return "pageSent" in found
       ? filledReport(input.step, progress, "page", found.url)
@@ -1387,8 +1450,16 @@ const fillRow = (
     );
     if (typing._tag === "Left")
       return yield* lostTyping(input, progress, typing.left, answer.document, boxes);
+    if (typeof typing.right === "object") {
+      noteReached(progress, boxes.slice(0, typing.right.keys));
+      progress.typedIn = answer.document;
+      if (typing.right.partial === "focus_moved") return "untyped";
+      progress.statuses.push("failed");
+      const refusal = untypedRefusal(input, progress, first, answer, typing.right.partial);
+      return filledReport(input.step, progress, "not_attempted", answer.url, refusal);
+    }
     if (typing.right !== "inserted") return "untyped";
-    progress.typed = true;
+    noteReached(progress, boxes);
     progress.typedIn = answer.document;
     for (const _box of boxes) progress.statuses.push("filled");
     progress.check = [boxes.at(-1) ?? first];
@@ -1432,7 +1503,7 @@ const afterFieldCall = (
   Effect.gen(function* () {
     if ("kept" in answer) {
       // It holds the value this sign-in typed on this document, so the next call checks it.
-      progress.typed = true;
+      noteReached(progress, [index]);
       progress.typedIn = answer.document;
       progress.statuses.push("filled");
       progress.check = [index];
@@ -1441,7 +1512,7 @@ const afterFieldCall = (
     if ("dated" in answer || "chosen" in answer) {
       // A date's or choice's call may have changed the field even when it failed.
       const done = "dated" in answer ? answer.dated : answer.chosen;
-      progress.typed = true;
+      noteReached(progress, [index]);
       progress.typedIn = answer.document;
       progress.statuses.push(done ? "filled" : "failed");
       return done ? undefined : filledReport(input.step, progress, "not_attempted", answer.url);
@@ -1482,7 +1553,7 @@ const afterFieldCall = (
       if (typing._tag === "Left")
         return yield* lostTyping(input, progress, typing.left, answer.document, [index]);
       if (typing.right === "inserted") {
-        progress.typed = true;
+        noteReached(progress, [index]);
         progress.typedIn = answer.document;
         progress.statuses.push("filled");
         progress.check = [index];
@@ -1491,13 +1562,17 @@ const afterFieldCall = (
       }
       // The phone went in, but the field kept other digits: the host types and clicks nothing more.
       if (typing.right === "changed" || typing.right === "cut_short") {
-        progress.typed = true;
+        noteReached(progress, [index]);
         progress.typedIn = answer.document;
         progress.statuses.push("changed");
         const report = filledReport(input.step, progress, "not_attempted", answer.url);
         return typing.right === "changed" ? report : cutShortAt(report, index);
       }
-      insertion = typing.right;
+      if (typeof typing.right === "object") {
+        noteReached(progress, [index]);
+        progress.typedIn = answer.document;
+        insertion = typing.right.partial;
+      } else insertion = typing.right;
       if (!atOnce && focusLeftCodeField(input, index, insertion)) {
         const inserted = yield* codeAtOnce(input, progress, index);
         if (inserted !== "untyped") return inserted;
@@ -1595,6 +1670,7 @@ export const fillAutofillStep = (input: FillInput): Effect.Effect<AutofillStepRe
   Effect.gen(function* () {
     const progress: FillProgress = {
       statuses: [],
+      reached: new Set(),
       typed: false,
       check: [],
       judged: input.inspection.targets,
@@ -1725,6 +1801,7 @@ export const resubmitAutofillStep = (input: CallInput): Effect.Effect<AutofillSt
       return withCheck(refused("selector_unsupported", crossing), "selector_unsupported");
     const progress: FillProgress = {
       statuses: step.fields.map(() => "filled"),
+      reached: new Set(step.fields.map((_, index) => index)),
       typed: true,
       check: [],
       judged: input.inspection.targets,

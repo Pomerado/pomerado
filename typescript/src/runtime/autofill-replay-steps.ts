@@ -12,17 +12,18 @@ import {
   SignInMethodChoice,
 } from "../destinations/autofill-recipe.js";
 import type {
+  AutofillInspection,
   AutofillSlot,
   AutofillStep,
   AutofillStepReport,
 } from "../destinations/autofill-step.js";
 import { refusalEvidence } from "../destinations/autofill-refusal-evidence.js";
+import { urlOrigin } from "../destinations/autofill-refusal.js";
 import {
   type AutofillHooks,
   type AutofillSecret,
   type SecretBroker,
   type SecurityAnswerFills,
-  isExtraSecret,
   isSecret,
   type NamedFields,
   provesLogin,
@@ -325,21 +326,65 @@ export const askOne = <E extends YieldableError>(
     Effect.map((answers) => answers[question.id]),
   );
 
-/**
- * A filled step's extra secrets: a date of birth, ZIP or recovery code that reached the page is
- * never filled again in the sign-in, and each recovery code it took is spent or given back.
- */
+export const retryStillAdmitted = (
+  previous: AutofillStep,
+  admitted: AutofillInspection | undefined,
+  retry: AutofillStep,
+  inspected: AutofillInspection,
+) => {
+  const origin = URL.parse(admitted?.page ?? "")?.origin;
+  if (admitted === undefined || origin === undefined || origin === "null" ||
+      URL.parse(inspected.page)?.origin !== origin)
+    return false;
+  if (admitted.popupTargetId !== inspected.popupTargetId) return false;
+  type Target = AutofillInspection["targets"]["fields"][number];
+  const same = (before: Target | undefined, after: Target | undefined) =>
+    before !== undefined && after !== undefined &&
+    before.documentOrigin === after.documentOrigin &&
+    (before.ownerUrl === null ? null : urlOrigin(before.ownerUrl)) ===
+      (after.ownerUrl === null ? null : urlOrigin(after.ownerUrl)) &&
+    JSON.stringify(before.ancestors ?? []) === JSON.stringify(after.ancestors ?? []);
+  return retry.fields.every((field, at) =>
+    same(
+      admitted.targets.fields[previous.fields.findIndex(({ selector }) => selector === field.selector)],
+      inspected.targets.fields[at],
+    ),
+  ) &&
+    (inspected.targets.submit === null
+      ? admitted.targets.submit === null
+      : same(admitted.targets.submit ?? undefined, inspected.targets.submit));
+};
+
+export const fillReachedField = (report: AutofillStepReport, index: number) => {
+  if (report.outcome !== "filled") return report.outcome === "uncertain";
+  const field = report.fields[index];
+  if (field?.reached !== undefined) return field.reached;
+  return field?.status !== "not_attempted" &&
+    (field?.status === "filled" || field?.status === "changed" || report.typed === true);
+};
+
+/** Settles each reservation using that field's result, or conservatively if the fill lost its answer. */
 export const settleFilled = <E extends YieldableError, V extends string, L extends AutofillLogin>(
   input: AutofillReplayInput<E, V, L>,
-  sent: { readonly maySent: Set<AutofillSecret> },
   step: AutofillStep,
+  values: readonly string[],
   taken: readonly TakenRecoveryCode[],
-  reached: boolean,
+  filling: boolean,
+  report: AutofillStepReport | undefined,
 ) =>
-  Effect.suspend(() => {
-    if (reached)
-      for (const field of step.fields) if (isExtraSecret(field.slot)) sent.maySent.add(field.slot);
-    return input.hosted?.settleRecoveryCodes?.(taken, reached) ?? Effect.void;
+  Effect.gen(function* () {
+    const settle = input.hosted?.settleRecoveryCodes;
+    if (settle === undefined) return;
+    const used: TakenRecoveryCode[] = [];
+    const unused: TakenRecoveryCode[] = [];
+    for (const code of taken) {
+      const reached = filling && (report === undefined || step.fields.some((field, index) =>
+        field.slot === "recovery_code" && values[index] === code.code && fillReachedField(report, index),
+      ));
+      (reached ? used : unused).push(code);
+    }
+    if (used.length > 0) yield* settle(used, true);
+    if (unused.length > 0) yield* settle(unused, false);
   });
 
 /**

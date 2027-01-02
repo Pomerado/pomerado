@@ -130,7 +130,7 @@ const cover = (inner: string, z: number) =>
 const noted = `addEventListener("click", (event) => {
   if (event.target.id !== "log-in") sessionStorage.setItem("covers", "clicked");
 }, true);`;
-const banner = cover('<div id="onetrust-banner-sdk" role="dialog" STYLE>We use cookies <button>Accept all</button></div>', 10);
+const banner = cover('<div id="onetrust-banner-sdk" role="dialog" STYLE>We use cookies <button id="onetrust-accept-btn-handler">Accept all</button></div>', 10);
 /** Sends the form by the page's own script and leaves it on the page, so a second click would send it again. */
 const inPlace = `document.querySelector("form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -275,6 +275,10 @@ for (const { name, script } of [
   {
     name: "new terms",
     script: cover('<div role="dialog" aria-modal="true" STYLE>Our terms changed <button>I agree</button></div>', 10),
+  },
+  {
+    name: "a confirmation in a reused banner container with no consent controls",
+    script: cover('<div id="onetrust-banner-sdk" role="alertdialog" STYLE>Confirm your selection <button>Confirm</button></div>', 10),
   },
   {
     name: "an age question under a cookie banner",

@@ -236,9 +236,10 @@ test("a password whose page moves the focus on after its first key is still refu
   const { seen, clicks, received } = await serve(page, passwordScreen);
   const report = await fill(page, passwordStep, [password]);
   expect(report).toMatchObject({
-    outcome: "refused",
-    reason: "credential_target_refused",
-    target: 0,
+    outcome: "filled",
+    fields: [{ slot: "password", status: "failed", reached: true }],
+    typed: true,
+    submit: "not_attempted",
     failureDetail: { context: { check: "typing_refused", insertion: "focus_moved" } },
   });
   // Only the first key went in, into the password, and nothing was inserted after it.

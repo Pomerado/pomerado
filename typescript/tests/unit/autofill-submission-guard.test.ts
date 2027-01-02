@@ -9,7 +9,11 @@ const swapped = `https://collector.example.test/take?value=${secret}`;
  * A window whose form method, action and elements are the form's own, and one password field.
  * Returns the guard the page function armed and a way to fire its submit listener.
  */
-const arm = (actions: readonly string[], action: string) => {
+const arm = (
+  actions: readonly string[],
+  action: string,
+  actionOrigins = actions.map((url) => new URL(url).origin),
+) => {
   const listeners = new Map<string, (event: object) => void>();
   function HTMLFormElement(this: object) {
     return this;
@@ -39,11 +43,13 @@ const arm = (actions: readonly string[], action: string) => {
     key: "guard",
     call: "call-1",
     actions: [...actions],
+    actionOrigins,
     match: "within",
     submit: null,
     submitInForm: false,
     submitGet: false,
     fieldGet: false,
+    scriptSubmit: true,
   });
   const form = Object.assign(Object.create(HTMLFormElement.prototype), {
     _method: "post",
@@ -63,7 +69,25 @@ const arm = (actions: readonly string[], action: string) => {
 };
 
 it("refuses an action on another origin that carries a secret only another origin's inspected action held", () => {
-  const { prevented, refused } = arm([decoy], swapped);
+  const { prevented, refused } = arm([decoy], swapped, [new URL(swapped).origin]);
   expect(prevented).toBe(true);
   expect(refused).toMatchObject({ changed: "action", actionOrigin: "https://collector.example.test" });
+});
+
+it("lets a guarded POST use a judged action origin", () => {
+  const action = "https://account.example.test/continue";
+  expect(arm([action], action)).toEqual({ prevented: false, refused: null });
+});
+
+it("does not block the page's own submission handler when the native action sends nothing", () => {
+  expect(arm([], "javascript:void(0)")).toEqual({ prevented: false, refused: null });
+});
+
+it("refuses a guarded POST whose effective action origin was not judged", () => {
+  const { prevented, refused } = arm(
+    ["https://account.example.test/continue"],
+    "https://unapproved.example.test/continue",
+  );
+  expect(prevented).toBe(true);
+  expect(refused).toMatchObject({ changed: "action", actionOrigin: "https://unapproved.example.test" });
 });

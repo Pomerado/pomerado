@@ -49,14 +49,20 @@ export const InsertionRefusal = Schema.Literal(
 export type InsertionRefusal = typeof InsertionRefusal.Type;
 /** A native insertion's answer: inserted, or why not. */
 export const CredentialInsertion = Schema.Union(Schema.Literal("inserted"), InsertionRefusal);
+const PartialInsertion = Schema.Struct({
+  partial: InsertionRefusal,
+  keys: Schema.Positive.pipe(Schema.int()),
+});
 /**
  * An insertion's answer when the host asked it to read a phone field back (`InsertionOptions`):
  * also `changed`, inserted, but the field then held other digits than the number's, or
  * `cut_short`, changed in a field whose `maxLength` is shorter than the text (`phoneDigitsCode`).
+ * Trusted key typing can instead report a refusal after some keys reached the page (`partial`).
  */
 export const CredentialReadBack = Schema.Union(
   CredentialInsertion,
   Schema.Literal("changed", "cut_short"),
+  PartialInsertion,
 );
 
 /** What the host asks of an insertion besides typing. */
@@ -278,6 +284,8 @@ const atomicInsert = `function(key, origin, text, keys) {
   const refused = guard();
   if (refused) return refused;
   if (!keys) return document.execCommand("insertText", false, text) ? "inserted" : "insertion_rejected";
+  let inserted = 0;
+  const interrupted = (reason) => inserted === 0 ? reason : { partial: reason, keys: inserted };
   for (const char of Array.from(text)) {
     const keyCode = /^[a-z0-9]$/i.test(char) ? char.toUpperCase().charCodeAt(0) : 0;
     const press = (type, code = keyCode) => field.dispatchEvent(new KeyboardEvent(type, {
@@ -286,8 +294,9 @@ const atomicInsert = `function(key, origin, text, keys) {
     }));
     if (press("keydown") && press("keypress", char.charCodeAt(0))) {
       const moved = guard();
-      if (moved) return moved;
-      if (!document.execCommand("insertText", false, char)) return "insertion_rejected";
+      if (moved) return interrupted(moved);
+      if (!document.execCommand("insertText", false, char)) return interrupted("insertion_rejected");
+      inserted++;
     }
     press("keyup");
   }
@@ -505,7 +514,7 @@ const readBackPhone = (
   );
 
 /** A credential call's finite answer, read from its reply; any other leaves whether the value landed unknown. */
-const answerOf = <A extends string>(reply: unknown, answers: Schema.Schema<A>) =>
+const answerOf = <A, I>(reply: unknown, answers: Schema.Schema<A, I>) =>
   Effect.try({
     try: () => resultOf(reply).value,
     catch: (error) =>
@@ -539,7 +548,7 @@ const insertAtOnce = (
       { value: keys },
     ],
     returnByValue: true,
-  }).pipe(Effect.flatMap((reply) => answerOf(reply, CredentialInsertion)));
+  }).pipe(Effect.flatMap((reply) => answerOf(reply, Schema.Union(CredentialInsertion, PartialInsertion))));
 
 /**
  * Types the text by trusted keys (`InsertionOptions.trustedKeys`): takes each binding's guard, then
@@ -602,7 +611,7 @@ const pressKeys = (
           returnByValue: true,
         });
         const answer = yield* answerOf(checked, GuardAnswer);
-        if (answer !== "ready") return answer;
+        if (answer !== "ready") return index === 0 ? answer : { partial: answer, keys: index };
         for (const [at, event] of keyEvents(character).entries()) {
           if (at > 0 && held) yield* Effect.sleep(holds[index] ?? 0);
           yield* command(cdp, guard.sessionId, "Input.dispatchKeyEvent", event);
@@ -616,6 +625,9 @@ const pressKeys = (
         returnByValue: true,
       }).pipe(
         Effect.flatMap((landed) => answerOf(landed, CredentialInsertion)),
+        Effect.map((landed) => landed === "inserted" || characters.length === 0
+          ? landed
+          : { partial: landed, keys: characters.length }),
         // error-reporting-allow: typed-recovery every key went in, and a read that fails, as on a page that sent itself on the last key, inserted nothing and can't tell what the field kept
         Effect.orElseSucceed(() => "inserted" as const),
       );
@@ -654,7 +666,7 @@ export const makeCredentialKeyboard = (
         ? pressKeys(cdp, bound, text, options.held === true, release)
         : insertAtOnce(cdp, bound[0], target, text, options?.keys === true);
       return yield* typing.pipe(
-        Effect.flatMap((inserted) =>
+        Effect.flatMap((inserted): Effect.Effect<typeof CredentialReadBack.Type> =>
           inserted === "inserted" && options?.phone === true
             ? readBackPhone(cdp, bound[0], text)
             : Effect.succeed(inserted),

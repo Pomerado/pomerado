@@ -565,6 +565,8 @@ export interface AutofillInspection {
   readonly judgedBeforeTyping?: readonly string[] | undefined;
   /** The guarded live address, for entry selection; never part of the recorded recipe. */
   readonly url?: string;
+  /** Replay has admitted the page and frame origins; a fill must not admit replacements. */
+  readonly lockOrigins?: true;
   /** When the primary page's document began loading, which tells one document from the next. */
   readonly document?: number | undefined;
   /** The page the step's controls are on, origin and path only. */
@@ -573,6 +575,7 @@ export interface AutofillInspection {
   /** What the host judged the targets against, which each fill call judges them against again. */
   readonly siteOrigin: string;
   readonly authenticationOrigins: readonly string[];
+  readonly checkoutOrigins?: readonly string[] | undefined;
   /**
    * The host's own trust of more sign-in addresses for this sign-in step (`trustSignInUrl`), which
    * each fill call asks again.
@@ -691,6 +694,8 @@ export type AutofillStepReport =
       readonly fields: readonly {
         readonly slot: FillSlot;
         readonly status: AutofillFieldStatus;
+        /** On failed or unattempted fields, whether any of the value reached the page in this fill. */
+        readonly reached?: boolean;
         /**
          * On a `changed` phone field: the keyboard read it back `cut_short`, as the field's
          * `maxLength` is shorter than the number as typed. Never a digit or length.
@@ -1282,6 +1287,7 @@ export const inspectAutofillStep = (input: {
       targets,
       siteOrigin,
       authenticationOrigins,
+      ...(card ? { checkoutOrigins: checkout } : {}),
       ...(predicate === undefined ? {} : { trustSignInUrl: predicate }),
       ...(trustedByHost.size === 0 ? {} : { trustedSignInOrigins: [...trustedByHost].sort() }),
       ...(carried === undefined ? {} : { carriedSignInOrigin: carried }),

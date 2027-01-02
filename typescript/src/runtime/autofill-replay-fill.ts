@@ -38,6 +38,8 @@ import {
   refillRefused,
   noteMaySent,
   fillFailure,
+  fillReachedField,
+  retryStillAdmitted,
   settleFilled,
   stepDiagnostic,
   valuesFor,
@@ -338,37 +340,54 @@ export const runReplayStep = <E extends YieldableError, V extends string, L exte
       progress.refilled.add("code");
       progress.codeRefilled = true;
     }
-    const resolved = yield* (given ?? replayValues(session, asked, inspection, codeAgain, corrected));
-    if (typeof resolved === "string") return resolved;
-    // The kinds the fields were sent as: an answer to a field that accepts several decides.
-    const { values: filled, step, recoveryCodes } = resolved;
-    noteCodeValues(rejectedCodes, step, filled);
-    if (yield* input.hosted?.identifierConflict?.(step, filled) ?? Effect.succeed(false)) {
-      yield* input.hosted?.settleRecoveryCodes?.(recoveryCodes, false) ?? Effect.void;
-      return "identifier_conflict";
-    }
-    // What went out before this fill.
-    const sentBefore = new Set(sent.maySent);
-    yield* armStep(
-      state,
-      step,
-      inspection,
-      filled,
-      registeredSecretIn(input.broker, { component: "worker", correlation: input.correlation }),
-    );
-    session.firstCause.submitted();
+    const result = yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
+      const resolved = given === undefined
+        ? yield* restore(replayValues(session, asked, inspection, codeAgain, corrected))
+        : yield* restore(given);
+      if (typeof resolved === "string") return resolved;
+      const { values: filled, step, recoveryCodes } = resolved;
+      let filling = false;
+      let report: AutofillStepReport | undefined;
+      return yield* restore(Effect.gen(function* () {
+        noteCodeValues(rejectedCodes, step, filled);
+        if (yield* input.hosted?.identifierConflict?.(step, filled) ?? Effect.succeed(false))
+          return "identifier_conflict" as const;
+        yield* armStep(
+          state,
+          step,
+          inspection,
+          filled,
+          registeredSecretIn(input.broker, { component: "worker", correlation: input.correlation }),
+        );
+        session.firstCause.submitted();
+        const sentBefore = new Set(sent.maySent);
+        filling = true;
+        const locked = { ...inspection, lockOrigins: true as const };
+        report = yield* hooks.fill({
+          step, values: filled, inspection: locked, typedBoxes: progress.typedBoxes,
+        });
+        return { resolved, sentBefore, report };
+      })).pipe(
+        Effect.ensuring(Effect.suspend(() => timeExecutionStage(
+          input.latency,
+          "autofill_settle",
+          settleFilled(input, step, filled, recoveryCodes, filling, report),
+        ))),
+      );
+    }));
+    if (typeof result === "string") return result;
+    const { resolved, sentBefore, report } = result;
+    const { values: filled, step } = resolved;
     const stepReport = yield* closedInPlace(
       session,
       step,
       inspection.page,
-      yield* hooks.fill({ step, values: filled, inspection, typedBoxes: progress.typedBoxes }),
+      report,
       next,
     );
-    yield* timeExecutionStage(
-      input.latency,
-      "autofill_settle",
-      settleFilled(input, sent, step, recoveryCodes, recordStep(state, step, stepReport)),
-    );
+    recordStep(state, step, stepReport);
+    for (const [index, field] of step.fields.entries())
+      if (isExtraSecret(field.slot) && fillReachedField(stepReport, index)) sent.maySent.add(field.slot);
     // A click, or a lost answer, sent every filled value, a fieldless submit's carried ones too.
     if (maySend(stepReport)) {
       submitFilled(state);
@@ -392,6 +411,7 @@ export const runReplayStep = <E extends YieldableError, V extends string, L exte
         : { sameDestinationMatches: inspection.sameDestinationMatches }),
     });
     progress.ran.push(step);
+    progress.admissions.set(step, inspection);
     progress.ranMaySend = maySend(stepReport);
     if (step.submitKey !== undefined && maySend(stepReport)) progress.entered = true;
     // A step run after a screen's wait ended in place, such as a code retried, leaves that page.
@@ -488,5 +508,7 @@ export const correctReplayExtras = <
     };
     const inspected = yield* hooks.inspect(retryStep);
     if ("outcome" in inspected) return "extra_rejected" as const;
+    if (!retryStillAdmitted(previous, progress.admissions.get(previous), retryStep, inspected))
+      return "screen_origin_changed" as const;
     return (yield* runStep(retryStep, inspected, undefined, false, corrected)) ?? "extra_retried";
   });
