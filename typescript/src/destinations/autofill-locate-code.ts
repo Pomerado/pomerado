@@ -319,8 +319,15 @@ const widenedNameCode = String.raw`(selector) => {
   }
 }`;
 
+export const codeInputInLayoutCode = `(element) =>
+  element instanceof HTMLInputElement &&
+  ["text", "tel", "number"].includes((element.getAttribute("type") ?? "text").toLowerCase()) &&
+  !element.matches(":disabled") && !element.readOnly && element.closest('[inert], [aria-disabled="true"]') === null &&
+  element.checkVisibility({ visibilityProperty: true }) && element.getClientRects().length > 0`;
+
 /**
- * Page code: `locate` finds a selector's one visible match across the primary tab's frames, and
+ * Page code: `locate` finds a selector's one visible match across the primary tab's frames. With
+ * none for a code slot, it can take one rendered editable input even without size.
  * `readControls` reads every control a call found. Where each sits is read from the element itself,
  * never from the frame the search started in: its own frame (or the first one above it with a real
  * URL) and its document's origin. It also reads every form action and method it could submit with,
@@ -346,12 +353,16 @@ const widenedNameCode = String.raw`(selector) => {
  * engines never leave them out, and no search includes them while no dismiss shows.
  */
 const findCode = `${clipCode}
+const frameShows = async (frame) => {
+  for (let scope = frame; scope.parentFrame() !== null; scope = scope.parentFrame())
+    if (!(await (await scope.frameElement()).isVisible())) return false;
+  return true;
+};
 // Questions are explicit observed locators, never inferred from names or routes.
 const readQuestion = async (frame, selector) => {
   if (selector == null || selector.includes(">>") || selector.includes("internal:")) return undefined;
   try {
-    for (let scope = frame; scope.parentFrame() !== null; scope = scope.parentFrame())
-      if (!(await (await scope.frameElement()).isVisible())) return undefined;
+    if (!(await frameShows(frame))) return undefined;
     const candidates = frame.locator(selector);
     const count = await candidates.count();
     if (count > 100) return undefined;
@@ -415,8 +426,9 @@ const widenedName = ${widenedNameCode};
 // A role selector with aria-hidden elements included, else null.
 const withHidden = (selector) =>
   /^\\s*role=/.test(selector) && !selector.includes("include-hidden") ? selector.trimEnd() + "[include-hidden]" : null;
-const locate = async (selector, questionSelector, within, covered) => {
+const locate = async (selector, questionSelector, within, covered, code = false) => {
   const visible = [];
+  const unshown = [];
   const frames = primary.frames();
   const matches = [];
   for (const frame of frames) {
@@ -437,6 +449,7 @@ const locate = async (selector, questionSelector, within, covered) => {
     if (count > 0) matches.push(match);
     if (count > 100) return { error: "ambiguous_match", searched: { frames: frames.length, matches } };
     for (const locator of shown) visible.push({ frame, locator });
+    if (code && count > 0 && shown.length === 0) unshown.push({ frame, located });
   }
   if (visible.length > 1 && within?.length > 0) {
     const inForm = await inFieldsForm(visible, within);
@@ -477,12 +490,32 @@ const locate = async (selector, questionSelector, within, covered) => {
     const inForm = found.length === 0 ? null : await inFieldsForm(found, within);
     if (inForm !== null && (await submitsFieldsForm(inForm, within[0]))) visible.push(inForm);
   }
-  if (visible.length !== 1) {
-    const hidden = visible.length === 0 && covered !== undefined ? withHidden(selector) : null;
-    if (hidden !== null && (await covered())) return locate(hidden, questionSelector, within);
-    return { error: visible.length === 0 ? "not_found" : "ambiguous_match", searched: { frames: frames.length, matches } };
+  if (visible.length === 0) {
+    const hidden = covered === undefined ? null : withHidden(selector);
+    if (hidden !== null && (await covered())) return locate(hidden, questionSelector, within, undefined, code);
   }
-  const [{ frame, locator }] = visible;
+  const layoutOnly = code && visible.length === 0;
+  const eligible = layoutOnly ? [] : visible;
+  if (layoutOnly) {
+    for (const { frame, located } of unshown) {
+      try {
+        if (!(await frameShows(frame))) continue;
+        const indexes = await located.evaluateAll((elements) => {
+          const qualifies = ${codeInputInLayoutCode};
+          return elements.flatMap((element, index) => qualifies(element) ? [index] : []);
+        });
+        for (const index of indexes) eligible.push({ frame, locator: located.nth(index) });
+      } catch (error) {
+        if (frame.isDetached()) continue;
+        throw error;
+      }
+      if (eligible.length > 1) break;
+    }
+  }
+  if (eligible.length !== 1) {
+    return { error: eligible.length === 0 ? "not_found" : "ambiguous_match", searched: { frames: frames.length, matches } };
+  }
+  const [{ frame, locator }] = eligible;
   const read = { timeout: ${elementReadMs} };
   const handle = await locator.elementHandle(read);
   let owner = handle ? await handle.ownerFrame() : null;
@@ -493,7 +526,7 @@ const locate = async (selector, questionSelector, within, covered) => {
     if (!["about:blank", "about:srcdoc"].includes(up.url())) ancestors.push(where(up.url(), false));
   // Whether its own frame is the tab's top document, for a refusal's evidence alone.
   const topFrame = owner !== null && owner.parentFrame() === null;
-  return { frame, locator, handle, owner, ancestors, topFrame, questionSelector, frames: frames.length, sameDestinationMatches };
+  return { frame, locator, handle, owner, ancestors, topFrame, questionSelector, frames: frames.length, sameDestinationMatches, layoutOnly };
 };
 // The controls found in each frame, in the order found.
 const frameGroups = (founds) => {

@@ -10,6 +10,7 @@ import {
   type DateOfBirthFormat,
 } from "./autofill-contracts.js";
 import {
+  codeInputInLayoutCode,
   elementReadMs,
   frameCrossing,
   locateCode,
@@ -1377,6 +1378,7 @@ const fillCallBody = (call: AutofillFillCall) => {
   if (call.kind === "dismiss") return dismissCode(call.selector);
   if (call.kind === "focus")
     return `const field = fields[${call.index}].locator;
+const layoutOnly = foundFields[${call.index}].layoutOnly;
 const fieldLocated = located.fields[${call.index}];
 const question = fields[${call.index}].question;
 // A code box the page has not switched on yet takes no typing: the call empties and focuses
@@ -1391,16 +1393,17 @@ ${
   if (await field.evaluate((element, mark) => element[mark] === element.ownerDocument && typeof element.value === "string" && element.value.length > 0, ${JSON.stringify(call.kept)}, { timeout: ${elementReadMs} }, true))
     return { kept: true, located: fieldLocated, url: primary.url(), document: await documentStart() };
 `
-}  // A row of code boxes that still holds a refused code is emptied first, last box first, by each
-  // input's own value setter and an input event: no focus and no key a widget moves the focus on.
-  // Lengths only, never a value.
+}  const clearInput = (element, layoutOnly) => {
+    const fits = ${codeInputInLayoutCode};
+    if (!(element instanceof HTMLInputElement) || (layoutOnly && !fits(element)) || element.value.length === 0) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, "");
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  // A row of code boxes that still holds a refused code is emptied first, last box first, without
+  // moving focus or pressing a key. Lengths only, never a value.
   for (const box of ${JSON.stringify([...(call.emptyBoxes ?? [])].reverse())})
-    await fields[box].locator.evaluate((element) => {
-      if (!(element instanceof HTMLInputElement) || element.value.length === 0) return;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, "");
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    }, undefined, { timeout: ${elementReadMs} }, true);
-  // Emptied only when it holds something: Playwright clears with a Delete key a page sees. A field
+    await fields[box].locator.evaluate(clearInput, undefined, { timeout: ${elementReadMs} }, true);
+  // Emptied only when it holds something: Playwright clears visible fields with a Delete key. A field
   // that still holds something then, or once it took the focus, as one whose page puts back what it
   // held (a remembered username, a refused password or code), takes no typing: the host never types
   // a value after what a field holds (\`emptiedFields\`). Whether it holds something, never a value.
@@ -1408,20 +1411,23 @@ ${
   const emptied = emptiedFields[${call.index}];
   const notEmptied = { focused: false, unfocused: { emptied: false }, located: fieldLocated, url: primary.url() };
   if (await holding("any")) {
-    await field.fill("", { timeout: 5000 });
+    if (layoutOnly) await field.evaluate(clearInput, true, { timeout: ${elementReadMs} }, true);
+    else await field.fill("", { timeout: 5000 });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
-  const takeFocus = () => field.${call.row === undefined ? "focus" : "click"}({ timeout: 5000 });
+  const focus = () => field.focus({ timeout: 5000 });
+  const takeFocus = ${call.row === undefined ? "focus" : "() => layoutOnly ? focus() : field.click({ timeout: 5000 })"};
   await takeFocus();
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
   // The tag of the element that holds the focus instead, if another does: the deepest one, read
   // through open shadow roots; a closed root shows only its host. A look \`again\` binds only the
   // very node, in the very document, that the first look found.
-  const look = (again) => field.evaluate((element, [key, questionRequired, mark, again]) => {
+  const look = (again) => field.evaluate((element, [key, questionRequired, mark, again, layoutOnly]) => {
     const holdsFocus = ${holdsFocusCode};
+    const fits = ${codeInputInLayoutCode};
     const seen = key + ":seen";
-    if (!holdsFocus(element) || (again && element[seen] !== element.ownerDocument)) {
+    if ((layoutOnly && !fits(element)) || !holdsFocus(element) || (again && element[seen] !== element.ownerDocument)) {
       if (!again) Object.defineProperty(element, seen, { value: element.ownerDocument, configurable: true });
       let active = element.ownerDocument.activeElement;
       while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
@@ -1434,7 +1440,7 @@ ${
     if (questionRequired) Object.defineProperty(element.ownerDocument.defaultView, key, { value: binding, configurable: true });
     element.setAttribute(key, "");
     return null;
-  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}, again], { timeout: ${elementReadMs} }, true);
+  }, [${JSON.stringify(call.bindingKey)}, question !== undefined, ${JSON.stringify(call.mark ?? null)}, again, layoutOnly], { timeout: ${elementReadMs} }, true);
   let activeTag = await look(false);
   // A field the focus did not stay in, as on a screen still moving in, is focused once more when
   // it is editable, visible and stable, within 5 s, and checked as before: what it holds, then the
@@ -1449,7 +1455,7 @@ ${
       await handle.dispose().catch(() => undefined);
     }
   };
-  if (activeTag !== null && (await ready().then(() => true, () => false))) {
+  if (!layoutOnly && activeTag !== null && (await ready().then(() => true, () => false))) {
     await takeFocus().catch(() => undefined);
     const held = emptied === null ? false : await holding(emptied).catch(() => undefined);
     if (held === true) return notEmptied;
@@ -2142,7 +2148,7 @@ const covered =
 // ends the call at once, after the no-wait read of the ones found before it (checkReads).
 const foundFields = [];
 for (let index = 0; index < selectors.length; index++) {
-  const foundField = await locate(selectors[index], questionSelectors[index], undefined, covered);
+  const foundField = await locate(selectors[index], questionSelectors[index], undefined, covered, codeSlots[index]);
   if ("error" in foundField) {
     await checkReads(foundFields);
     return { ...foundField, target: index, url: primary.url()${fill?.call.kind === "submit" ? ", document: await documentStart()" : ""} };
