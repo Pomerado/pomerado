@@ -607,14 +607,19 @@ whose output fails its schema goes to repair.
 - Type each output field as strictly as its value: required text is non-empty and trimmed
   (`Schema.NonEmptyTrimmedString`), a date or time keeps its `pattern`, and a field that reports
   an input's value reuses that input's enum or pattern. Make a needed value optional or nullable
-  only where the page may genuinely not show it. Trim every string you return from the site: drop
-  the spaces and line breaks at its ends, and keep everything inside it.
-- Outside a list's items, the one exception is a record whose own page genuinely does not show the value, such as an
+  only where the page may genuinely not show it or the result may be unavailable, as below. Trim
+  every string you return from the site: drop the spaces and line breaks at its ends, and keep
+  everything inside it.
+- Outside a list's items, one exception is a record whose own page genuinely does not show the value, such as an
   item that is sold out and shows no amount, or a listing that shows no date yet. Then the value may be null only together with a
   field that says why, such as its availability, and both descriptions say so. In a new build,
   when the request asks for a value some records' own pages genuinely don't show, prefer returning
   it this way, as not shown and saying so, over refusing; a price limit's check and refusal, a
   shown total and a purchase's confirm keep their rules.
+- Another, in a list's items too: when a result reports an item, slot or date as unavailable, what
+  a caller would act on, such as its quote, total or booking field, is null there, and the schema
+  allows it. Return a price the page still lists for it, such as a general rate, in its own field
+  described as a reference price, and keep the link to the record's own page.
 - Outside a list's items (List items, below), null never covers a needed value the page shows
   that the code failed to read: that throws `OperationFailure` naming it. Never turn a read of one that found nothing into null
   (`?.innerText ?? null`); a missing element is a failure, not an absence.
@@ -637,7 +642,7 @@ of no use to a caller.
   derive a value the page does not show, and where it shows one, such as a total or the record's
   own id, return the page's value over one the tool computes or takes from another field.
 - A field that is not a needed value is nullable, and it is null exactly when this record does
-  not show it or, in a list's item, it can't be read.
+  not show it, the result is unavailable as above or, in a list's item, it can't be read.
 - Never declare a field the code does not read. A field that is always null, empty or fixed is
   not a disclosed limit: read it from the page, or leave the field out.
 - When the site's own data has a field for a fact, return that field's value, never one inferred
