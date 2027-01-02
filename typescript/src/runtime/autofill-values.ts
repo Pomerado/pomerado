@@ -191,11 +191,9 @@ const valuesInOrder =
       boxes > 1 || instruction !== undefined || choices !== undefined
         ? {
             ...login,
-            ...(boxes > 1
-              ? {
-                  codeBoxes: boxes,
-                  codeDigitsOnly: codeFields.every((field) => field?.codeBox?.digitsOnly === true),
-                }
+            ...(boxes > 1 ? { codeBoxes: boxes } : {}),
+            ...(boxes > 1 && codeFields.every((field) => field?.codeBox?.digitsOnly === true)
+              ? { codeDigitsOnly: true as const }
               : {}),
             ...(instruction === undefined ? {} : { codeInstruction: instruction }),
             ...(choices === undefined ? {} : { codeChoices: choices }),
@@ -332,7 +330,7 @@ export interface AutofillLogin {
    */
   readonly codeBoxes?: number;
   /** Every box declares digits only, so the owner is asked for digits rather than characters. */
-  readonly codeDigitsOnly?: boolean;
+  readonly codeDigitsOnly?: true;
   /**
    * The code screen's own instruction for the code, such as to call a number within a few minutes,
    * which the owner is asked for the code with.
