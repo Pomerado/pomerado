@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Cause, Deferred, Effect, Ref } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber, Ref, Scope } from "effect";
 import { expect, it } from "vitest";
 import { LocalOperationFailure } from "../../src/execution/local-operation.js";
 import { makeFileJobStore } from "../../src/runtime/local-job-store.js";
@@ -58,6 +58,121 @@ it("refuses a call without a key as busy while another job runs", async () => {
 });
 
 const keyed = { retryKey: "retry_a", requestFingerprint: "a".repeat(64) };
+
+/** Let cancellation reach the worker while a write or its scope release is still in flight. */
+const cancelDuring = async (
+  work: (gate: Effect.Effect<void>) => Effect.Effect<unknown, Error, Scope.Scope>,
+  stopServer = false,
+) => {
+  const folder = await mkdtemp(join(tmpdir(), "pomerado-mcp-jobs-"));
+  try {
+    return await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* makeFileJobStore(folder);
+          const scope = yield* Effect.acquireRelease(Scope.make(), Scope.close);
+          const jobs = yield* Scope.extend(makeMcpJobs(1, "run", store), scope);
+          const entered = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const gate = Deferred.succeed(entered, undefined).pipe(
+            Effect.zipRight(Deferred.await(release)),
+          );
+          const { job_id: id } = yield* jobs.start(() => work(gate), keyed);
+          yield* Deferred.await(entered);
+          const cancelling = yield* Effect.fork(jobs.cancel(id));
+          while ((yield* cancelling.status)._tag === "Running") yield* Effect.yieldNow();
+          const stopping = stopServer ? yield* Effect.fork(Scope.close(scope, Exit.void)) : undefined;
+          while (stopping && (yield* stopping.status)._tag === "Running") yield* Effect.yieldNow();
+          yield* Deferred.succeed(release, undefined);
+          if (stopping) yield* Fiber.join(stopping);
+          const view = yield* Fiber.join(cancelling);
+          expect(yield* jobs.get(id)).toEqual(view);
+          expect(yield* jobs.cancel(id)).toEqual(view);
+          const runs = yield* Ref.make(0);
+          expect(yield* jobs.start(countingWork(runs), keyed)).toEqual({ ...view, rejoined: true });
+          expect(yield* Ref.get(runs)).toBe(0);
+          return { view, record: yield* store.get(id) };
+        }),
+      ),
+    );
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+};
+
+it("keeps a write that completes while cancellation waits", async () => {
+  const output = { saved: true };
+  const { view, record } = await cancelDuring((gate) =>
+    Effect.uninterruptible(gate.pipe(Effect.as(output))),
+  );
+  expect(view).toMatchObject({ status: "completed", output });
+  expect(record?.status).toBe("completed");
+  expect(record).not.toHaveProperty("output");
+});
+
+it("keeps a failed write's outcome and journal when cancellation waits", async () => {
+  const failure = runOutcomeFailure("write", "operation")(
+    new LocalOperationFailure(
+      "The saved page did not load",
+      { effect: "possible", commits: [{ name: "save", state: "sent" }] },
+      "NoResponse",
+    ),
+  );
+  const { view, record } = await cancelDuring((gate) =>
+    Effect.uninterruptible(gate.pipe(Effect.zipRight(Effect.fail(failure)))),
+  );
+  expect(view).toMatchObject({
+    status: "failed",
+    code: "no_response",
+    write_status: "may_have_applied",
+    possible_commit: true,
+    retry: "new_key",
+  });
+  expect(record).toMatchObject({
+    status: "failed",
+    outcome: { possibleCommit: true, writeStatus: "may_have_applied" },
+    effect: "possible",
+    commits: [{ name: "save", state: "sent" }],
+  });
+});
+
+it.each([false, true])("keeps the result through timed cleanup (server stopping: %s)", async (stop) => {
+  const { view, record } = await cancelDuring((gate) =>
+    Effect.addFinalizer(() => gate.pipe(Effect.interruptible, Effect.timeoutOption(30_000))).pipe(
+      Effect.as("saved"),
+    ),
+    stop,
+  );
+  expect(view).toMatchObject({ status: "completed", output: "saved" });
+  expect(record?.status).toBe("completed");
+});
+
+it("keeps a protected result inside a timeout", async () => {
+  const { view, record } = await cancelDuring((gate) =>
+    Effect.uninterruptible(gate.pipe(Effect.as("saved"))).pipe(Effect.timeout(30_000)),
+  );
+  expect(view).toMatchObject({ status: "completed", output: "saved" });
+  expect(record?.status).toBe("completed");
+});
+
+it("cancels unfinished work even when the next wait has nested timeouts", async () => {
+  const { view, record } = await cancelDuring((gate) =>
+    Effect.uninterruptible(gate).pipe(
+      Effect.zipRight(Effect.never.pipe(Effect.timeout(30_000), Effect.timeout(60_000))),
+    ),
+  );
+  expect(view.status).toBe("cancelled");
+  expect(record?.status).toBe("cancelled");
+});
+
+it.each([false, true])("cancels work yielding after a protected step (timeout: %s)", async (timed) => {
+  const { view, record } = await cancelDuring((gate) => {
+    const work = Effect.uninterruptible(gate).pipe(Effect.zipRight(Effect.yieldNow()), Effect.as("too late"));
+    return timed ? work.pipe(Effect.timeout(30_000)) : work;
+  });
+  expect(view.status).toBe("cancelled");
+  expect(record?.status).toBe("cancelled");
+});
 
 it("rejoins the first job for a second call with the same key and request, and runs the work once", async () => {
   const result = await Effect.runPromise(

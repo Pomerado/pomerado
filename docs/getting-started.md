@@ -46,7 +46,7 @@ Pomerado is a standard MCP stdio server.
 
 Each entry says how to add Pomerado, how the key reaches the server, and which timeouts apply. "Verified" means we added Pomerado with that client and saw the server connect. "From the docs" means the entry follows the client's own documentation. Each entry links the docs it follows.
 
-`mint` and `provide_input` return at once. `get_job` waits at most 30 seconds. A call to a generated integration returns within 20 seconds, with the output or a job ID. `cancel_job` returns once the job's browser and child processes have closed. Set the tool-call timeout to 60 seconds or more. The startup timeout matters more, because a cold `npx` start downloads the package.
+`mint` and `provide_input` return at once. `get_job` waits at most 30 seconds. A call to a generated integration returns within 20 seconds, with the output or a job ID. `cancel_job` returns once the job's browser and child processes have closed. If the job finishes while cancellation waits, check the returned status. A completed job keeps its output. A failed write may already have taken effect, so check the site before trying again. Set the tool-call timeout to 60 seconds or more. The startup timeout matters more, because a cold `npx` start downloads the package.
 
 ### Claude Code
 
