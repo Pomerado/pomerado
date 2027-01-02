@@ -47,7 +47,7 @@ test("seven boxes a script limits, with no maxlength, are each read with their p
 }) => {
   const places = [1, 2, 3, 4, 5, 6, 7];
   const { step, inspection, places: read } = await inspect(page, scriptBoxes(7), boxFields(places));
-  expect(read).toEqual(places.map((box) => ({ box, of: 7 })));
+  expect(read).toEqual(places.map((box) => ({ box, of: 7, digitsOnly: true })));
   expect(codeBoxesRefusal(step, inspection)).toBeUndefined();
 });
 
@@ -135,7 +135,7 @@ test("six boxes a script limits, each the only element of its own wrapper, are e
 }) => {
   const places = [1, 2, 3, 4, 5, 6];
   const { step, inspection, places: read } = await inspect(page, wrappedBoxes(6), boxFields(places));
-  expect(read).toEqual(places.map((box) => ({ box, of: 6 })));
+  expect(read).toEqual(places.map((box) => ({ box, of: 6, digitsOnly: true })));
   expect(codeBoxesRefusal(step, inspection)).toBeUndefined();
 });
 
@@ -210,7 +210,7 @@ for (const [what, wrap, first] of [
   }) => {
     const places = [1, 2, 3, 4, 5, 6];
     const { places: read } = await inspect(page, wrappedBoxes(6, wrap, first), boxFields(places));
-    expect(read).toEqual(places.map((box) => ({ box, of: 6 })));
+    expect(read).toEqual(places.map((box) => ({ box, of: 6, digitsOnly: true })));
   });
 
 for (const [what, wrap] of [

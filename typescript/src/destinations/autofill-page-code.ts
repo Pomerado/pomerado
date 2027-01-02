@@ -121,7 +121,7 @@ const nameOfCode = `(control, kept) => {
   return null;
 }`;
 
-const codeBoxesCode = `const codeBoxes = [];
+const codeBoxesCode = String.raw`const codeBoxes = [];
 const codeFields = codeSlots.filter(Boolean).length;
 for (const [index, field] of fields.entries()) {
   if (!codeSlots[index]) {
@@ -133,7 +133,12 @@ for (const [index, field] of fields.entries()) {
     const row = (${codeRowCode})(element, codeFields >= 2, mostBoxes);
     const at = row === null ? -1 : row.boxes.indexOf(element);
     if (row === null || row.boxes.length < 2 || at < 0) return null;
-    const found = { box: at + 1, of: row.boxes.length, limit: row.limit };
+    const digitsOnly = row.boxes.every((box) =>
+      box.inputMode.toLowerCase() === "numeric" ||
+      box.type === "number" ||
+      /^\^?(?:\\d|\[0-9\])(?:[*+?]|\{\d+\})?\$?$/.test(box.getAttribute("pattern") ?? ""),
+    );
+    const found = { box: at + 1, of: row.boxes.length, limit: row.limit, digitsOnly };
     if (row.limit === "script" || codeFields !== 1 || found.box !== 1 || row.boxes.length > mostBoxes) return found;
     const rest = row.boxes.slice(1);
     return { ...found, rest: rest.map((box) => nameOf(box, false)), kept: rest.map((box) => nameOf(box, true)) };
@@ -148,7 +153,9 @@ const scriptAgree =
   new Set(scriptBoxes.map(({ of }) => of)).size <= 1;
 for (const [index, codeBox] of codeBoxes.entries())
   codeBoxes[index] =
-    codeBox === null || (codeBox.limit === "script" && !scriptAgree) ? null : { box: codeBox.box, of: codeBox.of };
+    codeBox === null || (codeBox.limit === "script" && !scriptAgree)
+      ? null
+      : { box: codeBox.box, of: codeBox.of, ...(codeBox.digitsOnly ? { digitsOnly: true } : {}) };
 const keptName =
   codeFields === 1
     ? await fields[codeSlots.indexOf(true)].locator.evaluate(${nameOfCode}, true, { timeout: ${elementReadMs} }).catch(() => null)

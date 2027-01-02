@@ -21,7 +21,7 @@ test.describe.configure({ timeout: 120_000 });
 const boxes = [1, 2, 3, 4, 5, 6]
   .map(
     (box) =>
-      `<input id="otp-${box}" name="d${box}" class="otp" maxlength="1" inputmode="numeric" aria-label="Digit ${box}"${box === 1 ? ' autocomplete="one-time-code"' : ""}>`,
+      `<input id="otp-${box}" name="d${box}" class="otp" maxlength="1" aria-label="Digit ${box}"${box === 1 ? ' pattern="[0-9]*" autocomplete="one-time-code"' : ' inputmode="numeric"'}>`,
   )
   .join("");
 
@@ -156,10 +156,10 @@ const run = async (
   return { result, prompts };
 };
 
-const boxesLine = "The sign-in screen takes a 6-character code, one character per box.";
+const boxesLine = "The sign-in screen takes a 6-digit code, one digit per box.";
 const codePrompt = `Enter the sign-in code ${host} sent you. ${boxesLine}`;
 const refusedPrompt = `The site refused the last code. Enter the newest sign-in code ${host} sent you. ${boxesLine}`;
-const misfitPrompt = `That answer didn't fit the sign-in screen's 6-character code boxes. Nothing was typed, so the website's code still works. Enter the sign-in code ${host} sent you.`;
+const misfitPrompt = `That answer didn't fit the sign-in screen's 6-digit code boxes. Nothing was typed, so the website's code still works. Enter the sign-in code ${host} sent you.`;
 
 test("a run signs in through six code boxes that send themselves, asking for the code once, and the site gets it once", async ({
   page,
@@ -209,6 +209,21 @@ test("a run types nothing into six code boxes for a code that does not fit them"
   expect(prompts).toEqual(["login", codePrompt, misfitPrompt, misfitPrompt]);
   expect(sent).toEqual([]);
   for (const box of [1, 2, 3, 4, 5, 6]) await expect(page.locator(`#otp-${box}`)).toHaveValue("");
+});
+
+test("a run asks again for digits before typing into digit-only code boxes", async ({ page }) => {
+  const { sent } = await serve(page);
+  await page.addInitScript(() => {
+    document.addEventListener("input", ({ target }) => {
+      if (target instanceof HTMLInputElement && target.matches(".otp"))
+        sessionStorage.setItem("typed", (sessionStorage.getItem("typed") ?? "") + target.value);
+    });
+  });
+  const { result, prompts } = await run(page, ["abcdef", "246-810"]);
+  expect(prompts).toEqual(["login", codePrompt, misfitPrompt]);
+  expect(result).toMatchObject({ _tag: "Right", right: { alreadySignedIn: false } });
+  expect(await page.evaluate(() => sessionStorage.getItem("typed"))).toBe(code);
+  expect(sent).toEqual([code]);
 });
 
 /**

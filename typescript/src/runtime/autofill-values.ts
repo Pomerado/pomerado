@@ -181,16 +181,20 @@ const valuesInOrder =
     const giveBack = Effect.suspend(() => giveBackTaken(login, recoveryCodes));
     // A screen carries one code: its code fields, such as one-digit boxes, share it, asked or
     // read once. A screen that asked for two different codes would get the first in both.
-    const boxes = step.fields.filter((field) => field.slot === "code").length;
+    const codeFields = step.fields.flatMap((field, index) =>
+      field.slot === "code" ? [screen?.[index]] : [],
+    );
+    const boxes = codeFields.length;
     const instruction = codeInstruction(step, screen);
-    const choices = step.fields
-      .map((field, index) => (field.slot === "code" ? screen?.[index]?.codeChoices : undefined))
-      .find((names) => names !== undefined);
+    const choices = codeFields.find((field) => field?.codeChoices !== undefined)?.codeChoices;
     const codeLogin =
       boxes > 1 || instruction !== undefined || choices !== undefined
         ? {
             ...login,
             ...(boxes > 1 ? { codeBoxes: boxes } : {}),
+            ...(boxes > 1 && codeFields.every((field) => field?.codeBox?.digitsOnly === true)
+              ? { codeDigitsOnly: true as const }
+              : {}),
             ...(instruction === undefined ? {} : { codeInstruction: instruction }),
             ...(choices === undefined ? {} : { codeChoices: choices }),
           }
@@ -325,6 +329,8 @@ export interface AutofillLogin {
    * again.
    */
   readonly codeBoxes?: number;
+  /** Every box declares digits only, so the owner is asked for digits rather than characters. */
+  readonly codeDigitsOnly?: true;
   /**
    * The code screen's own instruction for the code, such as to call a number within a few minutes,
    * which the owner is asked for the code with.

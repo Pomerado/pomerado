@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sign-in screens with digit-only code boxes ask for digits and ask again before typing an answer that does not fit.
+
 - A mint host may offer evidence that a write example reached a held final action. The failed step can enter publication review without a result or a write confirmation.
 
 - Repair hosts can offer `handoff_repair` to end an unfinished attempt without delivering a result or publishing changes.
