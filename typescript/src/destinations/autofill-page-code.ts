@@ -1401,8 +1401,6 @@ ${
   const holding = (rule) => field.evaluate((element, rule) => typeof element.value === "string" && (rule === "mask" ? /[\\p{L}\\p{N}]/u.test(element.value) : element.value.length > 0), rule, { timeout: ${elementReadMs} });
   const emptied = emptiedFields[${call.index}];
   const notEmptied = { focused: false, unfocused: { emptied: false }, located: fieldLocated, url: primary.url() };
-  if (layoutOnly && !(await field.evaluate(codeInputInLayout, undefined, { timeout: ${elementReadMs} })))
-    return { error: "target_changed", target: ${call.index}, url: primary.url() };
   if (await holding("any")) {
     if (layoutOnly) await field.evaluate(clearInput, undefined, { timeout: ${elementReadMs} }, true);
     else await field.fill("", { timeout: 5000 });
@@ -1411,6 +1409,8 @@ ${
   const focus = () => field.focus({ timeout: 5000 });
   const takeFocus = ${call.row === undefined ? "focus" : "() => layoutOnly ? focus() : field.click({ timeout: 5000 })"};
   await takeFocus();
+  if (layoutOnly && !(await field.evaluate(codeInputInLayout, undefined, { timeout: ${elementReadMs} })))
+    return { error: "target_changed", target: ${call.index}, url: primary.url() };
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
   // The tag of the element that holds the focus instead, if another does: the deepest one, read
