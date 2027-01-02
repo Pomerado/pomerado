@@ -3,7 +3,7 @@
 exports[`renders the pinned standalone authoring 1`] = `
 [
   [
-    "e8ee665615b9db57324484d68cf07c29654c31d40c28f62578050810b366c352",
+    "dae037d59f17beef75aebfeb0bdbedda9c3bae951c3145f9c004b0d3a61d581b",
     "core",
   ],
   [
@@ -15,7 +15,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "auth",
   ],
   [
-    "0047e30f2fd3125574f21dbf19f31070c39891a413dde59fb2bc65ef2328ef22",
+    "f89b1f11e1c0fe92fbfa8c749a67dcc3e62163f18dd538f246b3632f0f861bf3",
     "testing",
   ],
   [
@@ -39,7 +39,7 @@ exports[`renders the pinned standalone authoring 1`] = `
     "caller-input",
   ],
   [
-    "1050aba519ace10fb04a0ef9bbbc39c94d3b2a8840b13a4ed38d13c53aec9c4c",
+    "9f254ee91907bee8ac33d43dbd19f90a0275056270b7cca871eaa13220645764",
     "publication",
   ],
   [

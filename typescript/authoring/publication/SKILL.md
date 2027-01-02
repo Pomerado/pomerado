@@ -67,10 +67,10 @@ Publication refuses a tool for any of these:
   Schema form (core skill, the input schema). Fix a read's schema in source, run the example
   again and call with that new `executionId`; a required output field its example did not
   return is refused (`contract_output_mismatch`). Values the request needs are required
-  and non-null: never loosen one. Only a record whose own page shows no such value may return
-  null, together with a field saying why; a description never excuses a nullable needed value,
-  and Guardian refuses a schema that makes one optional or nullable. A list's item is the
-  exception: its fields a site might not show, other than its identity, are nullable, and
+  and non-null: never loosen one. Only a record whose own page shows no such value, or a quote or
+  total for a result reported unavailable (core skill), may return null, together with a field
+  saying why; a description never excuses a nullable needed value, and Guardian refuses a schema
+  that makes one optional or nullable. A list's item is the exception: its fields a site might not show, other than its identity, are nullable, and
   Guardian refuses one that isn't, or a throw that fails the whole list over one item (core
   skill, list items). The one write exception: when
   the commit's own response or page shows the write went through, and a later read-back of that
