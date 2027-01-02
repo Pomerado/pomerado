@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Repair hosts can offer `handoff_repair` to end an unfinished attempt without delivering a result or publishing changes.
+- A sign-in can fill a one-time code field drawn with no height when it is the only rendered, editable match and no visible field matches.
 
 ### Breaking changes
 

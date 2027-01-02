@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Data, Effect, Either } from "effect";
-import type { AutofillStepReport } from "../../src/destinations/autofill-step.js";
+import { inspectAutofillStep, type AutofillStepReport } from "../../src/destinations/autofill-step.js";
 import { observeSignInState } from "../../src/destinations/sign-in-state-scan.js";
 import { appendSignInStates, signInStatesOf } from "../../src/destinations/sign-in-states.js";
 import { localSignInLogin, makeSignInBrowser } from "../../src/standalone/authentication.js";
@@ -96,8 +96,11 @@ document.getElementById("verify")?.addEventListener("click", () => {
  * Enter, or the focus leaving it. The site's answer hides the screen, its box still in the
  * document, and shows the account below it. The keys pressed in the box are kept.
  */
-const loneBox = (sendsOn: readonly ("input" | "Enter" | "blur")[]) => `<main id="view"><p>Enter the code we sent you</p>
-<input id="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" aria-label="Verification code">
+const loneBox = (
+  sendsOn: readonly ("input" | "Enter" | "blur")[],
+  control = '<input id="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" aria-label="Verification code">',
+) => `<main id="view"><p>Enter the code we sent you</p>
+${control}
 <button id="resend" type="button">Request a new code</button></main>
 <script>
 const box = document.getElementById("code");
@@ -349,6 +352,29 @@ test("a recorded code state with no submit, whose boxes send the code while the 
 });
 
 const loneCode = [{ selector: "#code", slot: "code" as const }];
+
+const noHeightBox = (type: "text" | "password") =>
+  loneBox(
+    ["input"],
+    `${Array.from(code, () => '<div role="button" style="display:inline-block;border:1px solid;padding:4px">–</div>').join("")}
+<input id="code" type="${type}" value="0" maxlength="6" style="width:10em;height:0;border:0;padding:0;opacity:0">`,
+  );
+
+test("a recorded code state replays through a field drawn with no height", async ({ page }) => {
+  const checks = await serve(page, { screen: noHeightBox("text") });
+  expect(await runStates(page, loneCode)).toBe("signed_in");
+  expect(checks).toEqual([code]);
+});
+
+test("a password field drawn with no height is not found", async ({ page }) => {
+  await serve(page, { screen: noHeightBox("password") });
+  await page.goto(`${site}/verify`);
+  const step = { fields: [{ selector: "#code", slot: "password" as const }] };
+  const seen = await Effect.runPromise(
+    inspectAutofillStep({ step, page: await hostPage(page), siteOrigin: site, authenticationOrigins: [] }),
+  );
+  expect(seen).toMatchObject({ outcome: "refused", reason: "not_found", target: 0 });
+});
 
 for (const [sendsOn, pressed] of [
   ["Enter", ["Enter"]],

@@ -1370,6 +1370,7 @@ const fillCallBody = (call: AutofillFillCall) => {
   if (call.kind === "dismiss") return dismissCode(call.selector);
   if (call.kind === "focus")
     return `const field = fields[${call.index}].locator;
+const layoutOnly = foundFields[${call.index}].layoutOnly;
 const fieldLocated = located.fields[${call.index}];
 const question = fields[${call.index}].question;
 // A code box the page has not switched on yet takes no typing: the call empties and focuses
@@ -1400,11 +1401,13 @@ ${
   const holding = (rule) => field.evaluate((element, rule) => typeof element.value === "string" && (rule === "mask" ? /[\\p{L}\\p{N}]/u.test(element.value) : element.value.length > 0), rule, { timeout: ${elementReadMs} });
   const emptied = emptiedFields[${call.index}];
   const notEmptied = { focused: false, unfocused: { emptied: false }, located: fieldLocated, url: primary.url() };
+  if (layoutOnly && !(await field.evaluate(codeInputInLayout, undefined, { timeout: ${elementReadMs} })))
+    return { error: "target_changed", target: ${call.index}, url: primary.url() };
   if (await holding("any")) {
-    await field.fill("", { timeout: 5000 });
+    await field.fill("", { timeout: 5000, force: layoutOnly });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
-  const takeFocus = () => field.${call.row === undefined ? "focus" : "click"}({ timeout: 5000 });
+  const takeFocus = () => field[${call.row === undefined ? '"focus"' : 'layoutOnly ? "focus" : "click"'}]({ timeout: 5000 });
   await takeFocus();
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
@@ -1442,7 +1445,7 @@ ${
       await handle.dispose().catch(() => undefined);
     }
   };
-  if (activeTag !== null && (await ready().then(() => true, () => false))) {
+  if (!layoutOnly && activeTag !== null && (await ready().then(() => true, () => false))) {
     await takeFocus().catch(() => undefined);
     const held = emptied === null ? false : await holding(emptied).catch(() => undefined);
     if (held === true) return notEmptied;
@@ -2135,7 +2138,7 @@ const covered =
 // ends the call at once, after the no-wait read of the ones found before it (checkReads).
 const foundFields = [];
 for (let index = 0; index < selectors.length; index++) {
-  const foundField = await locate(selectors[index], questionSelectors[index], undefined, covered);
+  const foundField = await locate(selectors[index], questionSelectors[index], undefined, covered, codeSlots[index]);
   if ("error" in foundField) {
     await checkReads(foundFields);
     return { ...foundField, target: index, url: primary.url()${fill?.call.kind === "submit" ? ", document: await documentStart()" : ""} };
