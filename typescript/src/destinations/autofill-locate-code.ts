@@ -319,7 +319,7 @@ const widenedNameCode = String.raw`(selector) => {
   }
 }`;
 
-const codeInputInLayoutCode = `(element) =>
+export const codeInputInLayoutCode = `(element) =>
   element instanceof HTMLInputElement &&
   ["text", "tel", "number"].includes((element.getAttribute("type") ?? "text").toLowerCase()) &&
   !element.matches(":disabled") && !element.readOnly && element.closest('[inert], [aria-disabled="true"]') === null &&
@@ -358,7 +358,6 @@ const frameShows = async (frame) => {
     if (!(await (await scope.frameElement()).isVisible())) return false;
   return true;
 };
-const codeInputInLayout = ${codeInputInLayoutCode};
 // Questions are explicit observed locators, never inferred from names or routes.
 const readQuestion = async (frame, selector) => {
   if (selector == null || selector.includes(">>") || selector.includes("internal:")) return undefined;
