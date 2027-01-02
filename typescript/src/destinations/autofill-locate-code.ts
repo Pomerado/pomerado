@@ -319,6 +319,12 @@ const widenedNameCode = String.raw`(selector) => {
   }
 }`;
 
+const codeInputInLayoutCode = `(element) =>
+  element instanceof HTMLInputElement &&
+  ["text", "tel", "number"].includes((element.getAttribute("type") ?? "text").toLowerCase()) &&
+  !element.matches(":disabled") && !element.readOnly && element.closest('[inert], [aria-disabled="true"]') === null &&
+  element.checkVisibility({ visibilityProperty: true }) && element.getClientRects().length > 0`;
+
 /**
  * Page code: `locate` finds a selector's one visible match across the primary tab's frames. With
  * none for a code slot, it can take one rendered editable input even without size.
@@ -352,16 +358,7 @@ const frameShows = async (frame) => {
     if (!(await (await scope.frameElement()).isVisible())) return false;
   return true;
 };
-const codeInputInLayout = (element) => {
-  if (!(element instanceof HTMLInputElement) ||
-      !["text", "tel", "number", "password"].includes((element.getAttribute("type") ?? "text").toLowerCase()) ||
-      element.matches(":disabled") || element.readOnly || element.closest('[inert], [aria-disabled="true"]') !== null ||
-      !element.checkVisibility({ visibilityProperty: true }) || element.getClientRects().length === 0)
-    return false;
-  for (let parent = element; parent; parent = parent.assignedSlot ?? parent.parentElement ?? parent.getRootNode().host)
-    if (getComputedStyle(parent).visibility === "hidden") return false;
-  return true;
-};
+const codeInputInLayout = ${codeInputInLayoutCode};
 // Questions are explicit observed locators, never inferred from names or routes.
 const readQuestion = async (frame, selector) => {
   if (selector == null || selector.includes(">>") || selector.includes("internal:")) return undefined;
@@ -453,7 +450,7 @@ const locate = async (selector, questionSelector, within, covered, code = false)
     if (count > 0) matches.push(match);
     if (count > 100) return { error: "ambiguous_match", searched: { frames: frames.length, matches } };
     for (const locator of shown) visible.push({ frame, locator });
-    if (code && count > 0 && shown.length === 0) unshown.push({ frame, located, count });
+    if (code && count > 0 && shown.length === 0) unshown.push({ frame, located });
   }
   if (visible.length > 1 && within?.length > 0) {
     const inForm = await inFieldsForm(visible, within);
@@ -501,20 +498,18 @@ const locate = async (selector, questionSelector, within, covered, code = false)
   const layoutOnly = code && visible.length === 0;
   const eligible = layoutOnly ? [] : visible;
   if (layoutOnly) {
-    for (const { frame, located, count } of unshown) {
-      const found = [];
+    for (const { frame, located } of unshown) {
       try {
         if (!(await frameShows(frame))) continue;
-        for (let index = 0; index < count && eligible.length + found.length < 2; index++) {
-          const locator = located.nth(index);
-          if (await locator.evaluate(codeInputInLayout, undefined, { timeout: ${elementReadMs} }))
-            found.push({ frame, locator });
-        }
+        const indexes = await located.evaluateAll((elements) => {
+          const qualifies = ${codeInputInLayoutCode};
+          return elements.flatMap((element, index) => qualifies(element) ? [index] : []);
+        });
+        for (const index of indexes) eligible.push({ frame, locator: located.nth(index) });
       } catch (error) {
         if (frame.isDetached()) continue;
         throw error;
       }
-      eligible.push(...found);
       if (eligible.length > 1) break;
     }
   }

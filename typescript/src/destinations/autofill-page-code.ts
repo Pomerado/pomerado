@@ -1385,16 +1385,16 @@ ${
   if (await field.evaluate((element, mark) => element[mark] === element.ownerDocument && typeof element.value === "string" && element.value.length > 0, ${JSON.stringify(call.kept)}, { timeout: ${elementReadMs} }, true))
     return { kept: true, located: fieldLocated, url: primary.url(), document: await documentStart() };
 `
-}  // A row of code boxes that still holds a refused code is emptied first, last box first, by each
-  // input's own value setter and an input event: no focus and no key a widget moves the focus on.
-  // Lengths only, never a value.
+}  const clearInput = (element) => {
+    if (!(element instanceof HTMLInputElement) || element.value.length === 0) return;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, "");
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  // A row of code boxes that still holds a refused code is emptied first, last box first, without
+  // moving focus or pressing a key. Lengths only, never a value.
   for (const box of ${JSON.stringify([...(call.emptyBoxes ?? [])].reverse())})
-    await fields[box].locator.evaluate((element) => {
-      if (!(element instanceof HTMLInputElement) || element.value.length === 0) return;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, "");
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-    }, undefined, { timeout: ${elementReadMs} }, true);
-  // Emptied only when it holds something: Playwright clears with a Delete key a page sees. A field
+    await fields[box].locator.evaluate(clearInput, undefined, { timeout: ${elementReadMs} }, true);
+  // Emptied only when it holds something: Playwright clears visible fields with a Delete key. A field
   // that still holds something then, or once it took the focus, as one whose page puts back what it
   // held (a remembered username, a refused password or code), takes no typing: the host never types
   // a value after what a field holds (\`emptiedFields\`). Whether it holds something, never a value.
@@ -1404,7 +1404,8 @@ ${
   if (layoutOnly && !(await field.evaluate(codeInputInLayout, undefined, { timeout: ${elementReadMs} })))
     return { error: "target_changed", target: ${call.index}, url: primary.url() };
   if (await holding("any")) {
-    await field.fill("", { timeout: 5000, force: layoutOnly });
+    if (layoutOnly) await field.evaluate(clearInput, undefined, { timeout: ${elementReadMs} }, true);
+    else await field.fill("", { timeout: 5000 });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
   const focus = () => field.focus({ timeout: 5000 });
