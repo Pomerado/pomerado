@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sign-in screens with digit-only code boxes ask for digits and ask again before typing an answer that does not fit.
+
 - Repair hosts can offer `handoff_repair` to end an unfinished attempt without delivering a result or publishing changes.
 
 ### Breaking changes

@@ -152,7 +152,7 @@ test("a run whose recipe recorded no code screen types the code one digit per bo
   expect(result).toMatchObject({ _tag: "Right", right: { alreadySignedIn: false } });
   expect(prompts).toEqual([
     "login",
-    `${codePrompt} The sign-in screen takes a 6-character code, one character per box.`,
+    `${codePrompt} The sign-in screen takes a 6-digit code, one digit per box.`,
   ]);
   expect(received).toEqual([code]);
   await expect(page.locator("#account")).toBeVisible();
