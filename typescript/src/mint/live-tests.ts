@@ -834,7 +834,7 @@ const pickFault = (
   const { choice, outcome } = picked;
   const ran = `The host ran the case again with ${field} set to its closest choice, ${JSON.stringify(choice)}, as a caller who picks it would, and the tool`;
   const refusedToo =
-    `${ran} refused it too. Take each listed choice when a caller sends it back as-is.`;
+    `${ran} refused it too. When the site marks that choice as unavailable for what the tool does, such as disabled, sold out, closed or not served, the list needs the fix and the site has not declined the request: leave it and every other choice marked so out of available, keep the rest, and run the case again. Otherwise take each listed choice when a caller sends it back as-is.`;
   if (outcome.status === "invalid_input" && outcome.field === field)
     return { message: outcome.message, detail: refusedToo };
   if (outcome.status !== "failed" || (outcome.errorClass === "BrowserNeeded" && browserPassed))
@@ -972,7 +972,7 @@ export const judgeCase = (
           outcome.kind === undefined &&
           (outcome.available === undefined || outcome.available.length === 0)
             ? {
-                detail: `The refusal lists no choices for ${field} (available). Where the page lists options for ${field}, list them. available: [] is only for a page that lists none.`,
+                detail: `The refusal lists no choices for ${field} (available). Where the page lists options for ${field} that a caller can choose, list them. available: [] is only for a page with none.`,
               }
             : {}),
         };

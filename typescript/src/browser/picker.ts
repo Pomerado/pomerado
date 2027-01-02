@@ -1121,7 +1121,9 @@ const pickerMatches = (options, name = (option) => option.label) => {
 // without tie "first". Options with no value are never copies: what holds them, such as a group,
 // can tell them apart. A best match at a looser rank than pickerClean's is picked only in a read,
 // marked loose; in a write it is refused as option_unclear, alone or tied, with those options as
-// matches and every enabled option, closest first, as available, each by its whole text.
+// matches and every enabled option, closest first, as available, each by its whole text. Options
+// that tie are refused as option_ambiguous with the enabled ones as matches, each told apart from
+// every option it ties with, and as option_disabled when none is enabled.
 const pickerOutcome = (found, wanted, tie = false, reads = false) => {
   const { ranking, list } = found;
   const loose = ranking.status !== "missing" && !pickerClean.includes(ranking.rank) ? { loose: true } : {};
@@ -1137,7 +1139,9 @@ const pickerOutcome = (found, wanted, tie = false, reads = false) => {
   const copies = new Set(tied.map((option) => JSON.stringify([option.label, option.names, option.value]))).size === 1 && tied[0].value !== "";
   const first = tie || copies ? tied.find((option) => !option.disabled) : undefined;
   if (first) return { status: "picked", option: first, rank: ranking.rank, ...(tie ? { tied: pickerMatches(tied) } : {}), ...loose };
-  const reason = ranking.status === "ambiguous" ? (tie || copies ? "option_disabled" : "option_ambiguous") : ranking.status === "disabled" ? "option_disabled" : "option_missing";
+  const labels = pickerMatches(tied);
+  const enabled = labels.filter((_, index) => !tied[index].disabled);
+  const reason = ranking.status === "ambiguous" ? (enabled.length === 0 ? "option_disabled" : "option_ambiguous") : ranking.status === "disabled" ? "option_disabled" : "option_missing";
   return {
     status: "refused",
     refusal: {
@@ -1145,7 +1149,7 @@ const pickerOutcome = (found, wanted, tie = false, reads = false) => {
       reason,
       wanted: wanted[0],
       available: pickerAvailable(list, reason === "option_missing" ? wanted : undefined),
-      matches: ranking.status === "ambiguous" ? pickerMatches(tied) : ranking.status === "disabled" ? [list[ranking.index].label] : [],
+      matches: ranking.status === "ambiguous" ? (enabled.length === 0 ? labels : enabled) : ranking.status === "disabled" ? [list[ranking.index].label] : [],
     },
   };
 };

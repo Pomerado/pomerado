@@ -418,6 +418,44 @@ describe("judgeCase", () => {
     expect(verdict({ status: "failed", errorClass: "BrowserNeeded" })).toBe("fail");
   });
 
+  // One choice the site can't take, such as a town with no branches, ended a build whose other
+  // choices worked: its feedback named no fix but taking that choice.
+  it("says to leave a refused choice the site marks unavailable out of the list", () => {
+    const refusal = (available: readonly string[], message: string) => ({
+      status: "invalid_input" as const,
+      message,
+      field: "town",
+      available,
+    });
+    const judged = (available: readonly string[]) =>
+      judgeCase(
+        { expect: "invalid_input" },
+        Effect.runSync(
+          runLiveTestCase(
+            { id: "case", input: { town: "Springfield" }, picks: true },
+            ({ town }) =>
+              Effect.succeed(
+                town === "Springfield"
+                  ? refusal(available, "Several towns match.")
+                  : town === "Springfield, East"
+                    ? refusal([], "No branches in Springfield, East.")
+                    : { status: "completed" as const, output: { results: [{}] } },
+              ),
+            (input, { available: [choice = ""] }) =>
+              Effect.succeed({ choice: String(choice), input: { ...input, town: choice } }),
+          ),
+        ),
+        undefined,
+      );
+    const dead = judged(["Springfield, East", "Springfield, West"]);
+    expect(dead).toMatchObject({
+      verdict: "fail",
+      message: "No branches in Springfield, East.",
+      detail: expect.stringMatching(/"Springfield, East".*unavailable.*out of available/u),
+    });
+    expect(judged(["Springfield, West"]).verdict).toBe("pass");
+  });
+
   // Guardian heard that each case runs once, so a rerun with the picked choice went unreviewed.
   it("tells Guardian which case may run a refusal's closest choice once more", () => {
     expect(

@@ -1547,6 +1547,20 @@ test("pickValue with tie first picks options with one label by position, skippin
   expect(await submitted(page)).toEqual({ branch: "b-40", depot: "d-2", yard: "" });
 });
 
+test("pickValue leaves a greyed-out option out of the ones that tie, so a refusal lists only what a caller can choose", async ({ page }) => {
+  await serve(page, `<form><label>Town <select name="town"><option value="">Choose...</option>
+<option value="e" disabled>Springfield, East</option><option value="w">Springfield, West</option><option value="n">Springfield, North</option></select></label>
+<label>Yard <select name="yard"><option value="">Choose...</option>
+<option value="e" disabled>Springfield, East</option><option value="w" disabled>Springfield, West</option><option value="s">Shelbyville</option></select></label></form>`);
+  expect(await call(page, `return await pickValue(page.getByLabel("Town"), "Springfield", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_ambiguous", matches: ["Springfield, West", "Springfield, North"] },
+  });
+  // None of the ones that tie can be chosen: the site does not offer the value now.
+  expect(await call(page, `return await pickValue(page.getByLabel("Yard"), "Springfield", fast);`)).toMatchObject({
+    result: { picked: false, reason: "option_disabled", available: ["Shelbyville"] },
+  });
+});
+
 test("pickValue with tie first clicks the first of identical options in a dropdown, not one found again by its label", async ({ page }) => {
   // The options carry no value, so only their position tells them apart; the page records the
   // position of the one clicked.
