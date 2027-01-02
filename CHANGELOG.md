@@ -2072,6 +2072,7 @@
 
 ### Fixes
 
+- A phone number dialed with the `0011` international prefix (as from Australia) now reads as international form: its country calling code is named correctly instead of the first digit after `00`, and a field that kept only the local number reads back as kept, as with `+`, `00` and `011` numbers.
 - Sign-in checks can read pages with very long HTML attribute values.
 - Read-testing guidance includes a record with absent or blank non-essential identity or metadata, checking for null alongside the remaining results. It follows the existing output-field rule and discloses missing coverage when no such record is found within the testing limits.
 
