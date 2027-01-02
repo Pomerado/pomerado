@@ -2002,7 +2002,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * (`own_rule_refused`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownRuleOffered = false;
-      let signInCheckOffered = false;
+      let signInCheckOffered: typeof signInStopReworded;
       /**
        * Guardian made a final refusal of a read step (explore, test or example) in this attempt,
        * the read-only rule's out-of-authority denial included: it rests on our own rule, while an
@@ -9914,14 +9914,22 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       loginDeclined === undefined &&
                       !signInAbandoned
                     ) {
-                      if (signInUnconfirmed && sessionLoss === undefined && !signInCheckOffered) {
-                        signInCheckOffered = true;
+                      if (
+                        signInUnconfirmed &&
+                        sessionLoss === undefined &&
+                        signInCheckOffered === undefined
+                      ) {
+                        signInCheckOffered = {
+                          reported: report.reason,
+                          sessionLoss,
+                          executions: executions.length,
+                        };
                         return JSON.stringify({
                           status: "blocked_refused",
                           reason: "own_rule_refused",
                           userInputRequired: false,
                           instruction:
-                            "If account data has loaded, or you haven't opened a page that needs the account, check that first. Test a marker with check_signed_in_marker, then send signedIn to confirm and continue. If you can't confirm, call report_blocked again to end the build.",
+                            "If account data has loaded, or you haven't opened a page that needs the account, check that first. If the sign-in still can't be confirmed, call report_blocked again.",
                         });
                       }
                       // The minter's explanation still says why, kept only once Guardian's review
@@ -11200,15 +11208,15 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         terminal = signInUnavailable.outcome;
       // Live execution ended and the model stopped without publishing its retained receipt.
       if (terminal === undefined && executionClosed) terminal = unavailableHostTerminal();
-      // A sign-in stop handed back to revise its explanation that the minter never sent again,
-      // with nothing run since, still ends as sign-in unavailable with the reason it reported,
-      // while the sign-in is still unconfirmed and the minter neither gave it up nor had the
-      // owner decline the login. Its last answer may say why, kept as `reviewedStopExplanation`
-      // keeps one.
+      // A sign-in stop handed back for an account-page check or to revise its explanation still
+      // ends as sign-in unavailable with its reported reason if the minter never reports again,
+      // ran nothing since, and neither confirmed sign-in, gave it up nor had the owner decline it.
+      // Its last answer may say why, kept as `reviewedStopExplanation` keeps one.
+      const heldStop = signInStopReworded ?? signInCheckOffered;
       if (
         terminal === undefined &&
-        signInStopReworded !== undefined &&
-        signInStopReworded.executions === executions.length &&
+        heldStop !== undefined &&
+        heldStop.executions === executions.length &&
         signInUnconfirmed &&
         loginDeclined === undefined &&
         !signInAbandoned
@@ -11217,14 +11225,14 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
           Exit.isSuccess(modelResult) ? modelResult.value.finalText : undefined,
         );
         terminal = signInStopTerminal(
-          signInStopReworded.reported,
-          signInStopReworded.sessionLoss,
+          heldStop.reported,
+          heldStop.sessionLoss,
           stopExplanation,
         );
         yield* diagnose({
           phase: "blocked",
           reason: "sign_in_unavailable",
-          reported: signInStopReworded.reported,
+          reported: heldStop.reported,
           explanationShown: stopExplanation !== undefined,
           ...explanationRevision(stopExplanation),
         });

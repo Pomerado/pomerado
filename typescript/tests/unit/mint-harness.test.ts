@@ -1020,6 +1020,7 @@ const declinedAfterUnconfirmedSignIn = async (
       resultRef: "screen_result",
       observations: { step: { outcome: "filled", submit: "clicked" } },
     }),
+  resend = true,
 ) => {
   let capture: (() => MintHarnessSnapshot) | undefined;
   const first = await fixture(
@@ -1051,7 +1052,7 @@ const declinedAfterUnconfirmedSignIn = async (
         };
         const firstReply = JSON.parse(yield* reportBlocked(report));
         replies.push(firstReply);
-        if (firstReply.status === "blocked_refused" && firstReply.reason === "own_rule_refused")
+        if (resend && firstReply.status === "blocked_refused" && firstReply.reason === "own_rule_refused")
           replies.push(JSON.parse(yield* reportBlocked(report)));
       }),
     {
@@ -1060,8 +1061,7 @@ const declinedAfterUnconfirmedSignIn = async (
       hostNothingToAsk: () => true,
     },
   );
-  await takeover.run();
-  return replies;
+  return { replies, outcome: await takeover.run() };
 };
 
 // The sign-in a predecessor sent and nothing confirmed is still unconfirmed after a takeover, so
@@ -1086,9 +1086,13 @@ it.each([
 ])(
   "keeps an unconfirmed sign-in across a takeover from $checkpoint checkpoint",
   async ({ edit, replies }) => {
-    expect(await declinedAfterUnconfirmedSignIn(edit)).toEqual(
+    expect((await declinedAfterUnconfirmedSignIn(edit)).replies).toEqual(
       replies.map((reply) => expect.objectContaining(reply)),
     );
+    if (replies.length > 1) {
+      const { outcome } = await declinedAfterUnconfirmedSignIn(edit, undefined, false);
+      expect(outcome).toMatchObject({ recoveryReason: "sign_in_unavailable" });
+    }
   },
 );
 
@@ -1118,7 +1122,7 @@ it.each([
           },
         }),
       );
-    expect(await declinedAfterUnconfirmedSignIn(edit, refused)).toEqual([
+    expect((await declinedAfterUnconfirmedSignIn(edit, refused)).replies).toEqual([
       expect.objectContaining({ status }),
     ]);
   },
