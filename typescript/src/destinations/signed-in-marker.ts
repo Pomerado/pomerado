@@ -272,7 +272,41 @@ const decodeEntities = (text: string) =>
     return namedEntities[name.toLowerCase()] ?? whole;
   });
 
-const attributePattern = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/gu;
+const readAttributes = (inside: string): Map<string, string> => {
+  const attributes = new Map<string, string>();
+  const nameStart = /[^\s"'>/=]/gu;
+  const nameEnd = /[\s"'>/=]/gu;
+  const nonSpace = /\S/gu;
+  const unquotedEnd = /[\s>]/gu;
+  let at = 0;
+  while (at < inside.length) {
+    nameStart.lastIndex = at;
+    const start = nameStart.exec(inside);
+    if (start === null) break;
+    nameEnd.lastIndex = nameStart.lastIndex;
+    at = nameEnd.exec(inside)?.index ?? inside.length;
+    const name = inside.slice(start.index, at).toLowerCase();
+    let value = "";
+    nonSpace.lastIndex = at;
+    if (nonSpace.exec(inside)?.[0] === "=") {
+      const first = nonSpace.exec(inside);
+      if (first !== null) {
+        const quote = first[0];
+        const close = quote === '"' || quote === "'" ? inside.indexOf(quote, first.index + 1) : -1;
+        if (close !== -1) {
+          value = inside.slice(first.index + 1, close);
+          at = close + 1;
+        } else {
+          unquotedEnd.lastIndex = first.index;
+          at = unquotedEnd.exec(inside)?.index ?? inside.length;
+          value = inside.slice(first.index, at);
+        }
+      }
+    }
+    if (!attributes.has(name)) attributes.set(name, decodeEntities(value));
+  }
+  return attributes;
+};
 
 /**
  * Builds the element tree of a serialized document. Serializer output closes every element that
@@ -331,12 +365,7 @@ const parseDocument = (html: string): SnapshotElement => {
       cursor++;
     }
     const inside = html.slice(open + start[0].length, cursor);
-    const attributes = new Map<string, string>();
-    for (const match of inside.matchAll(attributePattern)) {
-      const name = (match[1] ?? "").toLowerCase();
-      if (!attributes.has(name))
-        attributes.set(name, decodeEntities(match[2] ?? match[3] ?? match[4] ?? ""));
-    }
+    const attributes = readAttributes(inside);
     const element: SnapshotElement = { tag, attributes, children: [], parent: current() };
     current().children.push(element);
     at = cursor + 1;
