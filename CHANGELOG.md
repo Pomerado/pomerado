@@ -4,6 +4,8 @@
 
 - Sign-in screens with digit-only code boxes ask for digits and ask again before typing an answer that does not fit.
 
+- A mint host may offer evidence that a write example reached a held final action. The failed step can enter publication review without a result or a write confirmation.
+
 - Repair hosts can offer `handoff_repair` to end an unfinished attempt without delivering a result or publishing changes.
 
 ### Breaking changes
@@ -449,6 +451,7 @@
   - Migrate a host that reads a refusal's `available` as text, or `errors.InvalidInput`'s own, by taking a true/false or number choice too, so it neither drops the choice nor turns it back into text.
 ### Other changes
 
+- A result that reports an item, slot or date as unavailable leaves its quote, total and booking fields null, and a price the page still lists for it goes in its own field described as a reference price. The core and publication skills say so, the testing skill's unavailable case checks it, and the publication review's Loosened needed value rule finds an output or schema that breaks it. Guidance only; no runtime change. A recorded minter or Guardian response keyed on the exact skill or policy text needs recording again.
 - The workspace instructions say a read build doesn't ask the caller for permission to run the read-only example or test inputs they already supplied, except where the execution review needs the owner's confirmation first. Guidance only; no runtime change.
 - A cart tool may keep its guest cart in a browser session its write declares (`write.browserSession`), which a later tool on the same site opens on. The cart skill no longer has a cart a later call must find sign in when the site lets a guest use its cart and check out and the host keeps browser sessions: a guest add-to-cart declares `"creates"` and reads the cart before and after the add, a write on that cart declares `"requires"`, starts from the cart the session holds and never adds its items again, a view-cart read declares `read.browserSession: "requires"`, and a checkout there uses the site's guest checkout, whose paragraph now covers it and takes shipping details where the order ships, and keeps the step that places the order after the purchase's final confirm. The publication cart rule accepts such a tool when its write declares `"creates"` or `"requires"`, or as a read `read.browserSession: "requires"`, and its description says it uses that session's guest cart; a guest cart outside a declared session still has to live only inside one run. The workspace guide and the writes skill name the cart skill for when a cart runs signed in, instead of restating its exceptions. `hostedFeatures` adds `browser-sessions`, so the local host lists browser sessions among the features its minter ignores. Guidance only; no runtime change. A tool keeps its behavior until it is built, repaired or changed again on this release. A recorded minter or Guardian response keyed on the exact cart skill, workspace guide, writes skill, publication policy or hosted features text needs recording again.
 - An operation can declare `read` (`ReadDeclaration`), only on a read, with the optional `browserSession` (`"requires"` or `"accepts"`), for a read that works on a signed-out browser session a host keeps for one site, which a write declaring `WriteDeclaration.browserSession` started: `"requires"` runs only on such a session, and `"accepts"` runs on one when its caller names one. A read never starts a session, runs on one without saving it back, and, when it requires one, signs in to nothing. `defineOperation` keeps a script's `read` as it keeps its `write`; a host or tool from before it runs every read on its usual browser.
@@ -2073,6 +2076,7 @@
 
 ### Fixes
 
+- Sign-in checks can read pages with very long HTML attribute values.
 - Read-testing guidance includes a record with absent or blank non-essential identity or metadata, checking for null alongside the remaining results. It follows the existing output-field rule and discloses missing coverage when no such record is found within the testing limits.
 
 - A replay of sign-in states presses the saved button of an identifier typed alone after the page changes it or takes it away for a moment, on a host that tells what the page sent. A state whose boxes another known state holds, such as an email box alone beside one with a password box, is typed before its button is pressed. Where typing turned a plain button into a submit or back, drew another submit, or had the form or button go and come back, the replay skipped the press as `page_moved` and ended `identifier_not_submitted` with nothing sent.
