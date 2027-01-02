@@ -156,6 +156,11 @@ pomerado:section core.execute-calls:end -->
     message names the answer's status, size and title.
   For a request the tool sent, both kinds fail the call that way, never as missing data. A site
   that changed lacks the data on a new browser too; test that before you change a parser.
+- Tell a page that stops the visit, such as a block, a sign-in wall or an account notice, by
+  something only that page has: its address, its status, or a heading, dialog or alert of its own.
+  Words found anywhere on the page don't show it, since a post, review, job description or search
+  result can hold the same ones. With none of these signs, go on. When you stop, say which sign you
+  saw, and when the build never met such a page, say so in coverage.
 - Never repeat a call that may have run.
 - When the site itself refuses a caller's value, such as a past date, an unknown airport code
   or a party size over its limit, throw `new errors.InvalidInput(message, { field })` saying why,
