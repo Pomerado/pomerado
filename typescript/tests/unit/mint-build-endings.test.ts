@@ -3688,6 +3688,8 @@ type BlockedReportInput = {
   readonly intent?: string;
 };
 
+const repeatReport = (report: BlockedReportInput = declinedExample) => [report, report];
+
 /**
  * A build that signs in through `steps`, one authenticate each, then sends `report`, or each
  * report in order, a model response in that list sent as it is. A step that is
@@ -3772,7 +3774,7 @@ const rejectionUnconfirmed = {
 // reported no rejection marker and an unconfirmed sign-in. site_declined still ends as sign-in
 // unavailable, in the plain words a failed sign-in gets, since the host saw no accepted login.
 it("ends a site_declined report as sign-in unavailable after a sign-in that never confirmed", async () => {
-  const f = await signInThenDecline([submittedScreen, rejectionUnconfirmed]);
+  const f = await signInThenDecline([submittedScreen, rejectionUnconfirmed], {}, repeatReport());
   const outcome = await f.run();
   expect(outcome).not.toHaveProperty("blocked");
   expect(outcome).toMatchObject({
@@ -3802,7 +3804,7 @@ it.each([
     const f = await signInThenDecline(
       [...first, submittedScreen, rejectionUnconfirmed],
       {},
-      { reason, explanation: "The site's sign-in kept refusing, so this build cannot go on." },
+      repeatReport({ reason, explanation: "The site's sign-in kept refusing, so this build cannot go on." }),
       { effect },
     );
     const outcome = await f.run();
@@ -3824,6 +3826,7 @@ it.each([
   {
     after: "a failed signed-in check",
     steps: [signInCheck("failed"), submittedScreen],
+    repeat: true,
     ends: { recoveryReason: "sign_in_unavailable" },
   },
   {
@@ -3847,6 +3850,7 @@ it.each([
       },
       submittedScreen,
     ],
+    repeat: true,
     ends: { recoveryReason: "sign_in_unavailable" },
   },
   {
@@ -3861,14 +3865,16 @@ it.each([
       entryNavigation: () =>
         browserReplaced ? { state: "replaced" as const, reason: "recovery" } : undefined,
     },
+    repeat: true,
     ends: { recoveryReason: "sign_in_unavailable" },
   },
 ])("decides a site_lacks_capability report after a confirmed sign-in, $after and an unchecked one", async (row) => {
   browserReplaced = false;
+  const report = { reason: "site_lacks_capability", explanation: "The signed-in pages offer no way to do this." };
   const f = await signInThenDecline(
     [submittedScreen, signInCheck("authenticated"), ...row.steps],
     row.overrides,
-    { reason: "site_lacks_capability", explanation: "The signed-in pages offer no way to do this." },
+    row.repeat ? repeatReport(report) : report,
   );
   expect(await f.run()).toMatchObject(row.ends);
 });
@@ -3889,11 +3895,11 @@ it("keeps the reviewed explanation of a report ended as sign-in unavailable", as
           return { outcome: "allow_business" as const, rationale: "Plain." };
         }),
     },
-    {
+    repeatReport({
       reason: "site_lacks_capability",
       explanation:
         "The site asks account acct-7731 for a password (Hunter2-secret was refused) and offers no emailed code such as 482913.",
-    },
+    }),
   );
   const outcome = await f.run();
   expect(outcome).toMatchObject({
@@ -3925,15 +3931,15 @@ it("hands a reworded explanation of a report ended as sign-in unavailable back t
         }),
     },
     [
-      {
+      ...repeatReport({
         reason: "site_lacks_capability",
         explanation: "The site wants owner@example.test to confirm a link before it signs in.",
-      },
+      }),
       { reason: "site_lacks_capability", explanation: revised },
     ],
   );
   const outcome = await f.run();
-  const handedBack = lastResult(f.requests[3]);
+  const handedBack = lastResult(f.requests[4]);
   expect(handedBack).toContain("blocked_explanation_rejected");
   expect(handedBack).toContain("It names an email address.");
   expect(outcome).not.toHaveProperty("blocked");
@@ -3946,8 +3952,7 @@ it("hands a reworded explanation of a report ended as sign-in unavailable back t
   });
   expect(reviewed).toHaveLength(2);
   expect(JSON.stringify(outcome)).not.toContain("owner@example.test");
-  // The second report ended the build, with no further model call.
-  expect(f.requests).toHaveLength(4);
+  expect(f.requests).toHaveLength(5);
 });
 
 // A revision Guardian rewords again still ends the build: with the reason the minter reported and
@@ -3964,10 +3969,10 @@ it("ends a report ended as sign-in unavailable with its reason alone when Guardi
         }),
     },
     [
-      {
+      ...repeatReport({
         reason: "site_declined",
         explanation: "The site wants owner@example.test to confirm a link before it signs in.",
-      },
+      }),
       {
         reason: "site_declined",
         explanation: "The site wants owner@example.test to click a link before it signs in.",
@@ -3975,7 +3980,7 @@ it("ends a report ended as sign-in unavailable with its reason alone when Guardi
     ],
   );
   const outcome = await f.run();
-  expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
+  expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
   expect(outcome).toMatchObject({
     recoveryReason: "sign_in_unavailable",
     stopReason: "sign_in_failed",
@@ -3984,7 +3989,7 @@ it("ends a report ended as sign-in unavailable with its reason alone when Guardi
   expect(outcome).not.toHaveProperty("stopExplanation");
   expect(JSON.stringify(outcome)).not.toContain("owner@example.test");
   expect(reviews).toBe(2);
-  expect(f.requests).toHaveLength(4);
+  expect(f.requests).toHaveLength(5);
 });
 
 // A minter that never sends its reworded report again, with nothing run since, still ends as
@@ -3996,13 +4001,13 @@ it("keeps no explanation of a report ended as sign-in unavailable that Guardian 
       reviewQuestion: () =>
         Effect.succeed({ outcome: "reword" as const, rationale: "It names an email address." }),
     },
-    {
+    repeatReport({
       reason: "site_lacks_capability",
       explanation: "The site wants owner@example.test to confirm a link before it signs in.",
-    },
+    }),
   );
   const outcome = await f.run();
-  expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
+  expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
   expect(outcome).toMatchObject({
     recoveryReason: "sign_in_unavailable",
     stopReason: "sign_in_failed",
@@ -4044,17 +4049,17 @@ it.each([
         reviewQuestion: (candidate) => (reviews++ === 0 ? rewordsAddress(candidate) : review()),
         stopExplanationReviewMs: 20,
       },
-      [namedAddressReport, revisedReport],
+      [...repeatReport(namedAddressReport), revisedReport],
     );
     const outcome = await f.run();
-    expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
+    expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
     expect(outcome).toMatchObject({
       recoveryReason: "sign_in_unavailable",
       stopReason: "sign_in_failed",
       stopReportReason: "site_lacks_capability",
     });
     expect(outcome).not.toHaveProperty("stopExplanation");
-    expect(f.requests).toHaveLength(4);
+    expect(f.requests).toHaveLength(5);
   },
 );
 
@@ -4064,17 +4069,17 @@ it("ends a sign-in stop report sent again after another sign-in step with the re
   const f = await signInThenDecline(
     [submittedScreen, rejectionUnconfirmed],
     { reviewQuestion: rewordsAddress },
-    [namedAddressReport, call("execute", authenticate, "sign_in_again"), revisedReport],
+    [...repeatReport(namedAddressReport), call("execute", authenticate, "sign_in_again"), revisedReport],
   );
   const outcome = await f.run();
-  expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
+  expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
   expect(outcome).toMatchObject({
     recoveryReason: "sign_in_unavailable",
     stopReason: "sign_in_failed",
     stopReportReason: "site_lacks_capability",
     stopExplanation: revisedReport.explanation,
   });
-  expect(f.requests).toHaveLength(5);
+  expect(f.requests).toHaveLength(6);
 });
 
 // A minter that never sends its reworded report again says why in its last answer, which its
@@ -4084,10 +4089,10 @@ it("keeps the allowed last answer of a minter that never sends its sign-in stop 
   const f = await signInThenDecline(
     [submittedScreen, rejectionUnconfirmed],
     { reviewQuestion: rewordsAddress },
-    [namedAddressReport, ...Array.from({ length: 8 }, () => prose(last))],
+    [...repeatReport(namedAddressReport), ...Array.from({ length: 8 }, () => prose(last))],
   );
   const outcome = await f.run();
-  expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
+  expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
   expect(outcome).toMatchObject({
     recoveryReason: "sign_in_unavailable",
     stopReason: "sign_in_failed",
@@ -4106,11 +4111,11 @@ it("ends a minter that gave up signing in after its sign-in stop report came bac
       reviewQuestion: rewordsAddress,
       abandonSignIn: () => Effect.succeed({ outcome: "abandoned" as const }),
     },
-    [namedAddressReport, giveUpSignIn],
+    [...repeatReport(namedAddressReport), giveUpSignIn],
   );
   const outcome = await f.run();
-  expect(lastResult(f.requests[3])).toContain("blocked_explanation_rejected");
-  expect(lastResult(f.requests[4])).toContain("sign_in_abandoned");
+  expect(lastResult(f.requests[4])).toContain("blocked_explanation_rejected");
+  expect(lastResult(f.requests[5])).toContain("sign_in_abandoned");
   expect(outcome).toMatchObject({ stopReason: "final_text_without_tool" });
   expect(outcome).not.toHaveProperty("recoveryReason");
   expect(outcome).not.toHaveProperty("stopReportReason");
@@ -4127,11 +4132,11 @@ it("keeps a sign-in stop's reported reason in the checkpoint", async () => {
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
         yield* Effect.either(turn.actions.execute(authenticate));
         yield* Effect.either(turn.actions.execute(authenticate));
-        yield* reportBlocked({
+        for (const report of repeatReport({
           reason: "site_unavailable",
           explanation: "The site's sign-in page answered with an error.",
           intent: "Synthetic report_blocked purpose",
-        });
+        })) yield* reportBlocked(report);
       }),
     {
       reviewAndExecute: (_submitted, beforeDispatch = () => Effect.void) =>
@@ -4174,10 +4179,10 @@ const blockedDiagnostic = (outcome: { readonly diagnostics: readonly string[] })
 // refused a sign-in form, then a later screen sent the login and nothing confirmed it. The report
 // ends as sign-in unavailable, and its record still names the check that refused the form.
 it("ends a host_refused report on a form refused before the login went out as sign-in unavailable", async () => {
-  const f = await signInThenDecline([refusedForm, submittedScreen, rejectionUnconfirmed], {}, {
+  const f = await signInThenDecline([refusedForm, submittedScreen, rejectionUnconfirmed], {}, repeatReport({
     reason: "host_refused",
     explanation: "The host would not type the login into the site's form.",
-  });
+  }));
   const outcome = await f.run();
   expect(outcome).not.toHaveProperty("blocked");
   expect(outcome).toMatchObject({ recoveryReason: "sign_in_unavailable", stopReason: "sign_in_failed" });
@@ -4201,12 +4206,17 @@ const hostRefusedAfter = (
     readonly readBack?: boolean;
     readonly preflight?: boolean;
     readonly publish?: boolean;
+    readonly reportAgain?: boolean;
     readonly before?: { readonly update: true; readonly guardianDenied: true };
   } = {},
 ) => {
   let executions = 0;
   let published = 0;
   const publications = then.before === undefined ? [] : [guardianCorrection];
+  const report = {
+    reason: "host_refused",
+    explanation: "A Pomerado check refused the step this build needs.",
+  };
   return fixture(
     (_request, index) =>
       [
@@ -4228,10 +4238,8 @@ const hostRefusedAfter = (
         ...(then.publish === true
           ? [call("execute", pureExample, "example"), call("finish_build", finishBuild, "finish")]
           : []),
-        call("report_blocked", {
-          reason: "host_refused",
-          explanation: "A Pomerado check refused the step this build needs.",
-        }),
+        call("report_blocked", report),
+        ...(then.reportAgain ? [call("report_blocked", report, "report_again")] : []),
       ][index] ?? prose("Stopping."),
     {
       preflight: (submitted) =>
@@ -4373,6 +4381,7 @@ it("ends host refusals once a publication passes the host's checks", async () =>
   const f = await hostRefusedAfter([submittedScreen, rejectionUnconfirmed], {
     before: { update: true, guardianDenied: true },
     publish: true,
+    reportAgain: true,
   });
   const outcome = await f.run();
   expect(outcome).not.toHaveProperty("blocked");
@@ -4396,10 +4405,10 @@ it("ends a host_refused report on a publication refused after an unconfirmed sig
         ...steps.map((_, step) => call("execute", authenticate, `sign_in_${step}`)),
         call("execute", pureExample, "example"),
         call("finish_build", finishBuild, "finish"),
-        call("report_blocked", {
+        ...repeatReport({
           reason: "host_refused",
           explanation: "A Pomerado check refused publication, so no tool was published.",
-        }),
+        }).map((report, i) => call("report_blocked", report, `report_${i}`)),
       ][index] ?? prose("Stopping."),
     {
       reviewAndExecute: (submitted, beforeDispatch = () => Effect.void) => {

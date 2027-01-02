@@ -612,7 +612,10 @@ const afterLoginSentTakeover = async (edit: (checkpoint: Record<string, unknown>
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        replies.push(JSON.parse(yield* reportBlocked(hostRefusedReport)));
+        const reply = JSON.parse(yield* reportBlocked(hostRefusedReport));
+        replies.push(reply);
+        if (reply.status === "blocked_refused" && reply.reason === "own_rule_refused")
+          replies.push(JSON.parse(yield* reportBlocked(hostRefusedReport)));
       }),
     {
       ...signInSite().dependencies,
@@ -627,20 +630,24 @@ const afterLoginSentTakeover = async (edit: (checkpoint: Record<string, unknown>
 // report as sign-in unavailable, as its predecessor would have; without that mark, the refusal
 // would read as the latest sign-in event and keep the report's reason.
 it.each([
-  { checkpoint: "as kept", edit: () => undefined, status: "sign_in_unavailable" },
+  {
+    checkpoint: "as kept",
+    edit: () => undefined,
+    statuses: ["blocked_refused", "sign_in_unavailable"],
+  },
   {
     checkpoint: "without the mark that a login went out since",
     edit: (checkpoint: Record<string, unknown>) => {
       const sources = checkpoint["hostRefusalSources"] as Record<string, unknown>[];
       for (const source of sources) delete source["beforeSignIn"];
     },
-    status: "blocked",
+    statuses: ["blocked"],
   },
 ])(
   "ends a takeover's host_refused report after a login sent since a refused sign-in step, from the checkpoint $checkpoint",
-  async ({ edit, status }) => {
+  async ({ edit, statuses }) => {
     const { checkpoint, replies } = await afterLoginSentTakeover(edit);
     expect(checkpoint["signInUnconfirmed"]).toBe(true);
-    expect(replies).toEqual([expect.objectContaining({ status })]);
+    expect(replies).toEqual(statuses.map((status) => expect.objectContaining({ status })));
   },
 );

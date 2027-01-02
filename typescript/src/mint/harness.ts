@@ -2002,6 +2002,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
        * (`own_rule_refused`), so the next is taken. Kept in memory only, as `namedStepsOffered`.
        */
       let ownRuleOffered = false;
+      let signInCheckOffered = false;
       /**
        * Guardian made a final refusal of a read step (explore, test or example) in this attempt,
        * the read-only rule's out-of-authority denial included: it rests on our own rule, while an
@@ -9913,6 +9914,16 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                       loginDeclined === undefined &&
                       !signInAbandoned
                     ) {
+                      if (signInUnconfirmed && sessionLoss === undefined && !signInCheckOffered) {
+                        signInCheckOffered = true;
+                        return JSON.stringify({
+                          status: "blocked_refused",
+                          reason: "own_rule_refused",
+                          userInputRequired: false,
+                          instruction:
+                            "If account data has loaded, or you haven't opened a page that needs the account, check that first. Test a marker with check_signed_in_marker, then send signedIn to confirm and continue. If you can't confirm, call report_blocked again to end the build.",
+                        });
+                      }
                       // The minter's explanation still says why, kept only once Guardian's review
                       // of a blocked outcome allows its caller to read it: any reword drops it.
                       const stopReview =
