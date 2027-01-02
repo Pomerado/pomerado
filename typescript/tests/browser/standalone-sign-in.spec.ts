@@ -547,7 +547,7 @@ for (const [limit, partial] of [
         return typeof read?.["source"] === "string"
           ? (JSON.parse(read["source"]) as {
               step: { fields: { slot?: string }[] };
-              screen: { fields: { codeBox?: { box: number; of: number } }[] };
+              screen: { fields: { codeBox?: { box: number; of: number; digitsOnly?: true } }[] };
             })
           : undefined;
       };
@@ -594,7 +594,7 @@ for (const [limit, partial] of [
         .filter((reviewed) => reviewed?.step.fields.some((field) => field.slot === "code"));
       expect(codeReviews).toHaveLength(1);
       expect(codeReviews[0]?.screen.fields.map((field) => field.codeBox)).toEqual(
-        [1, 2, 3, 4, 5, 6].map((box) => ({ box, of: 6 })),
+        [1, 2, 3, 4, 5, 6].map((box) => ({ box, of: 6, digitsOnly: true })),
       );
       // One login, one code, one code post with the whole code.
       expect(reasons(asked)).toEqual(["missing_credentials", "code"]);
@@ -675,7 +675,7 @@ for (const count of [7, 8])
         return typeof read?.["source"] === "string"
           ? (JSON.parse(read["source"]) as {
               step: { fields: { slot?: string }[] };
-              screen: { fields: { codeBox?: { box: number; of: number } }[] };
+              screen: { fields: { codeBox?: { box: number; of: number; digitsOnly?: true } }[] };
             })
           : undefined;
       };
@@ -705,7 +705,7 @@ for (const count of [7, 8])
         .filter((reviewed) => reviewed?.step.fields.some((field) => field.slot === "code"));
       expect(codeReviews).toHaveLength(1);
       expect(codeReviews[0]?.screen.fields.map((field) => field.codeBox)).toEqual(
-        places.map((box) => ({ box, of: count })),
+        places.map((box) => ({ box, of: count, digitsOnly: true })),
       );
       // One login, one code, one code post with the whole code.
       expect(reasons(asked)).toEqual(["missing_credentials", "code"]);
