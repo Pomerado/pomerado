@@ -6945,6 +6945,45 @@ it("keeps a write session open past a confirmation its recorded path has steps a
   expect(receipts[1]).not.toHaveProperty("writePath");
 });
 
+it.each([true, false])(
+  "takes a held final write only when its host permits the receipt: %s",
+  async (held) => {
+    const receipts: ExecutionEvidence[] = [];
+    const f = await fixture(
+      (turn) =>
+        Effect.gen(function* () {
+          yield* turn.actions.execute({ ...execution, purpose: "act", target: "liveBrowser" });
+          expect(JSON.parse(yield* turn.actions.finish(publication))).toMatchObject(
+            held
+              ? { status: "published" }
+              : { status: "not_published", reason: "receipt_incomplete" },
+          );
+        }),
+      {
+        ...(held ? { canPublishHeldWrite: (id: string) => id === publication.executionId } : {}),
+        reviewAndExecute: () =>
+          Effect.succeed({
+            executionId: publication.executionId,
+            status: "failed",
+            effect: "not_sent",
+            observations: "Stopped before the final action",
+          }),
+        publish: (_proposed, evidence) =>
+          Effect.sync(() => {
+            receipts.push(evidence);
+            return { publicationRef: "published", diagnostics: [] };
+          }),
+      },
+    );
+    await f.run({ ...request, effect: "write" });
+    expect(receipts).toHaveLength(held ? 1 : 0);
+    if (held) {
+      expect(receipts[0]).toMatchObject({ status: "failed", effect: "not_sent" });
+      expect(receipts[0]).not.toHaveProperty("resultRef");
+    }
+  },
+);
+
 // A host that lets a closed write session take one more act step (`closedSessionAct`) gets each
 // act step the session would refuse, and only the one it allows runs. Fails while a closed session
 // refuses every act step whatever its host says.

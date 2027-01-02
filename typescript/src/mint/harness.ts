@@ -2378,10 +2378,17 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
         purposes.get(entry.executionId) === "example" &&
         entry.status === "failed" &&
         (entry.refusal?.available.length ?? 0) > 0;
+      const heldWriteReceipt = (entry: ExecutionEvidence) =>
+        request.mode === "mint" &&
+        buildEffect === "write" &&
+        purposes.get(entry.executionId) === "act" &&
+        entry.status === "failed" &&
+        dependencies.canPublishHeldWrite?.(entry.executionId) === true;
       const publishableReceipt = () =>
         executions.some(
           (entry) =>
             refusedWithChoices(entry) ||
+            heldWriteReceipt(entry) ||
             ((purposes.get(entry.executionId) === "example" ||
               purposes.get(entry.executionId) === "act") &&
               entry.status === "completed" &&
@@ -8583,6 +8590,7 @@ export const runMint = (input: unknown): Effect.Effect<MintOutcome, MintFailure,
                 (!repair &&
                   !confirmedWrite &&
                   !refusedWithChoices(evidence) &&
+                  !heldWriteReceipt(evidence) &&
                   (evidence.status !== "completed" || !evidence.resultRef)) ||
                 purposes.get(evidence.executionId) === "authenticate" ||
                 purposes.get(evidence.executionId) === "command" ||
