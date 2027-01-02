@@ -838,8 +838,11 @@ that depends on them:
    `new errors.InvalidInput(message, { field, available })`, `field` the input's name and
    `available` every option the page currently offers as selectable, each a value the caller can
    send back as-is in that field, as its input schema takes it. Never pick
-   a near match, the page's default or the first option instead. Leave disabled, sold-out and other unselectable options out of
-   `available`, and say in the message that they were left out. The same proper noun in another
+   a near match, the page's default or the first option instead. Leave out of
+   `available` the options that the page, or the data behind its list or suggestions, marks as
+   unavailable for what the tool does, such as disabled, sold out, closed, or with no stock,
+   branch or service there, and say in the message that they were left out. When that leaves
+   none, pass `available: []` and give the site's reason. The same proper noun in another
    usual form is not a near match (input schema above). A write follows the site's preselected
    substitute instead when the caller's own task asks for whatever the site ends up with
    (writes skill).

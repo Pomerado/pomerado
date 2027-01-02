@@ -66,9 +66,10 @@ separately are both applied as given, even when they're far apart.
      before matching the value or refusing it: every page, letter or section the site splits it
      into and whatever a "show more" hides, never only its first page or first 50 or 100 options.
      Pass `field`, and `available`, every option
-     the page offers as selectable, or the entries a search within the list showed, each as the
+     the page offers as selectable, or the entries a search within the list showed, less those the
+     site marks as unavailable (core skill, "Configure, then read"), each as the
      field's input schema takes it, whenever the page
-     lists them, and `available: []` when it lists none, the refusal has no `kind` and its
+     lists them, and `available: []` when that leaves none, the refusal has no `kind` and its
      message doesn't start "Caller input error:".
      When the list shows only the site's top choices and nothing opens the rest, the message says
      the value isn't among the choices shown, never that the site doesn't offer it.
