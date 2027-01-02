@@ -217,6 +217,7 @@ it("ends a host_refused report as sign-in unavailable once both password fills a
         authenticate("fill_2"),
         authenticate("fill_3"),
         hostRefused("report"),
+        hostRefused("report_again"),
       ][index] ?? stop,
     site.dependencies,
     { effect: "read", siteOrigin: origin },
@@ -227,8 +228,7 @@ it("ends a host_refused report as sign-in unavailable once both password fills a
   expect(stepAnswer(run.requests[3], "fill_3")).toMatchObject({
     step: { outcome: "refused", reason: "credential_already_filled" },
   });
-  // The report ended the build at once, with no further model call.
-  expect(run.requests).toHaveLength(4);
+  expect(run.requests).toHaveLength(5);
   expect(outcome).not.toHaveProperty("blocked");
   expect(outcome).toMatchObject({
     build: "incomplete",

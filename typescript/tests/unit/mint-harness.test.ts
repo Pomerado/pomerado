@@ -1020,6 +1020,7 @@ const declinedAfterUnconfirmedSignIn = async (
       resultRef: "screen_result",
       observations: { step: { outcome: "filled", submit: "clicked" } },
     }),
+  resend = true,
 ) => {
   let capture: (() => MintHarnessSnapshot) | undefined;
   const first = await fixture(
@@ -1045,14 +1046,16 @@ const declinedAfterUnconfirmedSignIn = async (
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        replies.push(
-          JSON.parse(
-            yield* reportBlocked({
-              reason: "site_declined",
-              explanation: "The site kept showing its sign-in screen.",
-            }),
-          ),
-        );
+        const report = {
+          reason: "site_declined",
+          explanation: "The site kept showing its sign-in screen.",
+        };
+        const firstReply = JSON.parse(yield* reportBlocked(report));
+        replies.push(firstReply);
+        if (!resend)
+          yield* turn.actions.execute({ ...execution, purpose: "explore", target: "liveBrowser" });
+        else if (firstReply.status === "blocked_refused" && firstReply.reason === "own_rule_refused")
+          replies.push(JSON.parse(yield* reportBlocked(report)));
       }),
     {
       agentRecovery: { initial: { agent: freshAgent, harness }, save: () => Effect.void },
@@ -1060,28 +1063,41 @@ const declinedAfterUnconfirmedSignIn = async (
       hostNothingToAsk: () => true,
     },
   );
-  await takeover.run();
-  return replies;
+  return { replies, outcome: await takeover.run() };
 };
 
 // The sign-in a predecessor sent and nothing confirmed is still unconfirmed after a takeover, so
 // the site still never judged the task; a checkpoint from an older worker, which kept none, leaves
 // the report as it was.
 it.each([
-  { checkpoint: "this worker's", edit: () => undefined, status: "sign_in_unavailable" },
+  {
+    checkpoint: "this worker's",
+    edit: () => undefined,
+    replies: [
+      { status: "blocked_refused", reason: "own_rule_refused" },
+      { status: "sign_in_unavailable" },
+    ],
+  },
   {
     checkpoint: "an older worker's",
     edit: (checkpoint: Record<string, unknown>) => {
       delete checkpoint["signInUnconfirmed"];
     },
-    status: "blocked",
+    replies: [{ status: "blocked" }],
   },
 ])(
   "keeps an unconfirmed sign-in across a takeover from $checkpoint checkpoint",
-  async ({ edit, status }) => {
-    expect(await declinedAfterUnconfirmedSignIn(edit)).toEqual([
-      expect.objectContaining({ status }),
-    ]);
+  async ({ edit, replies }) => {
+    expect((await declinedAfterUnconfirmedSignIn(edit)).replies).toEqual(
+      replies.map((reply) => expect.objectContaining(reply)),
+    );
+    if (replies.length > 1) {
+      const { outcome } = await declinedAfterUnconfirmedSignIn(edit, undefined, false);
+      expect(outcome).toMatchObject({
+        recoveryReason: "sign_in_unavailable",
+        executions: [expect.anything(), expect.objectContaining({ executionId: "execution_one" })],
+      });
+    }
   },
 );
 
@@ -1111,7 +1127,7 @@ it.each([
           },
         }),
       );
-    expect(await declinedAfterUnconfirmedSignIn(edit, refused)).toEqual([
+    expect((await declinedAfterUnconfirmedSignIn(edit, refused)).replies).toEqual([
       expect.objectContaining({ status }),
     ]);
   },
