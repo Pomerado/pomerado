@@ -22,6 +22,22 @@ There are two channels:
 
 A newer merge replaces a canary that is still waiting to start, and the newer canary includes its commits. The replaced merge gets no Check run of its own on `main`, but its pull request passed CI on the same tree.
 
+## Merging a pull request
+
+A maintainer can arm a ready pull request while a required check is pending. A maintainer handles the merge for an outside contributor, and the current head still needs code-owner approval. Keep independent review evidence off the public pull request and check text.
+
+In GitHub, choose **Enable auto-merge** with **Create a merge commit**. For an exact-head, enable-only command, read the pull request's node ID and head with `gh pr view <number> -R Pomerado/pomerado --json id,headRefOid`, substitute the two values, and run:
+
+```sh
+gh api graphql \
+  -f query='mutation($id:ID!,$head:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$id,expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{number autoMergeRequest{enabledAt}}}}' \
+  -f id=PR_NODE_ID -f head=HEAD_SHA
+```
+
+A non-null `autoMergeRequest` confirms GitHub accepted the request. Do not use `gh pr merge --auto`, which can merge immediately if the checks already passed. If enabling is unavailable because the pull request is already green, leave it for a maintainer to verify the three required checks on the current head and merge it normally in GitHub. Do not push again just to arm auto-merge.
+
+A later push needs independent review of the new head and all required checks there; a push by someone without write access may disarm auto-merge. Conflicts must be resolved and drafts must be marked ready before they can merge. Use **Disable auto-merge** on the pull request to cancel a pending request.
+
 ## Promotion to latest
 
 `latest` moves only to a canary that has run in staging and then been promoted to production. That production deploy is the release approval. When it succeeds, the deploy dispatches the Release workflow on `main` with the version and its sha512 integrity. A production rollback dispatches it again with the older version, so `latest` follows production.
