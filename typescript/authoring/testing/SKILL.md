@@ -66,7 +66,8 @@ Design it as soon as you know the page and its inputs, and run it once the examp
   that exclude each other, filters that together leave no rows, or an input that opens a page
   with a different structure (other fields or sections). Never one case per input.
 - When the tool stops on a notice or wall it knows by words and an input is free text, choose a
-  value whose ordinary results hold those words, and expect `result`.
+  value whose ordinary results hold those words, and expect `result`. Pair it in offline tests
+  with a few differently worded headings or alerts for the real notice, which must still stop.
 - List anything the combined cases did not set under `notTested`, with why, and in `coverage`.
 
 ## Signed-in reads
