@@ -164,7 +164,7 @@ for (const clears of [true, false]) {
         contentType: "text/html",
         body: ready
           ? "<h1>Catalog</h1>"
-          : `<p>Verifying your browser</p>${clears ? '<script>setTimeout(() => location.replace("/catalog?verified=1"), 80)</script>' : ""}`,
+          : `<h1>Verifying your browser</h1>${clears ? '<script>setTimeout(() => location.replace("/catalog?verified=1"), 80)</script>' : ""}`,
       });
     });
     const { result, calls } = await runExample(
@@ -205,7 +205,7 @@ test("catalog example treats a page showing both its heading and the verificatio
     requests += 1;
     await route.fulfill({
       contentType: "text/html",
-      body: `<h1>Catalog</h1><p>Verifying your browser</p>`,
+      body: `<h1>Catalog</h1><h2>Verifying your browser</h2>`,
     });
   });
   const { result } = await runExample(page, readCatalog, {}, { siteOrigin });

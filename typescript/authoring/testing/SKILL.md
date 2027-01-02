@@ -65,6 +65,8 @@ Design it as soon as you know the page and its inputs, and run it once the examp
 - Add a second case only for inputs that cannot be satisfied together: options of one control
   that exclude each other, filters that together leave no rows, or an input that opens a page
   with a different structure (other fields or sections). Never one case per input.
+- When the tool stops on a notice or wall it knows by words and an input is free text, choose a
+  value whose ordinary results hold those words, and expect `result`.
 - List anything the combined cases did not set under `notTested`, with why, and in `coverage`.
 
 ## Signed-in reads
