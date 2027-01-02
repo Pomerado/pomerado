@@ -1407,7 +1407,8 @@ ${
     await field.fill("", { timeout: 5000, force: layoutOnly });
     if (emptied !== null && (await holding(emptied))) return notEmptied;
   }
-  const takeFocus = () => field[${call.row === undefined ? '"focus"' : 'layoutOnly ? "focus" : "click"'}]({ timeout: 5000 });
+  const focus = () => field.focus({ timeout: 5000 });
+  const takeFocus = ${call.row === undefined ? "focus" : "() => layoutOnly ? focus() : field.click({ timeout: 5000 })"};
   await takeFocus();
   if (emptied !== null && (await holding(emptied))) return notEmptied;
   // Keep this original-node binding in Patchright's isolated world, inaccessible to page code.
