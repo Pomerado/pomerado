@@ -50,6 +50,7 @@ const cutTo = (text: string, room: number) =>
 interface CodeBoxes {
   readonly count: number | readonly string[];
   readonly misfit: boolean;
+  readonly digitsOnly: boolean;
 }
 
 /**
@@ -67,6 +68,7 @@ const codePrompt = (
 ) => {
   const misfit = boxes?.misfit === true;
   const count = boxes?.count;
+  const unit = boxes?.digitsOnly === true ? "digit" : "character";
   // A screen that has the code picked from named choices lists them each time it asks.
   const choices =
     count === undefined || typeof count === "number"
@@ -75,14 +77,14 @@ const codePrompt = (
   const said = !misfit
     ? notice
     : choices === ""
-      ? `That answer didn't fit the sign-in screen's ${String(count)}-character code boxes. Nothing was typed, so the website's code still works.`
+      ? `That answer didn't fit the sign-in screen's ${String(count)}-${unit} code boxes. Nothing was typed, so the website's code still works.`
       : "That answer didn't match the sign-in screen's choices one for one, so nothing was picked and the website's code still works.";
   const lead = said === undefined ? "" : `${said} `;
   const newest = notice === undefined || misfit ? "" : "newest ";
   const end =
     typeof count !== "number" || misfit
       ? choices
-      : ` The sign-in screen takes a ${count}-character code, one character per box.`;
+      : ` The sign-in screen takes a ${count}-${unit} code, one ${unit} per box.`;
   if (instruction === undefined)
     return `${lead}Enter the ${newest}sign-in code ${site} sent you.${end}`;
   const opening = `${lead}${site} shows this on its sign-in screen: “`;
@@ -258,6 +260,7 @@ export interface ShownAnswerField {
   readonly questionText?: string | undefined;
   readonly questionUnread?: true | undefined;
   readonly codeChoices?: readonly string[] | undefined;
+  readonly codeBox?: { readonly digitsOnly?: true | undefined } | undefined;
   readonly label: string | null;
   readonly ariaLabel: string | null;
   readonly placeholder: string | null;
@@ -275,9 +278,11 @@ export type AutofillValueFailure<E> = (
 /** A code without the spaces and hyphens it is often written with (`123 456`). */
 export const bareCode = (code: string) => code.replaceAll(/[\s-]/gu, "");
 
-/** Whether a code fills `boxes` code fields one character each, without its spaces and hyphens. */
-export const fitsCodeBoxes = (code: string, boxes: number) =>
-  Array.from(bareCode(code)).length === boxes;
+/** Whether a code fits `boxes` one character each, without its spaces and hyphens. */
+export const fitsCodeBoxes = (code: string, boxes: number, digitsOnly = false) => {
+  const bare = bareCode(code);
+  return Array.from(bare).length === boxes && (!digitsOnly || /^[0-9]+$/u.test(bare));
+};
 
 /**
  * Whether a kept code answer does not fill its screen's code fields one character each, or does
@@ -285,12 +290,13 @@ export const fitsCodeBoxes = (code: string, boxes: number) =>
  */
 const misfitCode = (
   kept: { readonly value: string } | undefined,
-  codeBoxes?: number | readonly string[],
+  codeBoxes: number | readonly string[] | undefined,
+  digitsOnly: boolean,
 ) =>
   kept !== undefined &&
   codeBoxes !== undefined &&
   (typeof codeBoxes === "number"
-    ? !fitsCodeBoxes(kept.value, codeBoxes)
+    ? !fitsCodeBoxes(kept.value, codeBoxes, digitsOnly)
     : choicePicks(kept.value, codeBoxes) === undefined);
 
 /**
@@ -359,6 +365,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
     instruction?: string,
     /** Whether the last answer did not fit `codeBoxes`, so the code is asked again saying so. */
     didNotFit = false,
+    digitsOnly = false,
   ): Effect.Effect<Unanswered | { slot: AskedSlot; value: string }, E> =>
     Effect.gen(function* () {
       const questions = askedQuestions(
@@ -367,7 +374,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
         notice,
         offerSave ? saveOffer?.field : undefined,
         asked === "code" ? instruction : undefined,
-        codeBoxes === undefined ? undefined : { count: codeBoxes, misfit: didNotFit },
+        codeBoxes === undefined ? undefined : { count: codeBoxes, misfit: didNotFit, digitsOnly },
       );
       const response = yield* Effect.either(
         asker({
@@ -382,7 +389,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
       if (answer?.type !== "text" && answer?.type !== "secret")
         return yield* fail("autofill.ask", { check: "answer_shape" });
       const kept = parsedAnswer(asked, answer.value);
-      const misfit = misfitCode(kept, codeBoxes);
+      const misfit = misfitCode(kept, codeBoxes, digitsOnly);
       if (kept === undefined || misfit) {
         if (attempt < 2)
           return yield* ask(
@@ -394,6 +401,7 @@ export const makeLoginFieldAsk = <E extends YieldableError>(dependencies: {
             codeBoxes,
             instruction,
             misfit,
+            digitsOnly,
           );
         return misfit
           ? new Unanswered(codeDoesNotFit)

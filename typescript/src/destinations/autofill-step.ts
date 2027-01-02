@@ -439,10 +439,16 @@ const Described = Schema.Struct({
    * A code field that is one of the screen's one-character boxes (an input whose `maxlength` is 1,
    * or one with no `maxlength` that the page's script limits, among like inputs in one parent
    * element or each alone in its own wrapper element in one parent), when the screen shows two or
-   * more: its place among them (`box`, from 1) and how many it shows (`of`). Inspection-only, never
-   * a recipe value; see `codeBoxesRefusal`.
+   * more: its place among them (`box`, from 1), how many it shows (`of`), and whether every box
+   * declares digits only. Inspection-only, never a recipe value; see `codeBoxesRefusal`.
    */
-  codeBox: Schema.optional(Schema.Struct({ box: Schema.Number, of: Schema.Number })),
+  codeBox: Schema.optional(
+    Schema.Struct({
+      box: Schema.Number,
+      of: Schema.Number,
+      digitsOnly: Schema.optional(Schema.Literal(true)),
+    }),
+  ),
   /**
    * A code field that is a set of named choices the code is picked from, such as checkboxes drawn
    * as digits and pictures: each choice's name, in page order. Inspection-only, never a recipe

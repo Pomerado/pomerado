@@ -91,6 +91,8 @@ export const makeFreshAutofillValues = <E extends YieldableError>({
           0,
           codeBoxes,
           login.codeInstruction,
+          false,
+          login.codeDigitsOnly,
         );
         if (answered instanceof Unanswered || !refusedBefore(login, answered.value))
           return answered;

@@ -612,7 +612,10 @@ const afterLoginSentTakeover = async (edit: (checkpoint: Record<string, unknown>
       Effect.gen(function* () {
         const reportBlocked = turn.actions.reportBlocked;
         if (reportBlocked === undefined) throw new Error("Missing report_blocked");
-        replies.push(JSON.parse(yield* reportBlocked(hostRefusedReport)));
+        let reply = JSON.parse(yield* reportBlocked(hostRefusedReport));
+        if (reply.status === "blocked_refused" && reply.reason === "own_rule_refused")
+          reply = JSON.parse(yield* reportBlocked(hostRefusedReport));
+        replies.push(reply);
       }),
     {
       ...signInSite().dependencies,

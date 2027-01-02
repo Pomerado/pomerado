@@ -65,6 +65,9 @@ Design it as soon as you know the page and its inputs, and run it once the examp
 - Add a second case only for inputs that cannot be satisfied together: options of one control
   that exclude each other, filters that together leave no rows, or an input that opens a page
   with a different structure (other fields or sections). Never one case per input.
+- When the tool stops on a notice or wall it knows by words and an input is free text, choose a
+  value whose ordinary results hold those words, and expect `result`. Pair it in offline tests
+  with a few differently worded headings or alerts for the real notice, which must still stop.
 - List anything the combined cases did not set under `notTested`, with why, and in `coverage`.
 
 ## Signed-in reads
@@ -189,9 +192,9 @@ say under `notTested` why it does not apply to this tool:
   category or by identifier: a search by the exact name or code of something the site lists
   publicly, such as a product, a place or a book's ISBN, finds that item;
 - many results with the next page, and a query with a single result;
-- a closed, sold-out or unavailable record, returned as such, never as available, when the site
-  readily offers one that a quick search or browse finds. If none turns up reasonably, drop this case
-  and say why under `notTested`; never keep hunting for one, and never let its absence stop the build;
+- a closed, sold-out or unavailable record, returned as such, never as available or with a quote
+  or total to act on, when the site readily offers one that a quick search or browse finds. If
+  none turns up reasonably, drop this case and say why under `notTested`; never keep hunting for one, and never let its absence stop the build;
 - a boundary value: the earliest or latest date the site offers, or the lowest or highest count
   or price it takes;
 - a value other than the default for each control;

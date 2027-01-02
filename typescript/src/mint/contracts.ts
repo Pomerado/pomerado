@@ -3551,6 +3551,9 @@ export interface MintDependencies {
   /** Host-owned state, independent of model prose and publication. */
   readonly currentInvocation?: () => CurrentInvocation | undefined;
   readonly canPublishRepair?: (executionId: string) => boolean;
+  /** Whether the host still has proof that this build's failed act stopped at its held final
+   * write. Permits submitting the receipt for publication checks, not confirming the write. */
+  readonly canPublishHeldWrite?: (executionId: string) => boolean;
   /** Host-created SDK workspace, no credentials, no external grants. Host owns cleanup. */
   readonly workspace: SandboxSession;
   /** Same-attempt artifacts already screened and published by the host collector.
