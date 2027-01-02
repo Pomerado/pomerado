@@ -1,4 +1,4 @@
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -46,12 +46,38 @@ export interface LocalWorkspace {
   readonly close: Effect.Effect<void, Error>;
 }
 
+const noFollowFlag = process.platform === "win32" ? 0 : (constants.O_NOFOLLOW ?? 0);
+
+const windowsShCandidates = [
+  "C:\\Program Files\\Git\\bin\\sh.exe",
+  "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
+  "C:\\Program Files (x86)\\Git\\bin\\sh.exe",
+];
+
+const resolveWorkspaceShell = (
+  shell: string | undefined,
+  login: boolean | undefined,
+  cmd: string,
+): { readonly command: string; readonly args: readonly string[] } => {
+  if (process.platform !== "win32") {
+    return { command: shell ?? "/bin/sh", args: [login ? "-lc" : "-c", cmd] };
+  }
+  if (shell !== undefined) {
+    return { command: shell, args: [login ? "-lc" : "-c", cmd] };
+  }
+  const sh = windowsShCandidates.find((candidate) => existsSync(candidate));
+  if (sh !== undefined) {
+    return { command: sh, args: [login ? "-lc" : "-c", cmd] };
+  }
+  return { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", cmd] };
+};
+
 const readLocalFile = (root: string, path: string, maximumBytes = localSourceFileLimit) =>
   Effect.gen(function* () {
     if (!Number.isInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > localSourceFileLimit)
       return yield* Effect.fail(new Error("Workspace read limit must be between 1 and 8 MiB"));
     const target = yield* localFilePath(root, path);
-    const file = yield* localPromise(() => open(target, constants.O_RDONLY | constants.O_NOFOLLOW));
+    const file = yield* localPromise(() => open(target, constants.O_RDONLY | noFollowFlag));
     return yield* Effect.gen(function* () {
       const stat = yield* localPromise(() => file.stat());
       if (!stat.isFile() || stat.size > maximumBytes)
@@ -133,7 +159,7 @@ const writeLocalFile = (
     const handle = yield* localPromise(() =>
       open(
         temporary,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollowFlag,
         0o600,
       ),
     );
@@ -253,9 +279,10 @@ const workspaceCommand =
           args.workdir === undefined || args.workdir === "/workspace"
             ? root
             : yield* localFilePath(root, args.workdir);
+        const resolved = resolveWorkspaceShell(args.shell, args.login, args.cmd);
         const process = yield* createLocalProcess({
-          command: args.shell ?? "/bin/sh",
-          args: [args.login ? "-lc" : "-c", args.cmd],
+          command: resolved.command,
+          args: resolved.args,
           cwd,
           environment,
         });

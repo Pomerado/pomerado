@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, open, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect, Schema, type Scope } from "effect";
 import type { BrowserExecute } from "../runtime/browser-execution.js";
@@ -126,7 +126,7 @@ const capture = (download) => {
   const url = download.url();
   const entry = { download, name: download.suggestedFilename(), url, contentType: state.types.get(url) };
   const ended = (result) => { entry.result = result; state.changedAt = Date.now(); };
-  download.saveAs(${JSON.stringify(directory)} + "/" + state.downloads.length).then(() => ended({ saved: true }), () => ended({ saved: false }));
+  download.saveAs(${JSON.stringify(directory)} + ${JSON.stringify(sep)} + state.downloads.length).then(() => ended({ saved: true }), () => ended({ saved: false }));
   state.downloads.push(entry);
   state.changedAt = Date.now();
 };

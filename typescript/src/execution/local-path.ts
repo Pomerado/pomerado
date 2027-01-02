@@ -12,7 +12,8 @@ export const localPromise = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: localError });
 
 export const localRelativePath = (path: string): string => {
-  const relative = path.startsWith("/workspace/") ? path.slice(11) : path;
+  const normalized = process.platform === "win32" ? path.replaceAll("\\", "/") : path;
+  const relative = normalized.startsWith("/workspace/") ? normalized.slice(11) : normalized;
   if (
     !/^[A-Za-z0-9_./-]+$/.test(relative) ||
     relative.startsWith("/") ||
