@@ -2,9 +2,9 @@ import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Cause, Deferred, Effect, Ref } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { LocalOperationFailure } from "../../src/execution/local-operation.js";
-import { makeFileJobStore } from "../../src/runtime/local-job-store.js";
+import { makeFileJobStore, makeMemoryJobStore } from "../../src/runtime/local-job-store.js";
 import { makeMcpJobs, mcpFailureMessage, type McpJobs } from "../../src/standalone/mcp-jobs.js";
 import { runOutcomeFailure } from "../../src/standalone/run-report.js";
 
@@ -347,3 +347,35 @@ it("runs calls without a key from a folder it can't write, and refuses a keyed c
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+for (const kind of ["memory", "file"] as const) {
+  it(`starts a new job for a key whose finished job was kept a day, in the ${kind} store`, async () => {
+    const folder = await mkdtemp(join(tmpdir(), "pomerado-mcp-jobs-"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const jobs =
+              kind === "file"
+                ? yield* makeMcpJobs(1, "run", yield* makeFileJobStore(folder))
+                : yield* makeMcpJobs(1, "run", yield* makeMemoryJobStore());
+            const runs = yield* Ref.make(0);
+            const first = yield* jobs.start(countingWork(runs), keyed);
+            yield* finished(jobs, first.job_id);
+            vi.setSystemTime(Date.now() + 25 * 60 * 60_000);
+            const again = yield* jobs.start(countingWork(runs), keyed);
+            yield* finished(jobs, again.job_id);
+            return { first, again, runs: yield* Ref.get(runs) };
+          }),
+        ),
+      );
+      expect(result.again.rejoined).toBeUndefined();
+      if (kind === "memory") expect(result.again.job_id).not.toBe(result.first.job_id);
+      expect(result.runs).toBe(2);
+    } finally {
+      vi.useRealTimers();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+}

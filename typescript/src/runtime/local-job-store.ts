@@ -137,10 +137,13 @@ export const makeMemoryJobStore = (): Effect.Effect<LocalJobStore, never, Scope.
     const records = new Map<string, LocalJobRecord>();
     const keys = new Map<string, string>();
     const lookup = (submission: RetrySubmission) =>
-      Effect.sync(() => {
-        const id = submission.retryKey === undefined ? undefined : keys.get(submission.retryKey);
-        return id === undefined ? undefined : records.get(id);
-      });
+      Clock.currentTimeMillis.pipe(
+        Effect.map((now) => {
+          const id = submission.retryKey === undefined ? undefined : keys.get(submission.retryKey);
+          const record = id === undefined ? undefined : records.get(id);
+          return record === undefined || expired(record, now) ? undefined : record;
+        }),
+      );
     return {
       persistent: false,
       // Map reads and writes run without a yield between them, so the insert is atomic.
@@ -282,7 +285,11 @@ export const makeFileJobStore = (
     const lookup = (submission: RetrySubmission) =>
       submission.retryKey === undefined
         ? Effect.succeed(undefined)
-        : get(keyedJobId(submission.retryKey));
+        : Effect.all([get(keyedJobId(submission.retryKey)), Clock.currentTimeMillis]).pipe(
+            Effect.map(([record, now]) =>
+              record === undefined || expired(record, now) ? undefined : record,
+            ),
+          );
     let sweptAt = 0;
     /** Marks lost jobs and deletes expired records and stray temporary files. */
     const sweep = Effect.gen(function* () {
@@ -319,6 +326,9 @@ export const makeFileJobStore = (
           if (now - sweptAt >= sweepIntervalMs) yield* sweep.pipe(Effect.ignore);
           const id =
             submission.retryKey === undefined ? randomUUID() : keyedJobId(submission.retryKey);
+          // An expired record still holds the key's file, so it goes before the new one is made.
+          const old = submission.retryKey === undefined ? undefined : yield* get(id);
+          if (old !== undefined && expired(old, now)) yield* removeExpiredRecord(path(id), old);
           const record = newRecord(id, submission, owner, now);
           return (yield* create(record)) ? record : undefined;
         }),
