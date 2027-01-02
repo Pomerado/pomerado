@@ -180,6 +180,22 @@ for (const clears of [true, false]) {
   });
 }
 
+test("catalog example ignores verification words in an article", async ({ page }) => {
+  const siteOrigin = "https://catalog.example.invalid";
+  let requests = 0;
+  await page.route(`${siteOrigin}/**`, async (route) => {
+    requests += 1;
+    await route.fulfill({
+      contentType: "text/html",
+      body: `<h1>Catalog</h1><article><p>Verifying your browser</p></article>`,
+    });
+  });
+  const { result, calls } = await runExample(page, readCatalog, {}, { siteOrigin });
+  expect(result).toEqual(Either.right({ heading: "Catalog" }));
+  expect(requests).toBe(1);
+  expect(calls).toHaveLength(1);
+});
+
 test("catalog example treats a page showing both its heading and the verification text as the verification page", async ({
   page,
 }) => {
